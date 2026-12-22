@@ -1,0 +1,7 @@
+/* Pictures that can be dragged between areas */
+.board-card { touch-action: manipulation; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.board-card--lifted { border-radius: 8px; outline: 2px dashed var(--act); outline-offset: -2px; }
+.board-card--lifted > * { opacity: .35; }
+.board-card--over { box-shadow: -4px 0 0 0 var(--act); }
+.board-area--over { outline: 2px solid var(--act); outline-offset: 6px; border-radius: 8px; }
+.board-overlay { box-shadow: var(--shadow-pop); transform: scale(1.04); cursor: grabbing; }

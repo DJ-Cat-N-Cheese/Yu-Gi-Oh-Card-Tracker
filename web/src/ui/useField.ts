@@ -6,8 +6,10 @@ import { say } from "./say";
  * A field that is checked. The message comes when the field is left, never while the first letters are typed, and goes
  * as soon as the text is right. `check` says what is wrong and how to put it right.
  *
- *     const price = useField("", (text) => (readAmount(text) === null ? "Enter an amount, for example 12.50" : undefined));
- *     <AmountField label="Price" {...price.props} />
+ *     const name = useField("", (text) => (text.trim() ? undefined : "Enter a name"));
+ *     <TextField label="Name" {...name.props} />
+ *
+ * Amounts, days and set codes have hooks of their own in `useReadField.ts`.
  */
 export function useField(start: string, check: (text: string) => string | undefined) {
   const [value, setValue] = useState(start);

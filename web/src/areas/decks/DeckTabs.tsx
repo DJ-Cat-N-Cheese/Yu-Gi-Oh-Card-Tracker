@@ -1,0 +1,167 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+
+import { messageOf } from "../../api/errors";
+import { cardAddress, cardPicture } from "../../data/addresses";
+import { money } from "../../data/money";
+import { Button, ButtonLink } from "../../ui/Button";
+import { CheckBox } from "../../ui/Field";
+import { LoadingRows } from "../../ui/Loading";
+import { Empty } from "../../ui/Page";
+import { Link } from "../../ui/Link";
+import { List, Row, Thumb } from "../../ui/Row";
+import { cardsCounted, type Place, pullListQuery, type Summary } from "./data";
+import type { Look } from "./deck";
+import { CardPicture } from "./DeckBoard";
+import { Kinds } from "./DeckRow";
+import { drawOne, inHand, leftInDeck, mulligan, newHand, type TestHand } from "./testHand";
+
+const percent = (chance: number | null | undefined) => (chance === null || chance === undefined ? "-" : `${Math.round(chance * 100)} %`);
+
+export function TestHandTab({ main, hand, onHand, look, summary }: { main: readonly number[]; hand: TestHand | undefined; onHand: (hand: TestHand) => void; look: Look; summary: Summary | undefined }) {
+  if (main.length === 0) return <Empty icon="cards" title="No cards to draw">Put cards into the Main Deck first.</Empty>;
+  const chances = summary?.opening_hand;
+  return (
+    <div className="decks-hand">
+      <div className="decks-hand-do">
+        <Button look={hand ? undefined : "main"} onClick={() => onHand(newHand(main))}>{hand ? "New hand" : "Draw a hand"}</Button>
+        {hand && <Button disabled={leftInDeck(hand) === 0} onClick={() => onHand(drawOne(hand))}>Draw one</Button>}
+        {hand && <Button onClick={() => onHand(mulligan(hand, main))}>Mulligan</Button>}
+      </div>
+      {hand ? (
+        <>
+          <ul className="decks-hand-cards" aria-label="Hand">
+            {inHand(hand).map((passcode, at) => {
+              const card = look(passcode);
+              const name = card?.name ?? `Card ${passcode}`;
+              return (
+                <li key={`${hand.seed} ${at}`}>
+                  <Link to={cardAddress(card?.id ?? passcode)} aria-label={name} data-tip={name}><CardPicture passcode={passcode} name={name} /></Link>
+                  <small>{card?.kind ?? "unknown"}</small>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="small" role="status">
+            {hand.drawn} of {hand.order.length} drawn. {hand.mulligans > 0 && `${hand.mulligans} ${hand.mulligans === 1 ? "mulligan" : "mulligans"}. `}Shuffle number {hand.seed}.
+          </p>
+        </>
+      ) : <p className="small">Five cards from the Main Deck, shuffled anew each time.</p>}
+      {chances && (
+        <dl className="decks-facts" aria-label="Chances">
+          <dt>At least one monster in the first {chances.cards}</dt><dd>{percent(chances.monster)}</dd>
+          <dt>At least one spell or trap</dt><dd>{percent(chances.spell_or_trap)}</dd>
+          <dt>At least one hand trap</dt><dd>{percent(chances.hand_trap)}</dd>
+        </dl>
+      )}
+    </div>
+  );
+}
+
+export function PullListTab({ deck, collection, saving }: { deck: Place; collection: string | undefined; saving: boolean }) {
+  const { data, error, refetch } = useQuery({ ...pullListQuery(deck, collection ?? ""), enabled: collection !== undefined && !saving });
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  if (!collection) return <Empty icon="storage" title="No collection to pull from">Choose one with “Count cards from”.</Empty>;
+  if (error && !data) return <Empty icon="warning" title="The pull list could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Empty>;
+  if (!data) return <LoadingRows label="Loading the pull list" />;
+  const tick = (key: string, on: boolean) =>
+    setTicked((before) => {
+      const next = new Set(before);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  return (
+    <div className="decks-pull">
+      <p>{data.total_cards_owned} of {cardsCounted(data.total_cards_needed)} are yours{data.total_cards_missing > 0 ? `, ${data.total_cards_missing} missing` : ""}.</p>
+      {data.groups.map((group) => (
+        <section key={group.storage_location ?? ""} aria-label={group.storage_location ?? "No storage"}>
+          <h2>
+            {group.storage_location ?? "No storage"} <span>{group.total_cards}</span>
+            {group.storage_location && <ButtonLink look="quiet" small to={`/storage/${encodeURIComponent(group.storage_location)}`}>Open</ButtonLink>}
+          </h2>
+          <List label={`From ${group.storage_location ?? "no storage"}`}>
+            {group.entries.map((entry) => {
+              const key = [group.storage_location, entry.card_id, entry.set_code, entry.rarity, entry.language, entry.condition, entry.first_edition, entry.storage_position].join("|");
+              return (
+                <Row
+                  key={key}
+                  before={<Thumb picture={cardPicture(entry.card_id)} />}
+                  title={`${entry.quantity_to_pull}× ${entry.card_name}`}
+                  detail={[entry.storage_position, entry.set_code, entry.rarity, entry.language, entry.condition, entry.first_edition ? "1st edition" : ""].filter(Boolean).join(", ")}
+                  state={ticked.has(key) ? "marked" : undefined}
+                  actions={<CheckBox label={<span className="sr">{entry.card_name} pulled</span>} checked={ticked.has(key)} onChange={(event) => tick(key, event.target.checked)} />}
+                />
+              );
+            })}
+          </List>
+        </section>
+      ))}
+      {data.missing_cards.length > 0 && (
+        <section aria-label="Missing">
+          <h2>Missing <span>{data.total_cards_missing}</span></h2>
+          <List label="Missing cards">
+            {data.missing_cards.map((card) => <Row key={card.card_id} before={<Thumb picture={cardPicture(card.card_id)} />} title={card.card_name} detail={`${card.needed} needed, ${card.owned} owned`} figure={`${card.missing} missing`} to={cardAddress(card.card_id)} />)}
+          </List>
+        </section>
+      )}
+    </div>
+  );
+}
+
+const STEP = { level: "Level", rank: "Rank", link: "Link" } as const;
+
+export function StatsTab({ summary }: { summary: Summary | undefined }) {
+  if (!summary) return <LoadingRows label="Counting" count={4} />;
+  const { counts, archetypes, curve, hand_traps: traps, legality, missing } = summary;
+  const most = Math.max(1, ...curve.map(({ main, extra }) => main + extra));
+  return (
+    <div className="decks-stats">
+      <section>
+        <h2>Main Deck</h2>
+        <Kinds counts={counts} />
+        <dl className="decks-facts">
+          <dt>Monsters</dt><dd>{counts.monsters}</dd><dt>Spells</dt><dd>{counts.spells}</dd><dt>Traps</dt><dd>{counts.traps}</dd>
+          <dt>Extra Deck</dt><dd>{counts.extra}</dd><dt>Side Deck</dt><dd>{counts.side}</dd>
+          {counts.unknown > 0 && <><dt>Not in the catalog</dt><dd>{counts.unknown}</dd></>}
+        </dl>
+      </section>
+      <section>
+        <h2>Levels, ranks and links</h2>
+        {curve.length === 0 ? <p className="small">No monsters.</p> : (
+          <ul className="decks-curve">
+            {curve.map(({ kind, value, main, extra }) => (
+              <li key={`${kind}${value}`}>
+                <span>{STEP[kind]} {value}</span>
+                <span className="decks-curve-bar" aria-hidden="true"><i style={{ width: `${(main / most) * 100}%` }} /><i className="decks-curve-extra" style={{ width: `${(extra / most) * 100}%` }} /></span>
+                <b>{main + extra}</b>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section>
+        <h2>Archetypes</h2>
+        {archetypes.length === 0 ? <p className="small">None.</p> : <dl className="decks-facts">{archetypes.slice(0, 8).map(({ name, copies }) => [<dt key={`${name} t`}>{name}</dt>, <dd key={name}>{copies}</dd>])}</dl>}
+      </section>
+      <section>
+        <h2>Hand traps <span>{traps.copies}</span></h2>
+        <dl className="decks-facts">{traps.cards.map(({ card_id: id, name, copies }) => [<dt key={`${id} t`}><Link to={cardAddress(id)}>{name ?? `Card ${id}`}</Link></dt>, <dd key={id}>{copies}</dd>])}</dl>
+      </section>
+      {legality.genesys && (
+        <section>
+          <h2>Points <span>{legality.genesys.points}{legality.genesys.limit !== null && ` of ${legality.genesys.limit}`}</span></h2>
+          <dl className="decks-facts">
+            {(summary.cards ?? []).filter(({ points }) => points).map(({ card_id: id, name, main, extra, side, points }) => [<dt key={`${id} t`}>{main + extra + side}× {name ?? `Card ${id}`}, {points} each</dt>, <dd key={id}>{(main + extra + side) * points!}</dd>])}
+          </dl>
+        </section>
+      )}
+      {missing.length > 0 && (
+        <section>
+          <h2>Missing cards</h2>
+          <dl className="decks-facts">{missing.map(({ card_id: id, name, quantity, price }) => [<dt key={`${id} t`}>{quantity}× <Link to={cardAddress(id)}>{name ?? `Card ${id}`}</Link></dt>, <dd key={id}>{price ? `${money(Number(price.amount), price.currency)} each` : "No price"}</dd>])}</dl>
+        </section>
+      )}
+    </div>
+  );
+}

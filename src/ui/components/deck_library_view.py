@@ -155,6 +155,7 @@ class DeckLibraryController:
         self.favorites_count: int = 0
         self.main_count: int = 0
         self.folder_color_map: Dict[str, str] = {}
+        self.details_problem: Optional[str] = None
 
     def active_target_folder(self) -> str:
         """Return the concrete folder path where new/imported decks should land."""
@@ -279,6 +280,7 @@ class DeckLibraryController:
             filtered.sort(key=lambda e: (-e.main_count, -e.total_count, e.display_name.lower()))
 
         self.decks = filtered
+        self.details_problem = self.service.details_problem()
 
         # Prune any selected keys that no longer exist on disk
         live_all_keys = {e.key for e in all_entries}
@@ -345,9 +347,10 @@ class DeckLibraryController:
         safe_color = sanitize_folder_color(color)
         return self.service.set_folder_style(path, color=safe_color)
 
-    def delete_folder(self, path: str, mode: str = "move_to_main") -> List[Tuple[str, str, str]]:
+    def delete_folder(self, path: str, mode: str = "move_to_main",
+                      errors: Optional[List[Dict[str, str]]] = None) -> List[Tuple[str, str, str]]:
         clean_path = self.service.persistence.normalize_deck_group(path)
-        moved = self.service.delete_folder(clean_path, mode=mode)
+        moved = self.service.delete_folder(clean_path, mode=mode, errors=errors)
         if self.active_scope == clean_path or self.active_scope.startswith(clean_path + "/"):
             self.active_scope = "main" if mode == "move_to_main" else "all"
         self.expanded_folders = {
@@ -462,6 +465,7 @@ class DeckLibraryView:
             return
         self._sync_sidebar_layout()
         self._render_sidebar.refresh()
+        self._render_details_problem.refresh()
         self._render_toolbar_chips.refresh()
         self._render_bulk_bar.refresh()
         self._render_deck_list.refresh()
@@ -551,6 +555,7 @@ class DeckLibraryView:
                         on_click=_import_ydk,
                     ).props("dense outline no-caps color=white")
 
+            self._render_details_problem()
             self._render_toolbar_chips()
             self._render_bulk_bar()
 
@@ -565,6 +570,16 @@ class DeckLibraryView:
                     self._render_deck_list()
 
             self._sync_sidebar_layout()
+
+    @ui.refreshable
+    def _render_details_problem(self) -> None:
+        if not self.controller.details_problem:
+            return
+        with ui.row().classes("w-full items-center gap-2 q-pa-sm rounded-lg bg-red-10 no-wrap").props(
+            'data-testid="deck-details-problem" role="alert"'
+        ):
+            ui.icon("warning")
+            ui.label(self.controller.details_problem).classes("text-sm")
 
     @ui.refreshable
     def _render_toolbar_chips(self) -> None:
@@ -1272,7 +1287,7 @@ class DeckLibraryView:
             mode_radio = ui.radio(
                 {
                     "move_to_main": "Move decks to Main (safe — keeps all decks)",
-                    "delete_contents": "Delete folder and all decks inside permanently",
+                    "delete_contents": "Delete the folder and all decks inside",
                 },
                 value="move_to_main",
             ).props("dark")
@@ -1285,14 +1300,25 @@ class DeckLibraryView:
                         mode == "delete_contents",
                         affected_folder=node.path,
                     )
-                    moved = await run.io_bound(self.controller.delete_folder, node.path, mode)
+                    errors: List[Dict[str, str]] = []
+                    moved = await run.io_bound(self.controller.delete_folder, node.path, mode, errors)
                     await self._notify_mutated(
                         "delete_folder",
                         {"folder": node.path, "mode": mode, "moved": moved},
                     )
                     await self.refresh_data()
                     d.close()
-                    ui.notify(f"Deleted folder '{node.path}'.", type="positive")
+                    left = await run.io_bound(self.controller.service.files_left, node.path)
+                    if errors:
+                        stayed = ", ".join(f"{e['folder']}/{e['filename']} ({e['error']})" for e in errors[:5])
+                        ui.notify(f"{len(errors)} deck{'s' if len(errors) != 1 else ''} could not be "
+                                  f"{'moved' if mode == 'move_to_main' else 'deleted'}: {stayed}", type="negative")
+                    elif left is None:
+                        ui.notify(f"Deleted folder '{node.path}'.", type="positive")
+                    else:
+                        ui.notify(f"Folder '{node.path}' stays: {len(left)} other file{'s are' if len(left) != 1 else ' is'} "
+                                  f"in it. Only its decks were {'moved' if mode == 'move_to_main' else 'deleted'}.",
+                                  type="warning")
                 except Exception as exc:
                     ui.notify(f"Failed to delete folder: {exc}", type="negative")
 

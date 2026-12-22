@@ -550,6 +550,7 @@ def test_r1_01_debounced_save_cancelled_on_delete_and_flushed_on_create_and_grou
         return fn(*args, **kwargs)
 
     with patch.object(db_mod, "persistence", pm), \
+         patch.object(db_mod, "deck_library_service", DeckLibraryService(pm)), \
          patch.object(db_mod, "config_manager") as cfg_mock, \
          patch.object(db_mod, "run") as run_mock, \
          patch.object(db_mod, "ui", mock_ui):

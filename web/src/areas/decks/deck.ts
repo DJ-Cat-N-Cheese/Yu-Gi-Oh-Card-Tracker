@@ -1,0 +1,202 @@
+import type { Library } from "../../data/library";
+
+export const SECTIONS = ["main", "extra", "side"] as const;
+export type Section = (typeof SECTIONS)[number];
+/** Passcodes, one per copy, in the order of the file. */
+export type Cards = Readonly<Record<Section, readonly number[]>>;
+
+export const LIMITS: Readonly<Record<Section, number>> = { main: 60, extra: 15, side: 15 };
+/** The server refuses more. */
+const MOST_CARDS = 200;
+
+export interface CardFacts {
+  /** The card's own passcode, also for an alternate artwork. */
+  id: number;
+  name: string;
+  kind: string;
+  level: number | null;
+  /** Belongs in the Extra Deck. Undefined: a card of the collection that the catalog has no type for. */
+  extra: boolean | undefined;
+}
+export type Look = (passcode: number) => CardFacts | undefined;
+
+const EXTRA_TYPES = /Fusion|Synchro|XYZ|Link/;
+
+export function lookIn({ cards, cardOf }: Library): Look {
+  return (passcode) => {
+    const card = cardOf.get(passcode);
+    return card === undefined
+      ? undefined
+      : {
+          id: cards.id[card]!,
+          name: cards.name[card]!,
+          kind: cards.kind[card]!,
+          level: cards.level[card]!,
+          extra: cards.type[card] ? EXTRA_TYPES.test(cards.type[card]) : undefined,
+        };
+  };
+}
+
+const idOf = (passcode: number, look: Look): number => look(passcode)?.id ?? passcode;
+
+/** Copies in the whole deck; alternate artworks are the same card. */
+export function copies(deck: Cards, passcode: number, look: Look): number {
+  const id = idOf(passcode, look);
+  return SECTIONS.reduce((sum, section) => sum + deck[section].filter((other) => idOf(other, look) === id).length, 0);
+}
+
+/**
+ * Something the player should know. Nothing is refused because of it, as deck building goes through such states.
+ * `moved`: the card was put where it belongs, not where it was dropped.
+ */
+export type Note = { code: "moved"; to: Section } | { code: "copies"; now: number; allowed: number } | { code: "full"; section: Section; now: number };
+
+/** Where a card goes: the Side Deck takes every card, otherwise its type decides. */
+export function sectionFor(passcode: number, wanted: Section, look: Look): Section {
+  const card = look(passcode);
+  if (wanted === "side" || card?.extra === undefined) return wanted;
+  return card.extra ? "extra" : "main";
+}
+
+export interface Changed {
+  deck: Cards;
+  notes: Note[];
+}
+
+/** Puts one copy in. `at`: the position in the section, at the end without one. Undefined: the section holds no more. */
+export function add(deck: Cards, passcode: number, wanted: Section, look: Look, allowed = 3, at?: number): Changed | undefined {
+  const section = sectionFor(passcode, wanted, look);
+  if (deck[section].length >= MOST_CARDS) return undefined;
+  const cards = deck[section].toSpliced(section === wanted ? (at ?? Infinity) : Infinity, 0, passcode);
+  const changed = { ...deck, [section]: cards };
+  const notes: Note[] = [];
+  if (section !== wanted) notes.push({ code: "moved", to: section });
+  const now = copies(changed, passcode, look);
+  if (now > allowed) notes.push({ code: "copies", now, allowed });
+  if (cards.length > LIMITS[section]) notes.push({ code: "full", section, now: cards.length });
+  return { deck: changed, notes };
+}
+
+/** Takes one copy out: this artwork first, or else another one of the same card. The same deck if there is none. */
+export function takeOut(deck: Cards, passcode: number, section: Section, look: Look): Cards {
+  let at = deck[section].lastIndexOf(passcode);
+  if (at < 0) at = deck[section].findLastIndex((other) => idOf(other, look) === idOf(passcode, look));
+  return at < 0 ? deck : { ...deck, [section]: deck[section].toSpliced(at, 1) };
+}
+
+/**
+ * Moves the copy at place `index` of a section to another section, or to another place in the same one. `before`: the
+ * place it goes in front of, as counted before the move; at the end without one. Undefined: there is no such copy.
+ */
+export function move(deck: Cards, from: Section, index: number, to: Section, look: Look, before?: number): Changed | undefined {
+  const passcode = deck[from][index];
+  if (passcode === undefined) return undefined;
+  const target = sectionFor(passcode, to, look);
+  if (target === from && to !== from) return { deck, notes: [{ code: "moved", to: target }] };
+  const without = { ...deck, [from]: deck[from].toSpliced(index, 1) };
+  const at = before !== undefined && to === from && index < before ? before - 1 : before;
+  // The copies stay the same, so only the size of the new section can be worth a note.
+  return add(without, passcode, to, look, Infinity, at);
+}
+
+/** Puts all copies of a stack before another one of the same section, or at its end. */
+export function reorder(deck: Cards, passcode: number, section: Section, before?: number): Cards {
+  if (passcode === before) return deck;
+  const lifted = deck[section].filter((other) => other === passcode);
+  const rest = deck[section].filter((other) => other !== passcode);
+  const at = before === undefined ? -1 : rest.indexOf(before);
+  return { ...deck, [section]: rest.toSpliced(at < 0 ? rest.length : at, 0, ...lifted) };
+}
+
+/** Sets how many copies of a stack lie in a section. */
+export function setCopies(deck: Cards, passcode: number, section: Section, to: number, look: Look, allowed = 3): Changed {
+  const same = deck[section].filter((other) => other === passcode).length;
+  let changed: Changed = { deck, notes: [] };
+  for (let now = same; now > to; now--) changed = { deck: takeOut(changed.deck, passcode, section, look), notes: [] };
+  for (let now = same; now < to; now++) changed = add(changed.deck, passcode, section, look, allowed, changed.deck[section].lastIndexOf(passcode) + 1 || undefined) ?? changed;
+  return changed;
+}
+
+const KINDS = ["monster", "spell", "trap"];
+
+function group(card: CardFacts | undefined): number {
+  if (!card) return KINDS.length + 1;
+  const kind = KINDS.indexOf(card.kind);
+  return kind < 0 ? KINDS.length : kind;
+}
+
+/** Monsters by level, highest first, then spells, then traps, each by name; unknown cards last, as they were. */
+export function sorted(deck: Cards, section: Section, look: Look): Cards {
+  const cards = deck[section].toSorted((a, b) => {
+    const [one, two] = [look(a), look(b)];
+    return (
+      group(one) - group(two) ||
+      (one && two ? (two.level ?? 0) - (one.level ?? 0) || one.name.localeCompare(two.name, "en") || a - b : 0)
+    );
+  });
+  return { ...deck, [section]: cards };
+}
+
+export interface Stack {
+  passcode: number;
+  id: number;
+  count: number;
+}
+
+/** Equal pictures lie on one stack, at the place of the first. Two artworks of a card stay two stacks. */
+export function stacks(cards: readonly number[], look: Look): Stack[] {
+  const found = new Map<number, Stack>();
+  for (const passcode of cards) {
+    const stack = found.get(passcode);
+    if (stack) stack.count++;
+    else found.set(passcode, { passcode, id: idOf(passcode, look), count: 1 });
+  }
+  return [...found.values()];
+}
+
+/**
+ * How many copies of each stack are missing. Owned copies are used up from the first section to the last, so
+ * three copies in the Main Deck and one in the Side Deck with three owned lack the one in the Side Deck.
+ */
+export function missingPerStack(deck: Cards, ownedOf: (id: number) => number, look: Look): Record<Section, number[]> {
+  const left = new Map<number, number>();
+  const missing: Record<Section, number[]> = { main: [], extra: [], side: [] };
+  for (const section of SECTIONS) {
+    for (const { id, count } of stacks(deck[section], look)) {
+      const have = left.get(id) ?? ownedOf(id);
+      missing[section].push(Math.max(0, count - have));
+      left.set(id, Math.max(0, have - count));
+    }
+  }
+  return missing;
+}
+
+export const sameCards = (a: Cards, b: Cards): boolean =>
+  SECTIONS.every((section) => a[section].length === b[section].length && a[section].every((card, at) => card === b[section][at]));
+
+/** The steps of this visit. A deck that arrives from another device starts a new list: its steps are not ours. */
+export interface Steps {
+  past: readonly Cards[];
+  now: Cards;
+  future: readonly Cards[];
+}
+
+const KEPT_STEPS = 200;
+
+export const begin = (now: Cards): Steps => ({ past: [], now, future: [] });
+export const step = (steps: Steps, next: Cards): Steps =>
+  sameCards(steps.now, next) ? steps : { past: [...steps.past, steps.now].slice(-KEPT_STEPS), now: next, future: [] };
+export const undo = ({ past, now, future }: Steps): Steps =>
+  past.length === 0 ? { past, now, future } : { past: past.slice(0, -1), now: past.at(-1)!, future: [now, ...future] };
+export const redo = ({ past, now, future }: Steps): Steps =>
+  future.length === 0 ? { past, now, future } : { past: [...past, now], now: future[0]!, future: future.slice(1) };
+
+/** Back to what the server has. Earlier steps stay, what it refused is gone. */
+export function backTo(steps: Steps, cards: Cards): Steps {
+  const at = steps.past.findLastIndex((past) => sameCards(past, cards));
+  return { past: at < 0 ? [] : steps.past.slice(0, at), now: cards, future: [] };
+}
+
+export function toYdk(deck: Cards): string {
+  return ["#created by OpenYuGi", "#main", ...deck.main, "#extra", ...deck.extra, "!side", ...deck.side, ""].join("\n");
+}

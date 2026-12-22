@@ -1,5 +1,384 @@
-import { NotBuiltYet } from "../../ui/Page";
+import "./decks.css";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router";
+
+import { api, take } from "../../api/client";
+import { ApiError, messageOf } from "../../api/errors";
+import { useChange } from "../../data/change";
+import { stacksOfCard } from "../../data/copies";
+import type { Library } from "../../data/library";
+import { money } from "../../data/money";
+import { useOpenLibrary } from "../../data/openLibrary";
+import { Button, ButtonLink, IconButton } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
+import { Board, type Drop } from "../../ui/dnd/Board";
+import { Icon } from "../../ui/Icon";
+import { Loading } from "../../ui/Loading";
+import { MenuButton } from "../../ui/Menu";
+import { Note } from "../../ui/Note";
+import { NotSavedNote } from "../../ui/NotSavedNote";
+import { Empty, Page } from "../../ui/Page";
+import { isOpen, say, sayInstead } from "../../ui/say";
+import { Tabs } from "../../ui/Tabs";
+import { AddCards, type AddSearch, FIRST_SEARCH } from "./AddCards";
+import { CardWindow, type OpenCard } from "./CardWindow";
+import { useDeckChoices } from "./choices";
+import { banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, NO_STORAGE, type Place, placeOf, sayDeleted, type Summary, summaryQuery } from "./data";
+import { add, type Changed, lookIn, missingPerStack, move, reorder, type Section, setCopies, sorted, stacks } from "./deck";
+import { DeckBoard, type Moving, readStack, SECTION_NAMES } from "./DeckBoard";
+import { DetailsDialog, ExportDialog, MoveDecksDialog, RenameDeckDialog } from "./DeckDialogs";
+import { allTags } from "./deckList";
+import { Kinds } from "./DeckRow";
+import { PullListTab, StatsTab, TestHandTab } from "./DeckTabs";
+import { BanListDialog, CountDialog, SaveListDialog } from "./DeckTools";
+import { limitsOf, NO_LIMITS, problemText, verdict } from "./rules";
+import type { TestHand } from "./testHand";
+import { useDeckCards } from "./useDeckCards";
 
 export function Component() {
-  return <NotBuiltYet title="Deck" />;
+  const path = useParams()["*"] ?? "";
+  const place = useMemo(() => placeOf(path), [path]);
+  const { data: deck, error, refetch } = useQuery(deckQuery(place));
+  const { library, error: noLibrary, retry } = useOpenLibrary();
+  const name = deckName(place.filename);
+  if (error instanceof ApiError && error.status === 404) {
+    return <Page title={name}><Empty icon="decks" title="There is no such deck" action={<ButtonLink look="main" to="/decks">All decks</ButtonLink>}>It was deleted, moved or renamed.</Empty></Page>;
+  }
+  const failed = deck ? noLibrary : (error ?? noLibrary);
+  if (failed) {
+    const again = () => {
+      retry();
+      void refetch();
+    };
+    return <Page title={name}><Empty icon="warning" title="The deck could not be loaded" action={<Button look="main" onClick={again}>Try again</Button>}>Nothing is lost. {messageOf(failed)}</Empty></Page>;
+  }
+  if (!deck || !library) return <Page title={name}><Loading lines={8} label="Loading the deck" /></Page>;
+  // By its name on the disk: the address may be written another way.
+  return <Editor key={`${deck.folder}/${deck.filename}`} place={{ folder: deck.folder, filename: deck.filename }} deck={deck} library={library} />;
+}
+
+const WIDE = "(min-width: 1100px)";
+const media = () => window.matchMedia(WIDE);
+const watchWide = (listener: () => void) => {
+  const query = media();
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
+};
+
+const TABS = ["deck", "hand", "pull", "stats"] as const;
+type Tab = (typeof TABS)[number];
+type Open = "adding" | "rename" | "move" | "details" | "export" | "list" | "save-list" | "count";
+
+function Editor({ place, deck, library }: { place: Place; deck: Deck; library: Library }) {
+  const client = useQueryClient();
+  const go = useNavigate();
+  const wide = useSyncExternalStore(watchWide, () => media().matches);
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.find((one) => one === params.get("tab")) ?? "deck";
+  const choices = useDeckChoices();
+  const { from } = choices;
+  const { collection, storage } = from;
+  const state = useDeckCards(place, deck);
+  const { cards, locked, unsaved, change } = state;
+  const [open, setOpen] = useState<Open>();
+  const [card, setCard] = useState<OpenCard>();
+  const [moving, setMoving] = useState<Moving>();
+  const [search, setSearch] = useState<AddSearch>(FIRST_SEARCH);
+  const [hand, setHand] = useState<{ main: readonly number[]; hand: TestHand }>();
+  const [message, setMessage] = useState<number>();
+
+  const look = useMemo(() => lookIn(library), [library]);
+  const about = deck.metadata;
+  const wanted = about?.banlist ?? choices.banlist ?? "";
+  const counted = useDeferredValue(cards);
+  const { data: summary, error: notCounted } = useQuery({ ...summaryQuery(counted, from, wanted || undefined, about?.chosen_cover_id ?? null), enabled: choices.ready });
+  const list = summary?.legality.banlist;
+  const { data: listed } = useQuery({ ...banListQuery(list ?? ""), enabled: !!list });
+  const limits = useMemo(() => (list && listed ? limitsOf(library, listed) : NO_LIMITS), [library, list, listed]);
+  const missing = useMemo(() => (collection ? missingPerStack(cards, ownedIn(library, storage), look) : undefined), [cards, library, collection, storage, look]);
+
+  useEffect(() => {
+    if (!moving) return;
+    const end = (event: KeyboardEvent) => event.key === "Escape" && setMoving(undefined);
+    window.addEventListener("keydown", end);
+    return () => window.removeEventListener("keydown", end);
+  }, [moving]);
+
+  const nameOf = (passcode: number) => look(passcode)?.name ?? `Card ${passcode}`;
+  /** One message at a time; its Undo takes the newest step back. */
+  const tell = (text: string) => {
+    if (message !== undefined && isOpen(message)) sayInstead(message, text, state.back);
+    else setMessage(say(text, { undo: state.back }));
+  };
+  const apply = (changed: Changed | undefined, passcode: number, done?: string) => {
+    if (locked) return;
+    if (!changed) return tell("This area holds no more cards");
+    state.set(changed.deck);
+    const notes = changed.notes.map((note) =>
+      note.code === "moved" ? `${nameOf(passcode)} belongs in the ${SECTION_NAMES[note.to]}. It was put there`
+        : note.code === "copies" ? `${nameOf(passcode)}: ${note.now} copies, ${note.allowed} allowed`
+          : `The ${SECTION_NAMES[note.section]} has ${note.now} cards, more than allowed`);
+    if (notes.length > 0) tell(notes.join(". "));
+    else if (done) tell(done);
+  };
+  const addCard = (passcode: number, section: Section, at?: number) => apply(add(cards, passcode, section, look, limits.allowed(passcode), at), passcode, `${nameOf(passcode)} added`);
+  const countOf = ({ section, passcode }: OpenCard) => cards[section].filter((other) => other === passcode).length;
+  const setCount = (at: OpenCard, to: number) =>
+    apply(setCopies(cards, at.passcode, at.section, to, look, limits.allowed(at.passcode)), at.passcode, to < countOf(at) ? `${nameOf(at.passcode)} taken out` : undefined);
+  const placeCard = (id: string, to: Section, before?: string) => {
+    const taken = readStack(id);
+    const next = before === undefined ? undefined : readStack(before)?.passcode;
+    if (!taken) return addCard(Number(id.split(":")[1]), to, next === undefined ? undefined : cards[to].indexOf(next));
+    const { section, passcode } = taken;
+    if (section === to) {
+      if (!locked) state.set(reorder(cards, passcode, section, next));
+      return;
+    }
+    const at = next === undefined ? -1 : cards[to].indexOf(next);
+    apply(move(cards, section, cards[section].lastIndexOf(passcode), to, look, at < 0 ? undefined : at), passcode, `${nameOf(passcode)} moved to the ${SECTION_NAMES[to]}`);
+  };
+  const onDrop = (id: string, to: Drop | undefined) => {
+    if (to) return placeCard(id, to.area as Section, to.before);
+    const taken = readStack(id);
+    if (taken) setCount(taken, countOf(taken) - 1);
+  };
+  const onOpen = (id: string) => {
+    if (!moving) return setCard(readStack(id));
+    if (!moving.picked) return setMoving({ picked: id });
+    if (moving.picked !== id) placeCard(moving.picked, readStack(id)!.section, id);
+    setMoving({ picked: undefined });
+  };
+
+  const duplicate = useChange({
+    send: (_: Place, once) => take(api.POST("/api/v1/decks/{filename}/duplicate", { params: { path: { filename: place.filename }, query: { folder: place.folder } }, body: {}, headers: once })),
+    refreshes: ["decks"],
+    onSaved: (made) => {
+      if (!made) return;
+      say(`This is the copy, ${deckName(made.filename)}`);
+      void go(deckAddress(made));
+    },
+  });
+  const remove = useChange({
+    send: (_: Place, once) => take(api.POST("/api/v1/decks/bulk-delete", { body: { decks: [place] }, headers: once })),
+    refreshes: ["decks"],
+    onSaved: (result) => {
+      if (result && result.errors.length > 0) return void say(`${deckName(place.filename)} not deleted. ${result.errors[0]!.error}`, { bad: true });
+      void go("/decks");
+      sayDeleted(client, `${deckName(place.filename)} deleted`, result?.undo ?? []);
+    },
+  });
+
+  // A name or folder may only change when everything is saved: a later save would bring the old deck back.
+  const settled = !unsaved && !change.busy && !change.problem;
+  const waits = settled ? {} : { disabled: true, hint: "Saving first" };
+  const rules = summary && verdict(summary.legality);
+  const listChosen = summary?.legality.banlist ?? undefined;
+  const close = () => setOpen(undefined);
+  const setTab = (next: Tab) =>
+    setParams((before) => {
+      const address = new URLSearchParams(before);
+      if (next === "deck") address.delete("tab");
+      else address.set("tab", next);
+      return address;
+    }, { replace: true, preventScrollReset: true });
+  const panel = <AddCards library={library} cards={cards} look={look} limits={limits} locked={locked} search={search} onSearch={setSearch} onAdd={(passcode, section) => addCard(passcode, section)} drag={wide} />;
+  const total = cards.main.length + cards.extra.length + cards.side.length;
+
+  return (
+    <Page
+      title={deckName(place.filename)}
+      intro={
+        <span className="decks-intro">
+          <span>{folderName(place.folder)}</span>
+          <span className="decks-deck-counts"><Icon name="decks" /><span className="sr">Main, Extra and Side Deck: </span>{cards.main.length} / {cards.extra.length} / {cards.side.length}</span>
+          <span role="status">{change.problem ? "Not saved" : settled ? "Saved" : "Saving"}</span>
+        </span>
+      }
+      actions={
+        <>
+          <IconButton icon="undo" label="Undo" disabled={!state.undo || locked} onClick={() => state.undo?.()} />
+          {!wide && <Button look="main" onClick={() => setOpen("adding")}><Icon name="plus" />Add cards</Button>}
+          <ButtonLink to={`/playtest?deck=${encodeURIComponent(place.folder === "main" ? place.filename : `${place.folder}/${place.filename}`)}`}><Icon name="play" />Playtest</ButtonLink>
+          <MenuButton
+            label="More"
+            entries={[
+              { label: "Redo", icon: "refresh", disabled: !state.redo || locked, onSelect: () => state.redo?.() },
+              { label: "Move cards", icon: "forward", disabled: locked, onSelect: () => { setTab("deck"); setMoving({ picked: undefined }); } },
+              ...(["main", "extra", "side"] as const).map((section) => ({
+                label: `Sort ${SECTION_NAMES[section]}`, icon: "sort" as const, disabled: locked || cards[section].length < 2,
+                onSelect: () => apply({ deck: sorted(cards, section, look), notes: [] }, 0, `${SECTION_NAMES[section]} sorted`),
+              })),
+              "line",
+              { label: "Which ban list", icon: "check", onSelect: () => setOpen("list") },
+              { label: "Save ban list as", icon: "copies", disabled: !listChosen, onSelect: () => setOpen("save-list") },
+              { label: "Count cards from", icon: "storage", onSelect: () => setOpen("count") },
+              "line",
+              { label: "Tags, cover, notes", icon: "tag", onSelect: () => setOpen("details") },
+              { label: "Rename", icon: "edit", onSelect: () => setOpen("rename"), ...waits },
+              { label: "Move to folder", icon: "forward", onSelect: () => setOpen("move"), ...waits },
+              { label: "Duplicate", icon: "copies", onSelect: () => duplicate.run(place), ...waits },
+              { label: "Export", icon: "download", onSelect: () => setOpen("export"), ...waits },
+              "line",
+              { label: "Delete", icon: "trash", danger: true, onSelect: () => remove.run(place), ...waits },
+            ]}
+          />
+        </>
+      }
+    >
+      <div className="decks-notes">
+        <NotSavedNote change={change} />
+        <NotSavedNote change={duplicate} />
+        <NotSavedNote change={remove} />
+        {state.conflict && (
+          <Note kind="warn" action={<><Button small onClick={state.conflict.take}>Take theirs</Button><Button small onClick={state.conflict.keep}>Keep mine</Button></>}>
+            This deck was changed on another device while you changed it here. Nothing was saved over it.
+          </Note>
+        )}
+        {notCounted && !summary && <Note kind="warn">The deck could not be counted. {messageOf(notCounted)}</Note>}
+      </div>
+      <Board onDrop={onDrop} areaName={(area) => SECTION_NAMES[area as Section] ?? area}>
+        <div className={wide ? "decks-editor" : undefined}>
+          {wide && <section className="decks-side" aria-label="Add cards"><h2>Add cards</h2>{panel}</section>}
+          <div className="decks-main">
+            <Tabs
+              label="About the deck"
+              value={tab}
+              onChange={setTab}
+              tabs={[
+                {
+                  value: "deck", label: "Deck", content: (
+                    <>
+                      <About deck={deck} summary={summary} rules={rules} counting={from.collection !== undefined} onList={() => setOpen("list")} onNote={() => setOpen("details")} onCount={() => setOpen("count")} />
+                      {moving && (
+                        <div className="decks-moving" role="status">
+                          <span>{moving.picked ? `Now the place for ${nameOf(readStack(moving.picked)!.passcode)}` : "Tap the card you want to move"}</span>
+                          <Button small onClick={() => setMoving(undefined)}>Done</Button>
+                        </div>
+                      )}
+                      <DeckBoard
+                        cards={cards}
+                        look={look}
+                        limits={limits}
+                        missing={missing}
+                        locked={locked}
+                        moving={moving}
+                        onOpen={onOpen}
+                        onCount={(id, by) => {
+                          const at = readStack(id)!;
+                          setCount(at, countOf(at) + by);
+                        }}
+                        onPlace={(section) => {
+                          if (moving?.picked) placeCard(moving.picked, section);
+                          setMoving({ picked: undefined });
+                        }}
+                      />
+                    </>
+                  ),
+                },
+                { value: "hand", label: "Test hand", content: <TestHandTab main={cards.main} hand={hand?.main === cards.main ? hand.hand : undefined} onHand={(next) => setHand({ main: cards.main, hand: next })} look={look} summary={summary} /> },
+                { value: "pull", label: "Pull list", content: <PullListTab deck={place} collection={from.collection} saving={!settled} /> },
+                { value: "stats", label: "Stats", content: <StatsTab summary={summary} /> },
+              ]}
+            />
+          </div>
+        </div>
+      </Board>
+      {!wide && <Dialog open={open === "adding"} onClose={close} title="Add cards" actions={<Button look="main" onClick={close}>Done</Button>}>{panel}</Dialog>}
+      <CardWindow
+        card={card}
+        count={card ? countOf(card) : 0}
+        library={library}
+        look={look}
+        limits={limits}
+        locked={locked}
+        onCount={(count) => {
+          setCount(card!, count);
+          if (count === 0) setCard(undefined);
+        }}
+        onMove={(to) => {
+          placeCard(`${card!.section}:${card!.passcode}`, to);
+          if (countOf(card!) <= 1) setCard(undefined);
+        }}
+        onClose={() => setCard(undefined)}
+      />
+      {open === "rename" && <RenameDeckDialog deck={place} onClose={close} onRenamed={(to) => void go(deckAddress(to), { replace: true })} />}
+      {open === "move" && <MoveDecksDialog decks={[place]} onClose={close} onMoved={(folder) => void go(deckAddress({ folder, filename: place.filename }), { replace: true })} />}
+      {open === "details" && (
+        <Details
+          place={place}
+          onClose={close}
+          details={{
+            cover: about?.chosen_cover_id ?? null, tags: about?.tags ?? [], format: about?.format_label ?? "", notes: about?.notes ?? "",
+            covers: stacks([...cards.main, ...cards.extra, ...cards.side], look).map(({ passcode }) => ({ image: passcode, name: nameOf(passcode) })),
+          }}
+        />
+      )}
+      {open === "export" && <ExportDialog deck={place} total={total} missing={summary?.owned?.missing} count={from} onClose={close} />}
+      {open === "list" && <BanListDialog deck={place} chosen={wanted} onChosen={(next) => choices.chooseList(next || null)} onClose={close} />}
+      {open === "save-list" && listChosen && <SaveListDialog list={listChosen} cards={cards} look={look} library={library} onSaved={(name) => { say(`${name} saved. Choose it under “Which ban list”`); }} onClose={close} />}
+      {open === "count" && (
+        <CountDialog
+          library={library}
+          cards={cards}
+          counting={from.collection !== undefined}
+          storage={from.storage}
+          onUse={(counting, only) => {
+            choices.chooseCounting(counting);
+            if (counting) choices.chooseStorage(only);
+          }}
+          onClose={close}
+        />
+      )}
+    </Page>
+  );
+}
+
+/** Knows the tags of the other decks, to offer them. */
+function Details(props: { place: Place; details: Parameters<typeof DetailsDialog>[0]["details"]; onClose: () => void }) {
+  const { data } = useQuery(decksQuery({ collection: undefined, storage: undefined }, undefined));
+  return <DetailsDialog deck={props.place} details={props.details} known={allTags(data ?? [])} onClose={props.onClose} />;
+}
+
+/** Copies of a card where they are counted. Known at once, before the server has counted. */
+function ownedIn(library: Library, storage: CountFrom["storage"]): (id: number) => number {
+  const { quantity, storage: places } = library.stacks;
+  const wanted = storage === undefined ? undefined : storage === NO_STORAGE ? -1 : library.storages.findIndex(({ name }) => name === storage);
+  return (id) => {
+    const card = library.cardOf.get(id);
+    if (card === undefined) return 0;
+    return stacksOfCard(library, card).reduce((sum, stack) => sum + (wanted === undefined || places[stack] === wanted ? quantity[stack]! : 0), 0);
+  };
+}
+
+const sum = (amount: Summary["value"]) => (amount && amount.amount !== null ? money(Number(amount.amount), amount.currency) : undefined);
+
+function About({ deck, summary, rules, counting, onList, onNote, onCount }: { deck: Deck; summary: Summary | undefined; rules: ReturnType<typeof verdict> | undefined; counting: boolean; onList: () => void; onNote: () => void; onCount: () => void }) {
+  const notes = deck.metadata?.notes;
+  if (!summary || !rules) return <div className="decks-about"><Loading lines={3} label="Counting the deck" /></div>;
+  const { archetypes, main_archetype: main, automatic_text: automatic, owned, legality } = summary;
+  const cost = sum(summary.missing_cost);
+  const { genesys, problems } = legality;
+  return (
+    <div className="decks-about">
+      <div>
+        <b>{main ? archetypes.slice(0, 2).map(({ name, copies: number }) => `${name} ${number}`).join(", ") : summary.counts.main > 0 ? "No main archetype" : "Empty"}</b>
+        <Kinds counts={summary.counts} />
+        <p>{notes ? <><b>Your note:</b> {notes} </> : null}<button type="button" className="decks-text-button" onClick={onNote}>{notes ? "Edit" : "Add a note"}</button></p>
+        {automatic && <p>{automatic} <span className="decks-deck-auto" data-tip="Counted from the cards">automatic</span></p>}
+      </div>
+      <dl className="decks-facts">
+        <dt>Rules</dt><dd>{rules.list} <button type="button" className="decks-text-button" onClick={onList}>Change<span className="sr"> the ban list</span></button></dd>
+        <dt>Allowed</dt><dd className={`decks-deck-verdict--${rules.kind}`}>{rules.kind === "good" ? "Yes" : rules.text}</dd>
+        {genesys && <><dt>Points</dt><dd className={genesys.limit !== null && genesys.points > genesys.limit ? "decks-over" : undefined}>{genesys.points}{genesys.limit !== null && ` of ${genesys.limit}`}</dd></>}
+        <dt>Yours</dt><dd>{owned ? `${owned.owned} of ${owned.needed}` : counting ? "-" : "not counted"} <button type="button" className="decks-text-button" onClick={onCount}>Change<span className="sr"> where cards are counted</span></button></dd>
+        {owned && owned.missing > 0 && <><dt>Missing</dt><dd>{owned.missing} {owned.missing === 1 ? "card" : "cards"}{cost && `, ${cost}`}</dd></>}
+        {sum(summary.value) && <><dt>Worth</dt><dd>{sum(summary.value)}</dd></>}
+        {deck.metadata && <><dt>Changed</dt><dd>{changedDay(deck.metadata.updated_at)}</dd></>}
+      </dl>
+      {rules.why && <p className="decks-wide">{rules.why}</p>}
+      {problems.length > 0 && <ul className="decks-problems" aria-label="Problems">{problems.slice(0, 12).map((problem) => <li key={problemText(problem)}><Icon name="warning" />{problemText(problem)}</li>)}</ul>}
+    </div>
+  );
 }

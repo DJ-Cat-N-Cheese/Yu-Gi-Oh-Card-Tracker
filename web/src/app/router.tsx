@@ -1,5 +1,6 @@
-import { createBrowserRouter, type RouteObject } from "react-router";
+import { createBrowserRouter, matchRoutes, type RouteObject } from "react-router";
 
+import { isConnectionLost } from "../api/connection";
 import { routes as add } from "../areas/add";
 import { routes as card } from "../areas/card";
 import { routes as cards } from "../areas/cards";
@@ -18,6 +19,7 @@ import { routes as sets } from "../areas/sets";
 import { routes as settings } from "../areas/settings";
 import { routes as storage } from "../areas/storage";
 import { routes as updates } from "../areas/updates";
+import { setAhead } from "../ui/ahead";
 import { ErrorPage, NotFound } from "./ErrorPage";
 import { MORE } from "./nav";
 import { Shell } from "./Shell";
@@ -46,6 +48,18 @@ export const ROUTES: RouteObject[] = [
     ],
   },
 ];
+
+/** A page can export `ahead`, for what it shows first. */
+export type Ahead = (params: Record<string, string | undefined>, search: URLSearchParams) => void;
+
+setAhead((to) => {
+  if (isConnectionLost()) return; // a browser never asks twice for a file that failed
+  const { pathname, search } = new URL(to, window.location.origin);
+  for (const { route, params } of matchRoutes(ROUTES, pathname) ?? []) {
+    if (typeof route.lazy !== "function") continue;
+    route.lazy().then((page) => (page as { ahead?: Ahead }).ahead?.(params, new URLSearchParams(search)), () => undefined);
+  }
+});
 
 let router: ReturnType<typeof createBrowserRouter> | undefined;
 

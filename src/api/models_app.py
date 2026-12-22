@@ -251,6 +251,9 @@ class Preferences(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     collection: Optional[str] = Field(None, max_length=255, description="File name of the collection last opened")
+    owned_from: Optional[Literal["open", "all", "none"]] = Field(
+        None, description="What sets, decks and the list of cards count as owned: the open collection (also if unset), all "
+                          "collections together, or nothing")
     cards: CardListChoices = Field(default_factory=CardListChoices)
     decks: DeckChoices = Field(default_factory=DeckChoices)
     recent_storages: Optional[List[Annotated[str, Field(max_length=200)]]] = Field(

@@ -22,35 +22,53 @@ export type Reading<Value> =
   | { is: "read"; value: Value; text: string; words: string };
 
 const euro = (cents: number, currency: string) => `${currency}${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
-const plain = (cents: number) => (cents / 100).toFixed(2);
+/** How an amount in cents stands in a field. */
+export const plain = (cents: number) => (cents / 100).toFixed(2);
 
-/** An amount in cents. The last of two different signs is the decimal sign; `1.000` can be both and is asked. */
+const NAMES: Record<string, string> = { "€": "EUR|EURO|EUROS", $: "USD", "£": "GBP" };
+const cents = (whole: string, decimals = "") => Number(whole.replaceAll(/\D/g, "")) * 100 + Number(decimals.padEnd(2, "0"));
+
+/**
+ * An amount in cents. The currency stands at the start or the end. The last of two different signs is the decimal
+ * sign; a space or an apostrophe only stands before three digits. What can be read in two ways, such as `1.000`,
+ * and what is only likely, such as `12€50`, is asked.
+ */
 export function amountIn(typed: string, currency = "€"): Reading<number> {
-  const text = typed.replaceAll(currency, "").replaceAll(/[\s\u00a0\u202f'’]/g, "");
-  if (text === "") return { is: typed.trim() === "" ? "empty" : "open" };
-  if (/[$£¥€]|[A-Za-z]{3}$/.test(text) && /\d/.test(text)) return { is: "wrong", why: `Enter the amount in ${currency}, for example 12.50` };
-  const read = (cents: number): Reading<number> => ({ is: "read", value: cents, text: plain(cents), words: euro(cents, currency) });
-  const parts = text.match(/^(\d{1,9})(?:[.,](\d{1,2}))?$/);
-  if (parts) return read(Number(parts[1]) * 100 + Number((parts[2] ?? "").padEnd(2, "0")));
-  const thousands = text.match(/^([1-9]\d{0,2}(?:([.,])\d{3})(?:\2\d{3})?)(?:(?!\2)[.,](\d{1,2}))?$/);
+  const all = typed.trim().replaceAll(/[\s\u00a0\u202f]+/g, " ").replaceAll("’", "'");
+  if (all === "") return { is: "empty" };
+  const sign = `(?:${currency.replaceAll("$", "\\$$")}|${NAMES[currency] ?? currency})`;
+  const read = (value: number): Reading<number> => ({ is: "read", value, text: plain(value), words: euro(value, currency) });
+  const ask = (...values: number[]): Reading<number> => ({ is: "ask", question: values.length > 1 ? "Which amount?" : "Did you mean", choices: values.map((value) => ({ label: euro(value, currency), text: plain(value) })) });
+
+  const between = all.match(new RegExp(`^(\\d{1,9}) ?${sign} ?(\\d{2})$`, "i"));
+  if (between) return ask(cents(between[1]!, between[2]));
+  const text = all.replace(new RegExp(`^${sign} ?`, "i"), "");
+  const number = text === all ? all.replace(new RegExp(` ?${sign}$`, "i"), "") : text;
+  if (number === "") return { is: "open" };
+  if (/^([$£¥€]|[a-z]{3}\b)|([$£¥€]|[a-z]{3})$/i.test(number) && /\d/.test(number)) return { is: "wrong", why: `Enter the amount in ${currency}, for example 12.50` };
+
+  const simple = number.match(/^(\d{1,9})(?:[.,](\d{1,2}|-{1,2}))?$/) ?? number.match(/^()[.,](\d{1,2})$/);
+  if (simple) return read(cents(simple[1]!, simple[2]?.replaceAll("-", "")));
+  const spaced = number.match(/^([1-9]\d{0,2}([ '])\d{3}(?:\2\d{3})?)(?:[.,](\d{1,2}))?$/);
+  if (spaced) return read(cents(spaced[1]!, spaced[3]));
+  const thousands = number.match(/^([1-9]\d{0,2}([.,])\d{3}(?:\2\d{3})?)(?:(?!\2)[.,](\d{1,2}))?$/);
   if (thousands) {
-    const [, whole = "", sign = "", decimals] = thousands;
-    const cents = Number(whole.replaceAll(sign, "")) * 100 + Number((decimals ?? "").padEnd(2, "0"));
-    if (decimals === undefined && /^\d+[.,]000$/.test(whole)) {
-      return { is: "ask", choices: [cents / 1000, cents].map((one) => ({ label: euro(one, currency), text: plain(one) })) };
-    }
-    return read(cents);
+    const [, whole = "", , decimals] = thousands;
+    const value = cents(whole, decimals);
+    return decimals === undefined && /^\d+[.,]000$/.test(whole) ? ask(value / 1000, value) : read(value);
   }
-  return /^(\d{1,9}[.,]|[1-9]\d{0,2}([.,]\d{3}){1,2}[.,]\d{0,2})$/.test(text) ? { is: "open" } : { is: "wrong" };
+  const likely = number.match(/^(\d{1,9})[ '](\d{2})$/);
+  if (likely) return ask(cents(likely[1]!, likely[2]), cents(likely[1]! + likely[2]!));
+  const unfinished = new RegExp(`^(\\d{1,9}([.,]| ?${sign} ?\\d?|[ ']\\d?)?|[1-9]\\d{0,2}([.,]\\d{3}){1,2}[.,]\\d{0,2}|[1-9]\\d{0,2}([ ']\\d{3}){1,2}([.,]|[ ']\\d{0,2})|[.,])$`, "i");
+  const partOfName = (NAMES[currency] ?? "").split("|").some((name) => name && new RegExp(`\\d ?(${[...name].map((_, at) => name.slice(0, at + 1)).join("|")})$`, "i").test(number));
+  return unfinished.test(number) || partOfName ? { is: "open" } : { is: "wrong" };
 }
 
-/** The amount in cents, or null if it is missing, wrong or not certain. */
-export function readAmount(text: string): number | null {
-  const reading = amountIn(text);
-  return reading.is === "read" ? reading.value : null;
-}
-
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/** In English and German, both spellings of March included. At least three letters say which one is meant. */
+const MONTHS = [
+  "january januar", "february februar", "march märz maerz", "april", "may mai", "june juni", "july juli", "august", "september", "october oktober", "november", "december dezember",
+].map((names) => names.split(" "));
+const monthOf = (name: string) => (name.length < 3 ? 0 : MONTHS.findIndex((names) => names.some((one) => one.startsWith(name))) + 1);
 const two = (number: number) => String(number).padStart(2, "0");
 const yearOf = (year: string) => Number(year.length === 2 ? `20${year}` : year);
 
@@ -67,7 +85,7 @@ interface DateOptions {
   now?: string;
 }
 
-/** A day. `22.12.` is the last one that has passed, and `03/04/2026` is asked. */
+/** A day. `22.12` is the last one that has passed, and `03/04/2026` is asked. */
 export function dateIn(typed: string, { past = false, now = today() }: DateOptions = {}): Reading<string> {
   const text = typed.trim().toLowerCase().replaceAll(/\s+/g, " ");
   if (text === "") return { is: "empty" };
@@ -80,7 +98,7 @@ export function dateIn(typed: string, { past = false, now = today() }: DateOptio
   const iso = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
   if (iso) return read(dayOf(Number(iso[1]), Number(iso[2]), Number(iso[3])));
 
-  const dots = text.match(/^(\d{1,2})\. ?(\d{1,2})\. ?(\d{4}|\d{2})?$/);
+  const dots = text.match(/^(\d{1,2})\. ?(\d{1,2})(?:\. ?(\d{4}|\d{2})?)?$/);
   if (dots) {
     const [, day, month, year] = dots;
     if (year) return read(dayOf(yearOf(year), Number(month), Number(day)));
@@ -90,14 +108,14 @@ export function dateIn(typed: string, { past = false, now = today() }: DateOptio
     return read(days.find((one) => one !== undefined && one <= now));
   }
 
-  const named = text.match(/^(\d{1,2})\.? ([a-z]{3,9})\.? (\d{4}|\d{2})$/) ?? text.match(/^([a-z]{3,9})\.? (\d{1,2}),? (\d{4})$/);
+  const named = text.match(/^(\d{1,2})\.? ([a-zä]{3,9})\.? (\d{4}|\d{2})$/) ?? text.match(/^([a-zä]{3,9})\.? (\d{1,2}),? (\d{4})$/);
   if (named) {
     const [day, name] = /^\d/.test(named[1]!) ? [named[1]!, named[2]!] : [named[2]!, named[1]!];
-    const month = MONTHS.indexOf(name.slice(0, 3)) + 1;
+    const month = monthOf(name);
     return month > 0 ? read(dayOf(yearOf(named[3]!), month, Number(day))) : { is: "wrong" };
   }
 
-  const slashes = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/);
+  const slashes = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})$/);
   if (slashes) {
     const [first, second, year] = [Number(slashes[1]), Number(slashes[2]), yearOf(slashes[3]!)];
     if (first > 12 || first === second) return read(dayOf(year, second, first));
@@ -111,13 +129,7 @@ export function dateIn(typed: string, { past = false, now = today() }: DateOptio
   const canStillBecomeOne = [
     /^([0-2]?\d|3[01])$/, /^(19|2\d)\d{0,2}$/, /^\d{4}-(\d{1,2}(-\d?)?)?$/,
     /^([0-2]?\d|3[01])\.( ?(0?\d|1[0-2]))?$/, /^([0-2]?\d|3[01])\. ?(0?\d|1[0-2])\. ?\d{0,3}$/,
-    /^\d{1,2}\/(\d{1,2}(\/\d{0,3})?)?$/, /^\d{1,2}\.? [a-z]{0,9}\.?( \d{0,3})?$/,
-  ].some((shape) => shape.test(text)) || (/^[a-z]+( \d{0,2}(,? ?\d{0,3})?)?$/.test(text) && MONTHS.some((name) => name.startsWith(text.slice(0, 3).trim())));
+    /^\d{1,2}[/-](\d{1,2}([/-]\d{0,3})?)?$/, /^\d{1,2}\.? [a-zä]{0,9}\.?( \d{0,3})?$/,
+  ].some((shape) => shape.test(text)) || (/^[a-zä]+( \d{0,2}(,? ?\d{0,3})?)?$/.test(text) && MONTHS.flat().some((name) => name.startsWith(text.split(" ")[0]!)));
   return { is: canStillBecomeOne ? "open" : "wrong" };
-}
-
-/** The day as `2026-12-22`, or null if it is missing, wrong or not certain. */
-export function readDate(text: string, options?: DateOptions): string | null {
-  const reading = dateIn(text, options);
-  return reading.is === "read" ? reading.value : null;
 }

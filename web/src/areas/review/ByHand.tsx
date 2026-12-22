@@ -4,10 +4,11 @@ import { type FormEvent, useMemo, useState } from "react";
 import type { Library } from "../../data/library";
 import { Button } from "../../ui/Button";
 import { Combobox } from "../../ui/Combobox";
-import { anySetCodeIn, knownCodes } from "../../data/setCodes";
+import { knownCodes } from "../../data/setCodes";
 import { Artworks } from "../../ui/Artworks";
 import { Select, SetCodeField, Switch } from "../../ui/Field";
 import { fieldsReady, useField } from "../../ui/useField";
+import { useSetCode } from "../../ui/useReadField";
 import type { Answer, Details, Printing } from "./answer";
 import { printingsQuery } from "./data";
 
@@ -54,20 +55,17 @@ const NONE: readonly string[] = [];
 
 function NewPrinting({ card, details, library, busy, onSend }: Omit<ByHandProps, "onChoose"> & { card: number }) {
   const known = knownCodes(library?.printings.code ?? NONE, library?.vocabulary.regions ?? {});
-  const read = (text: string) => anySetCodeIn(text, known);
-  const code = useField(details.read_code ?? "", (text) => (read(text).is === "read" ? undefined : "Enter the set code, for example LOB-EN001"));
+  const code = useSetCode({ known, mayLack: true, start: details.read_code ?? "" });
   const rarity = useField("", (text) => (text ? undefined : "Choose the rarity"));
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!fieldsReady(event.currentTarget, [code, rarity])) return;
-    const typed = read(code.value);
-    if (typed.is !== "read") return;
-    const set_code = typed.value;
+    if (!fieldsReady(event.currentTarget, [code, rarity]) || code.value === null) return;
+    const set_code = code.value;
     onSend({ card_id: card, set_code, rarity: rarity.value, not_in_catalog: true }, { id: "", card_id: card, name: "", set_code, rarity: rarity.value, image_id: null, variant_id: null, set_name: "", source: "saved" });
   };
   return (
     <form className="review-hand" onSubmit={submit} noValidate>
-      <SetCodeField label="Set code" known={known} mayLack {...code.props} />
+      <SetCodeField label="Set code" {...code.props} />
       <Select label="Rarity" value={rarity.value} error={rarity.props.error} onChange={({ target }) => rarity.set(target.value)}>
         <option value="" disabled>Choose the rarity</option>
         {library?.rarities.filter((one) => one.known).map(({ label }) => <option key={label} value={label}>{label}</option>)}

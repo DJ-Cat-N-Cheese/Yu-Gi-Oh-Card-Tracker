@@ -48,7 +48,8 @@ async def call(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     except JournalFault as exc:
         raise nothing_saved(503, f"ledger_{exc.fault.kind}", str(exc), line=exc.fault.line) from None
     except JournalError as exc:
-        raise _error(503, "ledger_unavailable", str(exc)) from None
+        make = nothing_saved if exc.untouched else _error
+        raise make(503, "ledger_unavailable", str(exc)) from None
     except RepairRefused as exc:
         raise _error(409, "repair_refused", str(exc)) from None
     except (ValueError, ArithmeticError) as exc:

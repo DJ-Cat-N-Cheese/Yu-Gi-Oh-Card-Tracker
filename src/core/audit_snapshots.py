@@ -11,6 +11,7 @@ import os
 from collections import Counter
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
+from src.core import ydk
 from src.core.audit import audit, diff_mappings, flatten_document
 from src.core.stack_cost import Cost, cost_fields, cost_from
 from src.core.stack_origin import stack_key as _entry_key
@@ -267,28 +268,13 @@ def read_ydk_sections(filepath: str) -> Optional[Dict[str, List[int]]]:
     """Parse a .ydk file into ``{"main", "extra", "side"}`` id lists (None if missing)."""
     if not os.path.exists(filepath):
         return None
-    sections: Dict[str, List[int]] = {"main": [], "extra": [], "side": []}
-    current = "main"
     try:
-        with open(filepath, "r", encoding="utf-8", errors="replace") as handle:
-            for raw in handle:
-                line = raw.strip()
-                if not line:
-                    continue
-                lowered = line.lower()
-                if line.startswith("#") or line.startswith("!"):
-                    if "extra" in lowered:
-                        current = "extra"
-                    elif "side" in lowered:
-                        current = "side"
-                    elif "main" in lowered:
-                        current = "main"
-                    continue
-                if line.isdigit():
-                    sections[current].append(int(line))
+        with open(filepath, "rb") as handle:
+            return ydk.read_sections(ydk.decode(handle.read()))
     except OSError:
         return None
-    return sections
+    except ValueError:  # not text: there are no cards to tell about
+        return {name: [] for name in ydk.SECTIONS}
 
 
 def deck_sections(deck: Any) -> Dict[str, List[int]]:

@@ -24,8 +24,9 @@
 .row .num { flex: none; text-align: right; color: var(--ink); font-weight: 600; white-space: nowrap; }
 .row--marked b, .row--marked .num { text-decoration: line-through; color: var(--mute); }
 .row-new { display: inline-block; margin-top: 3px; padding: 0 7px; border-radius: 6px; background: var(--tint); color: var(--act); font-size: var(--t-tiny); font-weight: 700; }
-.row--new { animation: row-in var(--d-move) var(--e-out); }
-@keyframes row-in { from { opacity: 0; transform: translateY(-10px); background: var(--tint); } }
+.row--new { animation: row-in var(--d-move) var(--e-out), row-tint 900ms var(--e-in); }
+@keyframes row-in { from { opacity: 0; transform: translateY(-10px); } }
+@keyframes row-tint { from { background: var(--tint); } }
 
 /* Long lists: only what is in view is in the page */
 .wall-place { width: 100%; }

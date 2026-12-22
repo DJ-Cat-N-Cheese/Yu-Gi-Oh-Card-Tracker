@@ -15,6 +15,7 @@
 .page-head { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s3) var(--s5); }
 .page-head > div:first-child { flex: 1 1 240px; min-width: 0; display: grid; gap: 6px; }
 
+.page--old { opacity: .6; transition: opacity 120ms linear 150ms; }
 .page--beside { grid-template-columns: minmax(0, 330px) minmax(0, 1fr); gap: 24px 44px; }
 .page-beside, .page-main { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 24px; min-width: 0; }
 @media (max-width: 1099px) { .page--beside { grid-template-columns: minmax(0, 260px) minmax(0, 1fr); gap: 24px 28px; } }
@@ -94,12 +95,13 @@
   }
   .top .quick { display: none; }
   .top .btn--icon { display: inline-flex; }
+  .chooser:not(.chooser--phone) { display: none; }
   .chooser { flex: 0 1 auto; max-width: 45%; margin: 0 -6px 0 0; }
   .chooser .btn { max-width: 100%; padding: 0 12px; }
   .top-title { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-bar); font-weight: 700; color: var(--ink); }
   .page { padding-top: 10px; gap: 20px; }
   .subtabs { margin-top: 0; }
-  .subtabs--deep, .top--deep .chooser { display: none; }
+  .subtabs--deep { display: none; }
   .top-back { display: block; margin-left: -12px; }
   /* The bar has the title. The heading stays for screen readers and takes no room. */
   .page:not(.page--beside) h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -127,6 +129,14 @@
 .connection:empty { display: none; }
 @media (max-width: 559px), (max-width: 699px) and (min-height: 500px) {
   .connection { bottom: calc(var(--tabbar) + 14px + env(safe-area-inset-bottom)); }
+}
+
+/* The picture of a tile grows into the page of its card, and back; see ui/grow.ts. The rest fades. */
+.grown { view-transition-name: card; }
+::view-transition-group(card) { animation-duration: var(--d-sheet); animation-timing-function: var(--e-out); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--d-pop); }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
 
 /* Pages outside the frame */

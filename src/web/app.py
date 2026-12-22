@@ -7,6 +7,7 @@ without a server.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from contextlib import asynccontextmanager
@@ -37,6 +38,8 @@ from src.web.security import SecurityHeadersMiddleware
 from src.web.shutdown import RunningRequestsMiddleware
 
 TITLE = "OpenYuGi API"
+logger = logging.getLogger(__name__)
+
 API_VERSION = "1"
 DESCRIPTION = "Authenticate with a browser session or `Authorization: Bearer <api key>`. See docs/API.md."
 API_ROUTERS = (area_router, auth_router, backup_router, public_session_router, session_router)
@@ -64,7 +67,10 @@ async def _stop() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     for folder in DATA_FOLDERS:
-        os.makedirs(folder, exist_ok=True)
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as error:  # a full disk: what is there can still be looked at
+            logger.error("The folder %s could not be made: %s", folder, error)
     live.channel.start()
     await background.run("backup before the update", automatic_backup.before_update)  # before anything changes the data
     # Write history entries that were spooled because a previous write failed, and keep retrying.

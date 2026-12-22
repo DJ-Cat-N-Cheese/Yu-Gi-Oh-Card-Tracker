@@ -1,7 +1,7 @@
 import "./StartNotes.css";
 
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api, take } from "../api/client";
 import { ApiError } from "../api/errors";
@@ -11,6 +11,7 @@ import { isRunning, jobsQuery } from "../data/jobs";
 import { collectionName } from "../data/openCollection";
 import { refresh } from "../data/refresh";
 import { timeWords } from "../data/text";
+import { sayDone } from "../data/undo";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { counted } from "../ui/Figures";
@@ -59,11 +60,19 @@ function sentence({ name, collection, state, kept_at }: KeptEdits) {
 function BackupNote() {
   const { data: backup } = useQuery(backupQuery);
   const { data: running } = useQuery({ ...jobsQuery, enabled: Boolean(backup?.problem) });
+  const job = running?.jobs.find((one) => one.kind === "backup" && isRunning(one));
+  const isDone = useRef(false);
+  useEffect(() => {
+    if (job) isDone.current = true;
+    else if (isDone.current && backup && !backup.problem) {
+      isDone.current = false;
+      say("The backup is made. The new version was running already, so it is from after the update.");
+    }
+  }, [job, backup]);
   const make = useChange({
     send: (_: null, once) => take(api.POST("/api/v1/backup/automatic", { headers: once })),
     refreshes: ["jobs"],
   });
-  const job = running?.jobs.find((one) => one.kind === "backup" && isRunning(one));
   if (!backup?.problem) return null;
   return (
     <div className="shell-note" role="status">
@@ -95,7 +104,7 @@ function KeptEditsDialog({ edits, onClose }: { edits: KeptEdits; onClose: () => 
     refreshes: ["collections"],
     onSaved: (saved) => {
       if (saved?.left_over) say("The edits are saved, but their file could not be removed. Do not save them again; discard them.", { bad: true });
-      else say("The edits are saved");
+      else sayDone(client, "The edits are saved", saved);
       onClose();
     },
     onNotSaved: ({ error }) => {
@@ -178,8 +187,9 @@ function Asked({ question }: { question: Question }) {
 }
 
 function StackRow({ stack }: { stack: KeptStack }) {
-  const { name, set_code, rarity, condition, language, first_edition, storage_location, before, edited, now } = stack;
+  const { name, set_code, rarity, condition, language, first_edition, storage_location, before, edited, now, after } = stack;
   const detail = [set_code, rarity, condition, language, first_edition && "1st edition", storage_location].filter(Boolean).join(" · ");
   const change = before === edited ? "Details changed" : `${before.toLocaleString("en-US")} to ${counted(edited, "copy")}`;
-  return <Row title={name ?? "Unknown card"} detail={<>{detail}<br />{change}. In the collection now: {now.toLocaleString("en-US")}</>} />;
+  const result = after === null || after === undefined ? "" : `, after saving: ${after.toLocaleString("en-US")}`;
+  return <Row title={name ?? "Unknown card"} detail={<>{detail}<br />{change}. In the collection now: {now.toLocaleString("en-US")}{result}</>} />;
 }

@@ -7,7 +7,7 @@ import { cardAddress, cardPicture } from "../../data/addresses";
 import { stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
 import { idOfPrinting, type Library, printingName } from "../../data/library";
-import { useOpenLibrary } from "../../data/openLibrary";
+import { useOwnedLibrary } from "../../data/openLibrary";
 import { evaluate, type Result, rowPrice, SORT_LABELS, sortBy, type SortKey } from "../../data/query/evaluate";
 import { activeFilters, clearFilter, type Filter, FILTER_LABELS, filterOptions, resetFilters } from "../../data/query/filter";
 import { Button, ButtonLink } from "../../ui/Button";
@@ -31,7 +31,7 @@ const OWNED: Record<Filter["owned"], string> = { owned: "Owned", all: "All cards
 
 /** The collection as pictures. The pattern for a page with cards: see docs/Architecture.md, "A page with data". */
 export function Component() {
-  const { library, error, pricesError, retry, open } = useOpenLibrary();
+  const { library, error, pricesError, retry, open, isOld } = useOwnedLibrary(["open", "all"]);
   const { question, search, setFilter, setView, setSort } = useCardsQuestion();
   const { filter, view, sort, serverHits, typed } = question;
   const [choosing, setChoosing] = useState<ListFilter>();
@@ -61,6 +61,7 @@ export function Component() {
   ];
   return (
     <Page
+      isOld={isOld}
       title="Collection"
       actions={
         <div className="cards-top">
@@ -99,7 +100,7 @@ export function Component() {
       </div>
       {totals.rows > 0
         ? <CardsWall library={library} result={result} view={view} />
-        : <NothingThere question={question} hasCollection={open.file !== null} hasCopies={library.stacks.printing.length > 0} onFilter={setFilter} onSearch={search} />}
+        : <NothingThere question={question} hasCollection={open.file !== null || open.from === "all"} hasCopies={library.stacks.printing.length > 0} onFilter={setFilter} onSearch={search} />}
       <FilterDialog name={choosing} library={library} filter={filter} onChange={setFilter} onClose={() => setChoosing(undefined)} />
     </Page>
   );

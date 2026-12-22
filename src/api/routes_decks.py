@@ -10,9 +10,11 @@ the per-file locks and record the history.
 
 from __future__ import annotations
 
-import os
-from typing import Any, Dict, List, Literal, Optional, Tuple
-from urllib.parse import quote
+import logging
+import unicodedata
+from dataclasses import asdict
+from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple, Union
+from urllib.parse import quote, unquote
 
 from fastapi import Header, HTTPException, Query, status
 from fastapi.responses import Response
@@ -23,48 +25,65 @@ from src.api.errors import ApiError
 from src.api.models import (
     DeckContent,
     DeckCreateRequest,
-    DeckDetail,
     DeckDuplicateRequest,
-    DeckImportRequest,
-    DeckMetadataRequest,
     DeckMoveRequest,
     DeckRenameRequest,
-    DeckSummaryModel,
     FolderCreateRequest,
-    FolderDeleteResponse,
     FolderNodeModel,
     FolderRenameRequest,
     FolderStyleRequest,
     MessageResponse,
     OwnershipResponse,
 )
+from src.api.models_decks import (
+    DeckBulkMoveRequest,
+    DeckBulkRequest,
+    DeckBulkResult,
+    DeckDeleted,
+    DeckFolderDeleted,
+    DeckDetailsRequest,
+    DeckImportOptions,
+    DeckImportPreview,
+    DeckInfo,
+    DeckListItem,
+    DeckPage,
+    DeckRestoreRequest,
+    DeckSummary,
+    DeckSummaryRequest,
+    PullList,
+)
+from src.core.audit import audit
 from src.core.models import ApiCard, Deck
 from src.core.persistence import RevisionError
-from src.services import deck_export
+from src.core.ydk import MAX_CARD_ID
+from src.services import deck_export, deck_rules, deck_summary
 from src.services.deck_analytics import UNASSIGNED_STORAGE_SENTINEL, compute_filtered_owned_map
 from src.services.deck_import_service import fetch_ygoprodeck_deck, validate_ygoprodeck_url
-from src.services.deck_library import FolderNode
+from src.services.deck_library import DeckDetailsUnreadable, FolderNode
+from src.services.pricing_service import pricing_service
+from src.services.storage import build_deck_pull_list
 
+logger = logging.getLogger(__name__)
 router = make_router("decks")
 
 FOLDER_QUERY = Query("main", description="Folder path; `main` is the root, nested as `Tournament/2026`")
 
 
-def _ydk_name(name: str) -> str:
-    raw = str(name or "").strip()
-    return raw if raw.lower().endswith(".ydk") else f"{raw}.ydk"
-
-
 def _deck_path(filename: str, folder: str) -> Tuple[str, str]:
-    """Validated ``(folder, filename.ydk)``; 400 on traversal or invalid names."""
-    pm = common.persistence_manager()
+    """``(folder, filename.ydk)`` as they are on the disk; 400 on traversal or invalid names."""
     try:
-        clean_folder = pm.normalize_deck_group(folder)
-        clean_name = pm._sanitize_deck_filename(_ydk_name(filename))
-        pm._resolve_safe_deck_file(clean_folder, clean_name, create_dir=False)
+        clean_folder, clean_name, _ = common.persistence_manager().resolve_deck(filename, folder)
     except ValueError as exc:
         raise bad_request(str(exc)) from exc
     return clean_folder, clean_name
+
+
+def _new_name(name: str) -> str:
+    """The file name for a new deck name, as it was typed."""
+    try:
+        return common.persistence_manager().new_deck_filename(name)
+    except ValueError as exc:
+        raise bad_request(str(exc)) from exc
 
 
 def _folder(path: str) -> str:
@@ -75,14 +94,12 @@ def _folder(path: str) -> str:
 
 
 def _deck_exists(folder: str, filename: str) -> bool:
-    pm = common.persistence_manager()
-    _, _, filepath = pm._resolve_safe_deck_file(folder, filename, create_dir=False)
-    if not os.path.isdir(os.path.dirname(filepath)):
-        return False
-    return any(f.lower() == filename.lower() for f in os.listdir(os.path.dirname(filepath)))
+    return common.persistence_manager().resolve_deck(filename, folder)[2]
 
 
 def _map_errors(exc: Exception) -> HTTPException:
+    if isinstance(exc, DeckDetailsUnreadable):
+        return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     if isinstance(exc, FileNotFoundError):
         return not_found(str(exc) or "Not found")
     if isinstance(exc, FileExistsError):
@@ -97,8 +114,8 @@ async def _call(func, *args, **kwargs):
         raise _map_errors(exc) from exc
 
 
-def _summary(entry: Any) -> DeckSummaryModel:
-    return DeckSummaryModel(**{name: getattr(entry, name) for name in DeckSummaryModel.model_fields})
+def _summary(entry: Any) -> DeckInfo:
+    return DeckInfo(**{name: getattr(entry, name) for name in DeckInfo.model_fields})
 
 
 def _node(node: FolderNode) -> FolderNodeModel:
@@ -120,19 +137,23 @@ def _expected(if_match: Optional[str]) -> Optional[List[str]]:
     return tags if tags and "*" not in tags else None
 
 
-async def _detail(folder: str, filename: str, deck: Deck, response: Optional[Response] = None) -> DeckDetail:
+async def _detail(folder: str, filename: str, deck: Deck, response: Optional[Response] = None) -> DeckPage:
     if response is not None:
         response.headers["ETag"] = f'"{deck._revision}"'
     cards_by_id, alt_art = await _cards()
-    entries = await _io_bound(common.deck_library().list_deck_entries, folder=folder, include_subfolders=False)
-    meta = next((e for e in entries if e.filename.lower() == filename.lower()), None)
+    meta = await _entry(folder, filename)
     ids = deck.main + deck.extra + deck.side
     unknown = sorted({cid for cid in ids if cid not in cards_by_id and cid not in alt_art})
-    return DeckDetail(
+    return DeckPage(
         folder=folder, filename=filename, name=filename[:-4], revision=deck._revision or "", main=deck.main, extra=deck.extra, side=deck.side,
         metadata=_summary(meta) if meta else None, warnings=deck_export.validate_deck_size(deck),
         unknown_card_ids=unknown,
     )
+
+
+async def _entry(folder: str, filename: str) -> Any:
+    entries = await _io_bound(common.deck_library().list_deck_entries, folder=folder, include_subfolders=False)
+    return next((entry for entry in entries if entry.filename == filename), None)
 
 
 async def _load(folder: str, filename: str) -> Deck:
@@ -144,10 +165,107 @@ async def _load(folder: str, filename: str) -> Deck:
         raise bad_request(str(exc)) from exc
 
 
+# --------------------------------------------------------------------------- deck summary
+
+BANLIST = Query(None, max_length=100, description=(
+    "A ban list, or a family such as `TCG` for its newest one; empty: no list. Default: the list chosen for the deck"))
+
+
+class _Counting:
+    """What all decks of one request are counted with."""
+
+    def __init__(self, catalog: deck_summary.Catalog, owned: Optional[Mapping[int, int]]) -> None:
+        self.catalog, self.owned = catalog, owned
+        self.prices = deck_summary.Prices(pricing_service, catalog)
+        self.lists = deck_rules.ban_lists.all()
+
+    def ban_list(self, choice: Optional[str]) -> Optional[deck_rules.BanList]:
+        return deck_rules.find(choice, self.lists) if choice else None
+
+    def summary(self, deck: Deck, choice: Optional[str], cover: Optional[int], *, page: bool) -> DeckSummary:
+        found = self.ban_list(choice)
+        facts = deck_summary.summarize(deck, self.catalog, ban_list=found, owned_map=self.owned, prices=self.prices,
+                                       cover=cover, with_cards=page)
+        if choice and found is None:
+            facts["legality"]["unavailable"] = choice
+        return DeckSummary(**facts)
+
+
+async def _counting(collection: Optional[str], storage: Optional[str]) -> _Counting:
+    cards = await common.card_database()
+    loaded = await common.load_collection(collection) if collection else None
+
+    def prepare() -> _Counting:
+        catalog = deck_summary.catalog_of(cards)
+        owned = compute_filtered_owned_map(loaded, storage, catalog.alt_art) if loaded is not None else None
+        return _Counting(catalog, owned)
+
+    return await _io_bound(prepare)
+
+
+def _summarize_entries(entries: List[Any], counting: _Counting, banlist: Optional[str]) -> List[DeckListItem]:
+    """Each deck on its own: one that cannot be read is listed as such and never costs the others."""
+    items = []
+    for entry in entries:
+        choice = entry.banlist if entry.banlist is not None else banlist
+        summary, unreadable = None, None
+        try:
+            deck = common.persistence_manager().load_deck(entry.filename, entry.folder)
+            summary = counting.summary(deck, choice, entry.chosen_cover_id, page=False)
+        except FileNotFoundError:  # deleted since the list was read
+            continue
+        except (OSError, ValueError) as exc:
+            unreadable = getattr(exc, "strerror", None) or str(exc)
+        except Exception:
+            logger.exception("Deck %s could not be summarized", entry.key)
+            unreadable = "This deck cannot be shown"
+        items.append(DeckListItem(**_summary(entry).model_dump(), summary=summary, unreadable=unreadable))
+    return items
+
+
+@router.post("/decks/summary", response_model=DeckSummary)
+async def summarize_deck(request: DeckSummaryRequest) -> DeckSummary:
+    """The summary of cards that need not be saved. Saves nothing."""
+    counting = await _counting(request.collection, request.storage)
+    deck = Deck(main=request.main, extra=request.extra, side=request.side)
+    return await _io_bound(counting.summary, deck, request.banlist, request.cover_card_id, page=True)
+
+
+@router.get("/decks/{filename}/summary", response_model=DeckSummary)
+async def get_deck_summary(
+    filename: str,
+    collection: Optional[str] = Query(None, description="Collection file to count owned and missing copies from"),
+    storage: Optional[str] = Query(None, description="Only count copies in this storage (`__UNASSIGNED__` = none)"),
+    banlist: Optional[str] = BANLIST,
+    folder: str = FOLDER_QUERY,
+) -> DeckSummary:
+    """What the deck consists of, whether a ban list allows it, and what is owned, missing and what that costs."""
+    folder, filename = _deck_path(filename, folder)
+    deck = await _load(folder, filename)
+    entry = await _entry(folder, filename)
+    counting = await _counting(collection, storage)
+    choice = banlist if banlist is not None else entry.banlist if entry else None
+    return await _io_bound(counting.summary, deck, choice, entry.chosen_cover_id if entry else None, page=True)
+
+
+@router.get("/decks/{filename}/pull-list", response_model=PullList)
+async def get_pull_list(
+    filename: str,
+    collection: str = Query(..., description="Collection file, e.g. `main.json`"),
+    folder: str = FOLDER_QUERY,
+) -> Any:
+    """Which copies to take out of which storage for this deck, and which are missing."""
+    folder, filename = _deck_path(filename, folder)
+    deck = await _load(folder, filename)
+    loaded = await common.load_collection(collection)
+    cards = await common.card_database()
+    return await _io_bound(lambda: asdict(build_deck_pull_list(deck, loaded, {card.id: card for card in cards})))
+
+
 # --------------------------------------------------------------------------- listing
 
 
-@router.get("/decks", response_model=List[DeckSummaryModel])
+@router.get("/decks", response_model=Union[List[DeckListItem], List[DeckInfo]])
 async def list_decks(
     folder: Optional[str] = Query(None, description="Only this folder (and its subfolders unless include_subfolders=false)"),
     include_subfolders: bool = True,
@@ -157,11 +275,17 @@ async def list_decks(
     sort: Literal["favorites_updated", "name", "name_desc", "updated", "ownership", "size"] = "favorites_updated",
     collection: Optional[str] = Query(None, description="Collection file to compute ownership_pct against"),
     storage: Optional[str] = Query(None, description="Only count copies in this storage (`__UNASSIGNED__` = none)"),
-) -> List[DeckSummaryModel]:
+    summary: bool = Query(False, description="Add what each deck consists of, whether it is allowed and what is missing"),
+    banlist: Optional[str] = Query(None, max_length=100, description=(
+        "With `summary`: the ban list for decks without a list of their own, as in `/decks/{filename}/summary`")),
+) -> Union[List[DeckListItem], List[DeckInfo]]:
     clean_folder = _folder(folder) if folder is not None else None
-    owned_map = None
-    alt_art = None
-    if collection:
+    owned_map: Optional[Mapping[int, int]] = None
+    alt_art: Optional[Mapping[int, int]] = None
+    counting = await _counting(collection, storage) if summary else None
+    if counting:
+        owned_map, alt_art = counting.owned, counting.catalog.alt_art
+    elif collection:
         loaded = await common.load_collection(collection)
         _, alt_art = await _cards()
         owned_map = compute_filtered_owned_map(loaded, storage, alt_art)
@@ -170,32 +294,33 @@ async def list_decks(
         favorites_only=favorites_only, search_query=q, tag=tag, sort_by=sort, owned_map=owned_map,
         alt_art_map=alt_art,
     )
+    if counting:
+        return await _io_bound(_summarize_entries, entries, counting, banlist)
     return [_summary(entry) for entry in entries]
 
 
 @router.get("/decks/tree", response_model=List[FolderNodeModel])
 async def deck_folder_tree() -> List[FolderNodeModel]:
     """All deck folders as a tree (``main`` first) with direct and total deck counts."""
-    nodes = await _io_bound(common.deck_library().get_folder_tree)
-    return [_node(node) for node in nodes]
+    library = common.deck_library()
+    nodes = [_node(node) for node in await _io_bound(library.get_folder_tree)]
+    nodes[0].problem = await _io_bound(library.details_problem)
+    return nodes
 
 
 # --------------------------------------------------------------------------- create, import
 
 
-@router.post("/decks", response_model=DeckDetail, status_code=status.HTTP_201_CREATED)
-async def create_deck(request: DeckCreateRequest) -> DeckDetail:
+@router.post("/decks", response_model=DeckPage, status_code=status.HTTP_201_CREATED)
+async def create_deck(request: DeckCreateRequest) -> DeckPage:
     folder, filename = _deck_path(request.name, request.folder)
-    if await _io_bound(_deck_exists, folder, filename):
-        raise conflict("A deck with that name already exists in this folder")
     deck = Deck(name=filename[:-4], main=request.main, extra=request.extra, side=request.side)
-    await _call(common.persistence_manager().save_deck, deck, filename, folder)
+    await _call(common.deck_library().add_deck, deck, filename, folder)
     return await _detail(folder, filename, deck)
 
 
-@router.post("/decks/import", response_model=DeckDetail, status_code=status.HTTP_201_CREATED)
-async def import_deck(request: DeckImportRequest) -> DeckDetail:
-    """Import a deck from YDK text or a YGOPRODeck link into ``folder``."""
+async def _deck_to_import(request: DeckImportOptions) -> Tuple[Deck, str]:
+    """The deck in the request or behind its link, and its name."""
     if bool(request.ydk) == bool(request.url):
         raise bad_request("Give exactly one of ydk or url")
     if request.url:
@@ -224,45 +349,139 @@ async def import_deck(request: DeckImportRequest) -> DeckDetail:
         name = request.name or "Imported Deck"
     if any(len(getattr(deck, s)) > 200 for s in deck_export.SECTIONS):
         raise bad_request("Deck is too large")
-    clean_name = _clean_deck_name(name)
+    if any(not 1 <= card <= MAX_CARD_ID for s in deck_export.SECTIONS for card in getattr(deck, s)):
+        raise bad_request("The deck has numbers that are not card ids")
+    return deck, _clean_deck_name(name)
+
+
+def _free_filename(folder: str, filename: str) -> str:
+    return common.persistence_manager().free_deck_name(folder, filename)
+
+
+@router.post("/decks/import", response_model=Union[DeckPage, DeckImportPreview], status_code=status.HTTP_201_CREATED,
+             responses={200: {"model": DeckImportPreview, "description": "With `preview`: nothing was saved"}})
+async def import_deck(
+    request: DeckImportOptions, response: Response,
+    preview: bool = Query(False, description="Only say what would be saved"),
+) -> Union[DeckPage, DeckImportPreview]:
+    """Import a deck from YDK text or a YGOPRODeck link into ``folder``."""
+    deck, clean_name = await _deck_to_import(request)
     folder, filename = _deck_path(clean_name, request.folder)
-    if not request.overwrite and await _io_bound(_deck_exists, folder, filename):
-        raise conflict("A deck with that name already exists in this folder (set overwrite to replace it)")
-    deck.name = filename[:-4]
-    await _call(common.persistence_manager().save_deck_content, deck_export.deck_to_ydk(deck), filename, folder)
+    exists = await _io_bound(_deck_exists, folder, filename)
+    if preview:
+        cards_by_id, alt_art = await _cards()
+        ids = deck.main + deck.extra + deck.side
+        unknown = [card for card in ids if card not in cards_by_id and card not in alt_art]
+        response.status_code = status.HTTP_200_OK
+        return DeckImportPreview(
+            name=filename[:-4], folder=folder, exists=exists, main=deck.main, extra=deck.extra, side=deck.side,
+            free_name=(await _io_bound(_free_filename, folder, filename))[:-4], total=len(ids),
+            known=len(ids) - len(unknown), unknown_card_ids=sorted(set(unknown)))
+    text = deck_export.deck_to_ydk(deck)
+    if request.overwrite and exists:
+        await _call(common.persistence_manager().save_deck_content, text, filename, folder)
+    else:
+        filename = await _call(common.deck_library().add_deck, text, filename, folder, next_free=request.keep_both)
     return await _detail(folder, filename, await _load(folder, filename))
+
+
+def _bulk_items(request: DeckBulkRequest) -> List[Tuple[str, str]]:
+    """The decks of the request, each once, all with valid names."""
+    return list(dict.fromkeys(_deck_path(deck.filename, deck.folder) for deck in request.decks))
+
+
+def _bulk_result(done: List[Tuple[str, str]], errors: List[Dict[str, str]]) -> DeckBulkResult:
+    return DeckBulkResult(done=[{"folder": folder, "filename": name} for folder, name in done], errors=errors)
+
+
+@router.post("/decks/bulk-move", response_model=DeckBulkResult)
+async def move_decks(request: DeckBulkMoveRequest) -> DeckBulkResult:
+    """Move several decks into one folder. A deck that cannot be moved stays where it is and is named in ``errors``."""
+    items, destination = _bulk_items(request), _folder(request.destination_folder)
+
+    def move() -> Dict[str, Any]:
+        with audit.batch("deck.bulk_move"):
+            return common.deck_library().bulk_move_decks(items, destination)
+
+    result = await _call(move)
+    return _bulk_result(result["moved"], result["errors"])
+
+
+@router.post("/decks/bulk-delete", response_model=DeckBulkResult, dependencies=ADMIN)
+async def delete_decks(request: DeckBulkRequest) -> DeckBulkResult:
+    """Delete several decks (admin). ``undo`` brings them back."""
+    items = _bulk_items(request)
+    present = await _io_bound(lambda: [item for item in items if _deck_exists(*item)])
+
+    def delete() -> Dict[str, Any]:
+        with audit.batch("deck.bulk_delete"):
+            return common.deck_library().bulk_delete_decks(present)
+
+    result = await _call(delete)
+    gone = [{"folder": folder, "filename": name, "error": "Deck not found"} for folder, name in items
+            if (folder, name) not in present]
+    answer = _bulk_result(result["deleted"], result["errors"] + gone)
+    answer.undo = result["undo"]
+    return answer
+
+
+@router.post("/decks/restore", response_model=DeckBulkResult)
+async def restore_decks(request: DeckRestoreRequest) -> DeckBulkResult:
+    """Bring deleted decks back exactly as they were, with folder, tags, notes, cover, favorite and ban list.
+
+    A deck whose name is taken by now is not brought back and is named in ``errors``.
+    """
+    def restore() -> Dict[str, Any]:
+        with audit.batch("deck.restore"):
+            return common.deck_library().restore_decks(request.undo)
+
+    result = await _call(restore)
+    return _bulk_result(result["restored"], result["errors"])
 
 
 def _clean_deck_name(name: str) -> str:
     """A file-safe deck name from a free title (YGOPRODeck titles may contain ':' or '/')."""
-    cleaned = "".join(c for c in str(name) if c not in '/\\:*?"<>|\0' and c.isprintable())
-    while ".." in cleaned:
-        cleaned = cleaned.replace("..", ".")
-    cleaned = cleaned.strip().lstrip(".").strip()[:120]
-    return cleaned or "Imported Deck"
+    # Letters that stand for a path sign, such as "…" for "..", are refused in a name as well.
+    text = "".join(c if unicodedata.normalize("NFKC", c).isprintable() else " " for c in str(name) if c not in '/\\:*?"<>|')
+    text = "".join(" " if any(sign in unicodedata.normalize("NFKC", c) for sign in ("/", "\\", ":", "..")) else c for c in text)
+    if unquote(text) != text:
+        text = text.replace("%", " ")
+    while ".." in unicodedata.normalize("NFKC", text):
+        text = text.replace("..", ".") if ".." in text else unicodedata.normalize("NFKC", text)
+    cleaned = " ".join(text.split()).lstrip(". ")[:120]
+    cleaned = cleaned.encode("utf-8", "ignore")[:200].decode("utf-8", "ignore").strip()
+    try:
+        common.persistence_manager().new_deck_filename(cleaned)
+    except ValueError:
+        return "Imported Deck"
+    return cleaned
 
 
 # --------------------------------------------------------------------------- one deck
 
 
-@router.get("/decks/{filename}", response_model=DeckDetail)
-async def get_deck(filename: str, response: Response, folder: str = FOLDER_QUERY) -> DeckDetail:
+@router.get("/decks/{filename}", response_model=DeckPage)
+async def get_deck(filename: str, response: Response, folder: str = FOLDER_QUERY) -> DeckPage:
     folder, filename = _deck_path(filename, folder)
     return await _detail(folder, filename, await _load(folder, filename), response)
 
 
-@router.put("/decks/{filename}", response_model=DeckDetail)
+@router.put("/decks/{filename}", response_model=DeckPage)
 async def save_deck(
     filename: str, request: DeckContent, response: Response, folder: str = FOLDER_QUERY,
     if_match: Optional[str] = Header(None, description="The deck's `revision` you last saw. If it was changed since, "
                                                        "nothing is saved: 412 with the deck as it is now in `current` "
                                                        "(null: it is gone)"),
-) -> DeckDetail:
+) -> DeckPage:
     """Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids)."""
     folder, filename = _deck_path(filename, folder)
     deck = Deck(name=filename[:-4], main=request.main, extra=request.extra, side=request.side)
+    expected = _expected(if_match)
+    if expected is None and not await _io_bound(_deck_exists, folder, filename):
+        await _call(common.deck_library().add_deck, deck, filename, folder)
+        return await _detail(folder, filename, deck, response)
     try:
-        await _io_bound(common.persistence_manager().save_deck, deck, filename, folder, expected=_expected(if_match))
+        await _io_bound(common.persistence_manager().save_deck, deck, filename, folder, expected=expected)
     except RevisionError as exc:
         current = await _detail(folder, filename, await _load(folder, filename)) if exc.current else None
         raise ApiError(status.HTTP_412_PRECONDITION_FAILED, str(exc), "revision_changed", current=current) from exc
@@ -271,69 +490,63 @@ async def save_deck(
     return await _detail(folder, filename, deck, response)
 
 
-@router.delete("/decks/{filename}", response_model=MessageResponse, dependencies=ADMIN)
-async def delete_deck(filename: str, folder: str = FOLDER_QUERY) -> MessageResponse:
-    """Delete a deck (admin). The history keeps its cards."""
+@router.delete("/decks/{filename}", response_model=DeckDeleted, dependencies=ADMIN)
+async def delete_deck(filename: str, folder: str = FOLDER_QUERY) -> DeckDeleted:
+    """Delete a deck (admin). ``undo`` brings it back."""
     folder, filename = _deck_path(filename, folder)
     if not await _io_bound(_deck_exists, folder, filename):
         raise not_found("Deck not found")
     result = await _call(common.deck_library().bulk_delete_decks, [(folder, filename)])
     if result["errors"]:
-        raise bad_request(result["errors"][0]["error"])
-    return MessageResponse(message="Deck deleted")
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=result["errors"][0]["error"])
+    return DeckDeleted(message="Deck deleted", undo=result["undo"])
 
 
-@router.patch("/decks/{filename}/metadata", response_model=DeckSummaryModel)
-async def update_deck_metadata(filename: str, request: DeckMetadataRequest, folder: str = FOLDER_QUERY) -> DeckSummaryModel:
-    """Favorite, tags, notes, format label and cover card."""
+@router.patch("/decks/{filename}/metadata", response_model=DeckInfo)
+async def update_deck_metadata(filename: str, request: DeckDetailsRequest, folder: str = FOLDER_QUERY) -> DeckInfo:
+    """Favorite, tags, notes, format label, cover card and ban list."""
     folder, filename = _deck_path(filename, folder)
     if not await _io_bound(_deck_exists, folder, filename):
         raise not_found("Deck not found")
-    library = common.deck_library()
-    fields = request.model_fields_set
-    if not fields:
+    given = request.model_dump(exclude_unset=True)
+    if not given:
         raise bad_request("No changes given")
-
-    def apply() -> None:
-        entries = library.list_deck_entries(folder=folder, include_subfolders=False)
-        current = next((e for e in entries if e.filename.lower() == filename.lower()), None)
-        if "favorite" in fields and request.favorite is not None and current and current.favorite != request.favorite:
-            library.toggle_favorite(filename, folder)
-        if "tags" in fields and request.tags is not None:
-            library.set_tags(filename, request.tags, folder)
-        if "notes" in fields or "format_label" in fields:
-            notes = request.notes if "notes" in fields and request.notes is not None else (current.notes if current else "")
-            library.set_notes(filename, notes, folder,
-                              format_label=request.format_label if "format_label" in fields else None)
-        if "cover_card_id" in fields:
-            library.set_cover_card(filename, request.cover_card_id, folder)
-
-    await _call(apply)
-    entries = await _io_bound(library.list_deck_entries, folder=folder, include_subfolders=False)
-    return _summary(next(e for e in entries if e.filename.lower() == filename.lower()))
+    if given.get("banlist"):
+        lists = await _io_bound(deck_rules.ban_lists.all)
+        if deck_rules.find(given["banlist"], lists) is None:
+            raise not_found("There is no such ban list")
+    # null puts the cover and the ban list back to "never chosen"; for the others it means "unchanged"
+    changes = {name: value for name, value in given.items() if value is not None or name in ("cover_card_id", "banlist")}
+    if "format_label" in changes:
+        changes["format_label"] = changes["format_label"].strip()
+    await _call(common.deck_library().update_details, filename, folder, changes)
+    return _summary(await _entry(folder, filename))
 
 
-@router.post("/decks/{filename}/rename", response_model=DeckDetail)
-async def rename_deck(filename: str, request: DeckRenameRequest, folder: str = FOLDER_QUERY) -> DeckDetail:
+@router.post("/decks/{filename}/rename", response_model=DeckPage)
+async def rename_deck(filename: str, request: DeckRenameRequest, folder: str = FOLDER_QUERY) -> DeckPage:
     folder, filename = _deck_path(filename, folder)
-    _, new_filename = _deck_path(request.new_name, folder)
+    new_filename = _new_name(request.new_name)
+    await _load(folder, filename)  # a file the answer cannot show is refused before anything changes
     renamed = await _call(common.deck_library().rename_deck, filename, new_filename, folder)
     return await _detail(folder, renamed, await _load(folder, renamed))
 
 
-@router.post("/decks/{filename}/move", response_model=DeckDetail)
-async def move_deck(filename: str, request: DeckMoveRequest, folder: str = FOLDER_QUERY) -> DeckDetail:
+@router.post("/decks/{filename}/move", response_model=DeckPage)
+async def move_deck(filename: str, request: DeckMoveRequest, folder: str = FOLDER_QUERY) -> DeckPage:
     folder, filename = _deck_path(filename, folder)
     destination = _folder(request.destination_folder)
+    await _load(folder, filename)
     await _call(common.deck_library().move_deck, filename, folder, destination)
     return await _detail(destination, filename, await _load(destination, filename))
 
 
-@router.post("/decks/{filename}/duplicate", response_model=DeckDetail, status_code=status.HTTP_201_CREATED)
-async def duplicate_deck(filename: str, request: DeckDuplicateRequest, folder: str = FOLDER_QUERY) -> DeckDetail:
+@router.post("/decks/{filename}/duplicate", response_model=DeckPage, status_code=status.HTTP_201_CREATED)
+async def duplicate_deck(filename: str, request: DeckDuplicateRequest, folder: str = FOLDER_QUERY) -> DeckPage:
     folder, filename = _deck_path(filename, folder)
     target = _folder(request.target_folder) if request.target_folder is not None else folder
-    new_filename = _deck_path(request.new_name, target)[1] if request.new_name else None
+    new_filename = _new_name(request.new_name) if request.new_name else None
+    await _load(folder, filename)
     created = await _call(common.deck_library().duplicate_deck, filename, new_filename, folder, target)
     return await _detail(target, created, await _load(target, created))
 
@@ -436,24 +649,27 @@ async def update_deck_folder_style(request: FolderStyleRequest) -> FolderNodeMod
 async def rename_deck_folder(request: FolderRenameRequest) -> FolderNodeModel:
     """Rename or move a folder with its decks and subfolders (``new_path`` may change the parent)."""
     old = _folder(request.path)
-    new = _folder(request.new_path)
     library = common.deck_library()
-    renamed = await _call(library.rename_folder, old, new)
+    renamed = await _call(library.rename_folder, old, request.new_path)
     return _find_node(await _io_bound(library.get_folder_tree), renamed)
 
 
-@router.delete("/deck-folders", response_model=FolderDeleteResponse, dependencies=ADMIN)
+@router.delete("/deck-folders", response_model=DeckFolderDeleted, dependencies=ADMIN)
 async def delete_deck_folder(
     path: str,
     mode: Literal["move_to_main", "delete_contents"] = Query(
         "move_to_main", description="`move_to_main` keeps the decks in the root; `delete_contents` deletes them"),
-) -> FolderDeleteResponse:
-    """Delete a folder (admin). The history keeps every deleted deck."""
+) -> DeckFolderDeleted:
+    """Delete a folder (admin). Only decks are moved or deleted; with other files in it the folder stays."""
     clean = _folder(path)
-    moved = await _call(common.deck_library().delete_folder, clean, mode)
-    return FolderDeleteResponse(
-        deleted=clean, mode=mode,
+    undo: List[str] = []
+    errors: List[Dict[str, str]] = []
+    moved = await _call(common.deck_library().delete_folder, clean, mode, undo, errors)
+    left = await _io_bound(common.deck_library().files_left, clean)
+    return DeckFolderDeleted(
+        deleted=clean, mode=mode, folder_stays=left is not None, undo=undo,
         moved=[{"from": f"{old_folder}/{old_name}", "to": f"main/{new_name}"} for old_folder, old_name, new_name in moved],
+        left=left or [], errors=errors,
     )
 
 

@@ -26,6 +26,7 @@ import { List, Row, Thumb } from "../../ui/Row";
 import { Tabs } from "../../ui/Tabs";
 import { useAddressTab } from "../../ui/useAddressTab";
 import { VirtualList } from "../../ui/Virtual";
+import { reloadPage } from "../../ui/reloadPage";
 import { AddCopyDialog } from "./AddCopyDialog";
 import { CopyRow } from "./CopyRow";
 import { priceChartQuery } from "./data";
@@ -33,9 +34,14 @@ import { priceChartQuery } from "./data";
 /** Drawing the prices needs code that no other part of the page waits for. */
 const chart = loadLater(() => import("../../ui/chart/PriceChart"));
 
+/** The large picture is on its way before the page is. */
+export function ahead({ cardId }: { cardId?: string | undefined }, search: URLSearchParams): void {
+  new Image().src = cardPicture(Number(search.get("image") ?? cardId), "large");
+}
+
 export function Component() {
   const { cardId = "" } = useParams();
-  const { library, error, pricesError, retry, open } = useOpenLibrary();
+  const { library, error, pricesError, retry, open, isOld } = useOpenLibrary();
   if (error) {
     return (
       <Page title="Card">
@@ -64,6 +70,7 @@ export function Component() {
       library={library}
       card={card}
       file={open.file ?? undefined}
+      isOld={isOld}
       problem={pricesError && <Note kind="warn" action={<Button small onClick={retry}>Try again</Button>}>The prices could not be loaded. {messageOf(pricesError)}</Note>}
     />
   );
@@ -71,7 +78,7 @@ export function Component() {
 
 const TABS = ["copies", "printings", "text"] as const;
 
-function CardView({ library, card, file, problem }: { library: Library; card: number; file: string | undefined; problem: ReactNode }) {
+function CardView({ library, card, file, isOld, problem }: { library: Library; card: number; file: string | undefined; isOld: boolean; problem: ReactNode }) {
   const { cards, printings, rarities } = library;
   const [params, setParams] = useSearchParams();
   const [adding, setAdding] = useState(false);
@@ -102,6 +109,7 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
   const [tab, setTab] = useAddressTab(TABS, copies > 0 ? "copies" : "printings");
   return (
     <Page
+      isOld={isOld}
       title={name}
       beside={<CardPicture key={id} library={library} card={card} printing={printing} />}
       intro={<Facts library={library} card={card} />}
@@ -165,7 +173,7 @@ function CardPicture({ library, card, printing }: { library: Library; card: numb
   const name = library.cards.name[card]!;
   return (
     <figure className="card-picture">
-      <span className={source ? "card-art" : "card-art card-art--none"}>
+      <span className={source ? "card-art grown" : "card-art card-art--none"}>
         {source ? <img src={source} alt={name} onError={() => setFailed([...failed, source])} /> : name}
       </span>
       <figcaption>
@@ -251,7 +259,7 @@ function Prices({ library, card, printing }: { library: Library; card: number; p
   if ((error && !data) || failed) {
     return (
       <section aria-label="Price history">
-        <Note kind="bad" action={<Button small onClick={() => (failed ? window.location.reload() : void refetch())}>{failed ? "Reload the page" : "Try again"}</Button>}>
+        <Note kind="bad" action={<Button small onClick={() => void (failed ? reloadPage() : refetch())}>{failed ? "Reload the page" : "Try again"}</Button>}>
           The price history could not be loaded.{error && ` ${messageOf(error)}`}
         </Note>
       </section>

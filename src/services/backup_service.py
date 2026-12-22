@@ -22,12 +22,18 @@ import shutil
 import subprocess
 import re
 import tempfile
+import time
 import unicodedata
 import zipfile
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from itertools import chain
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from src.core import work_done
+from src.core.file_locks import lock_for
+from src.core.persistence import exclusive_files
+from src.core.process_lock import LockTimeout, lock_if_possible, process_lock
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +41,9 @@ FORMAT_VERSION = 1
 MANIFEST_NAME = "manifest.json"
 DATA_PREFIX = "data/"
 CHUNK = 1024 * 1024
+STAGING_PREFIX = ".openyugi-backup-"
+STAGING_KEPT_SECONDS = 24 * 3600
+STAGING_GONE = "Files of the backup were removed while it was being made, so there is none; try again"
 BACKUPS_DIR_NAME = "backups"
 
 # Never in a bundle, never overwritten by a restore: secrets and machine-local state.
@@ -136,7 +145,7 @@ def iter_data_files(data_dir: str, include_images: bool = True) -> Iterable[Tupl
             path = os.path.join(root, name)
             rel = rel_root + name
             if (os.path.islink(path) or not os.path.isfile(path) or is_excluded(rel, include_images)
-                    or name.endswith(".part") or path_key(rel) == UNFINISHED_PRICES):
+                    or name.endswith((".part", ".lock")) or path_key(rel) == UNFINISHED_PRICES):
                 continue
             yield rel, path
 
@@ -239,6 +248,98 @@ def overlay_migration_problems(data_dir: str, service: Any = None) -> List[str]:
 
 # --------------------------------------------------------------------------- export
 
+# One change can touch several of these, so a backup takes them all at one moment.
+TOGETHER = ("collections", "changelogs", "ledger", "imports", "operations", "review_queue.json", "decks")
+
+
+def _belongs_together(rel: str) -> bool:
+    if rel.startswith("decks/") and not rel.lower().endswith((".ydk", ".json")):
+        return False  # a file somebody put into a deck folder
+    return rel.split("/", 1)[0] in TOGETHER and not rel.startswith("collections/storage/")  # pictures of storages
+
+
+@contextmanager
+def _nothing_saves(data_dir: str) -> Iterator[None]:
+    """Hold back every change of collections and purchases, also by other processes, as far as the drive allows it,
+    and in this process those of deck names, folders and notes. A backup is made wherever the files can be read."""
+    def at(*parts: str) -> str:
+        return os.path.join(data_dir, *parts)
+
+    collections = at("collections")
+    names = os.listdir(collections) if os.path.isdir(collections) else []
+    with ExitStack() as held:  # in the order of ``services/operations.py``
+        for folder, path in (("operations", at("operations", ".lock")), ("imports", at("imports", ".lock"))):
+            if os.path.isdir(at(folder)):  # without it there is nothing to hold back; collections are locked below
+                held.enter_context(lock_for(path))
+                held.enter_context(lock_if_possible(path))
+        held.enter_context(exclusive_files(*(os.path.join(collections, n) for n in names if n.endswith((".json", ".yaml", ".yml")))))
+        if os.path.isdir(at("ledger")):
+            held.enter_context(lock_for(at("ledger", "journal.jsonl")))
+            held.enter_context(lock_if_possible(at("ledger", "journal.jsonl.lock")))
+        held.enter_context(lock_for(at("decks")))
+        yield
+
+
+def _staging_lock(folder: str) -> str:
+    return os.path.join(folder, ".lock")
+
+
+def remove_left_staging(folder: str) -> None:
+    """Remove what a backup that was killed has left in ``folder``. One that may still be running stays: nobody holds
+    the lock of a dead one, and without a lock (its first moment, a drive that has none) it goes after a day."""
+    for name in os.listdir(folder):
+        staging = os.path.join(folder, name)
+        if not name.startswith(STAGING_PREFIX) or not os.path.isdir(staging):
+            continue
+        try:
+            if os.path.exists(_staging_lock(staging)):
+                with process_lock(_staging_lock(staging), wait=0):
+                    pass
+            elif time.time() - os.path.getmtime(staging) < STAGING_KEPT_SECONDS:
+                continue
+        except LockTimeout:
+            continue
+        except OSError:
+            if not os.path.isdir(staging) or time.time() - os.path.getmtime(staging) < STAGING_KEPT_SECONDS:
+                continue
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def _copy_together(data_dir: str, folder: str) -> List[Tuple[str, str]]:
+    copied = []
+    try:
+        with _nothing_saves(data_dir):  # only as long as copying takes; packing comes later
+            for rel, path in iter_data_files(data_dir, include_images=False):
+                if _belongs_together(rel):
+                    copy = os.path.join(folder, *rel.split("/"))
+                    os.makedirs(os.path.dirname(copy), exist_ok=True)
+                    try:
+                        shutil.copy2(path, copy)
+                    except FileNotFoundError:
+                        if os.path.exists(path):
+                            raise BackupError(STAGING_GONE) from None
+                        logger.warning("%s is gone and not in the backup", rel)
+                        continue
+                    copied.append((rel, copy))
+    except LockTimeout as exc:
+        raise BackupError(f"OpenYuGi is saving something right now, so no backup was made; try again in a moment ({exc})") from None
+    return copied
+
+
+def _why_not(rel: str, taken: Dict[str, str]) -> Optional[str]:
+    """Why a restore would refuse the whole bundle because of this file name. ``taken``: names by :func:`path_key`."""
+    if not _safe_rel(rel):
+        return "its name has a character that not every system can store"
+    other = taken.setdefault(path_key(rel), rel)
+    return None if other == rel else f"on many systems it has the same name as {other}"
+
+
+def left_out_files(data_dir: str = "data", include_images: bool = True) -> List[Dict[str, str]]:
+    """The files a backup would leave out because of their names: ``path`` and ``reason``."""
+    taken: Dict[str, str] = {}
+    reasons = ((rel, _why_not(rel, taken)) for rel, _path in iter_data_files(data_dir, include_images))
+    return [{"path": rel, "reason": reason} for rel, reason in reasons if reason]
+
 
 def export_bundle(output_path: str, data_dir: str = "data", include_images: bool = True,
                   check_overlay: bool = True, overlay_service: Any = None,
@@ -247,7 +348,8 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
 
     Refused while a language's overlay migration is not ``done``, unless
     ``allow_pending_migration``: the bundle then carries the unmigrated ``card_db*.json``
-    as they are, and the instance it is restored on runs the migration (#612)."""
+    as they are, and the instance it is restored on runs the migration (#612).
+    ``left_out`` in the manifest names files whose names no restore would accept."""
     if not os.path.isdir(data_dir):
         raise BackupError(f"No data folder at {data_dir}")
     statuses = overlay_migration_statuses(data_dir, overlay_service) if check_overlay else {}
@@ -261,18 +363,37 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
     tmp = output_path + ".tmp"
     entries: List[Dict[str, Any]] = []
     files: Dict[str, str] = {}
+    left_out: List[Dict[str, str]] = []
+    taken: Dict[str, str] = {}
+    staging = tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=os.path.dirname(os.path.abspath(output_path)))
+    ours = (os.path.abspath(output_path), os.path.abspath(tmp))
+    held = ExitStack()
     try:
+        held.enter_context(lock_if_possible(_staging_lock(staging)))  # says that this one is not left over
+        together = _copy_together(data_dir, staging)
+        rest = ((rel, path) for rel, path in iter_data_files(data_dir, include_images) if not _belongs_together(rel)
+                and os.path.abspath(path) not in ours and not os.path.abspath(path).startswith(staging + os.sep))
         with zipfile.ZipFile(tmp, "w", allowZip64=True) as bundle:
-            for rel, path in iter_data_files(data_dir, include_images):
-                if os.path.abspath(path) in (os.path.abspath(output_path), os.path.abspath(tmp)):
+            for rel, path in chain(together, rest):
+                reason = _why_not(rel, taken)
+                if reason:
+                    logger.warning("%r is not in the backup: %s", rel, reason)
+                    left_out.append({"path": rel, "reason": reason})
                     continue
                 compress = zipfile.ZIP_STORED if rel.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gz", ".zip", ".pt", ".onnx")) \
                     else zipfile.ZIP_DEFLATED
-                info = zipfile.ZipInfo.from_file(path, DATA_PREFIX + rel)
+                try:
+                    info = zipfile.ZipInfo.from_file(path, DATA_PREFIX + rel)
+                    opened = open(path, "rb")
+                except FileNotFoundError:
+                    if path.startswith(staging + os.sep):  # it was there a moment ago, and nobody else may remove it
+                        raise BackupError(STAGING_GONE) from None
+                    logger.warning("%s is gone and not in the backup", rel)
+                    continue
                 info.compress_type = compress
                 digest = hashlib.sha256()
                 size = 0
-                with open(path, "rb") as source, bundle.open(info, "w", force_zip64=True) as target:
+                with opened as source, bundle.open(info, "w", force_zip64=True) as target:
                     for chunk in iter(lambda: source.read(CHUNK), b""):
                         digest.update(chunk)
                         size += len(chunk)
@@ -288,6 +409,7 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
                 "counts": entity_counts(files),
                 "total_bytes": sum(e["size"] for e in entries),
                 "files": entries,
+                "left_out": left_out,
                 # Languages not "done" migrate on the instance the bundle is restored on.
                 "overlay_migration": statuses,
                 "excluded": sorted(SECRET_NAMES | LOCAL_ONLY_DIRS | LOCAL_ONLY_FILES)
@@ -300,6 +422,9 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
         if os.path.exists(tmp):
             os.remove(tmp)
         raise
+    finally:
+        held.close()  # Windows removes no file that is open
+        shutil.rmtree(staging, ignore_errors=True)
     return manifest
 
 

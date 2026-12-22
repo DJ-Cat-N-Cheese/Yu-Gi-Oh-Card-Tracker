@@ -938,6 +938,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/decks/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Summarize Deck
+         * @description The summary of cards that need not be saved. Saves nothing.
+         */
+        post: operations["summarize_deck_api_v1_decks_summary_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/decks/{filename}/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Deck Summary
+         * @description What the deck consists of, whether a ban list allows it, and what is owned, missing and what that costs.
+         */
+        get: operations["get_deck_summary_api_v1_decks__filename__summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/decks/{filename}/pull-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Pull List
+         * @description Which copies to take out of which storage for this deck, and which are missing.
+         */
+        get: operations["get_pull_list_api_v1_decks__filename__pull_list_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/decks": {
         parameters: {
             query?: never;
@@ -996,6 +1056,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/decks/bulk-move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move Decks
+         * @description Move several decks into one folder. A deck that cannot be moved stays where it is and is named in ``errors``.
+         */
+        post: operations["move_decks_api_v1_decks_bulk_move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/decks/bulk-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete Decks
+         * @description Delete several decks (admin). ``undo`` brings them back.
+         */
+        post: operations["delete_decks_api_v1_decks_bulk_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/decks/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Decks
+         * @description Bring deleted decks back exactly as they were, with folder, tags, notes, cover, favorite and ban list.
+         *
+         *     A deck whose name is taken by now is not brought back and is named in ``errors``.
+         */
+        post: operations["restore_decks_api_v1_decks_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/decks/{filename}": {
         parameters: {
             query?: never;
@@ -1013,7 +1135,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Deck
-         * @description Delete a deck (admin). The history keeps its cards.
+         * @description Delete a deck (admin). ``undo`` brings it back.
          */
         delete: operations["delete_deck_api_v1_decks__filename__delete"];
         options?: never;
@@ -1036,7 +1158,7 @@ export interface paths {
         head?: never;
         /**
          * Update Deck Metadata
-         * @description Favorite, tags, notes, format label and cover card.
+         * @description Favorite, tags, notes, format label, cover card and ban list.
          */
         patch: operations["update_deck_metadata_api_v1_decks__filename__metadata_patch"];
         trace?: never;
@@ -1154,7 +1276,7 @@ export interface paths {
         post: operations["create_deck_folder_api_v1_deck_folders_post"];
         /**
          * Delete Deck Folder
-         * @description Delete a folder (admin). The history keeps every deleted deck.
+         * @description Delete a folder (admin). Only decks are moved or deleted; with other files in it the folder stays.
          */
         delete: operations["delete_deck_folder_api_v1_deck_folders_delete"];
         options?: never;
@@ -3593,7 +3715,8 @@ export interface paths {
         put?: never;
         /**
          * Make Automatic Backup
-         * @description Make it now, for example after the one before the update failed. The answer is the job; see `/jobs`.
+         * @description Make one now, for example after the one before the update failed. It never takes the place of the last one from
+         *     before an update. The answer is the job; see `/jobs`.
          */
         post: operations["make_automatic_backup_api_v1_backup_automatic_post"];
         delete?: never;
@@ -4120,8 +4243,14 @@ export interface components {
             /** Bytes */
             bytes?: number | null;
             /**
+             * After Update
+             * @description The first try failed, so it was made after the new version had started
+             * @default false
+             */
+            after_update: boolean;
+            /**
              * Problem
-             * @description Why there is none from before this update
+             * @description Why there is none of this update
              */
             problem?: string | null;
         };
@@ -4163,6 +4292,63 @@ export interface components {
             unknown_cost_copies: number;
             /** Not Spread Unknown */
             not_spread_unknown: number;
+        };
+        /** BanListContent */
+        BanListContent: {
+            /** Name */
+            name?: string | null;
+            /**
+             * Type
+             * @description `classical` or `genesys` (points)
+             */
+            type?: string | null;
+            /** Date */
+            date?: string | null;
+            /** Max Points */
+            max_points?: number | null;
+            /**
+             * Cards
+             * @description Card id -> Forbidden, Limited, Semi-Limited, or points
+             */
+            cards: {
+                [key: string]: string;
+            };
+        };
+        /** BanListInfo */
+        BanListInfo: {
+            /** Name */
+            name: string;
+            /**
+             * Family
+             * @description Name without the date
+             */
+            family: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "limits" | "points";
+            /** Date */
+            date: string | null;
+            /**
+             * Own
+             * @description Saved by the owner; the automatic update never changes it
+             */
+            own: boolean;
+            /**
+             * Newest
+             * @description The newest list of its family
+             */
+            newest: boolean;
+            /** Cards */
+            cards: number;
+            /** Max Points */
+            max_points: number | null;
+            /**
+             * Unclear
+             * @description Why no deck can be called allowed under this list
+             */
+            unclear?: string | null;
         };
         /** BanlistSave */
         BanlistSave: {
@@ -4643,6 +4829,21 @@ export interface components {
              * @description Those that can still be brought back
              */
             deleted_scans: components["schemas"]["CardScan"][];
+        };
+        /** CardPrice */
+        CardPrice: {
+            /**
+             * Amount
+             * @description Decimal text: the cheapest printing
+             */
+            amount: string;
+            /** Currency */
+            currency: string;
+            /**
+             * Exact
+             * @description False: only a price of the card is known, not of one of its printings
+             */
+            exact: boolean;
         };
         /** CardScan */
         CardScan: {
@@ -5629,6 +5830,20 @@ export interface components {
              */
             discard_corrections: boolean;
         };
+        /** CurveStep */
+        CurveStep: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "level" | "rank" | "link";
+            /** Value */
+            value: number;
+            /** Main */
+            main: number;
+            /** Extra */
+            extra: number;
+        };
         /**
          * CustomCardCreate
          * @description A card that is not in the downloaded database.
@@ -5682,6 +5897,102 @@ export interface components {
              */
             choice: "keep" | "take_back";
         };
+        /** DeckArchetype */
+        DeckArchetype: {
+            /** Name */
+            name: string;
+            /**
+             * Cards
+             * @description Different cards
+             */
+            cards: number;
+            /**
+             * Copies
+             * @description In the Main and Extra Deck
+             */
+            copies: number;
+            /** Main */
+            main: number;
+            /** Extra */
+            extra: number;
+        };
+        /** DeckBulkError */
+        DeckBulkError: {
+            /**
+             * Folder
+             * @default main
+             */
+            folder: string;
+            /** Filename */
+            filename: string;
+            /** Error */
+            error: string;
+        };
+        /** DeckBulkMoveRequest */
+        DeckBulkMoveRequest: {
+            /** Decks */
+            decks: components["schemas"]["DeckRef"][];
+            /** Destination Folder */
+            destination_folder: string;
+        };
+        /** DeckBulkRequest */
+        DeckBulkRequest: {
+            /** Decks */
+            decks: components["schemas"]["DeckRef"][];
+        };
+        /** DeckBulkResult */
+        DeckBulkResult: {
+            /**
+             * Done
+             * @description Where the decks are now, or were
+             */
+            done: components["schemas"]["DeckRef"][];
+            /**
+             * Errors
+             * @description These decks are unchanged
+             */
+            errors: components["schemas"]["DeckBulkError"][];
+            /**
+             * Undo
+             * @description After deleting: what `POST /decks/restore` takes to bring the decks back
+             * @default []
+             */
+            undo: string[];
+        };
+        /**
+         * DeckCard
+         * @description One card of the deck. Alternate artworks count as their card.
+         */
+        DeckCard: {
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string | null;
+            /** Main */
+            main: number;
+            /** Extra */
+            extra: number;
+            /** Side */
+            side: number;
+            /**
+             * Owned
+             * @description Copies in the collection; null: no collection was chosen
+             */
+            owned: number | null;
+            /** Missing */
+            missing: number | null;
+            /**
+             * Allowed
+             * @description Copies the list allows; 3 without a list
+             */
+            allowed: number;
+            /**
+             * Points
+             * @description Per copy, only for a points list
+             */
+            points: number | null;
+            price: components["schemas"]["CardPrice"] | null;
+        };
         /** DeckChoices */
         DeckChoices: {
             /**
@@ -5704,6 +6015,29 @@ export interface components {
             /** Side */
             side?: number[];
         };
+        /** DeckCounts */
+        DeckCounts: {
+            /** Main */
+            main: number;
+            /** Extra */
+            extra: number;
+            /** Side */
+            side: number;
+            /**
+             * Monsters
+             * @description In the Main Deck, like `spells` and `traps`
+             */
+            monsters: number;
+            /** Spells */
+            spells: number;
+            /** Traps */
+            traps: number;
+            /**
+             * Unknown
+             * @description Copies in the whole deck that the card catalog does not know
+             */
+            unknown: number;
+        };
         /** DeckCreateRequest */
         DeckCreateRequest: {
             /** Main */
@@ -5724,30 +6058,36 @@ export interface components {
              */
             folder: string;
         };
-        /** DeckDetail */
-        DeckDetail: {
-            /** Main */
-            main?: number[];
-            /** Extra */
-            extra?: number[];
-            /** Side */
-            side?: number[];
+        /** DeckDeleted */
+        DeckDeleted: {
+            /** Message */
+            message: string;
             /**
-             * Revision
-             * @description Send it as `If-Match` when you replace the deck
+             * Undo
+             * @description What `POST /decks/restore` takes to bring the deck back
              */
-            revision: string;
-            /** Folder */
-            folder: string;
-            /** Filename */
-            filename: string;
-            /** Name */
-            name: string;
-            metadata?: components["schemas"]["DeckSummaryModel"] | null;
-            /** Warnings */
-            warnings?: string[];
-            /** Unknown Card Ids */
-            unknown_card_ids?: number[];
+            undo: string[];
+        };
+        /** DeckDetailsRequest */
+        DeckDetailsRequest: {
+            /** Favorite */
+            favorite?: boolean | null;
+            /** Tags */
+            tags?: string[] | null;
+            /** Notes */
+            notes?: string | null;
+            /** Format Label */
+            format_label?: string | null;
+            /**
+             * Cover Card Id
+             * @description null resets to the default cover
+             */
+            cover_card_id?: number | null;
+            /**
+             * Banlist
+             * @description A list, or a family such as `TCG` for its newest list; empty: no list; null: back to never chosen
+             */
+            banlist?: string | null;
         };
         /** DeckDuplicateRequest */
         DeckDuplicateRequest: {
@@ -5756,8 +6096,42 @@ export interface components {
             /** Target Folder */
             target_folder?: string | null;
         };
-        /** DeckImportRequest */
-        DeckImportRequest: {
+        /** DeckFolderDeleted */
+        DeckFolderDeleted: {
+            /** Deleted */
+            deleted: string;
+            /** Mode */
+            mode: string;
+            /** Moved */
+            moved: {
+                [key: string]: string;
+            }[];
+            /**
+             * Left
+             * @description What is still in the folder, as paths inside it
+             */
+            left: string[];
+            /**
+             * Errors
+             * @description Decks that could not be moved or deleted: `folder`, `filename` and `error`
+             * @default []
+             */
+            errors: {
+                [key: string]: string;
+            }[];
+            /**
+             * Folder Stays
+             * @description Something else than decks is in it, or a deck could not be moved. Nothing of that was deleted
+             */
+            folder_stays: boolean;
+            /**
+             * Undo
+             * @description What `POST /decks/restore` takes to bring the deleted decks and their folders back
+             */
+            undo: string[];
+        };
+        /** DeckImportOptions */
+        DeckImportOptions: {
             /**
              * Folder
              * @default main
@@ -5784,35 +6158,50 @@ export interface components {
              * @default false
              */
             overwrite: boolean;
-        };
-        /** DeckMetadataRequest */
-        DeckMetadataRequest: {
-            /** Favorite */
-            favorite?: boolean | null;
-            /** Tags */
-            tags?: string[] | null;
-            /** Notes */
-            notes?: string | null;
-            /** Format Label */
-            format_label?: string | null;
             /**
-             * Cover Card Id
-             * @description null resets to the default cover
+             * Keep Both
+             * @description If the name is taken, save under a free one instead of refusing
+             * @default false
              */
-            cover_card_id?: number | null;
+            keep_both: boolean;
         };
-        /** DeckMoveRequest */
-        DeckMoveRequest: {
-            /** Destination Folder */
-            destination_folder: string;
+        /**
+         * DeckImportPreview
+         * @description What an import would save. Nothing has been saved.
+         */
+        DeckImportPreview: {
+            /** Main */
+            main?: number[];
+            /** Extra */
+            extra?: number[];
+            /** Side */
+            side?: number[];
+            /** Name */
+            name: string;
+            /** Folder */
+            folder: string;
+            /**
+             * Exists
+             * @description A deck with this name is already in the folder
+             */
+            exists: boolean;
+            /**
+             * Free Name
+             * @description The name `keep_both` would use
+             */
+            free_name: string;
+            /** Total */
+            total: number;
+            /**
+             * Known
+             * @description Copies the card catalog knows
+             */
+            known: number;
+            /** Unknown Card Ids */
+            unknown_card_ids: number[];
         };
-        /** DeckRenameRequest */
-        DeckRenameRequest: {
-            /** New Name */
-            new_name: string;
-        };
-        /** DeckSummaryModel */
-        DeckSummaryModel: {
+        /** DeckInfo */
+        DeckInfo: {
             /** Key */
             key: string;
             /** Folder */
@@ -5857,6 +6246,290 @@ export interface components {
              * @default 0
              */
             updated_at: number;
+            /**
+             * Chosen Cover Id
+             * @description null: `cover_card_id` is only the default
+             */
+            chosen_cover_id?: number | null;
+            /**
+             * Banlist
+             * @description List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck
+             */
+            banlist?: string | null;
+        };
+        /** DeckLegality */
+        DeckLegality: {
+            /**
+             * Banlist
+             * @description The list that was used; null: none was chosen
+             */
+            banlist: string | null;
+            /**
+             * Family
+             * @description For example `TCG`
+             */
+            family: string | null;
+            /**
+             * Date
+             * @description Date of the list
+             */
+            date: string | null;
+            /**
+             * State
+             * @description `legal`: everything was checked. `within_limits`: the list allows the deck, but whether all its cards belong to the format was not checked. `not_checked`: no list was chosen, or `reason`
+             * @enum {string}
+             */
+            state: "legal" | "not_legal" | "within_limits" | "not_checked";
+            /**
+             * Reason
+             * @description What was not checked, as a sentence
+             */
+            reason?: string | null;
+            /**
+             * Problems
+             * @description Wrong sections, sizes and copies are named without a list too
+             */
+            problems: components["schemas"]["DeckProblem"][];
+            genesys?: components["schemas"]["GenesysPoints"] | null;
+            /**
+             * Unavailable
+             * @description The deck asks for this list, but the server does not have it
+             */
+            unavailable?: string | null;
+        };
+        /** DeckListItem */
+        DeckListItem: {
+            /** Key */
+            key: string;
+            /** Folder */
+            folder: string;
+            /** Filename */
+            filename: string;
+            /** Display Name */
+            display_name: string;
+            /** Main Count */
+            main_count: number;
+            /** Extra Count */
+            extra_count: number;
+            /** Side Count */
+            side_count: number;
+            /** Total Count */
+            total_count: number;
+            /** Owned Count */
+            owned_count: number;
+            /** Ownership Pct */
+            ownership_pct: number;
+            /** Cover Card Id */
+            cover_card_id?: number | null;
+            /**
+             * Favorite
+             * @default false
+             */
+            favorite: boolean;
+            /** Tags */
+            tags?: string[];
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /**
+             * Format Label
+             * @default
+             */
+            format_label: string;
+            /**
+             * Updated At
+             * @default 0
+             */
+            updated_at: number;
+            /**
+             * Chosen Cover Id
+             * @description null: `cover_card_id` is only the default
+             */
+            chosen_cover_id?: number | null;
+            /**
+             * Banlist
+             * @description List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck
+             */
+            banlist?: string | null;
+            /** @description null: see `unreadable` */
+            summary: components["schemas"]["DeckSummary"] | null;
+            /**
+             * Unreadable
+             * @description Why the file of this deck cannot be read
+             */
+            unreadable?: string | null;
+        };
+        /** DeckMoney */
+        DeckMoney: {
+            /**
+             * Amount
+             * @description Decimal text; null: no price is known at all
+             */
+            amount: string | null;
+            /** Currency */
+            currency: string;
+            /**
+             * Unpriced
+             * @description Copies without a known price. They are not in `amount`
+             */
+            unpriced: number;
+        };
+        /** DeckMoveRequest */
+        DeckMoveRequest: {
+            /** Destination Folder */
+            destination_folder: string;
+        };
+        /** DeckOwned */
+        DeckOwned: {
+            /** Needed */
+            needed: number;
+            /** Owned */
+            owned: number;
+            /** Missing */
+            missing: number;
+            /**
+             * Share
+             * @description 0 to 1; null for an empty deck
+             */
+            share: number | null;
+        };
+        /** DeckPage */
+        DeckPage: {
+            /** Main */
+            main?: number[];
+            /** Extra */
+            extra?: number[];
+            /** Side */
+            side?: number[];
+            /**
+             * Revision
+             * @description Send it as `If-Match` when you replace the deck
+             */
+            revision: string;
+            /** Folder */
+            folder: string;
+            /** Filename */
+            filename: string;
+            /** Name */
+            name: string;
+            metadata?: components["schemas"]["DeckInfo"] | null;
+            /** Warnings */
+            warnings?: string[];
+            /** Unknown Card Ids */
+            unknown_card_ids?: number[];
+        };
+        /** DeckProblem */
+        DeckProblem: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "too_many" | "not_allowed" | "not_in_format" | "too_many_points" | "wrong_section" | "too_few_cards" | "too_many_cards" | "unknown_card";
+            /** Card Id */
+            card_id?: number | null;
+            /** Name */
+            name?: string | null;
+            /** Section */
+            section?: ("main" | "extra" | "side") | null;
+            /** Found */
+            found: number;
+            /**
+             * Allowed
+             * @description The most copies, cards or points; for `too_few_cards` the fewest
+             */
+            allowed?: number | null;
+        };
+        /** DeckRef */
+        DeckRef: {
+            /**
+             * Folder
+             * @default main
+             */
+            folder: string;
+            /** Filename */
+            filename: string;
+        };
+        /** DeckRenameRequest */
+        DeckRenameRequest: {
+            /** New Name */
+            new_name: string;
+        };
+        /** DeckRestoreRequest */
+        DeckRestoreRequest: {
+            /**
+             * Undo
+             * @description `undo` of the answer to the deletion
+             */
+            undo: string[];
+        };
+        /**
+         * DeckSummary
+         * @description Counted from the cards; nothing here is an opinion about the deck.
+         */
+        DeckSummary: {
+            counts: components["schemas"]["DeckCounts"];
+            /**
+             * Archetypes
+             * @description Most frequent first. The catalog knows one archetype per card; cards without one are not listed
+             */
+            archetypes: components["schemas"]["DeckArchetype"][];
+            /**
+             * Main Archetype
+             * @description The most frequent archetype, if it has at least 4 copies
+             */
+            main_archetype: string | null;
+            /** Curve */
+            curve: components["schemas"]["CurveStep"][];
+            hand_traps: components["schemas"]["HandTraps"];
+            opening_hand: components["schemas"]["OpeningHand"];
+            /**
+             * Key Cards
+             * @description At most 6: the chosen cover, the main archetype, the Extra Deck, then the rest, each by copies
+             */
+            key_cards: components["schemas"]["KeyCard"][];
+            legality: components["schemas"]["DeckLegality"];
+            /** @description null: no collection was chosen */
+            owned: components["schemas"]["DeckOwned"] | null;
+            /** Missing */
+            missing: components["schemas"]["MissingCard"][];
+            /** @description The cheapest printing of every missing copy */
+            missing_cost: components["schemas"]["DeckMoney"] | null;
+            /** Card Ids */
+            card_ids: number[];
+            /**
+             * Automatic Text
+             * @description At most two sentences built from the numbers. May be empty
+             */
+            automatic_text: string;
+            /** @description Every copy at its cheapest printing. Not in the deck list */
+            value?: components["schemas"]["DeckMoney"] | null;
+            /**
+             * Cards
+             * @description Not in the deck list
+             */
+            cards?: components["schemas"]["DeckCard"][] | null;
+        };
+        /**
+         * DeckSummaryRequest
+         * @description Cards that need not be saved.
+         */
+        DeckSummaryRequest: {
+            /** Main */
+            main?: number[];
+            /** Extra */
+            extra?: number[];
+            /** Side */
+            side?: number[];
+            /** Collection */
+            collection?: string | null;
+            /** Storage */
+            storage?: string | null;
+            /** Banlist */
+            banlist?: string | null;
+            /** Cover Card Id */
+            cover_card_id?: number | null;
         };
         /** DeviceSession */
         DeviceSession: {
@@ -6231,17 +6904,6 @@ export interface components {
              */
             description: string;
         };
-        /** FolderDeleteResponse */
-        FolderDeleteResponse: {
-            /** Deleted */
-            deleted: string;
-            /** Mode */
-            mode: string;
-            /** Moved */
-            moved: {
-                [key: string]: string;
-            }[];
-        };
         /** FolderNodeModel */
         FolderNodeModel: {
             /** Path */
@@ -6269,6 +6931,11 @@ export interface components {
              * @default
              */
             description: string;
+            /**
+             * Problem
+             * @description Only on `main`: why notes, tags and folder colours are missing right now
+             */
+            problem?: string | null;
             /** Children */
             children?: components["schemas"]["FolderNodeModel"][];
         };
@@ -6289,6 +6956,20 @@ export interface components {
             icon?: string | null;
             /** Description */
             description?: string | null;
+        };
+        /** GenesysPoints */
+        GenesysPoints: {
+            /** Points */
+            points: number;
+            /** Limit */
+            limit: number | null;
+        };
+        /** HandTraps */
+        HandTraps: {
+            /** Copies */
+            copies: number;
+            /** Cards */
+            cards: components["schemas"]["NamedCopies"][];
         };
         /** HistoryStatus */
         HistoryStatus: {
@@ -6401,6 +7082,8 @@ export interface components {
         ImportList: {
             /** Imports */
             imports: components["schemas"]["ImportHead"][];
+            /** Unreadable */
+            unreadable: string[];
         };
         /** ImportOut */
         ImportOut: {
@@ -6633,6 +7316,28 @@ export interface components {
              * @description Copies in the collection now
              */
             now: number;
+            /**
+             * After
+             * @description Copies after saving them; null if a question comes first
+             */
+            after?: number | null;
+        };
+        /** KeyCard */
+        KeyCard: {
+            /** Card Id */
+            card_id: number;
+            /**
+             * Name
+             * @description null: the card catalog does not know this card
+             */
+            name: string | null;
+            /** Copies */
+            copies: number;
+            /**
+             * Image Id
+             * @description The artwork the deck uses
+             */
+            image_id: number;
         };
         /** LatestPrice */
         LatestPrice: {
@@ -6872,6 +7577,17 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** MissingCard */
+        MissingCard: {
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string | null;
+            /** Quantity */
+            quantity: number;
+            /** @description For one copy; null: unknown */
+            price: components["schemas"]["CardPrice"] | null;
+        };
         /** MoneyOut */
         MoneyOut: {
             /** Currency */
@@ -6908,6 +7624,18 @@ export interface components {
             /** Modified */
             modified: boolean;
             collection: components["schemas"]["Collection"];
+        };
+        /** NamedCopies */
+        NamedCopies: {
+            /** Card Id */
+            card_id: number;
+            /**
+             * Name
+             * @description null: the card catalog does not know this card
+             */
+            name: string | null;
+            /** Copies */
+            copies: number;
         };
         /** NeutralPicture */
         NeutralPicture: {
@@ -7121,6 +7849,20 @@ export interface components {
             unassigned: components["schemas"]["AssignResultOut"][];
             /** Scanning Into */
             scanning_into?: string | null;
+        };
+        /**
+         * OpeningHand
+         * @description Chance (0 to 1) of at least one such card; null: the Main Deck is smaller than the hand.
+         */
+        OpeningHand: {
+            /** Cards */
+            cards: number;
+            /** Monster */
+            monster: number | null;
+            /** Spell Or Trap */
+            spell_or_trap: number | null;
+            /** Hand Trap */
+            hand_trap: number | null;
         };
         /** OpeningList */
         OpeningList: {
@@ -7528,6 +8270,11 @@ export interface components {
              * @description File name of the collection last opened
              */
             collection?: string | null;
+            /**
+             * Owned From
+             * @description What sets, decks and the list of cards count as owned: the open collection (also if unset), all collections together, or nothing
+             */
+            owned_from?: ("open" | "all" | "none") | null;
             cards?: components["schemas"]["CardListChoices"];
             decks?: components["schemas"]["DeckChoices"];
             /**
@@ -7890,6 +8637,70 @@ export interface components {
             missing: string[];
             stock: components["schemas"]["StockOut"];
             price: components["schemas"]["PriceOut"] | null;
+        };
+        /** PullEntry */
+        PullEntry: {
+            /** Card Id */
+            card_id: number;
+            /** Card Name */
+            card_name: string;
+            /** Quantity To Pull */
+            quantity_to_pull: number;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Language */
+            language: string;
+            /** Condition */
+            condition: string;
+            /** First Edition */
+            first_edition: boolean;
+            /**
+             * Storage Location
+             * @description null: in no storage
+             */
+            storage_location: string | null;
+            /** Storage Position */
+            storage_position: string | null;
+        };
+        /** PullGroup */
+        PullGroup: {
+            /** Storage Location */
+            storage_location: string | null;
+            /** Total Cards */
+            total_cards: number;
+            /** Entries */
+            entries: components["schemas"]["PullEntry"][];
+        };
+        /**
+         * PullList
+         * @description Which copies to take out of which storage for a deck.
+         */
+        PullList: {
+            /** Total Cards Needed */
+            total_cards_needed: number;
+            /** Total Cards Owned */
+            total_cards_owned: number;
+            /** Total Cards Missing */
+            total_cards_missing: number;
+            /** Groups */
+            groups: components["schemas"]["PullGroup"][];
+            /** Missing Cards */
+            missing_cards: components["schemas"]["PullMissing"][];
+        };
+        /** PullMissing */
+        PullMissing: {
+            /** Card Id */
+            card_id: number;
+            /** Card Name */
+            card_name: string;
+            /** Needed */
+            needed: number;
+            /** Owned */
+            owned: number;
+            /** Missing */
+            missing: number;
         };
         /** PullOut */
         PullOut: {
@@ -8344,6 +9155,11 @@ export interface components {
              * @description The edits are saved, but their recovery file could not be removed: do not save it again
              */
             left_over: boolean;
+            /**
+             * Undo Id
+             * @description For `POST /undo`. Null if they also changed something that is no copy
+             */
+            undo_id?: string | null;
         };
         /**
          * ReviewAnswer
@@ -10541,6 +11357,11 @@ export interface components {
              * @default
              */
             reason: string;
+            /**
+             * Undo First
+             * @description The later change of the same cards that has to be undone before
+             */
+            undo_first?: string | null;
         };
         /** UndoInput */
         UndoInput: {
@@ -12584,7 +13405,10 @@ export interface operations {
     };
     list_banlists_api_v1_banlists_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description With date, kind and size instead of the names only */
+                details?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -12597,7 +13421,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": string[];
+                    "application/json": string[] | components["schemas"]["BanListInfo"][];
                 };
             };
             /** @description The request was refused */
@@ -12637,9 +13461,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["BanListContent"];
                 };
             };
             /** @description The request was refused */
@@ -12683,9 +13505,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["BanListContent"];
                 };
             };
             /** @description The request was refused */
@@ -13667,6 +14487,142 @@ export interface operations {
             };
         };
     };
+    summarize_deck_api_v1_decks_summary_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeckSummaryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckSummary"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_deck_summary_api_v1_decks__filename__summary_get: {
+        parameters: {
+            query?: {
+                /** @description Collection file to count owned and missing copies from */
+                collection?: string | null;
+                /** @description Only count copies in this storage (`__UNASSIGNED__` = none) */
+                storage?: string | null;
+                /** @description A ban list, or a family such as `TCG` for its newest one; empty: no list. Default: the list chosen for the deck */
+                banlist?: string | null;
+                /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
+                folder?: string;
+            };
+            header?: never;
+            path: {
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckSummary"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_pull_list_api_v1_decks__filename__pull_list_get: {
+        parameters: {
+            query: {
+                /** @description Collection file, e.g. `main.json` */
+                collection: string;
+                /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
+                folder?: string;
+            };
+            header?: never;
+            path: {
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PullList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_decks_api_v1_decks_get: {
         parameters: {
             query?: {
@@ -13682,6 +14638,10 @@ export interface operations {
                 collection?: string | null;
                 /** @description Only count copies in this storage (`__UNASSIGNED__` = none) */
                 storage?: string | null;
+                /** @description Add what each deck consists of, whether it is allowed and what is missing */
+                summary?: boolean;
+                /** @description With `summary`: the ban list for decks without a list of their own, as in `/decks/{filename}/summary` */
+                banlist?: string | null;
             };
             header?: never;
             path?: never;
@@ -13695,7 +14655,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeckSummaryModel"][];
+                    "application/json": components["schemas"]["DeckListItem"][] | components["schemas"]["DeckInfo"][];
                 };
             };
             /** @description The request was refused */
@@ -13737,7 +14697,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeckDetail"];
+                    "application/json": components["schemas"]["DeckPage"];
                 };
             };
             /** @description The request was refused */
@@ -13800,6 +14760,60 @@ export interface operations {
     };
     import_deck_api_v1_decks_import_post: {
         parameters: {
+            query?: {
+                /** @description Only say what would be saved */
+                preview?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeckImportOptions"];
+            };
+        };
+        responses: {
+            /** @description With `preview`: nothing was saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckImportPreview"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckPage"] | components["schemas"]["DeckImportPreview"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    move_decks_api_v1_decks_bulk_move_post: {
+        parameters: {
             query?: never;
             header?: never;
             path?: never;
@@ -13807,17 +14821,101 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DeckImportRequest"];
+                "application/json": components["schemas"]["DeckBulkMoveRequest"];
             };
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeckDetail"];
+                    "application/json": components["schemas"]["DeckBulkResult"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_decks_api_v1_decks_bulk_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeckBulkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckBulkResult"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    restore_decks_api_v1_decks_restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeckRestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckBulkResult"];
                 };
             };
             /** @description The request was refused */
@@ -13860,7 +14958,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeckDetail"];
+                    "application/json": components["schemas"]["DeckPage"];
                 };
             };
             /** @description The request was refused */
@@ -13910,7 +15008,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeckDetail"];
+                    "application/json": components["schemas"]["DeckPage"];
                 };
             };
             /** @description The request was refused */
@@ -13953,7 +15051,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessageResponse"];
+                    "application/json": components["schemas"]["DeckDeleted"];
                 };
             };
             /** @description The request was refused */
@@ -13990,7 +15088,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DeckMetadataRequest"];
+                "application/json": components["schemas"]["DeckDetailsRequest"];
             };
         };
         responses: {
@@ -14000,7 +15098,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeckSummaryModel"];
+                    "application/json": components["schemas"]["DeckInfo"];
                 };
             };
             /** @description The request was refused */
@@ -14047,7 +15145,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeckDetail"];
+                    "application/json": components["schemas"]["DeckPage"];
                 };
             };
             /** @description The request was refused */
@@ -14094,7 +15192,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeckDetail"];
+                    "application/json": components["schemas"]["DeckPage"];
                 };
             };
             /** @description The request was refused */
@@ -14141,7 +15239,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeckDetail"];
+                    "application/json": components["schemas"]["DeckPage"];
                 };
             };
             /** @description The request was refused */
@@ -14360,7 +15458,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FolderDeleteResponse"];
+                    "application/json": components["schemas"]["DeckFolderDeleted"];
                 };
             };
             /** @description The request was refused */
