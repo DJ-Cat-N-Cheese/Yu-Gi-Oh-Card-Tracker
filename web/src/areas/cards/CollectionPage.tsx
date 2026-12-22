@@ -13,6 +13,7 @@ import { lastChangesQuery } from "../../data/history";
 import { useUndoEntry } from "../../data/lastUndo";
 import { type Library, printingName } from "../../data/library";
 import { copiesIn, useMove } from "../../data/move";
+import { useOtherCollection } from "../../data/openCollection";
 import { useOwnedLibrary } from "../../data/openLibrary";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
 import { evaluate, type Result, rowPrice, SORT_LABELS, sortBy, type SortKey, type View } from "../../data/query/evaluate";
@@ -62,6 +63,10 @@ export function Component() {
   const [window_, setWindow] = useState<"breakdown" | "move">();
   const [ticked, setPicked] = useState<ReadonlySet<string>>();
   const picked = open.file ? ticked : undefined; // undefined: not selecting. All collections together are only for looking
+  useOtherCollection(open.file, () => {
+    setPicked(undefined);
+    setWindow((now) => (now === "move" ? undefined : now));
+  });
   const [isCreating, setIsCreating] = useState(false);
   const creating = collectionWindows.useLater(isCreating);
   const undo = useUndoEntry();

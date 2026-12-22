@@ -290,7 +290,7 @@ class ImportDraftService:
         read_source(draft, content, self.resolver, kind=kind)  # may take a while: others are not kept waiting
         if options is not None:
             self._set_options(draft, options)
-        if draft.options.collection is None:
+        if draft.options.collection is None and (options is None or "collection" not in options.model_fields_set):  # named as null: ask
             files = self.store.list_collections()
             draft.options.collection = files[0] if len(files) == 1 else None
         if request_id:
@@ -400,7 +400,7 @@ class ImportDraftService:
                     self._collection = (signature, self.store.load_collection(name))
                 state.collection = self._collection[1]
             except FileNotFoundError:
-                state.collection_problem = f"The collection {name} does not exist any more; choose another one."
+                state.collection_problem = f"The collection {os.path.splitext(name)[0]} does not exist any more. Choose another one."
             except ValueError:
                 state.collection_problem = f"The collection {name} cannot be read."
         plan = make_plan(draft, state)

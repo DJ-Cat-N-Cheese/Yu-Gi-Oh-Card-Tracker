@@ -1,8 +1,10 @@
 import type { QueryClient } from "@tanstack/react-query";
 
-import { collectionName, collectionsQuery } from "./openCollection";
+import { collectionName, collectionsQuery, lastShown, openNow, told } from "./openCollection";
 import { preferencesQuery } from "./preferences";
-import { fileRenamed, nameNow } from "./undo";
+import { say } from "../ui/say";
+import { fileRenamed } from "./renames";
+import { byName, without } from "./whichOpen";
 
 /** Two names with the same result are one file on Windows and macOS: `Straße` and `STRASSE`, `Café` however the accent is stored. */
 export const alike = (name: string) => name.normalize("NFC").toUpperCase().toLowerCase().normalize("NFC");
@@ -32,17 +34,44 @@ export function freeName(name: string, files: readonly string[]): string {
   return `${name} ${number}`;
 }
 
-/** What a file is called after every rename that this page knows of. */
-export const fileNow = (file: string): string => nameNow(`${file}#`).slice(0, -1);
-
 /** Puts a new list of collections in place at once, so that no page opens another one until it is loaded. */
 export function setCollections(client: QueryClient, change: (files: string[]) => string[]): void {
-  client.setQueryData(collectionsQuery.queryKey, (files) => files && change(files));
+  client.setQueryData(collectionsQuery.queryKey, (files) => files && change(files).toSorted(byName));
 }
 
-/** After a rename from this page. Whoever has it open goes on under the new name. */
+/** After a rename, from here or elsewhere. Whoever has it open goes on under the new name. The list and the choice change
+ * together: with only one of them new, another collection would be open for a moment. */
 export function collectionRenamed(client: QueryClient, from: string, to: string): void {
+  const now = (file: string) => (file === from ? to : file);
   fileRenamed(from, to);
+  client.setQueryData(preferencesQuery.queryKey, (old) => old && {
+    ...old, ...(old.collection && { collection: now(old.collection) }), ...(old.former_collections && { former_collections: old.former_collections.map(now) }),
+  });
   setCollections(client, (files) => [...files.filter((file) => file !== from && file !== to), to]);
-  client.setQueryData(preferencesQuery.queryKey, (old) => (old?.collection === from ? { ...old, collection: to } : old));
+}
+
+/** "'Main' was deleted. You are now in 'Trades'." `next`: undefined if none is on the page. */
+export function goneText(gone: string, next: string | null | undefined, how = "was deleted"): string {
+  const now = next === undefined ? "" : next === null ? " There is no collection now." : ` You are now in '${collectionName(next)}'.`;
+  return `'${collectionName(gone)}' ${how}.${now}`;
+}
+
+/** Before a deletion is sent from this page: whether that one is open. What becomes of it is then said with the deletion. */
+export function deletingHere(file: string): boolean {
+  if (lastShown() !== file) return false;
+  told.add(file);
+  return true;
+}
+
+/** After it. The same one opens as on every other device; the answer is that one, or undefined if `wasOpen` is false. */
+export function collectionDeleted(client: QueryClient, gone: string, wasOpen: boolean): string | null | undefined {
+  const files = client.getQueryData(collectionsQuery.queryKey) ?? [];
+  client.setQueryData(preferencesQuery.queryKey, (old) => old && { ...old, ...without(old, gone, files, gone) });
+  setCollections(client, (known) => known.filter((file) => file !== gone));
+  return wasOpen ? (openNow(client) ?? null) : undefined;
+}
+
+/** It was refused, or nobody knows. If another one is open already because of it, that has to be said now. */
+export function deletionFailed(client: QueryClient, file: string, wasOpen: boolean): void {
+  if (wasOpen && !told.delete(file) && lastShown() !== file) say(goneText(file, openNow(client)));
 }

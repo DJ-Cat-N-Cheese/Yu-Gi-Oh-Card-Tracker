@@ -45,6 +45,13 @@ def _older_choices() -> Dict[str, Any]:
 
 scan_session = ScanSession(os.path.join(storage.DATA_DIR, "scans"), os.path.join(storage.DATA_DIR, "scan_frames"), core=ScanCore(ygo_service),
                            old_queue=_older_queue, old_settings=_older_choices, take_over=OLDER_PAGES_ARE_GONE)
+def _collection_renamed(old: str, new: str) -> None:
+    """Cards go on to the collection that somebody chose for them. A deleted one stays named, so that the page asks."""
+    if scan_session.state.settings.collection == old:
+        scan_session.update_settings({"collection": new})
+
+
+persistence.rename_listeners.append(_collection_renamed)
 scan_session.was_read = lab_camera.finish_capture
 review_desk = ReviewDesk(scan_session, lambda: dict(ygo_service._cards_cache), _older_queue)
 scan_saver = ScanSaver(scan_session, raw_folder=os.path.join(storage.DATA_DIR, "scans", "raw_images"))

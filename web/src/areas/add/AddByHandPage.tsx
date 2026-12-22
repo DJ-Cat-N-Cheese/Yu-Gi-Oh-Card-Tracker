@@ -8,7 +8,7 @@ import { cardAddress } from "../../data/addresses";
 import { summarise } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
 import { idOfPrinting, type Library, printingName, printingPrice } from "../../data/library";
-import { collectionName } from "../../data/openCollection";
+import { collectionName, useOtherCollection } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { evaluate, SORT_LABELS, sortBy } from "../../data/query/evaluate";
 import { activeFilters, type Filter } from "../../data/query/filter";
@@ -60,6 +60,7 @@ export function Component() {
   const [copies, setCopies] = useNewCopies(library);
   const [window_, setWindow] = useState<"copies" | "deck" | "all" | "added">();
   const file = open.file ?? "";
+  useOtherCollection(open.file, () => setWindow(undefined));
   const add = useAddCopies(file);
   const added = useAdded(file);
   const known = useLines();

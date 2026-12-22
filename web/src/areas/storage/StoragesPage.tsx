@@ -9,6 +9,7 @@ import { setPicture, storageAddress, storagePhoto } from "../../data/addresses";
 import { useChoice } from "../../data/choice";
 import { useUndoEntry } from "../../data/lastUndo";
 import type { Library } from "../../data/library";
+import { useOtherCollection } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { usePreferences } from "../../data/preferences";
 import { overviewQuery, rowPicture } from "../../data/rowPicture";
@@ -50,6 +51,7 @@ export function Component() {
   const storages = useQuery({ ...storagesQuery(file ?? ""), enabled: file !== undefined });
   const [params, setParams] = useSearchParams();
   const [making, setMaking] = useState(false);
+  useOtherCollection(open.file, () => setMaking(false));
   const [last, setLast] = useChoice("storages.sort", START.name, ORDERS);
   const undo = useUndoEntry();
   const showPrices = usePreferences()?.cards?.prices ?? true;

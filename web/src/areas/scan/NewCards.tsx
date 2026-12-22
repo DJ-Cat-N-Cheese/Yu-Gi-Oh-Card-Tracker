@@ -31,7 +31,7 @@ export function NewCards({ settings, target, onChange }: NewCardsProps) {
   const ask = () => setOpen(true);
   return (
     <div className="scan-new">
-      <span className="small">New in</span> <b>{target.name || "no collection"}</b>
+      <span className="small">New in</span> <b>{target.name || (target.gone ? "choose a collection" : "no collection")}</b>
       <span>{condition}</span>
       <Place storage={defaults.storage} position={slot.enabled ? `P${slot.page}-S${slot.slot}` : null} />
       {(language || edition !== "ask") && (
@@ -55,6 +55,7 @@ function NewCardsForm({ settings: { defaults, same_for_all: same, auto_slot: slo
   return (
     <div className="scan-form">
       <Select label="Collection" value={file ?? ""} onChange={({ target: { value } }) => onChange({ collection: value, defaults: { storage: null } })}>
+        {!file && <option value="" disabled>Choose</option>}
         {(files ?? (file ? [file] : [])).map((one) => <option key={one} value={one}>{collectionName(one)}</option>)}
       </Select>
       <Select label="Storage" value={defaults.storage ?? ""} onChange={({ target: { value } }) => onChange({ defaults: { storage: value || null } })}>

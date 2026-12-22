@@ -10,6 +10,7 @@ is how packs fill up.
 from __future__ import annotations
 
 import logging
+import os
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -97,7 +98,12 @@ class OpeningFiler:
         running, settings = self._running(), self.session.state.settings
         if not running and not self._sealed():
             return None
-        return (tuple(sorted(running)), self._ticks(), self.openings.scanning_into(), tuple(settings.not_from), settings.collection)
+        return (tuple(sorted(running)), self._ticks(), self.openings.scanning_into(), tuple(settings.not_from), self._collection())
+
+    def _collection(self) -> Optional[str]:
+        """``None``: nobody has said where the cards go, or that collection is gone. They wait until somebody does."""
+        name = self.session.state.settings.collection
+        return name if name and os.path.exists(os.path.join(self.scanner.operations.store.data_dir, name)) else None
 
     def _ticks(self) -> int:
         """How many cards were ticked off. One that was scanned before can be among them."""

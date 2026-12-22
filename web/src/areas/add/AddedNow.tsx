@@ -43,7 +43,7 @@ export function AddedNow({ library, file, added, lines: known, lifts = false }: 
   return (
     <div className="add-now"><RightClick run={takeFrom(known)} whatIs={lineOf}><LargePicture>
       <List label="Added now">
-        {(all ? lines : lines.slice(0, AT_ONCE)).map(({ key, stack, before }) => <StackLine key={key} library={library} overview={overview} file={file} stack={stack} line={key} lines={known} lifts={lifts} before={before} />)}
+        {(all ? lines : lines.slice(0, AT_ONCE)).map(({ key, stack, before }) => <StackLine key={`${file} ${key}`} library={library} overview={overview} file={file} stack={stack} line={key} lines={known} lifts={lifts} before={before} />)}
       </List>
       {!all && lines.length > AT_ONCE && <Button small look="quiet" onClick={() => setAll(true)}>Show all {lines.length}</Button>}
     </LargePicture></RightClick></div>

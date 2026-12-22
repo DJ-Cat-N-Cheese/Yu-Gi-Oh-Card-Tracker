@@ -54084,6 +54084,36 @@
             "title": "Collection",
             "description": "File name of the collection last opened"
           },
+          "former_collections": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 255
+                },
+                "type": "array",
+                "maxItems": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Former Collections",
+            "description": "Which were open before it, the latest first: the first of them that is still there is open if `collection` is gone. Kept by the server; not to be changed"
+          },
+          "replaced_collection": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced Collection",
+            "description": "It was open and was deleted, so `collection` is open instead of it without anybody having chosen it. Until somebody does, pages ask where new cards go. Kept by the server; not to be changed"
+          },
           "owned_from": {
             "anyOf": [
               {

@@ -281,6 +281,18 @@ def _json_text(data: Any) -> str:
         return json.dumps(data, indent=2)
 
 
+def collection_order(filename: str) -> Tuple[str, str]:
+    """Collections by name. ``byName`` in ``web/src/data/whichOpen.ts`` sorts in the same way."""
+    return os.path.splitext(filename)[0].lower(), filename
+
+
+def collections_in(folder: str) -> List[str]:
+    """In the same order everywhere: the first one can be opened by itself."""
+    if not os.path.exists(folder):
+        return []
+    return sorted((name for name in os.listdir(folder) if name.endswith((".json", ".yaml", ".yml"))), key=collection_order)
+
+
 class PersistenceManager:
     def __init__(
         self,
@@ -339,11 +351,8 @@ class PersistenceManager:
             return {"meta": {}, "entries": {}, "storage": {}}
 
     def list_collections(self) -> List[str]:
-        """Returns a list of available collection filenames."""
-        if not os.path.exists(self.data_dir):
-            return []
-        files = [f for f in os.listdir(self.data_dir) if f.endswith(('.json', '.yaml', '.yml'))]
-        return files
+        """The file names of the collections, by name."""
+        return collections_in(self.data_dir)
 
     def load_collection(self, filename: str) -> Collection:
         """Loads a collection from a JSON or YAML file."""
@@ -630,8 +639,8 @@ class PersistenceManager:
             self._remember_collection_snapshot(filepath, None)
             audit_snapshots.record_collection_change(filename, before, None, {"merged_into": into.file} if into else None)
             self._merges("deleted", filename, into, change)
+            self._tell(self.delete_listeners, filename, change)  # first: whoever hears the news asks which one is open now
             live.publish(f"collection:{filename}", "removed", {"file": filename})
-            self._tell(self.delete_listeners, filename, change)
 
     def holds(self, filename: str, text: str) -> bool:
         """Whether the file is there with exactly this content."""

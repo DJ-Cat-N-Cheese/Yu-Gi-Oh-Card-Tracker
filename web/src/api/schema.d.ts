@@ -15372,6 +15372,16 @@ export interface components {
              */
             collection?: string | null;
             /**
+             * Former Collections
+             * @description Which were open before it, the latest first: the first of them that is still there is open if `collection` is gone. Kept by the server; not to be changed
+             */
+            former_collections?: string[] | null;
+            /**
+             * Replaced Collection
+             * @description It was open and was deleted, so `collection` is open instead of it without anybody having chosen it. Until somebody does, pages ask where new cards go. Kept by the server; not to be changed
+             */
+            replaced_collection?: string | null;
+            /**
              * Owned From
              * @description What sets, decks and the list of cards count as owned: the open collection (also if unset), all collections together, or nothing
              */

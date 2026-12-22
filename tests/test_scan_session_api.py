@@ -349,3 +349,11 @@ def test_changing_needs_the_write_scope(app, method, path):
 def test_looking_needs_the_read_scope(app, path):
     assert app.browser(signed_in=False).get(API + path).status_code == 401
     assert app.browser(signed_in=False).get(API + path, headers=app.bearer("read")).status_code in (200, 404)
+
+
+def test_the_collection_for_new_cards_keeps_its_place_under_a_new_name(app):
+    scanning.scan_session.update_settings({"collection": "main.json"})
+    scanning._collection_renamed("other.json", "else.json")
+    assert scanning.scan_session.state.settings.collection == "main.json"
+    scanning._collection_renamed("main.json", "new.json")
+    assert scanning.scan_session.state.settings.collection == "new.json"

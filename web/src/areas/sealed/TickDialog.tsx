@@ -36,11 +36,12 @@ function Fields({ opening, start, onChoose }: TickProps) {
   const { library } = useOpenLibrary();
   const last = usePreferences()?.new_copies;
   const session = useQuery(sessionQuery).data;
-  const { file, files = [] } = useOpenCollection();
+  const { file, files = [], replaced } = useOpenCollection();
   // The scanned cards of it are in the collection of the scan session, so the others belong there too.
   const isScanned = session?.products.scanning_into === opening.id || opening.pulls.some(({ source_ref: ref }) => ref && !ref.startsWith("tick:"));
   const [chosen, setFile] = useState(start?.collection);
-  const collection = [chosen, isScanned && session?.settings.collection, file].find((one) => one && files.includes(one)) || files[0] || "";
+  const wanted = chosen ?? ((isScanned && session?.settings.collection) || (replaced ? undefined : file));
+  const collection = wanted && files.includes(wanted) ? wanted : ""; // if it is gone, no other one is taken for it
   const [language, setLanguage] = useState(start?.language ?? opening.language ?? last?.language ?? "EN");
   const [condition, setCondition] = useState<string>(start?.condition ?? last?.condition ?? BEST_KNOWN);
   const [first, setFirst] = useState(start?.first_edition ?? false); // never preselected: it is worth money and easily overlooked
@@ -55,7 +56,8 @@ function Fields({ opening, start, onChoose }: TickProps) {
   return (
     <form id={FORM} className="sealed-form" noValidate onSubmit={(event) => { event.preventDefault(); submit(); }}>
       <p className="small">Asked once. Cards you scanned already are not added again.</p>
-      <Select label="Collection" value={collection} error={collection === "" ? "There is no collection yet. Make one first" : undefined} onChange={({ target }) => setFile(target.value)}>
+      <Select label="Collection" value={collection} error={collection !== "" ? undefined : files.length === 0 ? "There is no collection yet. Make one first" : "Choose a collection"} onChange={({ target }) => setFile(target.value)}>
+        {collection === "" && <option value="" disabled>Choose</option>}
         {files.map((name) => <option key={name} value={name}>{collectionName(name)}</option>)}
       </Select>
       <Select label="Storage" value={storage} error={error ? `The storages could not be loaded. ${messageOf(error)}` : undefined} onChange={({ target }) => setPlace(target.value)}>

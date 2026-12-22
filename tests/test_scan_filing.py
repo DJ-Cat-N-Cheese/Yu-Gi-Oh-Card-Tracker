@@ -455,3 +455,15 @@ def test_a_full_disk_at_the_undo_list_does_not_deny_what_is_saved(box, monkeypat
     assert box.filer.say({"a": box.session.item("a").revision}, None) and packs(box, opening) == {}
     box.filer.say({"a": box.session.item("a").revision}, opening)
     assert box.filer.take_out("a", box.session.item("a").revision) and copies(box) == 0
+
+
+def test_cards_wait_while_their_collection_is_gone_and_go_into_no_other_one(box):
+    opening = box.running_box()
+    box.store.save_collection(Collection(name="other"), "other.json")
+    box.store.delete_collection("main.json")
+    box.desk.scan(tde("a"))
+    assert states(box) == {"a": ("ready", None)}
+    assert packs(box, opening) == {} and box.store.load_collection("other.json").cards == []
+    box.session.update_settings({"collection": "other.json"})
+    box.desk.work()
+    assert box.session.item("a").collection == "other.json" and packs(box, opening) == {"a": 1}

@@ -13,7 +13,7 @@ import { useUndoEntry } from "../../data/lastUndo";
 import { entryOf, groupOf, idOfPrinting, type Library, printingName, printingPrice, printingWithId } from "../../data/library";
 import type { CardScan } from "../../data/query/pictures";
 import { useRowsInUse } from "../../data/rowsInUse";
-import { collectionName, useOpenCollection } from "../../data/openCollection";
+import { collectionName, useOpenCollection, useOtherCollection } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
@@ -118,6 +118,7 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
   };
   // `?add=1`: from a list of cards that are missing. The window opens with the printing that was chosen there.
   const [open, setOpen] = useState<Window | undefined>(() => (params.has("add") ? { is: "add", printing: chosen === undefined ? undefined : id } : undefined));
+  useOtherCollection(file, () => setOpen((now) => (now?.is === "edit" ? undefined : now))); // the one for a new copy asks
   const close = () => {
     setOpen(undefined);
     if (params.has("add")) {

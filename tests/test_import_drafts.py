@@ -824,3 +824,11 @@ def test_the_same_key_with_another_kind_is_another_request(imports):
     imports.create(b"1 Test Dragon", "", request_id="kind-1")
     with pytest.raises(ConflictError):
         imports.create(b"1 Test Dragon", "", kind="card_list", request_id="kind-1")
+
+
+def test_the_only_collection_is_taken_unless_the_page_wants_to_ask(imports):
+    """`null` by name: the collection that was open is gone, and the page shows another one in its place."""
+    text = "name,set_code,quantity\nTest Dragon,TDE-EN001,1"
+    assert read(imports, text).draft.options.collection == "main.json"
+    asked = read(imports, text + "\n", collection=None)
+    assert asked.draft.options.collection is None and asked.plan.block_reason == "Choose the collection."

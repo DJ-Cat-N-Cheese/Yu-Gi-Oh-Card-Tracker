@@ -5,18 +5,23 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
 from src.core import persistence as persistence_module
 from src.core.file_locks import lock_for
-from src.core.persistence import persistence
+from src.core.persistence import collection_order, collections_in, persistence
 
 logger = logging.getLogger(__name__)
 MOST_CHOICES = 200
+MOST_FORMER = 20
 
 
 def preferences_path() -> str:
     return os.path.join(persistence_module.DATA_DIR, "preferences.json")
+
+
+def _files() -> List[str]:
+    return collections_in(os.path.join(persistence_module.DATA_DIR, "collections"))
 
 
 def load_preferences() -> Dict[str, Any]:
@@ -32,18 +37,44 @@ def load_preferences() -> Dict[str, Any]:
     return stored if isinstance(stored, dict) else {}
 
 
+def open_collection(stored: Dict[str, Any], files: List[str]) -> Optional[str]:
+    """Which collection is open: the one chosen last; if it is gone the last one that was open before it, and otherwise the
+    first by name. The web app finds the same one (``openFile`` in ``web/src/data/whichOpen.ts``)."""
+    return next((name for name in (stored.get("collection"), *_former(stored)) if name in files), files[0] if files else None)
+
+
+def _former(stored: Dict[str, Any]) -> List[str]:
+    former = stored.get("former_collections")
+    return [name for name in former if isinstance(name, str)] if isinstance(former, list) else []
+
+
 def collection_renamed(old: str, new: str) -> None:
-    """The collection last opened stays open under its new file name."""
+    """A collection stays open, or stays the one that was open before, under its new file name."""
     with lock_for(preferences_path()):
-        if load_preferences().get("collection") == old:
-            update_preferences({"collection": new})
+        stored = load_preferences()
+        former = [new if name == old else name for name in _former(stored)]
+        if stored.get("collection") == old or former != _former(stored):
+            _store({**stored, "collection": new if stored.get("collection") == old else stored.get("collection"), "former_collections": former})
+
+
+def collection_deleted(gone: str, _change: Any = None) -> None:
+    """If it was the open one, the one before it is open now, on every device. ``replaced_collection`` stays until somebody
+    chooses a collection: whatever new cards went to without anybody naming a collection has to ask."""
+    with lock_for(preferences_path()):
+        stored, files = load_preferences(), _files()
+        if open_collection(stored, sorted({*files, gone}, key=collection_order)) == gone:
+            now = open_collection({**stored, "collection": None}, files)
+            _store({**stored, "collection": now, "former_collections": [name for name in _former(stored) if name != now], "replaced_collection": gone})
 
 
 def update_preferences(changes: Dict[str, Any]) -> Dict[str, Any]:
     """Merge ``changes`` one level deep and store the result. ``None`` forgets a choice."""
-    path = preferences_path()
-    with lock_for(path):
+    with lock_for(preferences_path()):
         stored = load_preferences()
+        if changes.get("collection"):
+            was = open_collection(stored, _files())
+            former = [name for name in dict.fromkeys([was, *_former(stored)]) if name and name != changes["collection"]]
+            changes = {**changes, "former_collections": former[:MOST_FORMER], "replaced_collection": None}
         for name, value in changes.items():
             if isinstance(value, dict) and isinstance(stored.get(name), dict):
                 stored[name] = {**stored[name], **value}
@@ -51,5 +82,13 @@ def update_preferences(changes: Dict[str, Any]) -> Dict[str, Any]:
                 stored[name] = value
         if isinstance(stored.get("choices"), dict):  # these names come and go with the pages
             stored["choices"] = dict([(name, value) for name, value in stored["choices"].items() if value is not None][-MOST_CHOICES:])
-        persistence._atomic_write_text(path, lambda file: json.dump(stored, file, indent=2, ensure_ascii=False))
+        _store(stored)
     return stored
+
+
+def _store(stored: Dict[str, Any]) -> None:
+    persistence._atomic_write_text(preferences_path(), lambda file: json.dump(stored, file, indent=2, ensure_ascii=False))
+
+
+persistence.rename_listeners.append(collection_renamed)
+persistence.delete_listeners.append(collection_deleted)

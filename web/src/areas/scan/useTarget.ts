@@ -6,9 +6,11 @@ import { collectionName, useOpenCollection } from "../../data/openCollection";
 import { sessionQuery } from "../../data/scan";
 
 export interface Target {
-  /** Where the cards go. undefined: not known yet; null: there is no collection. */
+  /** Where the cards go. undefined: not known yet, or `gone`; null: there is no collection. */
   file: string | null | undefined;
   name: string;
+  /** The one they were to go to, if it was deleted. No other one is taken for it: somebody has to choose. */
+  gone: string | undefined;
   files: string[] | undefined;
   /** The catalog with this collection; undefined while it loads. */
   library: Library | undefined;
@@ -19,7 +21,8 @@ export function useTarget(): Target {
   const { data: session } = useQuery(sessionQuery);
   const open = useOpenCollection();
   const chosen = session?.settings.collection;
-  const file = chosen && (!open.files || open.files.includes(chosen)) ? chosen : session && open.file;
+  const gone = !open.files || open.files.length === 0 ? undefined : chosen ? (open.files.includes(chosen) ? undefined : chosen) : session && open.replaced;
+  const file = gone ? undefined : open.files?.length === 0 ? null : (chosen ?? (session && open.file));
   const { library } = useLibrary(file ?? undefined);
-  return { file, name: file ? collectionName(file) : "", files: open.files, library };
+  return { file, name: file ? collectionName(file) : "", gone, files: open.files, library };
 }

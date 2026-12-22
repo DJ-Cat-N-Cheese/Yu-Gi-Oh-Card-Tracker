@@ -163,7 +163,7 @@ async def get_compact_collection(filename: str, if_none_match: str = Header(""))
     try:
         revision, collection = await _io_bound(_read_collection, name)
     except FileNotFoundError:
-        raise common.not_found("Collection not found") from None
+        raise common.collection_gone(name) from None
     except ValueError as error:
         raise common.bad_request(str(error)) from error
     headers = {"ETag": f'"{revision}"', "Cache-Control": "private, no-cache"}
@@ -194,5 +194,5 @@ async def change_preferences(changes: Preferences) -> Any:
     """Change the named choices and keep the others. ``null`` forgets one."""
     if changes.collection is not None:
         common.safe_collection_filename(changes.collection)
-    stored = await _io_bound(preferences.update_preferences, changes.model_dump(exclude_unset=True))
+    stored = await _io_bound(preferences.update_preferences, changes.model_dump(exclude_unset=True, exclude={"former_collections", "replaced_collection"}))
     return _valid_preferences(stored)

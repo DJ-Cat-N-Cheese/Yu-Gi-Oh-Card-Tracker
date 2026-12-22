@@ -2,9 +2,11 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { type CollectionTask, collectionWindows as windows } from "../areas/cards";
-import { collectionName, type OwnedFrom, useOpenCollection } from "../data/openCollection";
+import { goneText } from "../data/collectionNames";
+import { collectionName, type OwnedFrom, useCollectionGone, useOpenCollection } from "../data/openCollection";
 import { Waiting } from "../ui/Dialog";
 import { MenuButton, type MenuEntry } from "../ui/Menu";
+import { say } from "../ui/say";
 
 /** The pages that only count or show copies, and what they can count from besides the open collection. */
 const COUNTS_FROM: Record<string, Exclude<OwnedFrom, "open">[]> = { "/": ["all"], "/cards": ["all"], "/sets": ["all", "none"], "/decks": ["all", "none"] };
@@ -32,12 +34,13 @@ export function CollectionChooser({ path }: { path: string }) {
   useCollectionInAddress(files, choose);
   const [task, setTask] = useState<CollectionTask>();
   const { module: parts, failed } = windows.useLater(task !== undefined);
-  if (file === undefined || !files) return null;
-  const close = () => setTask(undefined);
   // The page of one set counts like the list of sets.
-  const others = (COUNTS_FROM[`/${path.split("/")[1]}`] ?? []).filter((one) => one !== "all" || files.length > 1);
+  const others = (COUNTS_FROM[`/${path.split("/")[1]}`] ?? []).filter((one) => one !== "all" || (files?.length ?? 0) > 1);
   const isCard = path.startsWith("/cards/"); // its copies can be changed, so it is about one collection
   const now = !isCard && from !== "open" && others.includes(from) ? from : "open";
+  useCollectionGone((gone, next, isDeleted) => say(goneText(gone, now === "open" ? next : undefined, isDeleted ? undefined : "is not there any more")));
+  if (file === undefined || !files) return null;
+  const close = () => setTask(undefined);
   const name = now === "open" ? (file ? collectionName(file) : "No collection yet") : WORDS[now];
   const entries: MenuEntry[] = files.map((other) => ({
     label: collectionName(other),

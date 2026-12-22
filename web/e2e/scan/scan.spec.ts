@@ -785,3 +785,18 @@ test("several cards take what is set for new cards, and the choice is remembered
   await expect(dialog).toBeHidden();
   expect(await items(page)).toMatchObject([{ storage: "Staples Box", condition: "Near Mint" }, { storage: "Staples Box", condition: "Near Mint" }]);
 });
+
+test("if the collection for the cards is deleted, the page asks and takes no other one", async ({ page }) => {
+  const file = await emptySession(page, "Gone");
+  const next = await emptyCollection(page, "Next");
+  await scanned(page, { number: 3 });
+  await change(page, "DELETE", `/collections/${encodeURIComponent(file)}`, undefined);
+  await page.goto("/scan");
+  const where = page.getByLabel(/was deleted\. Save these cards to$/);
+  await expect(where).toHaveValue("");
+  await expect(page.getByText("choose a collection")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Save \d/ })).toBeHidden();
+  await where.selectOption(next);
+  await page.getByRole("button", { name: /^Save \d/ }).click();
+  await expect.poll(() => copiesIn(page, next)).toBe(1);
+});

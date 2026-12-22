@@ -13,6 +13,7 @@ import { lastChangesQuery } from "../../data/history";
 import { useUndoEntry } from "../../data/lastUndo";
 import { type Library, printingName, traitsOf } from "../../data/library";
 import { copiesIn, type Place, type Target, useMove } from "../../data/move";
+import { useOtherCollection } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { comparePositions, positionWords, readSection, readSlot, sectionPosition } from "../../data/positions";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
@@ -73,6 +74,12 @@ function StorageView({ name }: { name: string }) {
   const [part, setPart] = useState<number>(); // of a single stack: so many copies
   const [window_, setWindow] = useState<"move" | "edit" | "delete">();
   const [asked, setAsked] = useState<{ anchor: HTMLElement; label: string; entries: MenuEntry[] }>();
+  useOtherCollection(open.file, () => {
+    setPicked(undefined);
+    setPart(undefined);
+    setWindow(undefined);
+    setAsked(undefined);
+  });
   const navigate = useNavigate();
   const phone = useMedia("(max-width: 699px)");
   const undo = useUndoEntry();
