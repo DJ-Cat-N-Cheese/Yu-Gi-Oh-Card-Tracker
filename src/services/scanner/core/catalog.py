@@ -156,8 +156,9 @@ class NameMatch:
 
     @property
     def confirmed(self) -> bool:
-        """Title, effect text and what the card says about itself all agree: as good as its artwork."""
-        return self.title >= .9 and self.text >= .5 and self.facts >= 10
+        """Title, effect text and what the card says about itself all agree: as good as its artwork. The title in full:
+        cards of a series ("LV2", "LV4") differ in one character and share the rest."""
+        return self.title >= .97 and self.text >= .5 and self.facts >= 10
 
 
 class CoreCatalog:

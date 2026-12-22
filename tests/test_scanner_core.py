@@ -1165,6 +1165,30 @@ def test_a_code_one_digit_off_is_not_taken_for_the_listed_one(tmp_path, neighbou
     assert evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net).code() == accepted
 
 
+@pytest.mark.parametrize("other, located, scores, accepted", [
+    ("TSTB-EN044", True, {}, "TSTA-EN023"),                                     # too blurred for the network, and nothing alike
+    ("TSTA-EN025", True, {}, None), ("TSTC-EN023", True, {}, None),             # one misread character could make it of the other
+    ("TSTB-EN044", False, {}, None),                                            # which card it is, is not certain itself
+    ("TSTB-EN044", True, {"TSTA-EN023": -5., "TSTA-EN026": -2.}, None),         # the network clearly sees another one
+    ("TSTB-EN044", True, None, None)])                                          # nobody had a second look
+def test_a_code_read_once_is_enough_if_no_other_printing_is_like_it(tmp_path, other, located, scores, accepted):
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", other], None if scores is None else SeesText(scores), lower=[line("TSTA-EN023", 760, 40)])
+    evidence.located = located
+    assert evidence.code() == accepted
+
+
+def test_the_neighbour_in_a_series_is_not_as_good_as_its_artwork():
+    """"LV2" and "LV4" share type, effect and all but one character of the title; the one printed may be missing in the catalogue."""
+    from src.services.scanner.core.catalog import NameMatch
+    sure = NameMatch(None, 1., .9, False, "EN", True, False, 12.)
+    assert sure.confirmed and not replace(sure, title=.96).confirmed
+
+
+def test_the_only_rarity_of_a_likely_code_is_shown_but_not_certain(tmp_path):
+    item = suggested(tmp_path, "TSTA-EN001", pictures="a", sets=("TSTA-EN001", "TSTA-EN007"))
+    assert (item.set_code.state, item.rarity.value, item.rarity.state, item.state) == ("suggested", "Common", "suggested", "needs_review")
+
+
 def test_a_code_cannot_be_on_a_card_if_only_others_have_it_or_no_set_does():
     catalog = CoreCatalog({"en": [record(1, "Tin Owl", LANTERN, [("TSTA-EN023", "Common"), ("OLD-012", "Common"), ("TSTB-EN050", "Common")]),
                                   record(2, "Tin Fox", CLOCK, [("TSTA-EN025", "Common"), ("OLD-013", "Common"), ("TSTB-EN050", "Rare")])]})
@@ -1779,8 +1803,10 @@ def test_the_edition_question_says_what_was_seen(table, states, hint):
     """Nothing seen is no contradiction, but no proof either: a choice for the whole session must not fill it."""
     session, reader, cards = table
     session.net = edition_net(states * 2) if states else None
+    reader.show("Lantern Keeper Ondra", LANTERN, None if states else "TSTA-EN001", edition=False)       # read once is enough
+    look(session, cards[10000001], "a")
     reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001", edition=False)
-    item = look(session, cards[10000001], "a", "b")
+    item = look(session, cards[10000001], "b")
     assert (item.state, item.open) == ("needs_review", ("edition",))
     assert (item.first_edition.value, item.first_edition.options) == (None, hint)
     # The word alone is no "1st", so that is asked. Another line is an answer, unless a second line was read, too.
@@ -1840,7 +1866,8 @@ def suggested(tmp_path, code, scores=None, text=LANTERN, sets=("TSTA-EN001", "TS
 def test_a_code_is_proposed_as_complete_only_if_it_was_read(tmp_path):
     """The name alone says nothing about which printing it is, and a guess must not look like an answer."""
     assert suggested(tmp_path, "TSTA-EN001").proposal.complete
-    assert not suggested(tmp_path, "TSTA-EN001", pictures="a").proposal.complete        # one reading may be wrong
+    near = "TSTA-EN001", "TSTA-EN007"
+    assert not suggested(tmp_path, "TSTA-EN001", pictures="a", sets=near).proposal.complete     # one reading may be wrong
     assert suggested(tmp_path, "TSTA-EN001", {"TSTA-EN001": -2.}, pictures="a").proposal.complete
     item = suggested(tmp_path, None)
     assert (item.proposal.set_code, item.proposal.rarity, item.proposal.language, item.proposal.complete) == (

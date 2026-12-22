@@ -668,6 +668,13 @@ class PrintEvidence:
             self._leads[key] = own - max(total.values(), default=own)
         return self._leads[key]
 
+    def _stands_alone(self, code: str) -> bool:
+        """Every other code of this card differs in two characters or more, so one misread character makes none of the other.
+        Read once is then enough, if the network had a look at it as well."""
+        own = fold(code)
+        return self._net is not None and bool(self._views) and all(len(other) != len(own) or sum(map(str.__ne__, other, own)) >= 2
+                   for other in map(fold, self.spellings) if other != own)
+
     def code(self) -> Optional[str]:
         """The one code the evidence supports, or None. Never the least bad of several."""
         if self._final is not None:
@@ -685,7 +692,7 @@ class PrintEvidence:
             return None
         if any(fold(read) != fold(code) and not self._impossible(read) for read in self.free):
             return None                             # read differently at the same place, if only once
-        if self._proofs[code] >= 2:
+        if self._proofs[code] >= 2 or self._proofs[code] and self.located and self._stands_alone(code):
             # The reader may repeat an error. Where the network clearly sees another code, it is a question.
             return code if self._net is None or not self._views or self._lead(code) > -self.NEIGHBOUR_LEAD else None
         fits = self._net is not None and self._views and self._best_fit > self.CODE_FIT

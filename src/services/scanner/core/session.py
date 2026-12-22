@@ -945,7 +945,8 @@ class ScanSession:
         possible_rarities, complete = card.rarities(set_code.value) if printings else (set(), False)
         rarities = by_likelihood(possible_rarities)
         one_rarity = complete and len(rarities) == 1
-        rarity = Value(rarities[0], "certain") if code and one_rarity else Value(None, "unknown", rarities)
+        # With a likely code it is as likely as that: shown beside it, not left empty.
+        rarity = Value(rarities[0], "certain" if code else "suggested") if one_rarity else Value(None, "unknown", rarities)
         spoken = code_language(code) if code else None
         language = Value(spoken or placed.language, "suggested")
         edition = self._edition_of(evidence, printings)
