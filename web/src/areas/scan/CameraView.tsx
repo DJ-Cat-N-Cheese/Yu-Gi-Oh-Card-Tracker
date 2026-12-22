@@ -9,7 +9,8 @@ import type { Rotation } from "./capture";
 import { GUIDE, HEIGHT, type Outline } from "./follow";
 import { onPlane, placeInView, type Plane } from "./frames";
 import { SOUND } from "./icons";
-import { ItemPrinting, Place } from "./ItemRow";
+import { ItemPrinting, ItemProduct, Place } from "./ItemRow";
+import { NotFromHere } from "./ProductPanel";
 import { cameraPossible, type Camera } from "./useCamera";
 import type { Scanner } from "./useScanner";
 
@@ -51,10 +52,11 @@ export function CameraView({ scanner, video, library, rotation, sound, onSound, 
               <span className="txt">
                 <b>{latest.name ?? "Not recognized"}</b>
                 <ItemPrinting item={latest} library={library} />
-                {latest.position && <Place storage={latest.storage} position={latest.position} />}
+                {latest.product ? <ItemProduct item={latest} /> : latest.position && <Place storage={latest.storage} position={latest.position} />}
               </span>
+              <NotFromHere item={latest} />
               {latest.state === "reading" ? <span className="spin" aria-hidden="true" /> : (
-                <span className={latest.state === "ready" ? "scan-good" : "scan-asks"}><Icon name={latest.state === "ready" ? "check" : "warning"} /></span>
+                <span className={latest.state === "needs_review" ? "scan-asks" : "scan-good"}><Icon name={latest.state !== "needs_review" ? "check" : "warning"} /></span>
               )}
             </div>
           )}

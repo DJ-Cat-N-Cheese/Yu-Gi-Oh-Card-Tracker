@@ -44,6 +44,12 @@ export function ItemMarks({ item, library, place = false }: { item: Item; librar
   );
 }
 
+/** From which opened product and pack it came. */
+export function ItemProduct({ item: { product, state } }: { item: Item }) {
+  if (!product) return state === "saved" ? <span className="scan-from"><Icon name="check" />Saved</span> : null;
+  return <span className="scan-from"><Icon name="sealed" />{product.name}, {product.pack === 0 ? "in every copy" : `pack ${product.pack}`}</span>;
+}
+
 export const ItemThumb = ({ item }: { item: Item }) => <Thumb picture={item.image_id === null ? undefined : cardPicture(item.image_id)} />;
 
 /** What is unsure about a card, instead of its price: one word below the sign, so that the row keeps its lines. The whole of it for a screen reader. */

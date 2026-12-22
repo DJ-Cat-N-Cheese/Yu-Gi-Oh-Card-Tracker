@@ -24,6 +24,7 @@ import { VirtualList } from "../../ui/Virtual";
 import { type Asked, ASKS, KINDS, nextOf, type Question } from "./answer";
 import { AnswerSeveral } from "./AnswerSeveral";
 import { detailsQuery, isClear, type ListQuestion, questionsQuery, useAcceptClear, useDeletePictures, useDiscard } from "./data";
+import { FromProduct } from "./FromProduct";
 import { type EditionForAll, OneQuestion } from "./OneQuestion";
 
 const FEW = 8; // from here on a search is worth its place
@@ -256,7 +257,7 @@ function QuestionPlace({ id, question, ...rest }: PlaceProps) {
     <section ref={place} className="review-one" data-decision inert={isOld} aria-label={question.asks.text}>
       {/* Once more when the choices are there: the page grows then. */}
       <ComeIntoView key={String(shown !== undefined)} place={place} />
-      {shown ? <OneQuestion details={shown} {...rest} /> : (
+      {shown?.question === "product" ? <FromProduct details={shown} {...rest} /> : shown ? <OneQuestion details={shown} {...rest} /> : (
         <>
           <h2 className="review-asks">{question.asks.text}</h2>
           {details.error ? <Empty icon="warning" title="This question could not be loaded" action={<Button onClick={() => void details.refetch()}>Try again</Button>}>{messageOf(details.error)}</Empty> : <Loading lines={6} label="Loading the choices" />}

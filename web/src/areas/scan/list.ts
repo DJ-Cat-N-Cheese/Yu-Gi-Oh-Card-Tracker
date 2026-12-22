@@ -61,7 +61,10 @@ export interface ListQuestion {
 }
 
 export const setOf = (code: string | null): string | undefined => code?.split("-", 1)[0]?.toUpperCase() || undefined;
-export const isUncertain = ({ state }: Item): boolean => state !== "ready";
+export const isUncertain = ({ state }: Item): boolean => state !== "ready" && state !== "saved";
+
+/** What it is has to be clear first. */
+export const canSayFrom = ({ state, question }: Item): boolean => state === "ready" || state === "saved" || question === "product";
 
 const some = (value: string | null | undefined): string[] => (value ? [value] : []);
 

@@ -606,3 +606,16 @@ test("a message at the bottom does not cover Save at the end of the page", async
   const [save, box] = [await page.getByRole("button", { name: /^Save \d/ }).boundingBox(), await said.boundingBox()];
   expect(save!.y + save!.height <= box!.y || box!.y + box!.height <= save!.y || save!.x + save!.width <= box!.x || box!.x + box!.width <= save!.x).toBe(true);
 });
+
+test("after an hour without input the page closes, and Home says why", async ({ page }) => {
+  await emptySession(page, "Idle");
+  await page.clock.install();
+  await page.goto("/scan");
+  await expect(page.getByRole("heading", { name: "Scan", exact: true })).toBeVisible();
+  await page.clock.runFor(30 * 60_000);
+  await page.keyboard.press("Shift");
+  await page.clock.runFor(45 * 60_000);
+  await expect(page).toHaveURL(/\/scan$/); // the key was input
+  await page.clock.runFor(20 * 60_000);
+  await expect(page.getByText("The scan page was closed.")).toBeVisible();
+});

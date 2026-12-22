@@ -209,7 +209,7 @@ function languagesFirst(library: Library | undefined, first: (string | null | un
   return [...new Set([...first.flatMap((wanted) => all.find(({ id }) => id === wanted) ?? []), ...all])];
 }
 
-function OwnPicture({ details }: { details: Details }) {
+export function OwnPicture({ details }: { details: Details }) {
   const [large, setLarge] = useState(false);
   const address = details.card_url ?? details.frame_url;
   if (!address) return <div className="review-own"><span className="review-none"><Icon name="camera" /></span><span>No picture of this card</span></div>;

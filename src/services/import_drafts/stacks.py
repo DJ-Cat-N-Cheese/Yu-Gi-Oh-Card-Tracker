@@ -163,8 +163,18 @@ def kept_values(draft: Draft, present: Sequence[CollectionEntry], rows: Sequence
     if draft.csv is None:
         return []
     there = {"price": any(entry_cost(e).priced for e in present), "market": any(e.market_value for e in present), "date": any(e.purchase_date for e in present)}
-    given = {"price": [euros(draft, row, "unit") for row in rows], "market": [euros(draft, row, "market") for row in rows], "date": [bought_on(draft, row) for row in rows]}
+    given = _given(draft, rows)
     return [name for name in ("price", "market", "date") if name in said and there[name] and None in given[name]]
+
+
+def _given(draft: Draft, rows: Sequence[Row]) -> Dict[str, List[Any]]:
+    return {"price": [euros(draft, row, "unit") for row in rows], "market": [euros(draft, row, "market") for row in rows], "date": [bought_on(draft, row) for row in rows]}
+
+
+def partly_said(draft: Draft, rows: Sequence[Row], names: Sequence[str]) -> List[str]:
+    """Those of :func:`kept_values` that some of the rows for this stack do name."""
+    given = _given(draft, rows)
+    return [name for name in names if any(value is not None for value in given[name])]
 
 
 # --------------------------------------------------------------------------- only prices and dates

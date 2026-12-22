@@ -53,7 +53,7 @@ const Storages = ({ library }: { library: Library | undefined }) => library?.sto
 
 function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item }) {
   const client = useQueryClient();
-  const clear = item.state === "ready"; // otherwise what it is belongs to its question in Review
+  const clear = item.state === "ready" || item.filed; // otherwise what it is belongs to its question in Review
   const { data: printings = [] } = useQuery({ ...printingsQuery(item.card_id ?? 0), enabled: clear && item.card_id !== null });
   const current = printings.find((one) => one.set_code === item.set_code && one.rarity === item.rarity && (one.image_id === null || one.image_id === item.image_id));
   const [picked, setPicked] = useState<string>();
@@ -122,11 +122,11 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
         </>
       ) : <ButtonLink to={`/review?card=${item.id}`}>Answer in Review</ButtonLink>}
       <Select label="Condition" value={condition} onChange={({ target }) => setCondition(target.value)}><Conditions library={library} /></Select>
-      <div className="scan-pair">
+      {!item.filed && <div className="scan-pair">
         <Select label="Storage" value={storage} onChange={({ target }) => setStorage(target.value)}><option value="">No storage</option>{item.storage && library && !library.storages.some(({ name }) => name === item.storage) && <option value={item.storage}>{item.storage}, not in this collection</option>}<Storages library={library} /></Select>
         <TextField label="Position" value={position} autoComplete="off" onChange={({ target }) => setPosition(target.value)} />
-      </div>
-      {clear && <div className="scan-more"><span>More copies of it</span><Stepper label="More copies of it" min={0} max={99} value={more} onChange={setMore} /></div>}
+      </div>}
+      {clear && !item.filed && <div className="scan-more"><span>More copies of it</span><Stepper label="More copies of it" min={0} max={99} value={more} onChange={setMore} /></div>}
       <NotSavedNote change={change} />
     </form>
   );

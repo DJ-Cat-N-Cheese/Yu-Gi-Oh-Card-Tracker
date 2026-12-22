@@ -22,11 +22,12 @@ import { Price } from "../../ui/Price";
 import { Row } from "../../ui/Row";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { VirtualList } from "../../ui/Virtual";
-import { priceOf, seen, useClear, useSave, useItemsChange, useOneMore } from "./data";
+import { priceOf, seen, useClear, useSave, useItemsChange, useOneMore, useTakeOut } from "./data";
 import { exportSession } from "./export";
+import { FromDialog } from "./FromDialog";
 import { ChangeDialog } from "./ItemDialog";
-import { ItemDoubt, ItemMarks, ItemPrinting, ItemThumb, itemWords } from "./ItemRow";
-import { doubtOf, type Facet, type FacetOption, FACETS, type Group, isUncertain, type ListQuestion, listed, type Order, orderIn, ORDERS, optionsOf, rememberOrder, valueOf } from "./list";
+import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords } from "./ItemRow";
+import { canSayFrom, doubtOf, type Facet, type FacetOption, FACETS, type Group, isUncertain, type ListQuestion, listed, type Order, orderIn, ORDERS, optionsOf, rememberOrder, valueOf } from "./list";
 import { SaveCards } from "./SaveCards";
 import { type Target, useTarget } from "./useTarget";
 
@@ -92,6 +93,8 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
   const { question, text, search, put, clear: clearFilters } = useListQuestion();
   const [filtering, setFiltering] = useState(false);
   const [changing, setChanging] = useState<readonly Item[]>();
+  const [asking, setAsking] = useState<readonly Item[]>();
+  const takeOut = useTakeOut();
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   // Only once somebody searches: they are the largest part of the catalog.
   const { data: texts } = useQuery({ ...textsQuery(library?.version ?? ""), enabled: library !== undefined && question.text.trim() !== "" });
@@ -107,7 +110,8 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
   const shown = groups.reduce((sum, group) => sum + group.items.length, 0);
   const uncertain = items.filter(isUncertain).length;
   const isFiltered = question.text.trim() !== "" || question.uncertain || Object.keys(question.facets).length > 0;
-  const remove = (gone: readonly Item[]) => change.run({ action: "remove", items: seen(gone) });
+  const saved = items.filter(({ filed }) => filed).length;
+  const remove = (gone: readonly Item[]) => (gone[0]?.filed ? takeOut.run(gone[0]) : change.run({ action: "remove", items: seen(gone) }));
   const tick = (group: Group, on: boolean) => {
     const next = new Set(ticked);
     for (const { id } of group.items) {
@@ -124,6 +128,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
       { label: many ? "Look at one of them" : "Look and change", icon: "edit", onSelect: () => setChanging([first!]) },
       ...(first!.state === "needs_review" ? [{ label: "Answer in Review", icon: "check" as const, to: `/review?card=${first!.id}` }] : []),
       ...(first!.state === "ready" ? [{ label: "One more copy", icon: "copies" as const, onSelect: () => copy.run(first!) }] : []),
+      ...(canSayFrom(first!) ? [{ label: "From which product", icon: "sealed" as const, onSelect: () => setAsking(all) }] : []),
       "line",
       { label: many ? "Remove one of them" : "Remove", icon: "trash", danger: true, onSelect: () => remove([first!]) },
       ...(many ? [{ label: `Remove all ${all.length}`, icon: "trash" as const, danger: true, onSelect: () => remove(all) }] : []),
@@ -133,7 +138,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
   return (
     <Page
       title="Scanned cards"
-      intro="Not in your collection yet."
+      intro={saved === 0 ? "Not in your collection yet." : `${cardsOf(saved)} of opened products ${saved === 1 ? "is" : "are"} in your collection already.`}
       actions={
         <div className="scan-all-top">
           {ready.length > 0 && (value ? <Figures totals={{ copies: ready.length, value }} /> : <Bone className="scan-figures-bone" />)}
@@ -141,7 +146,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
           <MenuButton
             label="Session" entries={[
               { label: "Export", hint: "A file with all cards", icon: "download", onSelect: () => void exportSession() },
-              { label: "Clear", hint: "Open questions stay in Review", icon: "trash", danger: true, disabled: ready.length === 0, onSelect: () => clear.run({ count: ready.length }) },
+              { label: "Clear", hint: saved > 0 ? "Saved cards stay in the collection" : "Open questions stay in Review", icon: "trash", danger: true, disabled: ready.length + saved === 0, onSelect: () => clear.run({ count: ready.length + saved }) },
             ]}
           />
         </div>
@@ -165,6 +170,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
       </div>
       <div className="scan-notes">
         <NotSavedNote change={change} />
+        <NotSavedNote change={takeOut} />
         <NotSavedNote change={copy} />
         <NotSavedNote change={clear} />
       </div>
@@ -186,7 +192,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
                   key={group.key} before={<ItemThumb item={item} />} tip={itemWords(item)}
                   title={<>{name}{count > 1 && <span className="scan-times"> ×{count}</span>}</>}
                   onOpen={() => setChanging([item])}
-                  detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place /></>}
+                  detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place={!item.filed} /> <ItemProduct item={item} /></>}
                   select={{ name, checked: group.items.every(({ id }) => ticked.has(id)), onChange: (on) => tick(group, on) }}
                   figure={doubtOf(item) ? <ItemDoubt item={item} /> : <Price price={priceOf(library, item)} narrow />}
                   actions={<MenuButton label={`More for ${name}`} entries={entriesOf(group)} />}
@@ -197,11 +203,12 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
         </>
       )}
       <SelectionBar count={chosen.length} onClear={() => setTicked(new Set())}>
-        <Button onClick={() => setChanging(chosen)}>Change</Button>
-        <Button look="danger" busy={change.busy} onClick={() => remove(chosen)}>Remove</Button>
+        {chosen.every(canSayFrom) && <Button onClick={() => setAsking(chosen)}>From product</Button>}
+        {!chosen.some(({ filed }) => filed) && <><Button onClick={() => setChanging(chosen)}>Change</Button><Button look="danger" busy={change.busy} onClick={() => remove(chosen)}>Remove</Button></>}
       </SelectionBar>
       {chosen.length === 0 && <div className="scan-all-save"><SaveCards save={save} session={session} ready={ready} target={target} /></div>}
       <ChangeDialog items={changing} library={library} onClose={() => setChanging(undefined)} onDone={() => setTicked(new Set())} />
+      <FromDialog items={asking} onClose={() => setAsking(undefined)} onDone={() => setTicked(new Set())} />
       <Dialog open={filtering} onClose={() => setFiltering(false)} title="Filters" actions={<><Button onClick={clearFilters}>Clear filters</Button><Button look="main" onClick={() => setFiltering(false)}>Show {cardsOf(shown)}</Button></>}>
         <Filters options={options} chosen={question.facets} onChange={(name, next) => put({ [name]: next })} />
       </Dialog>
