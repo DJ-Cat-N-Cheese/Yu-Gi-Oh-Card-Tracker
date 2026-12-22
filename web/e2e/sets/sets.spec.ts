@@ -229,13 +229,16 @@ test("prices whose version just ended are loaded again without a word, and nothi
   const [asked, answer] = [later(), later()];
   let manifests = 0;
   await page.route("**/api/v1/app/manifest", async (route) => {
-    if (++manifests === 2) {
+    if (++manifests > 1) {
       asked.resolve();
       await answer.promise;
+      return route.continue();
     }
-    return route.continue();
+    const now = await route.fetch();
+    const manifest = (await now.json()) as { prices: object };
+    // The first one names prices that the server no longer has.
+    return route.fulfill({ response: now, json: { ...manifest, prices: { ...manifest.prices, version: "0".repeat(16) } } });
   });
-  await page.route("**/api/v1/app/prices/*", (route) => route.fulfill({ status: 404, json: { detail: "This version is no longer current.", code: "version_changed" } }), { times: 1 });
   await page.goto(`/sets/${other}`);
   await asked.promise;
   const choice = page.getByRole("group", { name: "Show" });
