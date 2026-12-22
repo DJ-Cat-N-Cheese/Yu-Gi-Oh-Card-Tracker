@@ -119,19 +119,59 @@ test("nothing typed is lost when the session ends, in an open window", async ({ 
   await expect(window).toBeHidden();
 });
 
-test("signing out in one tab asks in the other one, and signing in there is noticed", async ({ page, context }) => {
+test("signing out on purpose clears the other tabs too", async ({ page, context }) => {
   await page.clock.install();
-  await openSignedIn(page, "/settings");
+  await openSignedIn(page, "/dev/components?part=fields");
+  await page.getByLabel("Notes").fill("Only for me");
   const other = await context.newPage();
   await other.goto("/more");
   await other.getByRole("button", { name: "Log out" }).filter({ visible: true }).first().click();
-  await expect(other.getByRole("heading", { name: "Sign in to your collection" })).toBeVisible();
-  await noticeIt(page);
-  await expect(page.getByRole("dialog", { name: "Sign in again" })).toBeVisible();
+  for (const tab of [other, page]) {
+    await expect(tab.getByRole("heading", { name: "Sign in to your collection" })).toBeVisible();
+    await expect(tab.getByRole("dialog")).toBeHidden();
+    expect(await tab.locator("body").evaluate((body) => body.querySelector(".side, .top, textarea"))).toBeNull();
+  }
   await openSignedIn(other, "/more");
   await page.clock.fastForward(61_000);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
-  await expect(page.getByRole("dialog", { name: "Sign in again" })).toBeHidden();
+  await expect(page.getByLabel("Notes")).toBeVisible();
+  await expect(page.getByLabel("Notes")).not.toHaveValue("Only for me");
+});
+
+/** From now on the server calls the account by another name, as after a change on another device. */
+async function rename(page: Page): Promise<void> {
+  await page.route("**/api/v1/session", async (route) => {
+    const answer = await route.fetch();
+    const body = await answer.json();
+    await route.fulfill({ response: answer, json: body.signed_in ? { ...body, username: "second" } : body });
+  });
+}
+
+test("somebody else who signs in gets a new page, without anything of the one before", async ({ page }) => {
+  await page.clock.install();
+  await openSignedIn(page, "/dev/components?part=fields");
+  await page.getByLabel("Notes").fill("Only for me");
+  await page.evaluate(() => Object.assign(window, { before: true }));
+  await endElsewhere(page);
+  await noticeIt(page);
+  await rename(page);
+  await signInAgain(page);
+  await expect(page.getByLabel("Notes")).toBeVisible();
+  await expect(page.getByLabel("Notes")).not.toHaveValue("Only for me");
+  expect(await page.evaluate(() => "before" in window)).toBe(false);
+});
+
+test("somebody else who signs in in another tab gets a new page here too", async ({ page, context }) => {
+  await openSignedIn(page, "/dev/components?part=fields");
+  await page.getByLabel("Notes").fill("Only for me");
+  await endElsewhere(page);
+  await rename(page);
+  const other = await context.newPage();
+  await other.goto("/more");
+  await other.getByLabel(name).fill(ACCOUNT.username);
+  await other.getByLabel(password, { exact: true }).fill(ACCOUNT.password);
+  await other.keyboard.press("Enter");
+  await expect(page.getByLabel("Notes")).not.toHaveValue("Only for me");
 });
 
 test("an answer of 401 during work shows why", async ({ page }) => {

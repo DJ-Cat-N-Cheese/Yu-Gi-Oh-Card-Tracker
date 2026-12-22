@@ -94,7 +94,7 @@ Everything that changes something on the server goes through `useChange` (`data/
 | Card and set data, prices | `app` |
 | Settings, keys, pictures, background jobs | `settings`, `keys`, `images`, `jobs` |
 
-- When the session ends, the page and its open windows stay as they are and signing in is asked above them (`SignInAgain`). Only signing out on purpose forgets what was loaded.
+- When the session ends, the page and its open windows stay as they are and signing in is asked above them (`SignInAgain`). If somebody signs in under another name, or signs out on purpose in any tab, every tab loads the page anew: no data and no typed text of the person before stays (`data/session.ts`).
 
 ### Data in the browser
 

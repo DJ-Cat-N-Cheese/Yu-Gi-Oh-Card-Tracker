@@ -30,8 +30,8 @@ function Gate() {
   const session = useSession();
   const [open, setOpen] = useState(false);
   if (session.data) {
-    const { signed_in: signedIn, ended } = session.data;
-    const keep = signedIn || (open && ended === "expired"); // what was typed there must not be lost
+    const { signed_in: signedIn, expired } = session.data;
+    const keep = signedIn || (open && expired === true); // what was typed there must not be lost
     if (open !== keep) setOpen(keep);
     if (!keep) return <SignInPage />;
     return (
