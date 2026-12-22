@@ -106,12 +106,34 @@ def test_unread_pictures_can_be_decided(app):
 
 def test_what_holds_for_all_cards_is_only_what_the_owner_says(app):
     url = f"{API}/scan/session"
-    assert app.client.get(url).json()["settings"]["same_for_all"] == {"language": None, "first_edition": None}
+    assert app.client.get(url).json()["settings"]["same_for_all"] == {"language": None, "first_edition": None, "mixed_editions": False}
     said = app.client.patch(url, json={"same_for_all": {"first_edition": True, "language": "de"}}).json()["settings"]["same_for_all"]
-    assert said == {"language": "DE", "first_edition": True}
+    assert said == {"language": "DE", "first_edition": True, "mixed_editions": False}
     off = app.client.patch(url, json={"same_for_all": {"first_edition": None}}).json()["settings"]["same_for_all"]
-    assert off == {"language": "DE", "first_edition": None}
+    assert off == {"language": "DE", "first_edition": None, "mixed_editions": False}
     assert app.client.patch(url, json={"same_for_all": {"rarity": "Common"}}).status_code == 422
+
+
+def test_a_page_is_offered_only_its_own_steps_and_its_save_is_one_of_them(app):
+    app.scanner.engine.answers = [shows(seen("a")), shows(seen("b", reason="edition", set_code=value("AAA-EN002"), card_id=2, image_id=2, rarity=value("Common"), first_edition=value(None))), shows(seen("c"))]
+    for number in (1, 2):
+        send(app.client, name=f"p{number}", device_id="desk")
+    app.scanner.work()
+    steps = lambda device: app.client.get(f"{API}/scan/session?device_id={device}").json()["undo"]  # noqa: E731
+    own = {"X-Device-Id": "desk"}
+    done = app.client.post(f"{API}/scan/session/commit", json={"collection": "main.json", "items": now(app, "a")}, headers=own).json()
+    assert steps("desk")[0]["operation_id"] == done["operation_id"] and steps("desk")[0]["summary"].startswith("Saved")
+    again = app.client.post(f"{API}/scan/session/commit", json={"collection": "main.json", "items": now(app, "a")})
+    assert again.json()["code"] == "already_saved"
+    revision = app.scanner.session.item("b").revision
+    answered = app.client.post(f"{API}/review/items/b/resolve", json={"revision": revision, "first_edition": True, "edition_for_all": True}, headers=own)
+    assert answered.status_code == 200
+    app.scanner.session.release_camera("desk")
+    send(app.client, name="p3", device_id="phone")
+    app.scanner.work()
+    assert [(s["scope"], s["summary"].split()[0]) for s in steps("desk")][:2] == [("review", "Answered"), ("scan", "Saved")]
+    assert [s["summary"].split()[0] for s in steps("phone")] == ["Scanned"]
+    assert app.client.post(f"{API}/review/items/b/resolve", json={"revision": 1, "edition_for_all": True}).status_code == 422
 
 
 def test_a_saved_card_corrected_to_another_card_keeps_its_scan(app, monkeypatch):

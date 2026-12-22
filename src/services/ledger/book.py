@@ -28,11 +28,11 @@ Cost rules:
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Mapping, Optional, Tuple
+from dataclasses import dataclass, field, replace
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.services.ledger.model import (
-    ADJUST_IN, ADJUST_OUT, ADJUST_REASONS, NEVER_ARRIVED, ItemRef, OpenInfo, Pull, Transaction,
+    ADJUST_IN, ADJUST_OUT, ADJUST_REASONS, ESTIMATE, NEVER_ARRIVED, Hold, ItemRef, OpenInfo, Pull, Transaction,
 )
 from src.services.ledger.money import BASE_CURRENCY, convert, portion, split
 
@@ -54,6 +54,7 @@ class UnitProgress:
     count: int
     size: Optional[int]
     closed: bool
+    held: int = 0  # places kept for scanned cards that are not identified yet; not in ``count``
 
     @property
     def missing(self) -> Optional[int]:
@@ -62,6 +63,11 @@ class UnitProgress:
     @property
     def done(self) -> bool:
         return self.closed or (self.size is not None and self.count >= self.size)
+
+    @property
+    def full(self) -> bool:
+        """No room for another card."""
+        return self.closed or (self.size is not None and self.count + self.held >= self.size)
 
 
 @dataclass
@@ -74,6 +80,10 @@ class Progress:
     units_taken: int
     unit_size: Optional[int]
     current_unit: Optional[int]  # the pack the next card belongs to; None: every pack is full
+
+    @property
+    def undecided(self) -> int:
+        return self.fixed.held + sum(u.held for u in self.units)
 
     @property
     def units_started(self) -> int:
@@ -113,10 +123,12 @@ class Progress:
 
     @property
     def complete(self) -> bool:
-        return self.units_unopened == 0 and self.fixed.done and all(u.done for u in self.units)
+        return self.units_unopened == 0 and self.fixed.done and all(u.done for u in self.units) and not self.undecided
 
 
-def opening_progress(info: OpenInfo, pulls: Iterable[Pull]) -> Progress:
+def opening_progress(info: OpenInfo, pulls: Iterable[Pull], held: Optional[Mapping[int, int]] = None) -> Progress:
+    """``held``: places kept for cards that are not identified yet, by pack."""
+    held = held or {}
     counts: Dict[int, int] = defaultdict(int)
     fixed_extra = recorded = taken = 0
     for pull in pulls:
@@ -133,18 +145,18 @@ def opening_progress(info: OpenInfo, pulls: Iterable[Pull]) -> Progress:
         special = info.units.get(str(number))
         default = info.fixed_total if number == 0 else info.unit_size
         return UnitProgress(number, counts.get(number, 0), special.size if special and special.size else default,
-                            bool(special and special.closed))
+                            bool(special and special.closed), held.get(number, 0))
 
-    started = sorted({u for u in counts if u > 0} | {int(k) for k, v in info.units.items() if v.closed and k != "0"})
+    started = sorted({u for u in (*counts, *held) if u > 0} | {int(k) for k, v in info.units.items() if v.closed and k != "0"})
     units = [unit(number) for number in started]
     current: Optional[int] = None
     total = None if info.units_total is None else max(0, info.units_total - taken)
-    if units and not units[-1].done:
+    if units and not units[-1].full:
         current = units[-1].unit
     elif total is None or (started[-1] if started else 0) < total:
         current = (started[-1] if started else 0) + 1
     else:
-        current = next((n for n in range(1, total + 1) if not unit(n).done), None)
+        current = next((n for n in range(1, total + 1) if not unit(n).full), None)
     return Progress(recorded, unit(0), fixed_extra, units, total, taken, info.unit_size, current)
 
 
@@ -166,7 +178,7 @@ class Lot:
     used: int = 0
     remaining_cost: Optional[int] = None
     provisional: bool = False
-    estimated: bool = False  # a pulled card without a price: its share rests on the median value
+    estimated: bool = False  # a pulled card without a price (its share rests on the median value), or part of an opening amount
     expected: int = 0  # copies left that the owner has not confirmed as received
     announced: int = 0  # the same before missing, not sent and cancelled copies were taken off
     never_came: int = 0  # part of ``used``: missing, not sent, cancelled
@@ -230,6 +242,7 @@ class OpeningResult:
     estimate: Optional[int]  # value assumed for cards without a price; None: no card needed it
     provisional: bool
     progress: Progress
+    copy: int = 0  # which copy of its lot was opened
 
 
 @dataclass
@@ -240,6 +253,7 @@ class Book:
     expenses: Dict[str, Optional[int]] = field(default_factory=dict)
     # Shipping, fees and discounts that wait for a missing price: by order. None: no exchange rate either.
     not_spread: Dict[str, Optional[int]] = field(default_factory=dict)
+    refunds: List[Tuple[str, str, str, int]] = field(default_factory=list)  # transaction, line, lot, base cents
 
     def balance(self) -> Dict[str, int]:
         """Where every known cent of cost went. ``difference`` is always 0."""
@@ -471,7 +485,106 @@ def _spread(tx: Transaction, cost: Optional[int], cards: List[Pull], progress: P
     return out
 
 
-def build_book(transactions: Mapping[str, Transaction], pulls: Mapping[str, Pull]) -> Book:
+def _pull_lot(pull: Pull, tx: Transaction, order: int) -> Lot:
+    return Lot(pull.id, pull.item, tx.date, tx.seq, order, 1, "open", tx.id)
+
+
+def _pack_problems(tx: Transaction, mine: List[Pull], held: Mapping[int, int]) -> List[str]:
+    name, total = tx.lines[0].item.label, tx.open.units_total
+    taken = sum(1 for p in mine if p.whole_unit)
+    used = max([*(p.unit for p in mine if not p.whole_unit), *held], default=0)
+    if taken and total is None:
+        return [f"{name}: enter first how many packs it has"]
+    if taken and taken + used > total:
+        return [f"{name}: {taken} packs were taken out unopened and cards are recorded up to pack {used}, "
+                f"but it has only {total} packs"]
+    return []
+
+
+def _twice(pulls: Mapping[str, Pull], holds: Mapping[str, Hold]) -> List[str]:
+    waiting = {h.source_ref for h in holds.values()}
+    return [f"{p.item.label or p.id}: this scan waits for a decision too; remove it from the cards to be decided first"
+            for p in pulls.values() if p.source_ref in waiting] if waiting else []
+
+
+def _settle(lot: Lot, refund: int = 0) -> None:
+    """What is left of the cost of a lot once its own cost is known."""
+    if refund:
+        if lot.cost is None:
+            raise LedgerError([f"{lot.item.label or lot.id}: its cost is unknown, so a refund cannot be deducted; "
+                               "enter the cost first"])
+        if refund > lot.cost:
+            raise LedgerError([f"{lot.item.label or lot.id}: refunds are higher than its cost"])
+        lot.refunded, lot.cost = refund, lot.cost - refund
+    if lot.cost is not None:
+        lot.remaining_cost = portion(lot.cost, lot.quantity, lot.used, lot.quantity)
+
+
+def _share_opening(book: Book, tx: Transaction, mine: List[Pull], held: Mapping[int, int], copy: int,
+                   settle: Callable[[Lot], None]) -> None:
+    """Pass the cost of one opened product on to what came out of it."""
+    lot = book.lots[tx.lines[0].sources[0].lot]
+    cost = None if lot.cost is None else portion(lot.cost, lot.quantity, copy, copy + 1)
+    progress = opening_progress(tx.open, mine, held)
+    cards = [p for p in mine if not p.whole_unit]
+    packs = [p for p in mine if p.whole_unit]
+    shares = _spread(tx, cost, cards, progress)
+    provisional = lot.provisional or not tx.open.finished
+    estimate = typical_value(tx.open, cards)
+    unpriced = {p.id for p in cards if p.valuation is None or p.valuation.amount is None}
+    for pull, part in zip(cards + packs, [shares.cards[p.id] for p in cards] + shares.packs):
+        pulled = book.lots[pull.id]
+        pulled.cost = part
+        pulled.provisional = provisional  # of a pack taken out too: a promo can still take its part
+        pulled.estimated = estimate is not None and pull.id in unpriced
+        pulled.unknown_reason = None if part is not None else "the cost of the opened product is unknown" \
+            if cost is None else "the number of cards per pack is unknown"
+        settle(pulled)
+    missing = progress.cards_not_recorded
+    assumed = unpriced or (tx.open.finished and missing and tx.open.unrecorded_value is None)
+    whole = None not in shares.cards.values() and shares.held is not None
+    book.openings[tx.id] = OpeningResult(
+        tx.id, lot.id, cost, sum(shares.cards.values()) if whole else None, shares.held, shares.unrecorded,
+        tx.open.unrecorded_cards if missing is None else missing,
+        None if None in shares.packs or shares.held is None else sum(shares.packs), shares.fixed,
+        shares.not_shared, shares.rule, len(unpriced),
+        sum(1 for p in cards if p.valuation is not None and p.valuation.confidence == "low"),
+        estimate is not None, estimate if assumed else None, provisional, progress, copy)
+
+
+def update_book(book: Book, transactions: Mapping[str, Transaction], pulls: Mapping[str, Pull], holds: Mapping[str, Hold],
+                opening_ids: Iterable[str]) -> Optional[Book]:
+    """The book after only the cards of these openings changed: the same as :func:`build_book`, but quick, so that
+    a display can be scanned card by card. ``None``: something else depends on these cards, build it anew."""
+    changed = set(opening_ids)
+    if any(opening_id not in book.openings for opening_id in changed):
+        return None
+    if any(lot.origin == "open" and lot.transaction_id in changed and (lot.used or lot.refunded) for lot in book.lots.values()):
+        return None  # sold, lost or opened already
+    new = replace(book, lots={i: lot for i, lot in book.lots.items() if lot.origin != "open" or lot.transaction_id not in changed},
+                  openings=dict(book.openings))
+    mine: Dict[str, List[Pull]] = {opening_id: [] for opening_id in changed}
+    held: Dict[str, Dict[int, int]] = {opening_id: defaultdict(int) for opening_id in changed}
+    for pull in pulls.values():
+        if pull.opening_id in changed:
+            mine[pull.opening_id].append(pull)
+    for hold in holds.values():
+        if hold.opening_id in changed:
+            held[hold.opening_id][hold.unit] += 1
+    problems = _twice(pulls, holds)
+    if problems:
+        raise LedgerError(problems)
+    for opening_id in changed:
+        tx, cards = transactions[opening_id], sorted(mine[opening_id], key=lambda p: (p.seq, p.order, p.id))
+        problems = _pack_problems(tx, cards, held[opening_id])
+        if problems:
+            raise LedgerError(problems)
+        new.lots.update((pull.id, _pull_lot(pull, tx, order)) for order, pull in enumerate(cards, 1))
+        _share_opening(new, tx, cards, held[opening_id], book.openings[opening_id].copy, _settle)
+    return new
+
+
+def build_book(transactions: Mapping[str, Transaction], pulls: Mapping[str, Pull], holds: Optional[Mapping[str, Hold]] = None) -> Book:
     """Derive the whole book; raises :class:`LedgerError` if the records do not add up."""
     problems: List[str] = []
     txs = sorted(transactions.values(), key=lambda t: (t.seq, t.id))
@@ -493,27 +606,27 @@ def build_book(transactions: Mapping[str, Transaction], pulls: Mapping[str, Pull
                 cost = amounts[tx.id][order]
                 reason = None if cost is not None else "no price recorded" if line.amount is None else "no exchange rate"
                 lot = Lot(f"{tx.id}:{line.id}", line.item, tx.date, tx.seq, order, line.quantity, tx.type, tx.id,
-                          cost=cost, unknown_reason=reason, provisional=tx.type == "buy" and waiting != 0)
+                          cost=cost, unknown_reason=reason, provisional=tx.type == "buy" and waiting != 0,
+                          estimated=cost is not None and ESTIMATE in line.link)
                 book.lots[lot.id] = lot
 
     by_opening: Dict[str, List[Pull]] = defaultdict(list)
+    held: Dict[str, Dict[int, int]] = defaultdict(lambda: defaultdict(int))
     for pull in sorted(pulls.values(), key=lambda p: (p.seq, p.order, p.id)):
         tx = transactions.get(pull.opening_id)
         if tx is None or tx.type != "open":
             problems.append(f"{pull.item.label or pull.id}: its opened product does not exist")
             continue
         by_opening[tx.id].append(pull)
-        book.lots[pull.id] = Lot(pull.id, pull.item, tx.date, tx.seq, len(by_opening[tx.id]), 1, "open", tx.id)
-
-    for opening_id, mine in by_opening.items():
-        name, total = transactions[opening_id].lines[0].item.label, transactions[opening_id].open.units_total
-        taken = sum(1 for p in mine if p.whole_unit)
-        used = max((p.unit for p in mine if not p.whole_unit), default=0)
-        if taken and total is None:
-            problems.append(f"{name}: enter first how many packs it has")
-        elif taken and taken + used > total:
-            problems.append(f"{name}: {taken} packs were taken out unopened and cards are recorded up to pack {used}, "
-                            f"but it has only {total} packs")
+        book.lots[pull.id] = _pull_lot(pull, tx, len(by_opening[tx.id]))
+    for hold in (holds or {}).values():
+        if transactions.get(hold.opening_id) is None:
+            problems.append("a card that is not decided yet belongs to an opened product that does not exist")
+        held[hold.opening_id][hold.unit] += 1
+    problems.extend(_twice(pulls, holds or {}))
+    for opening_id in {**by_opening, **held}:
+        if opening_id in transactions:
+            problems.extend(_pack_problems(transactions[opening_id], by_opening.get(opening_id, []), held.get(opening_id, {})))
 
     # Quantities first: they do not depend on any cost.
     starts: Dict[Tuple[str, str, int], int] = {}
@@ -537,6 +650,7 @@ def build_book(transactions: Mapping[str, Transaction], pulls: Mapping[str, Pull
                     if amount is None:
                         problems.append(f"{label}: enter the exchange rate of the refund first")
                     refunds[lot.id] += amount or 0
+                    book.refunds.append((tx.id, line.id, lot.id, amount or 0))
                     continue
                 starts[(tx.id, line.id, index)] = lot.used
                 lot.used += source.quantity
@@ -559,16 +673,7 @@ def build_book(transactions: Mapping[str, Transaction], pulls: Mapping[str, Pull
     ready: set = set()
 
     def settle(lot: Lot) -> None:
-        refund = refunds.get(lot.id, 0)
-        if refund:
-            if lot.cost is None:
-                raise LedgerError([f"{lot.item.label or lot.id}: its cost is unknown, so a refund cannot be deducted; "
-                                   "enter the cost first"])
-            if refund > lot.cost:
-                raise LedgerError([f"{lot.item.label or lot.id}: refunds are higher than its cost"])
-            lot.refunded, lot.cost = refund, lot.cost - refund
-        if lot.cost is not None:
-            lot.remaining_cost = portion(lot.cost, lot.quantity, lot.used, lot.quantity)
+        _settle(lot, refunds.get(lot.id, 0))
         ready.add(lot.id)
 
     for lot in book.lots.values():
@@ -583,34 +688,7 @@ def build_book(transactions: Mapping[str, Transaction], pulls: Mapping[str, Pull
             if source.lot not in ready:
                 later.append(tx)
                 continue
-            lot = book.lots[source.lot]
-            start = starts[(tx.id, line.id, 0)]
-            cost = None if lot.cost is None else portion(lot.cost, lot.quantity, start, start + 1)
-            mine = by_opening.get(tx.id, [])
-            progress = opening_progress(tx.open, mine)
-            cards = [p for p in mine if not p.whole_unit]
-            packs = [p for p in mine if p.whole_unit]
-            shares = _spread(tx, cost, cards, progress)
-            provisional = lot.provisional or not tx.open.finished
-            estimate = typical_value(tx.open, cards)
-            unpriced = {p.id for p in cards if p.valuation is None or p.valuation.amount is None}
-            for pull, part in zip(cards + packs, [shares.cards[p.id] for p in cards] + shares.packs):
-                pulled = book.lots[pull.id]
-                pulled.cost = part
-                pulled.provisional = provisional  # of a pack taken out too: a promo can still take its part
-                pulled.estimated = estimate is not None and pull.id in unpriced
-                pulled.unknown_reason = None if part is not None else "the cost of the opened product is unknown" \
-                    if cost is None else "the number of cards per pack is unknown"
-                settle(pulled)
-            missing = progress.cards_not_recorded
-            assumed = unpriced or (tx.open.finished and missing and tx.open.unrecorded_value is None)
-            book.openings[tx.id] = OpeningResult(
-                tx.id, lot.id, cost, None if None in shares.cards.values() or shares.held is None else sum(shares.cards.values()), shares.held, shares.unrecorded,
-                tx.open.unrecorded_cards if missing is None else missing,
-                None if None in shares.packs or shares.held is None else sum(shares.packs), shares.fixed,
-                shares.not_shared, shares.rule, len(unpriced),
-                sum(1 for p in cards if p.valuation is not None and p.valuation.confidence == "low"),
-                estimate is not None, estimate if assumed else None, provisional, progress)
+            _share_opening(book, tx, by_opening.get(tx.id, []), held.get(tx.id, {}), starts[(tx.id, line.id, 0)], settle)
         if len(later) == len(waiting):
             raise LedgerError(["an opened product cannot come out of itself"])
         waiting = later

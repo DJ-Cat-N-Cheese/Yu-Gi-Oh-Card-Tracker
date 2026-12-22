@@ -71,6 +71,8 @@ export interface Library {
     images: number[][];
   };
   printings: {
+    /** So many are in the catalog. Those after them only have copies in the collection. */
+    listed: number;
     card: Int32Array;
     set: Int32Array;
     rarity: Int32Array;
@@ -336,6 +338,7 @@ export function buildLibrary(sources: Sources): Library {
     languages,
     cards: extraCards.length > 0 ? withExtraCards(part.cards, extraCards) : part.cards,
     printings: {
+      listed: printings.card.length,
       card: cardColumn,
       set: Int32Array.from([...printings.set, ...extra.set]),
       rarity: Int32Array.from([...part.rarityOf, ...extra.rarity]),

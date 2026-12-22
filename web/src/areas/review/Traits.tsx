@@ -4,6 +4,7 @@ import type { Library } from "../../data/library";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Field";
 import { Flag } from "../../ui/Flag";
+import { Stepper } from "../../ui/Stepper";
 import type { Details, Said } from "./answer";
 
 interface TraitsProps {
@@ -11,12 +12,14 @@ interface TraitsProps {
   said: Said;
   /** The edition that is confirmed together with the printing, if nobody changes it here. */
   likely: boolean | undefined;
+  /** Several cards get this answer: each of them is one card. */
+  together: boolean;
   library: Library | undefined;
   onSay: (said: Said) => void;
 }
 
 /** Language, edition and condition in a line, and fields for all of it after "Change". What is open is asked when it is needed. */
-export function Traits({ details, said, likely, library, onSay }: TraitsProps) {
+export function Traits({ details, said, likely, together, library, onSay }: TraitsProps) {
   const [changing, setChanging] = useState(false);
   const { vocabulary, storages = [] } = library ?? {};
   const isOpen = (part: "language" | "edition") => details.open.includes(part);
@@ -50,9 +53,7 @@ export function Traits({ details, said, likely, library, onSay }: TraitsProps) {
             <option value="">No storage</option>
             {storages.map(({ name }) => <option key={name} value={name}>{name}</option>)}
           </Select>
-          <Select label="Copies" value={`${said.quantity ?? details.quantity}`} onChange={({ target }) => onSay({ quantity: Number(target.value) })}>
-            {[...new Set([...Array.from({ length: 10 }, (_, index) => index + 1), details.quantity])].map((count) => <option key={count} value={count}>{count}</option>)}
-          </Select>
+          {!together && <div className="review-copies"><span>Copies</span><Stepper label="Copies" min={1} max={100} value={said.quantity ?? details.quantity} onChange={(quantity) => onSay({ quantity })} /></div>}
         </div>
       )}
     </div>

@@ -33,6 +33,23 @@ def _keep_edits(file: str, quantity: int, interrupted: bool = False, condition: 
     return name
 
 
+def _ask(name: str, kinds: str, card: int = 1200) -> int:
+    """Open questions about the card database, one for each of ``kinds``; ``name`` makes them the test's own."""
+    from src.services.updates import catalog_updates as catalog
+    from src.services.updates import tell_pages
+
+    facts = {"printing": {"set_code": f"NEW-EN{card}", "set_name": "New Set", "rarity": "Rare", "image_id": card},
+             "artwork": {"set_code": f"DS{card % 90 + 10}-EN900", "set_name": "Demo Set", "rarities": ["Rare"], "artworks": 3, "image_ids": [1002, 1003]},
+             "field": {"field": "desc", "current": f"Fictional text of card {card - 1000}.", "proposed": "A corrected text. " * 12},
+             "many_changes": {"since": name}, "unlisted": {"set_code": "DS10-EN902", "variant_id": "none"},
+             "renumbered": {"field": "id", "current": card, "proposed": 9999}}
+    asked = [{"id": f"{name}-{at}", "group": f"{name}-{at}", "kind": kind, "language": "en", "card_id": card + at, "name": f"{name} {at + 1}",
+              "reason": "only one source says so", "seen": "2026-12-22", **facts[kind]} for at, kind in enumerate(kinds.split(","))]
+    catalog.store.take_back([], asked)
+    tell_pages()
+    return len(asked)
+
+
 def main() -> None:
     for name in [name for name in os.environ if name.startswith("OPENYUGI_")]:
         del os.environ[name]
@@ -47,6 +64,8 @@ def main() -> None:
 
         from src.core.config import config_manager
         from src.services.api_key_service import FailedAttemptLimiter
+        from src.services import playtest_duels
+        from src.services.scanner.field_preview import preview
         from src.services.ygo_api import ygo_service
         from src.web import pages, sessions, shutdown
         from src.web.server import GracefulServer, server_config
@@ -55,14 +74,19 @@ def main() -> None:
 
         install()  # recognises the drawn cards of the scan tests, without the scanner and its models
 
+        preview.directory = Path(folder) / "camera"  # never the private folder of the person at this computer
+        preview.latest = preview.directory / "latest.json"
+        preview.directory.mkdir(mode=0o700)
         pages.DIST_DIR = WEB / ".e2e-dist"
         ygo_service.start_overlay_migration = _offline
         # All tests share one address; the limit itself is tested in tests/test_web_sessions.py.
         sessions.login_limiter = FailedAttemptLimiter(max_failures=1000)
         config_manager.set_auth_credentials("admin", generate_password_hash("fictional-password", method="scrypt"))
+        playtest_duels.PER_OWNER = playtest_duels.IN_ALL = 200  # all tests are one person
         shutdown.GRACE_SECONDS = 1.0
         app = create_app()
         app.router.routes.insert(0, APIRoute("/e2e/keep-edits", _keep_edits, methods=["POST"]))
+        app.router.routes.insert(0, APIRoute("/e2e/ask", _ask, methods=["POST"]))
         GracefulServer(server_config(app, host=HOST, port=PORT, log_level="warning")).run()
         os.chdir("/")
 

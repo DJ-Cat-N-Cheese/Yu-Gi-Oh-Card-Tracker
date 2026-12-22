@@ -7,6 +7,7 @@ without a server.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from contextlib import asynccontextmanager
@@ -27,9 +28,10 @@ from src.core.persistence import persistence
 from src.services import automatic_backup, background, collection_autosave
 from src.services.app_shutdown import save_then_stop
 from src.services.auth_middleware import AuthenticationMiddleware
-from src.services.operations import operations
+from src.services.deck_proposals import finish_interrupted
+from src.services.history_events import history_events
 from src.services.scan_timestamp_migration import migrate_all
-from src.services.updates import update_scheduler
+from src.services.updates import catalog_updates, update_scheduler
 from src.services.ygo_api import ygo_service
 from src.web import live, media, opening_news, pages  # noqa: F401  (opening_news registers itself)
 from src.web.idempotency import IdempotencyMiddleware
@@ -37,6 +39,8 @@ from src.web.security import SecurityHeadersMiddleware
 from src.web.shutdown import RunningRequestsMiddleware
 
 TITLE = "OpenYuGi API"
+logger = logging.getLogger(__name__)
+
 API_VERSION = "1"
 DESCRIPTION = "Authenticate with a browser session or `Authorization: Bearer <api key>`. See docs/API.md."
 API_ROUTERS = (area_router, auth_router, backup_router, public_session_router, session_router)
@@ -57,22 +61,28 @@ async def _stop() -> None:
 
     await background.run("edits and updates", edits_and_updates)
     await background.stop_all()
-    await background.run("unfinished operations", operations.stop)
+    await background.run("unfinished operations", lambda: catalog_updates.repair.operations.stop())
     await background.run("history retry worker", audit.stop_retry_worker)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     for folder in DATA_FOLDERS:
-        os.makedirs(folder, exist_ok=True)
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as error:  # a full disk: what is there can still be looked at
+            logger.error("The folder %s could not be made: %s", folder, error)
     live.channel.start()
     await background.run("backup before the update", automatic_backup.before_update)  # before anything changes the data
     # Write history entries that were spooled because a previous write failed, and keep retrying.
     await background.run("history recovery", audit.recover)
     # Finish changes of several files that a crash interrupted, before any request sees them.
-    await background.run("interrupted operations", operations.start)
+    # Through the repair, which has registered its own part of an operation then.
+    await background.run("interrupted operations", lambda: catalog_updates.repair.operations.start())
+    await background.run("interrupted deck suggestions", finish_interrupted)
     await background.run("scanner timestamps", _migrate_scanner_timestamps)
     await background.run("history retry worker", audit.start_retry_worker)
+    await background.run("history events", history_events.warm)
     # Move catalog edits made before the overlay existed into it (retries while offline).
     await background.run("catalog overlay migration", ygo_service.start_overlay_migration)
     await background.run("automatic updates", update_scheduler.start)

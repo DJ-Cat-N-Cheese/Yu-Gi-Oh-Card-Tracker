@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from functools import wraps
 from typing import Any, Awaitable, Callable, List, Literal, Optional, Set, Tuple, TypeVar
 
-from fastapi import APIRouter, Path, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response, status
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 
@@ -22,9 +22,15 @@ from src.api.errors import ApiError
 from src.api.routes_storage import MAX_IMAGE_BYTES, _sniff
 from src.services import scan_api, scanning
 from src.services.scan_saving import saving_error
-from src.services.scan_session import ScanItem, SessionError
+from src.services.scan_session import ScanItem, SessionError, acting_device
 
-router = APIRouter()
+
+
+async def of_device(x_device_id: Optional[str] = Header(None, max_length=64, description="The page's own `device_id`: what it does here is offered to it for the undo")) -> None:
+    acting_device.set(x_device_id)
+
+
+router = APIRouter(dependencies=[Depends(of_device)])
 T = TypeVar("T")
 _follow_ups: Set[Any] = set()  # so that they are not collected before they are done
 MAX_CAPTURE_BODY = MAX_IMAGE_BYTES + 64 * 1024  # with the other part and the form around both
@@ -66,8 +72,8 @@ async def one_step(work: Callable[[], T]) -> T:
 def item_out(item: ScanItem) -> m.ScanItemOut:
     session, url = scanning.scan_session, f"/api/v1/scan/items/{item.id}/frame"
     return m.ScanItemOut(
-        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "evidence", "derived"}), undo_id=session.undo_id(item.id), open=item.open_parts if item.state != "ready" else [],
-        derived=[part for part in item.derived if part in item.certain], evidence=list(item.evidence), frame_url=url if session.has_frame(item) else None,
+        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "evidence", "derived", "for_all"}), undo_id=session.undo_id(item.id), open=item.open_parts if item.state != "ready" else [],
+        derived=[part for part in item.derived if part in item.certain], for_all=list(item.for_all), evidence=list(item.evidence), frame_url=url if session.has_frame(item) else None,
         card_url=f"{url}?view=card" if session.has_frame(item, card=True) else None)
 
 
@@ -82,7 +88,7 @@ def session_out(device_id: Optional[str]) -> m.ScanSessionOut:
             pictures=[m.WaitingPicture(capture_id=c.id, state=c.state, received_at=c.received_at, problem=c.problem,
                                        picture_url=f"/api/v1/scan/captures/{c.id}/picture" if c.state == "unread" else None)
                       for c in state.captures.values()],
-            can_save=scanning.scan_saver.available(), undo=[m.ScanUndoStep(**step) for step in session.undo_list()],
+            can_save=scanning.scan_saver.available(), undo=[m.ScanUndoStep(**step) for step in session.undo_list(device=device_id)],
             asks_about_older=session.asks_about_older, notice=session.notice)
 
 
@@ -263,7 +269,9 @@ async def send_capture(request: Request) -> m.CaptureAnswer:
         raise ApiError(413, str(error), "too_large", field="frame") from None
     except scan_api.InvalidImage as error:
         raise ApiError(422, str(error), "invalid_picture", field="frame") from None
-    fields = about.model_dump(exclude={"capture_id", "device_id", "trigger"}, exclude_none=True)
+    fields = about.model_dump(exclude={"capture_id", "device_id", "trigger", "place"}, exclude_none=True)
+    if about.place:
+        fields["place"] = about.place.model_dump()  # its null is an answer: no storage
     return m.CaptureAnswer(**await _io_bound(scanning.scan_session.submit, about.capture_id, data, fields, about.device_id))
 
 
@@ -350,7 +358,7 @@ async def change_item(change: m.ScanItemChange, item_id: str = Path(..., max_len
     def work() -> m.ScanItemOut:
         if change.printing_id:
             changes.update(scanning.review_desk.corrected(item_id, change.printing_id, change.card_id, change.image_id, change.language))
-        return item_out(scanning.scan_session.edit([item_id], changes, seen={item_id: change.revision})[0])
+        return item_out(scanning.scan_session.edit([item_id], changes, seen={item_id: change.revision}, more_copies=change.more_copies)[0])
 
     return await one_step(work)
 

@@ -1,5 +1,5 @@
-import { QueryClient } from "@tanstack/react-query";
-import { expect, test } from "vitest";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { expect, test, vi } from "vitest";
 
 import { ApiError } from "../api/errors";
 import { type Once, sendAttempt } from "./change";
@@ -13,6 +13,51 @@ test("a change to the collections makes the open one load again", async () => {
   await refresh(client, ["collections"]);
   expect(client.getQueryState(collectionKey("Demo.json"))?.isInvalidated).toBe(true);
   expect(client.getQueryState(["decks", "list"])?.isInvalidated).toBe(false);
+});
+
+test("news during a load does not stop it; one more load follows, however much news there was", async () => {
+  const client = new QueryClient();
+  const answers: ((value: number) => void)[] = [];
+  const stopped: boolean[] = [];
+  const queryKey = collectionKey("Slow.json");
+  const observer = new QueryObserver<number>(client, {
+    queryKey,
+    queryFn: ({ signal }) => new Promise((resolve) => {
+      signal.addEventListener("abort", () => stopped.push(true));
+      answers.push(resolve);
+    }),
+  });
+  const leave = observer.subscribe(() => undefined);
+  const news = [1, 2, 3].map(() => refresh(client, ["collections"]));
+  await Promise.resolve();
+  expect(answers).toHaveLength(1);
+  answers[0]!(1);
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  expect(client.getQueryData(queryKey)).toBe(1); // a slow device sees something at last
+  answers[1]!(2);
+  await Promise.all(news);
+  expect([client.getQueryData(queryKey), answers.length, stopped]).toEqual([2, 2, []]);
+  leave();
+});
+
+test("a slow load is not stopped while the server is there, a lost one is", async () => {
+  vi.useFakeTimers();
+  const fetches = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let stopped = 0;
+  const observer = new QueryObserver(client, {
+    queryKey: collectionKey("Slow.json"),
+    queryFn: ({ signal }) => new Promise(() => signal.addEventListener("abort", () => stopped++)),
+  });
+  const leave = observer.subscribe(() => undefined);
+  void refresh(client, ["collections"]);
+  await vi.advanceTimersByTimeAsync(100_000);
+  expect(stopped).toBe(0);
+  await vi.advanceTimersByTimeAsync(40_000); // nothing at all for two minutes
+  expect(stopped).toBe(1);
+  leave();
+  fetches.mockRestore();
+  vi.useRealTimers();
 });
 
 test("a query outside the areas does not compile", () => {

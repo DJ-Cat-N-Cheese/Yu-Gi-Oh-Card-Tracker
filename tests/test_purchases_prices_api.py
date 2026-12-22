@@ -9,9 +9,10 @@ from fastapi.testclient import TestClient
 import main
 from src.api import common, routes_prices as price_routes, routes_purchases as purchase_routes
 from src.core.audit import audit
+from src.core.changelog_manager import ChangelogManager
 from src.core.models import ApiCard, Collection
 from src.core.persistence import PersistenceManager
-from src.services import auth_middleware
+from src.services import auth_middleware, operations
 from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
 from src.services.cardmarket_parser import parse_order_meta
 from src.services.collection_editor import CollectionEditor
@@ -51,6 +52,8 @@ def stores(tmp_path, monkeypatch):
     collections_dir.mkdir()
     pm = PersistenceManager(data_dir=str(collections_dir), decks_dir=str(tmp_path / "decks"))
     monkeypatch.setattr(common, "persistence_manager", lambda: pm)
+    monkeypatch.setattr(operations, "operations", operations.Operations(str(tmp_path / "operations"), ledger=purchases.ledger, store=pm,
+                                                                              changelog=ChangelogManager(str(tmp_path / "changelogs"))))
     yield SimpleNamespace(history=history, purchases=purchases, pm=pm, audit_dir=tmp_path / "audit")
     audit.set_directory(None)
 
@@ -124,7 +127,7 @@ def test_purchase_crud_duplicate_and_delete_keep_or_remove_cards(api):
         _add(col, item, item.quantity, storage="Box A")
     api.pm.save_collection(col, "main.json")
 
-    data, _ = build_order(parse_order_meta(ORDER_TEXT), _items(), "main.json")
+    data, _ = build_order(parse_order_meta(ORDER_TEXT), [i.model_copy(update={"storage_location": "Box A"}) for i in _items()], "main.json")
     payload = data.model_dump(mode="json")
     w = auth(api.keys["write"])
     bad = {**payload, "items": [{**payload["items"][0], "collection": "nope.json"}]}
@@ -142,8 +145,10 @@ def test_purchase_crud_duplicate_and_delete_keep_or_remove_cards(api):
     gone = api.client.delete(f"/api/v1/purchases/{loose['id']}", params={"remove_cards": True}, headers=w).json()
     assert gone["cards_removed"] == {} and gone["price_points_removed"] == 2
     assert api.client.post("/api/v1/purchases", json=payload, headers=auth(api.keys["read"])).status_code == 403
-    created = api.client.post("/api/v1/purchases", json=payload, headers=w)
+    created = api.client.post("/api/v1/purchases", json=payload, headers={**w, "Idempotency-Key": "once"})
     assert created.status_code == 201
+    repeated = api.client.post("/api/v1/purchases", json=payload, headers={**w, "Idempotency-Key": "once"}).json()
+    assert repeated["replayed"] and (repeated["id"], repeated["operation_id"]) == (created.json()["id"], created.json()["operation_id"])
     order = created.json()
     assert order["total"] == 22.90 and order["items_total"] == 21.4 and order["item_count"] == 3
     assert api.client.post("/api/v1/purchases", json=payload, headers=w).status_code == 409
@@ -203,7 +208,7 @@ def test_backfill_changes_only_price_and_date(stores):
     order = stores.purchases.create_order(data, source="cardmarket-import", import_fingerprint=fp)
     assert [i.collection for i in order.items] == ["main.json", None]
     # The backfilled cards were already owned: deleting the order "with its cards" keeps them.
-    assert remove_order_cards(col, order, "main.json") == 0
+    assert remove_order_cards(col, order, "main.json") == (0, [])
     assert [e.quantity for e in col.cards[0].variants[0].entries] == [3, 1]
     assert len(price_points(order)) == 2
     with pytest.raises(DuplicateOrderError):
@@ -219,9 +224,9 @@ def test_remove_order_cards_only_takes_what_the_order_added(stores):
     col = Collection(name="Main")
     items = _items()
     _add(col, items[0], 5, storage="Box A")
-    data, _ = build_order(parse_order_meta(ORDER_TEXT), items[:1], "main.json")
+    data, _ = build_order(parse_order_meta(ORDER_TEXT), [items[0].model_copy(update={"storage_location": "Box A"})], "main.json")
     order = stores.purchases.create_order(data)
-    assert remove_order_cards(col, order, "main.json") == 2
+    assert remove_order_cards(col, order, "main.json") == (2, [])
     assert col.cards[0].variants[0].entries[0].quantity == 3
 
 
@@ -281,7 +286,8 @@ def test_backup_bundle_carries_price_history_and_purchases(tmp_path):
         order = purchases.create_order(data_in)
         os.makedirs(purchases.attachments_dir, exist_ok=True)
         (data / "purchases" / "attachments" / "order.pdf").write_bytes(b"%PDF-1.4 fictional")
-        rels = {"prices/price_history.json", "purchases/purchases.json", "purchases/attachments/order.pdf"}
+        (data / "purchases" / "purchases.json").write_text('{"schema_version": 1, "orders": {}}')  # from before the ledger
+        rels = {"prices/price_history.json", "ledger/journal.jsonl", "purchases/purchases.json", "purchases/attachments/order.pdf"}
         assert not any(backup_service.is_excluded(rel) for rel in rels)
 
         bundle = tmp_path / "out" / "backup.zip"

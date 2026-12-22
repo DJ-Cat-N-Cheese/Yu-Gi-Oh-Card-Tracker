@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from src.core import rarities
 from src.core.utils import normalize_card_name
 from src.services.cardmarket_parser import CardmarketParser, OrderLine, parse_order_meta, section_kind
 from src.services.import_drafts.model import Csv, Draft, Printing, Row
@@ -33,6 +34,7 @@ from src.services.importers.models import (
 )
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.money import MAX_MINOR, exponent, format_amount
+from src.services.sealed.products import type_from_text
 from src.services.sealed.yugioh import CardInput, check_language
 
 logger = logging.getLogger(__name__)
@@ -485,8 +487,11 @@ def _match(row: Row, record: ImportRecord, resolver: VariantResolver) -> None:
         _offer(row, same if len(same) > 1 else [])
     elif isinstance(found, AmbiguousImportItem):
         _offer(row, [Printing(card_id=c.card_id, variant_id=c.variant_id, name=c.card_name, set_code=c.set_code,
-                              set_name=c.set_name, rarity=c.rarity, image_id=c.image_id) for c in found.candidates])
+                              set_name=c.set_name, rarity=c.rarity, image_id=c.image_id, in_catalog=c.in_catalog)
+                     for c in found.candidates])
         row.problem = f"{len(found.candidates)} printings fit; choose one."
+        if any(not c.in_catalog for c in found.candidates):
+            row.problem = f"{found.reason}; choose the one on the card."
         if record.rarity and not matching_rarities(record.rarity, [c.rarity for c in found.candidates]):
             card = resolver._lookup_card_by_id(found.candidates[0].card_id)  # similar rarities only: offer every one
             offered = {p.variant_id: p for p in [*row.alternatives, *printings(resolver, card)]}
@@ -540,19 +545,13 @@ def printings(resolver: VariantResolver, card: Any) -> List[Printing]:
     if card is None:
         return []
     out = {}
-    for card_set in card.card_sets or []:
-        c = resolver._to_candidate(card, card_set)
-        out.setdefault(c.variant_id, Printing(card_id=c.card_id, variant_id=c.variant_id, name=c.card_name,
-                                              set_code=c.set_code, set_name=c.set_name, rarity=c.rarity, image_id=c.image_id))
+    for c in [*(resolver._to_candidate(card, s) for s in card.card_sets or [] if not rarities.is_junk(s.set_rarity)),
+              *resolver.possible_printings(card)]:
+        out.setdefault(c.variant_id, Printing(card_id=c.card_id, variant_id=c.variant_id, name=c.card_name, set_code=c.set_code,
+                                              set_name=c.set_name, rarity=c.rarity, image_id=c.image_id, in_catalog=c.in_catalog))
     return list(out.values())
 
 
 def product_type(row: Row) -> str:
     """What kind of sealed product a line most likely is, from its heading and name."""
-    text = f"{row.section} {row.name}".lower()
-    for pattern, kind in ((r"\bcase", "case"), (r"structure deck", "structure_deck"), (r"starter deck", "starter_deck"),
-                          (r"\btin", "tin"), (r"special edition", "special_edition"), (r"bundle", "bundle"),
-                          (r"booster box|display|boosterbox", "booster_box"), (r"booster", "booster_pack")):
-        if re.search(pattern, text):
-            return kind
-    return "other"
+    return type_from_text(f"{row.section} {row.name}")

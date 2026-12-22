@@ -9,6 +9,12 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--read-pdf"]:
     pdf_child.run(sys.argv[2:])
     sys.exit()
 
+if __name__ == "__main__" and sys.argv[1:2] == ["--read-price-page"]:
+    from src.services import price_page  # the same for a saved page of Cardmarket
+
+    price_page.serve()
+    sys.exit()
+
 import argparse
 import multiprocessing
 import os
@@ -18,9 +24,16 @@ import webbrowser
 # Ensure src is in the python path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-from src.core.logging_setup import setup_logging  # noqa: E402
-from src.web.app import create_app  # noqa: E402
-from src.web.server import GracefulServer, server_config  # noqa: E402
+try:
+    from src.core.logging_setup import setup_logging
+    from src.web.app import create_app
+    from src.web.server import GracefulServer, server_config
+except ModuleNotFoundError as error:
+    if (error.name or "").split(".")[0] == "src":
+        raise
+    # After an update, or the wrong Python environment.
+    sys.exit(f"The Python package {error.name} is missing. Run this in the folder of OpenYuGi, then start it again:\n"
+             f"  {sys.executable} -m pip install -r requirements.txt")
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8080

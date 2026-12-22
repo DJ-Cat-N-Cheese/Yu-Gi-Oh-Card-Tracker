@@ -36,6 +36,7 @@ class Undo:
     line: Optional[str] = None  # the line that this undo wrote
 
 
+_PRINTING = ("variant_id", "set_code", "rarity", "language", "first_edition", "image_id")
 _undoing: ContextVar[Optional[Undo]] = ContextVar("undoing_scans", default=None)
 _unwritten: Dict[str, List[str]] = {}  # lines a journal could not take, for the next try
 
@@ -64,8 +65,11 @@ def collection_changed(collections: str, filename: str, collection: Any, base: O
     undo = _undoing.get()
     if saved.revision == saved.previous_revision and not moved and not unclear and undo is None:
         return
+    # Copies that are of another printing now, for example because the wrong one was named.
+    shows = {new: {name: after[new].get(name) for name in _PRINTING} for old, new in moved.items()
+             if new in after and any(after[new].get(name) != before[old].get(name) for name in _PRINTING)}
     line = _note(collections, filename, saved.previous_revision, saved.revision, saved.correlation_id, moved=moved,
-                 unclear=unclear, undoes=undo and undo.change, reverts=undo and undo.reverts,
+                 shows=shows, unclear=unclear, undoes=undo and undo.change, reverts=undo and undo.reverts,
                  back=list(after) if undo and (undo.change or undo.reverts) else [])  # where a link can go back to
     if undo:
         undo.line = line

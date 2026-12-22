@@ -1,5 +1,406 @@
-import { NotBuiltYet } from "../../ui/Page";
+import "./decks.css";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router";
+
+import { api, take } from "../../api/client";
+import { ApiError, messageOf } from "../../api/errors";
+import { useChange } from "../../data/change";
+import { stacksOfCard } from "../../data/copies";
+import type { Library } from "../../data/library";
+import { sayDone } from "../../data/undo";
+import { useOwnedLibrary } from "../../data/openLibrary";
+import { Button, ButtonLink, IconButton } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
+import { Board, type Drop } from "../../ui/dnd/Board";
+import { Icon } from "../../ui/Icon";
+import { Loading } from "../../ui/Loading";
+import { MenuButton } from "../../ui/Menu";
+import { Note } from "../../ui/Note";
+import { NotSavedNote } from "../../ui/NotSavedNote";
+import { Empty, Page } from "../../ui/Page";
+import { say } from "../../ui/say";
+import { Tabs } from "../../ui/Tabs";
+import { useAddressTab } from "../../ui/useAddressTab";
+import { AddCards, type AddSearch, FIRST_SEARCH } from "./AddCards";
+import { CardWindow, type OpenCard } from "./CardWindow";
+import { useDeckChoices } from "./choices";
+import { ALL_COLLECTIONS, banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, NO_STORAGE, oneOf, type Place, placeBefore, placeOf, playAddress, sayDeleted, type Summary, summaryQuery } from "./data";
+import { add, type Changed, lookIn, missingPerStack, move, reorder, type Section, SECTIONS, setCopies, sorted, stacks } from "./deck";
+import { DeckBoard, type Moving, readStack, SECTION_NAMES, type View, VIEWS } from "./DeckBoard";
+import { DetailsDialog, ExportDialog, MoveDecksDialog, RenameDeckDialog } from "./DeckDialogs";
+import { allTags } from "./deckList";
+import { Kinds } from "./DeckRow";
+import { PullListTab, StatsTab, TestHandTab } from "./DeckTabs";
+import { BanListDialog, CountDialog, SaveListDialog } from "./DeckTools";
+import { limitsOf, missingCost, NO_LIMITS, problemText, verdict, worth } from "./rules";
+import { SuggestionsTab } from "./Suggestions";
+import type { TestHand } from "./testHand";
+import { useDeckCards } from "./useDeckCards";
 
 export function Component() {
-  return <NotBuiltYet title="Deck" />;
+  const path = useParams()["*"] ?? "";
+  const place = useMemo(() => placeOf(path), [path]);
+  const go = useNavigate();
+  const { data: deck, error, refetch } = useQuery(deckQuery(place));
+  const { library, error: noLibrary, retry } = useOwnedLibrary();
+  const name = deckName(place.filename);
+  const isGone = error instanceof ApiError && error.status === 404;
+  useEffect(() => {
+    const from = isGone && placeBefore(place);
+    if (from) void go(deckAddress(from), { replace: true }); // its new name was undone
+  }, [isGone, place, go]);
+  if (isGone) {
+    return <Page title={name}><Empty icon="decks" title="There is no such deck" action={<ButtonLink look="main" to="/decks">All decks</ButtonLink>}>It was deleted, moved or renamed.</Empty></Page>;
+  }
+  const failed = error ?? noLibrary;
+  // What is there stays: it may have changes that are not saved yet.
+  if (failed && !(deck && library)) {
+    const again = () => {
+      retry();
+      void refetch();
+    };
+    return <Page title={name}><Empty icon="warning" title="The deck could not be loaded" action={<Button look="main" onClick={again}>Try again</Button>}>Nothing is lost. {messageOf(failed)}</Empty></Page>;
+  }
+  if (!deck || !library) return <Page title={name}><Loading lines={8} label="Loading the deck" /></Page>;
+  // By its name on the disk: the address may be written another way.
+  return <Editor key={`${deck.folder}/${deck.filename}`} place={{ folder: deck.folder, filename: deck.filename }} deck={deck} library={library} />;
+}
+
+const WIDE = "(min-width: 1100px)";
+const media = () => window.matchMedia(WIDE);
+const watchWide = (listener: () => void) => {
+  const query = media();
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
+};
+
+const copiesIn = (cards: readonly number[], passcode: number) => cards.filter((other) => other === passcode).length;
+
+const TABS = ["deck", "hand", "pull", "stats", "suggestions"] as const;
+type Open = "adding" | "rename" | "move" | "details" | "export" | "list" | "save-list" | "count";
+
+function Editor({ place, deck, library }: { place: Place; deck: Deck; library: Library }) {
+  const client = useQueryClient();
+  const go = useNavigate();
+  const wide = useSyncExternalStore(watchWide, () => media().matches);
+  const [tab, setTab] = useAddressTab(TABS, "deck");
+  const [params, setParams] = useSearchParams();
+  const view = VIEWS.find((one) => one === params.get("look")) ?? "tiles";
+  const setView = (next: View) =>
+    setParams((before) => {
+      const address = new URLSearchParams(before);
+      if (next === "tiles") address.delete("look");
+      else address.set("look", next);
+      return address;
+    }, { replace: true, preventScrollReset: true });
+  const choices = useDeckChoices();
+  const { from } = choices;
+  const { collection, storage } = from;
+  const state = useDeckCards(place, deck);
+  const { cards, locked, unsaved, change, session } = state;
+  const [open, setOpen] = useState<Open>();
+  const [card, setCard] = useState<OpenCard>();
+  const [moving, setMoving] = useState<Moving>();
+  const [search, setSearch] = useState<AddSearch>(FIRST_SEARCH);
+  const [hand, setHand] = useState<{ main: readonly number[]; hand: TestHand }>();
+
+  const look = useMemo(() => lookIn(library), [library]);
+  const about = deck.metadata;
+  const wanted = about?.banlist ?? choices.banlist ?? "";
+  const counted = useDeferredValue(cards);
+  const { data: summary, error: notCounted } = useQuery({ ...summaryQuery(counted, from, wanted || undefined, about?.chosen_cover_id ?? null), enabled: choices.ready });
+  const list = summary?.legality.banlist;
+  const { data: listed } = useQuery({ ...banListQuery(list ?? ""), enabled: !!list });
+  const limits = useMemo(() => (list && listed ? limitsOf(library, listed) : NO_LIMITS), [library, list, listed]);
+  const missing = useMemo(() => (collection ? missingPerStack(cards, ownedIn(library, storage), look) : undefined), [cards, library, collection, storage, look]);
+
+  useEffect(() => {
+    if (!moving) return;
+    const end = (event: KeyboardEvent) => event.key === "Escape" && setMoving(undefined);
+    window.addEventListener("keydown", end);
+    return () => window.removeEventListener("keydown", end);
+  }, [moving]);
+
+  const nameOf = (passcode: number) => look(passcode)?.name ?? `Card ${passcode}`;
+  /** `kind`: presses with the same one, shortly after each other, are one step. `done`: what happened to how many copies. */
+  const apply = (changed: Changed | undefined, passcode: number, kind: string, done?: (copies: string) => string) => {
+    if (locked) return;
+    if (!changed) return void say("This area holds no more cards");
+    const step = session.step(changed.deck, kind);
+    if (!step) return;
+    const notes = changed.notes.map((note) =>
+      note.code === "moved" ? `${nameOf(passcode)} belongs in the ${SECTION_NAMES[note.to]}. It was put there`
+        : note.code === "copies" ? `${nameOf(passcode)}: ${note.now} copies, ${note.allowed} allowed`
+          : `The ${SECTION_NAMES[note.section]} has ${note.now} cards, more than allowed`);
+    const copies = Math.max(...SECTIONS.map((section) => Math.abs(copiesIn(step.to[section], passcode) - copiesIn(step.from[section], passcode))));
+    if (notes.length > 0) session.tell(step, notes.join(". "));
+    else if (done) session.tell(step, done(copies > 1 ? `${copies} ${nameOf(passcode)}` : nameOf(passcode)));
+  };
+  const addCard = (passcode: number, section: Section, at?: number) => apply(add(cards, passcode, section, look, limits.allowed(passcode), at), passcode, `add ${passcode}`, (copies) => `${copies} added`);
+  const countOf = ({ section, passcode }: OpenCard) => copiesIn(cards[section], passcode);
+  const setCount = (at: OpenCard, to: number) =>
+    apply(setCopies(cards, at.passcode, at.section, to, look, limits.allowed(at.passcode)), at.passcode, `count ${at.section} ${at.passcode}`, to < countOf(at) ? (copies) => `${copies} taken out` : undefined);
+  const placeCard = (id: string, to: Section, before?: string) => {
+    const taken = readStack(id);
+    const next = before === undefined ? undefined : readStack(before)?.passcode;
+    if (!taken) return addCard(Number(id.split(":")[1]), to, next === undefined ? undefined : cards[to].indexOf(next));
+    const { section, passcode } = taken;
+    if (section === to) return void session.step(reorder(cards, passcode, section, next), `order ${section} ${passcode}`);
+    const at = next === undefined ? -1 : cards[to].indexOf(next);
+    apply(move(cards, section, cards[section].lastIndexOf(passcode), to, look, at < 0 ? undefined : at), passcode, `move ${passcode} to ${to}`, (copies) => `${copies} moved to the ${SECTION_NAMES[to]}`);
+  };
+  const onDrop = (id: string, to: Drop | undefined) => {
+    if (to) return placeCard(id, to.area as Section, to.before);
+    const taken = readStack(id);
+    if (taken) setCount(taken, countOf(taken) - 1);
+  };
+  const onOpen = (id: string) => {
+    if (!moving) return setCard(readStack(id));
+    if (!moving.picked) return setMoving({ picked: id });
+    if (moving.picked !== id) placeCard(moving.picked, readStack(id)!.section, id);
+    setMoving({ picked: undefined });
+  };
+
+  const duplicate = useChange({
+    send: (_: Place, once) => take(api.POST("/api/v1/decks/{filename}/duplicate", { params: { path: { filename: place.filename }, query: { folder: place.folder } }, body: {}, headers: once })),
+    refreshes: ["decks"],
+    onSaved: (made) => {
+      if (!made) return;
+      sayDone(client, `This is the copy, ${deckName(made.filename)}`, made);
+      void go(deckAddress(made));
+    },
+  });
+  const remove = useChange({
+    send: (_: Place, once) => take(api.POST("/api/v1/decks/bulk-delete", { body: { decks: [place] }, headers: once })),
+    refreshes: ["decks"],
+    onSaved: (result) => {
+      if (result && result.errors.length > 0) return void say(`${deckName(place.filename)} not deleted. ${result.errors[0]!.error}`, { bad: true });
+      void go("/decks");
+      sayDeleted(client, `${deckName(place.filename)} deleted`, oneOf([place]), result?.undo_id);
+    },
+  });
+
+  // A name or folder may only change when everything is saved: a later save would bring the old deck back.
+  const settled = !unsaved && !change.busy && !change.problem;
+  const waits = settled ? {} : { disabled: true, hint: "Saving first" };
+  const rules = summary && verdict(summary.legality);
+  const listChosen = summary?.legality.banlist ?? undefined;
+  const close = () => setOpen(undefined);
+  const panel = <AddCards library={library} cards={cards} look={look} limits={limits} locked={locked} counting={from.collection !== undefined} search={search} onSearch={setSearch} onAdd={(passcode, section) => addCard(passcode, section)} drag={wide} />;
+  /** Beside the deck there is room to look for cards; the other tabs use the whole width. */
+  const beside = wide && tab === "deck";
+  const total = cards.main.length + cards.extra.length + cards.side.length;
+
+  return (
+    <Page
+      title={deckName(place.filename)}
+      intro={
+        <span className="decks-intro">
+          <span>{folderName(place.folder)}</span>
+          <span className="decks-deck-counts"><Icon name="decks" /><span className="sr">Main, Extra and Side Deck: </span>{cards.main.length} / {cards.extra.length} / {cards.side.length}</span>
+          <span role="status">{change.problem ? "Not saved" : settled ? "Saved" : "Saving"}</span>
+        </span>
+      }
+      actions={
+        <>
+          <IconButton icon="undo" label="Undo" disabled={!state.canUndo || locked} onClick={session.undo} />
+          {!wide && <Button look="main" onClick={() => setOpen("adding")}><Icon name="plus" />Add cards</Button>}
+          <ButtonLink to={playAddress(place)}><Icon name="play" />Playtest</ButtonLink>
+          <MenuButton
+            label="More"
+            entries={[
+              { label: "Redo", icon: "refresh", disabled: !state.canRedo || locked, onSelect: session.redo },
+              { label: "Move cards", icon: "forward", disabled: locked, onSelect: () => { setTab("deck"); setMoving({ picked: undefined }); } },
+              ...(["main", "extra", "side"] as const).map((section) => ({
+                label: `Sort ${SECTION_NAMES[section]}`, icon: "sort" as const, disabled: locked || cards[section].length < 2,
+                onSelect: () => apply({ deck: sorted(cards, section, look), notes: [] }, 0, `sort ${section}`, () => `${SECTION_NAMES[section]} sorted`),
+              })),
+              "line",
+              { label: "Which ban list", icon: "check", onSelect: () => setOpen("list") },
+              { label: "Save ban list as", icon: "copies", disabled: !listChosen, onSelect: () => setOpen("save-list") },
+              { label: "Count cards from", icon: "storage", onSelect: () => setOpen("count") },
+              "line",
+              { label: "Tags, cover, notes", icon: "tag", onSelect: () => setOpen("details") },
+              { label: "Rename", icon: "edit", onSelect: () => setOpen("rename"), ...waits },
+              { label: "Move to folder", icon: "forward", onSelect: () => setOpen("move"), ...waits },
+              { label: "Duplicate", icon: "copies", onSelect: () => duplicate.run(place), ...waits },
+              { label: "Export", icon: "download", onSelect: () => setOpen("export"), ...waits },
+              "line",
+              { label: "Delete", icon: "trash", danger: true, onSelect: () => remove.run(place), ...waits },
+            ]}
+          />
+        </>
+      }
+    >
+      <div className="decks-notes">
+        <NotSavedNote change={change} />
+        <NotSavedNote change={duplicate} />
+        <NotSavedNote change={remove} />
+        {state.conflict && (
+          <Note kind="warn" action={<><Button small onClick={session.takeTheirs}>Take theirs</Button><Button small onClick={session.keepMine}>Keep mine</Button></>}>
+            This deck was changed on another device, and your last change does not fit any more. Nothing was saved over it.
+          </Note>
+        )}
+        {notCounted && !summary && <Note kind="warn">The deck could not be counted. {messageOf(notCounted)}</Note>}
+      </div>
+      <Board onDrop={onDrop} areaName={(area) => SECTION_NAMES[area as Section] ?? area}>
+        <div className={beside ? "decks-editor" : undefined}>
+          {beside && <section className="decks-side" aria-label="Add cards"><h2>Add cards</h2>{panel}</section>}
+          <div className="decks-main">
+            <Tabs
+              label="About the deck"
+              value={tab}
+              onChange={setTab}
+              tabs={[
+                {
+                  value: "deck", label: "Deck", content: (
+                    <>
+                      <About deck={deck} summary={summary} rules={rules} counting={from.collection !== undefined} onList={() => setOpen("list")} onNote={() => setOpen("details")} onCount={() => setOpen("count")} />
+                      {moving && (
+                        <div className="decks-moving" role="status">
+                          <span>{moving.picked ? `Now the place for ${nameOf(readStack(moving.picked)!.passcode)}` : "Tap the card you want to move"}</span>
+                          <Button small onClick={() => setMoving(undefined)}>Done</Button>
+                        </div>
+                      )}
+                      <DeckBoard
+                        cards={cards}
+                        kinds={summary && <Kinds counts={summary.counts} bar={false} />}
+                        look={look}
+                        limits={limits}
+                        missing={missing}
+                        locked={locked}
+                        moving={moving}
+                        view={view}
+                        onView={setView}
+                        onOpen={onOpen}
+                        onRemove={(id) => setCount(readStack(id)!, 0)}
+                        onCount={(id, by) => {
+                          const at = readStack(id)!;
+                          setCount(at, countOf(at) + by);
+                        }}
+                        onPlace={(section) => {
+                          if (moving?.picked) placeCard(moving.picked, section);
+                          setMoving({ picked: undefined });
+                        }}
+                      />
+                    </>
+                  ),
+                },
+                { value: "hand", label: "Test hand", content: <TestHandTab main={cards.main} hand={hand?.main === cards.main ? hand.hand : undefined} onHand={(next) => setHand({ main: cards.main, hand: next })} look={look} summary={summary} /> },
+                { value: "pull", label: "Pull list", content: <PullListTab deck={place} collection={from.collection === ALL_COLLECTIONS ? undefined : from.collection} saving={!settled} /> },
+                { value: "stats", label: "Stats", content: <StatsTab summary={summary} /> },
+                {
+                  value: "suggestions", label: about?.open_suggestions ? `Suggestions ${about.open_suggestions}` : "Suggestions",
+                  content: <SuggestionsTab place={place} revision={deck.revision} settled={settled} owned={collection ? ownedIn(library, storage) : undefined} session={session} />,
+                },
+              ]}
+            />
+          </div>
+        </div>
+      </Board>
+      {!wide && <Dialog open={open === "adding"} onClose={close} title="Add cards" actions={<Button look="main" onClick={close}>Done</Button>}>{panel}</Dialog>}
+      <CardWindow
+        card={card}
+        count={card ? countOf(card) : 0}
+        library={library}
+        look={look}
+        limits={limits}
+        locked={locked}
+        counting={from.collection !== undefined}
+        onCount={(count) => {
+          setCount(card!, count);
+          if (count === 0) setCard(undefined);
+        }}
+        onMove={(to) => {
+          placeCard(`${card!.section}:${card!.passcode}`, to);
+          if (countOf(card!) <= 1) setCard(undefined);
+        }}
+        onClose={() => setCard(undefined)}
+      />
+      {open === "rename" && <RenameDeckDialog deck={place} onClose={close} onRenamed={(to) => void go(deckAddress(to), { replace: true })} />}
+      {open === "move" && <MoveDecksDialog decks={[place]} onClose={close} onMoved={(folder) => void go(deckAddress({ folder, filename: place.filename }), { replace: true })} />}
+      {open === "details" && (
+        <Details
+          place={place}
+          onClose={close}
+          details={{
+            cover: about?.chosen_cover_id ?? null, tags: about?.tags ?? [], format: about?.format_label ?? "", notes: about?.notes ?? "",
+            covers: stacks([...cards.main, ...cards.extra, ...cards.side], look).map(({ passcode }) => ({ image: passcode, name: nameOf(passcode) })),
+          }}
+        />
+      )}
+      {open === "export" && <ExportDialog deck={place} total={total} missing={summary?.owned?.missing} count={from} onClose={close} />}
+      {open === "list" && <BanListDialog deck={place} chosen={wanted} onChosen={(next) => choices.chooseList(next || null)} onClose={close} />}
+      {open === "save-list" && listChosen && <SaveListDialog list={listChosen} cards={cards} look={look} library={library} onSaved={(name) => { say(`${name} saved. Choose it under “Which ban list”`); }} onClose={close} />}
+      {open === "count" && (
+        <CountDialog
+          library={library}
+          cards={cards}
+          from={from}
+          onStorage={choices.chooseStorage}
+          onClose={close}
+        />
+      )}
+    </Page>
+  );
+}
+
+/** Knows the tags of the other decks, to offer them. */
+function Details(props: { place: Place; details: Parameters<typeof DetailsDialog>[0]["details"]; onClose: () => void }) {
+  const { data } = useQuery(decksQuery({ collection: undefined, storage: undefined }, undefined));
+  return <DetailsDialog deck={props.place} details={props.details} known={allTags(data ?? [])} onClose={props.onClose} />;
+}
+
+/** Copies of a card where they are counted. Known at once, before the server has counted. */
+function ownedIn(library: Library, storage: CountFrom["storage"]): (id: number) => number {
+  const { quantity, storage: places } = library.stacks;
+  const wanted = storage === undefined ? undefined : storage === NO_STORAGE ? -1 : library.storages.findIndex(({ name }) => name === storage);
+  return (id) => {
+    const card = library.cardOf.get(id);
+    if (card === undefined) return 0;
+    return stacksOfCard(library, card).reduce((sum, stack) => sum + (wanted === undefined || places[stack] === wanted ? quantity[stack]! : 0), 0);
+  };
+}
+
+function About({ deck, summary, rules, counting, onList, onNote, onCount }: { deck: Deck; summary: Summary | undefined; rules: ReturnType<typeof verdict> | undefined; counting: boolean; onList: () => void; onNote: () => void; onCount: () => void }) {
+  const notes = deck.metadata?.notes;
+  const [open, setOpen] = useState(false); // on a phone; elsewhere everything is there
+  if (!summary || !rules) return <div className="decks-about"><Loading lines={3} label="Counting the deck" /></div>;
+  const { archetypes, main_archetype: main, automatic_text: automatic, owned, legality } = summary;
+  const cost = missingCost(summary);
+  const { genesys, problems } = legality;
+  return (
+    <div className={open ? "decks-about decks-about--open" : "decks-about"}>
+      <button type="button" className="decks-brief" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span>
+          <b>{rules.list}</b> <span className={`decks-deck-verdict--${rules.kind}`}>{rules.text}</span>
+          {genesys && `, ${genesys.points}${genesys.limit === null ? "" : ` of ${genesys.limit}`} points`}
+        </span>
+        <span>
+          {owned && <><b>{owned.owned}</b> of {owned.needed} yours{owned.missing > 0 && `, ${owned.missing} missing${cost ? `, ${cost}` : ""}`}</>}
+          {!owned && worth(summary) && `Worth ${worth(summary)}`}
+        </span>
+        <Icon name={open ? "up" : "down"} />
+      </button>
+      <div>
+        <b>{main ? archetypes.slice(0, 2).map(({ name, copies: number }) => `${name} ${number}`).join(", ") : summary.counts.main > 0 ? "No main archetype" : "Empty"}</b>
+        <Kinds counts={summary.counts} />
+        <p>{notes ? <><b>Your note:</b> {notes} </> : null}<button type="button" className="decks-text-button" onClick={onNote}>{notes ? "Edit" : "Add a note"}</button></p>
+        {automatic && <p>{automatic} <span className="decks-deck-auto" data-tip="Counted from the cards">automatic</span></p>}
+      </div>
+      <dl className="decks-facts">
+        <dt>Rules</dt><dd>{rules.list} <button type="button" className="decks-text-button" onClick={onList}>Change<span className="sr"> the ban list</span></button></dd>
+        <dt>Allowed</dt><dd className={`decks-deck-verdict--${rules.kind}`}>{rules.kind === "good" ? "Yes" : rules.kind === "warn" && problems.length > 0 ? "No" : rules.text}</dd>
+        {genesys && <><dt>Points</dt><dd className={genesys.limit !== null && genesys.points > genesys.limit ? "decks-over" : undefined}>{genesys.points}{genesys.limit !== null && ` of ${genesys.limit}`}</dd></>}
+        <dt>Yours</dt><dd>{owned ? `${owned.owned} of ${owned.needed}` : counting ? "-" : "not counted"} <button type="button" className="decks-text-button" onClick={onCount}>Change<span className="sr"> where cards are counted</span></button></dd>
+        {owned && owned.missing > 0 && <><dt>Missing</dt><dd>{owned.missing} {owned.missing === 1 ? "card" : "cards"}{cost && `, ${cost}`}</dd></>}
+        {worth(summary) && <><dt>Worth</dt><dd>{worth(summary)}</dd></>}
+        {deck.metadata && <><dt>Changed</dt><dd>{changedDay(deck.metadata.updated_at)}</dd></>}
+      </dl>
+      {rules.why && <p className="decks-wide">{rules.why}</p>}
+      {problems.length > 0 && <ul className="decks-problems" aria-label="Problems">{problems.slice(0, 12).map((problem) => <li key={problemText(problem)}><Icon name="warning" />{problemText(problem)}</li>)}</ul>}
+    </div>
+  );
 }

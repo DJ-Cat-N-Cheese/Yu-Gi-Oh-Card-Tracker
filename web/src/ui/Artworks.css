@@ -1,0 +1,4 @@
+.artworks { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 10px; }
+.artworks button { padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.artworks img { display: block; width: 100%; aspect-ratio: 59/86; object-fit: cover; border-radius: 5px; }
+.artworks [aria-pressed="true"] { outline: 3px solid var(--act); outline-offset: 2px; }

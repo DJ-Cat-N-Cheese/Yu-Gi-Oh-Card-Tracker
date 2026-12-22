@@ -14,6 +14,8 @@ from src.services.ledger.book import SPLIT_RULES, Lot, UnitProgress
 from src.services.ledger.model import ItemRef, Pull, Transaction, Valuation
 from src.services.ledger.money import BASE_CURRENCY, format_amount, portion
 from src.services.ledger.repair import RepairLine
+from src.services.ledger.results import COPIES, UNKNOWN, ResultLine
+from src.services.results_service import Acquired, ItemResults, Left, OpeningAmount, Overlap
 from src.services.sealed.events import OpeningEvent
 from src.services.sealed.matching import Suggestion
 from src.services.sealed.openings import AssignResult, OpeningView
@@ -69,7 +71,7 @@ class LotOut(BaseModel):
     remaining_cost: Optional[str]
     currency: str = BASE_CURRENCY
     cost_status: Literal["known", "provisional", "unknown"]
-    estimated: bool  # a pulled card without a price: its cost rests on the median of the priced cards
+    estimated: bool  # a pulled card without a price (its cost rests on the median), or part of an opening amount
     expected: int  # ordered copies not confirmed as received
     unknown_reason: Optional[str]
 
@@ -273,7 +275,7 @@ class StockOut(BaseModel):
     opened: int
     sold: int
     gone: int
-    known_cost: str
+    known_cost: Optional[str]  # null: the cost of no copy is known
     unknown_cost_copies: int
     currency: str = BASE_CURRENCY
     lots: List[LotOut]
@@ -318,12 +320,13 @@ class PackOut(BaseModel):
     recorded: int
     size: Optional[int]
     missing: Optional[int]
-    status: Literal["in_progress", "full", "closed"]
+    undecided: int  # scanned, waiting in Review; they keep their places (part of `missing`)
+    status: Literal["in_progress", "full", "closed"]  # full: no room for another card, some can still be undecided
 
     @classmethod
     def of(cls, unit: UnitProgress) -> "PackOut":
-        status = "closed" if unit.closed else "full" if unit.done else "in_progress"
-        return cls(pack=unit.unit, recorded=unit.count, size=unit.size, missing=unit.missing, status=status)
+        status = "closed" if unit.closed else "full" if unit.full else "in_progress"
+        return cls(pack=unit.unit, recorded=unit.count, size=unit.size, missing=unit.missing, undecided=unit.held, status=status)
 
 
 SplitRule = Literal["none", "value", "cards", "fullest_pack", "unknown"]
@@ -344,6 +347,7 @@ class CardCountOut(BaseModel):
     expected: Optional[int]
     left: Optional[int]  # can still be recorded; null: a pack size is unknown
     not_recorded: Optional[int]  # missing from started packs
+    undecided: int  # scanned, waiting in Review (part of `left` and `not_recorded`)
 
 
 class OpeningCostOut(BaseModel):
@@ -373,7 +377,7 @@ class OpeningResultOut(BaseModel):
     """Is it worth it so far? Opening-day values against the cost of the packs opened."""
 
     currency: str = BASE_CURRENCY
-    pulled_value: str  # cards with a known price only
+    pulled_value: Optional[str]  # cards with a known price only; null: no card has one
     opened_packs_cost: Optional[str]
     difference: Optional[str]  # pulled_value - opened_packs_cost
     to_cover: Optional[str]  # still missing until the cards are worth the whole product
@@ -382,17 +386,18 @@ class OpeningResultOut(BaseModel):
     @classmethod
     def of(cls, view: OpeningView) -> "OpeningResultOut":
         result, progress = view.result, view.result.progress
-        pulled = sum(p.valuation.amount or 0 for p in view.pulls if p.valuation)
+        priced = [p.valuation.amount for p in view.pulls if p.valuation and p.valuation.amount is not None]
+        pulled = sum(priced) if priced or not view.pulls else None
         opened = to_cover = None
         if result.cost is not None:
             whole = result.cost - (result.taken_cost or 0)
             total = progress.units_total
         if result.cost is not None and result.split_rule != "unknown":
-            to_cover = max(0, whole - pulled)
+            to_cover = None if pulled is None else max(0, whole - pulled)
             fixed = result.fixed_cost or 0
             opened = whole if not total else fixed + portion(whole - fixed, total, 0, progress.units_started)
         return cls(pulled_value=eur(pulled), opened_packs_cost=eur(opened), to_cover=eur(to_cover),
-                   difference=None if opened is None else eur(pulled - opened),
+                   difference=None if opened is None or pulled is None else eur(pulled - opened),
                    uncertain_cards=result.unpriced_cards + result.low_confidence_cards)
 
 
@@ -441,7 +446,17 @@ class OpeningOut(BaseModel):
     result: OpeningResultOut
 
 
+class UndecidedOut(BaseModel):
+    """A scanned card that keeps its place in a pack until it is decided. No copy, no cost."""
+
+    source_ref: str
+    pack: int
+    reason: str
+    created_at: str
+
+
 class OpeningDetail(OpeningOut):
+    undecided: List[UndecidedOut]
     contents: List[ContentOut]  # the list of fixed contents, to tick off
     pulls: List[PullOut]
     taken_packs: List[PullOut]
@@ -459,7 +474,7 @@ def opening_out(view: OpeningView, detail: bool = False) -> OpeningOut:
                        current=progress.current_unit, cards_per_pack=progress.unit_size,
                        started=[PackOut.of(u) for u in progress.units]),
         cards=CardCountOut(recorded=progress.recorded, expected=progress.expected, left=progress.cards_left,
-                           not_recorded=result.unrecorded_cards),
+                           not_recorded=result.unrecorded_cards, undecided=progress.undecided),
         fixed=None if info.fixed_total == 0 and not progress.fixed.count else PackOut.of(progress.fixed),
         cost=OpeningCostOut(total=eur(result.cost), recorded_cards=eur(result.recorded_cost),
                             fixed_contents=eur(result.fixed_cost), pack_value=PriceOut.of(info.unit_valuation),
@@ -476,7 +491,8 @@ def opening_out(view: OpeningView, detail: bool = False) -> OpeningOut:
     for pull in view.pulls:
         if pull.slot is not None:
             ticked[pull.slot] = ticked.get(pull.slot, 0) + 1
-    return OpeningDetail(**fields, contents=[
+    return OpeningDetail(**fields, undecided=[
+        UndecidedOut(source_ref=h.source_ref, pack=h.unit, reason=h.reason, created_at=h.created_at) for h in view.holds], contents=[
         ContentOut(slot=e["slot"], item=e["item"], quantity=e["quantity"], recorded=ticked.get(e["slot"], 0))
         for e in plan.get("fixed_cards") or []],
         pulls=[PullOut.of(p, view.costs[p.id], view.sold[p.id], p.id in view.estimated)
@@ -570,7 +586,7 @@ class SuggestionList(BaseModel):
 
 class AssignResultOut(BaseModel):
     source_ref: Optional[str]
-    status: Literal["assigned", "already_assigned", "from_order", "needs_choice", "ordinary"]
+    status: Literal["assigned", "already_assigned", "from_order", "needs_choice", "ordinary", "held"]
     opening_id: Optional[str]
     pack: Optional[int]
     pull_id: Optional[str]
@@ -588,6 +604,12 @@ class AssignResultOut(BaseModel):
 class AssignOut(ChangeOut):
     results: List[AssignResultOut]  # same order as the request
     openings: List[OpeningOut]  # every opening that got a card, with its new counts
+
+
+class ScanSavedOut(ChangeOut):
+    saved: bool
+    result: AssignResultOut
+    openings: List[OpeningOut]  # the product the card is in now, with its new counts
 
 
 class CardsChangeOut(ChangeOut):
@@ -633,3 +655,263 @@ def event_out(event: OpeningEvent, views: List[OpeningView]) -> OpeningEventOut:
         changed=pulls(event.changed), released=pulls(event.released),
         unassigned=event.data if event.type == "cards.unassigned" else [],
         scanning_into=event.data if event.type == "scan_target.changed" else None)
+
+
+# --------------------------------------------------------------------------- profit and loss
+
+
+class UnknownOut(BaseModel):
+    """Copies whose figure is missing in the sums next to it (expenses count as one)."""
+
+    money_out: int  # bought, but the price or its exchange rate is missing
+    money_in: int  # sold or refunded without an exchange rate
+    copies_sold: int  # sold, cost unknown: not in `sold_cost` or `realized`
+    copies_gone: int
+    copies_opened: int
+    copies_held: int  # held, cost unknown: not in `held_cost` or `unrealized`
+    value_held: int  # held, no price: not in `held_value` or `unrealized`
+
+
+class ResultLineOut(BaseModel):
+    """Sums of one line. ``null``: unknown for every copy concerned. ``"0.00"``: known to be nothing.
+    With some copies unknown a sum holds the known ones, and ``unknown`` counts the others."""
+
+    key: str
+    label: str
+    item: Optional[ItemRef]
+    image_id: Optional[int]
+    result: Optional[str] = Field(description="realized + lost_result + unrealized - expenses - not_recorded_cost. "
+                                              "Always null with a period or by month: then what is held does not belong to it")
+    money_out: Optional[str]
+    of_which_shipping_fees: Optional[str] = Field(description="Before discounts")
+    purchase_discounts: Optional[str] = Field(description="Already taken off money_out, except while a price is missing: then only as "
+                                                          "much as shipping and fees")
+    of_which_opening_amount: Optional[str]
+    money_in: Optional[str] = Field(description="After the owner's fees; refunds included")
+    of_which_refunds: Optional[str]
+    sale_fees: Optional[str] = Field(description="Fees and postage of sales, already taken off money_in")
+    sale_discounts: Optional[str] = Field(description="Already taken off money_in too")
+    cost: Optional[str] = Field(description="What this line cost: money_out less refunds, plus the share of opened products "
+                                            "that came here, less the products that were opened. All time it equals sold_cost + "
+                                            "lost_cost + expenses + held_cost + on_the_way_cost + not_recorded_cost + unassigned_cost")
+    from_openings_cost: Optional[str]
+    opened_cost: Optional[str]
+    sold_cost: Optional[str]
+    realized: Optional[str] = Field(description="Sales less the cost of the sold copies; only copies with a known cost")
+    lost_cost: Optional[str]
+    lost_result: Optional[str] = Field(description="Money back less cost of copies that are lost, damaged, given away or never came")
+    expenses: Optional[str]
+    held_cost: Optional[str]
+    held_cost_unpriced: Optional[str]
+    held_value: Optional[str] = Field(description="Today, with every copy that has a price")
+    held_value_low: Optional[str]
+    held_value_high: Optional[str]
+    held_value_unknown_cost: Optional[str] = Field(description="The part of held_value whose cost is unknown")
+    unrealized: Optional[str] = Field(description="(held_value - held_value_unknown_cost) - (held_cost - held_cost_unpriced)")
+    on_the_way_cost: Optional[str]
+    not_recorded_cost: Optional[str] = Field(description="Share of opened packs whose cards are not recorded (yet)")
+    unassigned_cost: Optional[str] = Field(description="Paid, but it cannot be shared yet: a price or a pack size is missing")
+    copies_bought: int
+    copies_sold: int
+    copies_opened: int
+    copies_gone: int
+    copies_held: int
+    copies_on_the_way: int
+    packs_left: int  # closed packs of products being opened
+    copies_not_in_collection: int = Field(description="Cards the ledger knows, but no collection file has. With a choice of collections always 0: copies outside of it are not counted at all")
+    unknown: UnknownOut
+    provisional: bool  # "so far": an opening is running or a price of an order is missing
+    estimated: bool  # an opening amount, a card without an opening-day price, or closed packs valued as a share of the box
+
+    @classmethod
+    def of(cls, line: ResultLine) -> "ResultLineOut":
+        info = line.item.info if line.item else {}
+        return cls(key=line.key, label=line.label, item=line.item, image_id=info.get("image_id"), result=eur(line.result),
+                   provisional=line.provisional, estimated=line.estimated,
+                   unknown=UnknownOut(**{name: line.unknown.get(name, 0) for name in UNKNOWN}),
+                   **{name: eur(value) for name, value in line.money.items()},
+                   **{name: line.copies.get(name, 0) for name in COPIES})
+
+
+class MonthOut(BaseModel):
+    month: str
+    money_in: Optional[str]
+    money_out: Optional[str]
+    realized: Optional[str]
+    net_so_far: Optional[str]  # put in since the first entry less what came back; known amounts only, null: none is known
+
+
+class OverlapOut(BaseModel):
+    """The same stacks (printing, condition, language, edition, storage) in two of the counted collections."""
+
+    collections: List[str]
+    stacks: int
+    copies: int = Field(description="They may be counted twice")
+    all_of_one: bool = Field(description="Every stack of the smaller file is in the other one: most likely a copy")
+
+    @classmethod
+    def of(cls, one: Overlap) -> "OverlapOut":
+        return cls(collections=list(one.collections), stacks=one.stacks, copies=one.copies, all_of_one=one.stacks == one.smaller)
+
+
+class CountedCollections(BaseModel):
+    collections: List[str] = Field(description="Files whose cards count as held here. Money and sealed products belong to no file")
+    overlaps: List[OverlapOut] = Field(description="Not empty: held copies and values may be doubled. Say so next to the amounts")
+
+
+class ResultsOut(CountedCollections):
+    currency: str = BASE_CURRENCY
+    as_of: str
+    price_rule: str
+    totals: ResultLineOut  # of all lines that match, not only of this page
+    lines: List[ResultLineOut]
+    total: int  # lines that match
+    timeline: List[MonthOut]  # not narrowed by `q`
+    notes: List[str]
+
+
+class AcquiredOut(BaseModel):
+    """One purchase of an item, one card out of an opened product, or an opening amount."""
+
+    lot_id: str
+    item: ItemRef
+    date: str
+    origin: Literal["buy", "open", "adjust"]
+    transaction_id: str
+    platform: str
+    reference: Optional[str]
+    counterparty: str
+    quantity: int
+    sold: int
+    held: int
+    on_the_way: int
+    cost: Optional[str]
+    cost_each: Optional[str] = Field(description="Rounded, if the cost does not divide evenly")
+    shipping_fees: Optional[str] = Field(description="null: unknown, or not from a purchase")
+    discount: Optional[str]
+    cost_status: Literal["known", "provisional", "unknown"]
+    estimated: bool
+    unknown_reason: Optional[str]
+    opened_product: Optional[str]  # its name, for a card or pack out of an opened product
+    pack: Optional[int]
+
+    @classmethod
+    def of(cls, one: Acquired) -> "AcquiredOut":
+        lot, tx, plain = one.lot, one.transaction, LotOut.of(one.lot)
+        return cls(lot_id=lot.id, item=lot.item, date=lot.date, origin=lot.origin, transaction_id=tx.id, platform=tx.platform,
+                   reference=tx.reference, counterparty=tx.counterparty, quantity=lot.quantity, sold=one.sold, held=lot.on_hand,
+                   on_the_way=lot.expected, cost=plain.cost, cost_each=average(lot.cost, lot.quantity),
+                   shipping_fees=eur(one.extras and one.extras.fees), discount=eur(one.extras and one.extras.discounts), cost_status=plain.cost_status, estimated=lot.estimated,
+                   unknown_reason=plain.unknown_reason,
+                   opened_product=tx.lines[0].item.label if lot.origin == "open" else None,
+                   pack=one.pull.unit if one.pull and not one.pull.whole_unit else None)
+
+
+class LeftCopiesOut(BaseModel):
+    transaction_id: str
+    line_id: str
+    lot_id: Optional[str]
+    item: ItemRef
+    date: str
+    type: Literal["sell", "adjust"]
+    reason: Optional[str]
+    counterparty: str
+    quantity: int
+    money_in: Optional[str]
+    fees: Optional[str]
+    discount: Optional[str]
+    cost: Optional[str]
+    result: Optional[str]
+    provisional: bool
+
+    @classmethod
+    def of(cls, one: Left) -> "LeftCopiesOut":
+        tx = one.transaction
+        return cls(transaction_id=tx.id, line_id=one.line_id, lot_id=one.lot.id if one.lot else None, item=one.item, date=tx.date,
+                   type=tx.type, reason=one.reason, counterparty=tx.counterparty, quantity=one.quantity, money_in=eur(one.money_in),
+                   fees=eur(one.extras.fees), discount=eur(one.extras.discounts), cost=eur(one.cost), result=eur(one.result), provisional=one.provisional)
+
+
+class ItemAverageOut(BaseModel):
+    key: str
+    copies: int  # acquired copies with a known cost
+    copies_unknown: int
+    average_cost: Optional[str]
+
+
+class ItemResultsOut(CountedCollections):
+    """``What you paid``. Empty lists: nothing is recorded, which is not the same as free."""
+
+    ref: str
+    currency: str = BASE_CURRENCY
+    as_of: str
+    price_rule: str
+    totals: ResultLineOut
+    lines: List[ResultLineOut]  # one per printing
+    averages: List[ItemAverageOut]  # one per printing with acquired copies
+    acquired: List[AcquiredOut]  # newest first
+    left: List[LeftCopiesOut]  # sales and losses, newest first
+    notes: List[str]
+
+    @classmethod
+    def of(cls, ref: str, found: ItemResults) -> "ItemResultsOut":
+        lots: Dict[str, List[Lot]] = {}
+        for one in found.acquired:
+            lots.setdefault(f"{one.lot.item.kind}:{one.lot.item.key}", []).append(one.lot)
+        averages = []
+        for key, mine in lots.items():
+            known = [lot for lot in mine if lot.cost is not None]
+            copies = sum(lot.quantity for lot in known)
+            averages.append(ItemAverageOut(key=key, copies=copies, copies_unknown=sum(l.quantity for l in mine) - copies,
+                                           average_cost=average(sum(l.cost for l in known), copies) if copies else None))
+        return cls(ref=ref, as_of=found.day, price_rule=found.price_rule, totals=ResultLineOut.of(found.totals),
+                   lines=[ResultLineOut.of(line) for line in found.lines], averages=averages, notes=found.notes,
+                   collections=found.collections, overlaps=[OverlapOut.of(one) for one in found.overlaps],
+                   acquired=[AcquiredOut.of(one) for one in found.acquired], left=[LeftCopiesOut.of(one) for one in found.left])
+
+
+def average(cost: Optional[int], copies: int) -> Optional[str]:
+    """Half up, for display only."""
+    return None if cost is None or not copies else eur((2 * cost + copies) // (2 * copies))
+
+
+class ShareOut(BaseModel):
+    item: ItemRef
+    quantity: int
+    value_each: Optional[str]  # today; null: no price, `assumed_value` was taken
+    amount: str
+    lot_id: Optional[str]  # null: so far only the collection knows these copies
+
+
+class LeftOutOut(BaseModel):
+    item: ItemRef
+    quantity: int
+    reason: str
+    transaction_id: str
+
+
+class OpeningAmountOut(CountedCollections):
+    """Preview: what each copy without a cost would get. ``left_out`` stays unknown."""
+
+    amount: str
+    currency: str = BASE_CURRENCY
+    copies: int
+    rows: List[ShareOut]
+    left_out: List[LeftOutOut]
+    assumed_value: Optional[str]
+    notes: List[str]
+    token: str  # send it back to save exactly this
+
+    @classmethod
+    def of(cls, plan: OpeningAmount) -> "OpeningAmountOut":
+        return cls(amount=eur(sum(row.amount for row in plan.rows)), copies=sum(row.quantity for row in plan.rows), token=plan.token,
+                   collections=plan.collections, overlaps=[OverlapOut.of(one) for one in plan.overlaps], notes=plan.notes,
+                   assumed_value=eur(plan.assumed), left_out=[LeftOutOut(**vars(one)) for one in plan.left_out],
+                   rows=[ShareOut(item=r.item, quantity=r.quantity, value_each=eur(r.each), amount=eur(r.amount),
+                                  lot_id=r.lot.id if r.lot else None) for r in plan.rows])
+
+
+class OpeningAmountSaved(ChangeOut):
+    transaction_ids: List[str]
+    copies: int
+    copies_left_out: int

@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.core.models import StorageDefinition
 
-PriceState = Literal["normal", "medium", "low", "none", "offer_only", "converted"]
+PriceState = Literal["normal", "medium", "low", "none", "offer_only", "converted", "card"]
 
 
 class CatalogVersion(BaseModel):
@@ -226,6 +226,7 @@ class CardListChoices(BaseModel):
     look: Optional[Literal["tiles", "list"]] = Field(None, description="Pictures side by side, or a line for each")
     near_mint: Optional[bool] = Field(None, description="Show the condition also where it is Near Mint")
     scans: Optional[bool] = Field(None, description="Show the owner's own scans instead of the catalog pictures")
+    prices: Optional[bool] = Field(None, description="Show prices and the value; unset counts as yes")
 
 
 class DeckChoices(BaseModel):
@@ -233,6 +234,14 @@ class DeckChoices(BaseModel):
 
     banlist: Optional[str] = Field(None, max_length=80, description="Ban list last chosen in the deck editor")
     storage: Optional[str] = Field(None, max_length=200, description="Storage last chosen for the owned copies of a deck")
+
+
+class SetListChoices(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    size: Optional[Literal["large", "small"]] = Field(None, description="How large the covers are")
+    sort: Optional[str] = Field(None, max_length=40, pattern=r"^-?[a-z_]+$",
+                                description="Name of the order, with a minus for descending")
 
 
 class CopyChoices(BaseModel):
@@ -250,8 +259,13 @@ class Preferences(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     collection: Optional[str] = Field(None, max_length=255, description="File name of the collection last opened")
+    owned_from: Optional[Literal["open", "all", "none"]] = Field(
+        None, description="What sets, decks and the list of cards count as owned: the open collection (also if unset), all "
+                          "collections together, or nothing")
     cards: CardListChoices = Field(default_factory=CardListChoices)
     decks: DeckChoices = Field(default_factory=DeckChoices)
+    sets: SetListChoices = Field(default_factory=SetListChoices)
     recent_storages: Optional[List[Annotated[str, Field(max_length=200)]]] = Field(
         None, max_length=3, description="Where cards were moved last, the newest first")
     new_copies: CopyChoices = Field(default_factory=CopyChoices, description="What new copies start with")
+    guest: Optional[bool] = Field(None, description="Whether the Cardmadillo of the logo comes by now and then; unset counts as yes")

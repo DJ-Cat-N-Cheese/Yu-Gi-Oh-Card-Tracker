@@ -11,6 +11,7 @@
   outline: none; transition: opacity var(--d-pop) var(--e-out), transform var(--d-pop) var(--e-out);
 }
 .dialog--wide { width: min(960px, calc(100vw - 32px)); }
+.dialog--full { width: min(1400px, calc(100vw - 32px)); }
 .dialog[data-starting-style], .dialog[data-ending-style] { opacity: 0; transform: translate(-50%, calc(-50% + 8px)) scale(.985); }
 .dialog[data-ending-style] { transition-duration: 120ms; }
 .dialog-head { display: flex; align-items: center; gap: var(--s3); min-width: 0; }
@@ -41,7 +42,7 @@
 
 /* Messages: always on top. While a window is open they stand at the top, so they cover no field or button. */
 .msgs {
-  position: fixed; z-index: var(--z-toast); inset: auto 0 calc(20px + env(safe-area-inset-bottom)); margin: 0 auto;
+  position: fixed; z-index: var(--z-toast); inset: auto 0 calc(20px + var(--selbar, 0px) + env(safe-area-inset-bottom)); margin: 0 auto;
   display: flex; flex-direction: column-reverse; gap: 10px; width: max-content; max-width: min(440px, calc(100vw - 32px));
 }
 .msgs:empty { display: none; }
@@ -65,7 +66,9 @@
 .toast .toast-action:focus-visible { outline-color: var(--on-ink); outline-offset: -3px; box-shadow: none; }
 body:has(.dialog) .msgs { inset: calc(16px + env(safe-area-inset-top)) 0 auto; margin: 0 auto; }
 @media (max-width: 559px), (max-width: 699px) and (min-height: 500px) {
-  .msgs { right: 16px; left: 16px; bottom: calc(var(--tabbar) + 12px + env(safe-area-inset-bottom)); width: auto; max-width: none; margin: 0; }
+  .msgs { right: 16px; left: 16px; bottom: calc(var(--tabbar) + 12px + var(--selbar, 0px) + env(safe-area-inset-bottom)); width: auto; max-width: none; margin: 0; }
+  /* Where the buttons of a decision stand low on the page (data-decision), messages come below the bar at the top. */
+  body:has([data-decision]):not(:has(.dialog)) .msgs { inset: calc(var(--header) + env(safe-area-inset-top)) 16px auto; }
 }
 
 .tip-place { pointer-events: none; }

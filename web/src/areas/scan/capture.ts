@@ -1,5 +1,6 @@
 import type { components } from "../../api/schema";
 import { PlacementFollower, SharpestPicture, type Step } from "./follow";
+import type { Outbox, Stuck } from "./outbox";
 
 type Schemas = components["schemas"];
 /** What goes with a picture, as JSON in the form; `CaptureMeta` in `src/api/models_scan.py`. What is not known is left out. */
@@ -10,11 +11,14 @@ export interface CaptureMeta {
   trigger: "auto" | "button" | "file";
   placement?: string;
   covered?: number;
+  /** Laid down while this device was scanning: taken also after a pause, or when another device scans by now. */
+  camera?: "held";
+  /** Where the page says new cards go. */
+  place?: { condition: Schemas["ScanDefaults"]["condition"]; storage: string | null };
   at?: number;
   rotation: Rotation;
 }
 export type Rotation = Schemas["ScanSettings"]["rotation"];
-export type Refusal = NonNullable<Schemas["CaptureAnswer"]["reason"]>;
 
 /** One picture of the camera, not encoded yet. */
 export interface Shot {
@@ -31,38 +35,60 @@ export interface View {
 export interface Heard {
   capture_id: string;
   state: "waiting" | "unread" | "done";
+  accepted?: boolean | null;
+  reason?: string | null;
+  item_id?: string | null;
   more?: boolean;
   after?: number;
 }
 
 interface Tools {
-  send: (picture: Blob, meta: CaptureMeta) => Promise<Schemas["CaptureAnswer"]>;
+  outbox: Outbox;
   /** For an event that did not come. */
   ask: (captureId: string) => Promise<Heard>;
-  /** An error that may pass: the same picture is sent again. */
   mayPass: (error: unknown) => boolean;
+  /** Where new cards go at this moment. Known for sure when the settings of the page are saved; the picture waits for it. */
+  place: () => Promise<CaptureMeta["place"]>;
   newId: () => string;
   device: string;
+  /** Begins the names of all placements: other pages of this device count from one too. */
+  page: string;
   onChange: (state: CaptureState) => void;
+  /** A card was laid down, and no picture of it was of use. */
+  onMissed: () => void;
 }
 
 export interface CaptureState {
   /** A card was put down and its first picture is on the way or being read. */
   reading: boolean;
-  /** Pictures cannot be sent now; the one that waits is sent again by itself. */
-  stuck: "connection" | "refused" | Refusal | undefined;
+  /** Pictures cannot be sent now; those that wait are sent again by themselves. */
+  stuck: Stuck;
+  /** Pictures that wait here to be sent. */
+  waiting: number;
+  /** So many that no picture is taken any more. */
+  full: boolean;
   /** Rises with every card that is put down. */
   placement: number;
 }
+export const NOTHING_YET: CaptureState = { reading: false, stuck: undefined, waiting: 0, full: false, placement: 0 };
 
 const ASK_AFTER = 8; // seconds without news about a picture
-const LONGEST_PAUSE = 10;
-const REPEATED: readonly (Refusal | null | undefined)[] = ["queue_full", "scanner_unavailable"];
+const BETWEEN = 0.5; // seconds the button waits for a card that is just being laid down
+const KEPT = 50; // earlier placements whose pictures may still be read
+
+/** What became of a card that was laid down. */
+interface Laid {
+  name: string | undefined;
+  /** Pictures of it whose reading is not known yet. */
+  open: Set<string>;
+  /** One of them was of use. */
+  good: boolean;
+}
 
 /**
- * Decides which pictures go to the server. One is on the way at a time, and the server says whether another one of the
- * same card would help. The next card does not wait for the one before it. A picture that could not be sent waits here
- * and is sent again with the same id, so that no card is lost or counted twice.
+ * Decides which pictures go to the server. Every card that is laid down puts its sharpest picture into the outbox, also
+ * when the next one comes at once or the line is slow. The server says whether another picture of the card that still
+ * lies there would help. A card without a picture of use is told, never dropped in silence.
  */
 export class Capturer {
   private follower = new PlacementFollower();
@@ -73,14 +99,19 @@ export class Capturer {
   private placement = 0;
   private covered: number | undefined;
   private wanted = false;
-  private pressed = false;
-  private asked: { id: string; at: number } | undefined;
+  /** When the button was pressed; its picture is not taken yet. */
+  private pressed: number | undefined;
+  private asked: string | undefined;
   private notBefore = 0;
-  private outbox: { picture: Promise<Blob>; meta: CaptureMeta; pause: number }[] = [];
-  private sending = false;
-  private retryAt = 0;
-  private refused = false;
-  private state: CaptureState = { reading: false, stuck: undefined, placement: 0 };
+  private laid: Laid | undefined;
+  private earlier: Laid[] = [];
+  private state: CaptureState = NOTHING_YET;
+  private now = 0;
+  /** The pictures of the card that lies there now. */
+  private latest = new Set<string>();
+  /** The picture about which the next news is missing, and since when. */
+  private quiet: string | undefined;
+  private quietSince = 0;
 
   private handsFree = true;
   private rotation: Rotation = 0;
@@ -89,6 +120,22 @@ export class Capturer {
   constructor(tools: Tools) {
     this.tools = tools;
     this.pictures = this.empty();
+  }
+
+  /** The page is there: from now on it hears what becomes of the pictures. Returns how to leave it. */
+  open(): () => void {
+    const { outbox } = this.tools;
+    outbox.tell({
+      onChange: () => this.change({}),
+      onSent: () => undefined,
+      onRefused: (id) => this.heard({ capture_id: id, state: "done", accepted: false, reason: "refused", more: true, after: 0.5 }),
+    });
+    this.change({});
+    return () => {
+      this.finish(this.now);
+      outbox.tell(undefined);
+      this.pictures.clear();
+    };
   }
 
   /** `handsFree`: a card that lies still is enough. `rotation`: clockwise, until the picture is upright. */
@@ -101,24 +148,29 @@ export class Capturer {
 
   /** About 15 times a second. `now` in seconds. */
   look(view: View, now: number): Step {
+    this.now = now;
     const step = this.follower.add(view.gray);
     if (step.isNew) {
-      this.pictures.clear();
+      this.finish(now);
       this.pictures = this.empty();
       // Without an earlier card nobody knows what was covered.
       this.covered = this.placement === 0 ? undefined : step.covered;
       this.placement = step.placement;
+      this.laid = { name: `${this.tools.page}${this.round}.${this.placement}`, open: new Set(), good: false };
       this.wanted = this.handsFree;
       this.asked = undefined;
       this.notBefore = 0;
-      this.change({ placement: this.placement });
+      this.change({ placement: this.placement, reading: this.wanted });
     }
-    if (this.pressed) {
-      this.pressed = false;
-      this.wanted = true;
-      this.post(view.shot(), "button", now);
+    // Between two cards a picture belongs to neither: for the one before it would count the next one twice.
+    if (this.pressed !== undefined && (!step.gone || now - this.pressed >= BETWEEN)) {
+      this.pressed = undefined;
+      if (!this.tools.outbox.full) {
+        this.wanted = !step.gone;
+        this.post(view.shot(), "button", now, step.gone ? undefined : this.laid);
+      }
     } else {
-      if (this.wanted && step.steady) this.pictures.add(view.shot(), view.sharp(), now);
+      if (this.wanted && step.steady && !step.gone) this.pictures.add(view.shot(), view.sharp(), now);
       this.next(now);
     }
     this.lookAfter(now);
@@ -127,11 +179,17 @@ export class Capturer {
 
   /** The button: whatever the camera shows now. */
   press(): void {
-    this.pressed = true;
+    this.pressed = this.now;
   }
 
-  heard({ capture_id: id, state, more = false, after = 0 }: Heard, now: number): void {
-    if (this.asked?.id !== id || state === "waiting") return;
+  heard({ capture_id: id, state, accepted = true, reason, item_id: itemId, more = false, after = 0 }: Heard, now = this.now): void {
+    if (state === "waiting") return;
+    const card = [...this.earlier, ...(this.laid ? [this.laid] : [])].find(({ open }) => open.has(id));
+    card?.open.delete(id);
+    // Nothing that lies there is no lost card, and a picture that could not be read waits for a person.
+    if (card && (state === "unread" || accepted || itemId || reason === "no_card")) card.good = true;
+    if (card && card !== this.laid) this.settle(card);
+    if (this.asked !== id) return;
     this.asked = undefined;
     this.wanted = state === "done" && more;
     this.notBefore = now + after;
@@ -139,102 +197,102 @@ export class Capturer {
     this.change({ reading: this.wanted });
   }
 
-  /** After a pause. The card that lies there is still known; only if its picture was refused it is looked at anew. */
+  /** Whether a picture shows the card that lies there now. */
+  isOfThis(id: string): boolean {
+    return this.laid === undefined || this.latest.has(id);
+  }
+
+  /** After a pause, or when another device gave the camera back. The card that lies there is still known. */
   resume(): void {
-    this.change({ stuck: undefined });
-    if (this.refused) this.restart();
+    this.tools.outbox.go();
   }
 
   /** Another camera, or the picture was turned: whatever lies there is looked at anew. What waits to be sent stays. */
   restart(): void {
+    if (this.laid?.open.size === 0) this.laid = undefined;
+    this.wanted = false;
+    this.finish(this.now);
     this.follower = new PlacementFollower();
-    this.pictures.clear();
     this.pictures = this.empty();
     this.round++;
     this.placement = 0;
     this.covered = undefined;
-    this.wanted = this.pressed = this.refused = false;
+    this.pressed = undefined;
     this.asked = undefined;
     this.change({ reading: false, placement: 0 });
+  }
+
+  /** The card is gone or covered. If another picture of it was wanted, the best one there is goes now; there is no later. */
+  private finish(now: number): void {
+    const card = this.laid;
+    if (!card) return;
+    if (this.wanted && !this.asked && !this.tools.outbox.full) {
+      const shot = this.pictures.best();
+      if (shot) this.post(shot, "auto", now);
+    }
+    this.pictures.clear();
+    this.laid = undefined;
+    this.latest = new Set();
+    this.earlier = [...this.earlier, card].slice(-KEPT);
+    if (this.handsFree || card.open.size > 0) this.settle(card);
+  }
+
+  /** An earlier card: once nothing about it is open, either it was read or somebody has to know. */
+  private settle(card: Laid): void {
+    if (card.open.size > 0) return;
+    this.earlier = this.earlier.filter((one) => one !== card);
+    if (!card.good) this.tools.onMissed();
   }
 
   private empty(): SharpestPicture<Shot> {
     return new SharpestPicture<Shot>((shot) => shot.free());
   }
 
-  private change(changes: Partial<CaptureState>): void {
-    const next = { ...this.state, ...changes };
-    if (next.reading === this.state.reading && next.stuck === this.state.stuck && next.placement === this.state.placement) return;
+  private change(changes: Partial<Pick<CaptureState, "reading" | "placement">>): void {
+    const { stuck, count: waiting, full } = this.tools.outbox;
+    const next: CaptureState = { ...this.state, ...changes, stuck, waiting, full };
+    if ((Object.keys(next) as (keyof CaptureState)[]).every((key) => next[key] === this.state[key])) return;
     this.state = next;
     this.tools.onChange(next);
   }
 
   private next(now: number): void {
-    if (!this.wanted || this.asked || this.outbox.length > 0 || now < this.notBefore) return;
+    if (!this.wanted || this.asked || this.tools.outbox.full || now < this.notBefore) return;
     const shot = this.pictures.take(now);
     if (shot) this.post(shot, "auto", now);
   }
 
-  private post(shot: Shot, trigger: CaptureMeta["trigger"], now: number): void {
+  private post(shot: Shot, trigger: CaptureMeta["trigger"], now: number, card = this.laid): void {
+    const id = this.tools.newId();
     const meta: CaptureMeta = {
-      capture_id: this.tools.newId(), device_id: this.tools.device, sequence: this.sequence++, trigger, at: now, rotation: this.rotation,
-      ...(this.placement > 0 && { placement: `${this.round}.${this.placement}` }),
+      capture_id: id, device_id: this.tools.device, sequence: this.sequence++, trigger, camera: "held", at: now, rotation: this.rotation,
+      ...(card?.name && { placement: card.name }),
       ...(this.covered !== undefined && { covered: Math.min(1, this.covered) }),
     };
-    this.asked = { id: meta.capture_id, at: now };
-    this.outbox.push({ picture: shot.jpeg().finally(shot.free), meta, pause: 1 });
+    this.asked = id;
+    card?.open.add(id);
+    this.latest.add(id);
+    this.tools.outbox.add(shot.jpeg().finally(shot.free), this.tools.place(), meta);
     this.change({ reading: true });
-    void this.sendNext(now);
   }
 
+  /** News may get lost, also about a card that is gone already. */
   private lookAfter(now: number): void {
-    if (this.outbox.length > 0) {
-      if (now >= this.retryAt) void this.sendNext(now);
+    const { outbox } = this.tools;
+    const id = (this.earlier[0]?.open.values().next().value as string | undefined) ?? this.asked;
+    if (id === undefined || outbox.has(id)) {
+      this.quietSince = now;
       return;
     }
-    if (!this.asked || now - this.asked.at < ASK_AFTER) return;
-    const { id } = this.asked;
-    this.asked.at = now;
-    // Known no more, or no connection: the next picture of the card says the same.
-    this.tools.ask(id).then((news) => this.heard(news, now), (error: unknown) => {
-      if (!this.tools.mayPass(error)) this.heard({ capture_id: id, state: "done", more: true }, now);
-    });
-  }
-
-  private async sendNext(now: number): Promise<void> {
-    const first = this.outbox[0];
-    if (!first || this.sending) return;
-    this.sending = true;
-    try {
-      const { accepted, reason } = await this.tools.send(await first.picture, first.meta);
-      if (!accepted && REPEATED.includes(reason)) return this.later(first, now, reason!);
-      this.sent(first.meta.capture_id, accepted ? undefined : (reason ?? undefined));
-      if (!accepted) this.refuse();
-    } catch (error) {
-      if (this.tools.mayPass(error)) return this.later(first, now, "connection");
-      this.sent(first.meta.capture_id, "refused"); // for good, for example too large: another picture may do
-      this.heard({ capture_id: first.meta.capture_id, state: "done", more: true, after: 0.5 }, now);
-    } finally {
-      this.sending = false;
+    if (id !== this.quiet) {
+      this.quiet = id;
+      this.quietSince = now;
     }
-    if (this.outbox.length > 0) void this.sendNext(now);
-  }
-
-  private sent(id: string, stuck: CaptureState["stuck"]): void {
-    this.outbox = this.outbox.filter(({ meta }) => meta.capture_id !== id);
-    this.change({ stuck });
-  }
-
-  private refuse(): void {
-    this.asked = undefined;
-    this.wanted = false;
-    this.refused = true;
-    this.change({ reading: false });
-  }
-
-  private later(first: { pause: number }, now: number, stuck: CaptureState["stuck"]): void {
-    this.retryAt = now + first.pause;
-    first.pause = Math.min(LONGEST_PAUSE, first.pause * 2);
-    this.change({ stuck });
+    if (now - this.quietSince < ASK_AFTER) return;
+    this.quietSince = now;
+    // Known no more: the next picture of the card says the same.
+    this.tools.ask(id).then((news) => this.heard(news), (error: unknown) => {
+      if (!this.tools.mayPass(error)) this.heard({ capture_id: id, state: "done", more: true });
+    });
   }
 }

@@ -1,6 +1,8 @@
 """Edits kept from the last run: seen, saved, downloaded or discarded, and nothing of it unasked."""
 
+import json
 import os
+import threading
 
 import pytest
 
@@ -8,7 +10,9 @@ from src.api import common
 from src.core.changelog_manager import changelog_manager
 from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant
 from src.core.persistence import PersistenceManager
-from src.services import unsaved_edits
+from src.services import auth_middleware, unsaved_edits
+from src.services.api_key_service import FailedAttemptLimiter
+from src.services.operations import operations
 from tests.web_helpers import WEB, server  # noqa: F401
 
 
@@ -16,6 +20,7 @@ from tests.web_helpers import WEB, server  # noqa: F401
 def app(server, tmp_path, monkeypatch):  # noqa: F811
     server.pm = PersistenceManager(str(tmp_path / "collections"), str(tmp_path / "decks"))
     monkeypatch.setattr(common, "persistence", server.pm)
+    monkeypatch.setattr(operations, "store", server.pm)
     monkeypatch.setattr(changelog_manager, "data_dir", str(tmp_path / "changelogs"))
     server.pm.save_collection(Collection(name="Main", cards=[CollectionCard(card_id=1, name="Test Dragon", variants=[
         CollectionVariant(variant_id="v", set_code="AAA-EN001", rarity="Common", entries=[CollectionEntry(quantity=2)])])]), "Main.json")
@@ -65,10 +70,21 @@ def test_the_list_says_when_and_what(app):
 def test_saving_them_adds_to_what_was_changed_since(app):
     name = _keep(app, quantity=5)
     _elsewhere(app, quantity=3)
-    assert _restore(app, name) == {"collection": "Main.json", "left_over": False}
+    assert _list(app)[0]["stacks"][0]["after"] == 6
+    saved = _restore(app, name)
+    assert (saved["collection"], saved["left_over"]) == ("Main.json", False)
     assert _stack(app.pm.load_collection("Main.json")).quantity == 6 and _list(app) == []
     assert _restore(app, name, "kept_edits_gone")
     assert _stack(app.pm.load_collection("Main.json")).quantity == 6
+    undone = app.client.post("/api/v1/undo", json={"operation_id": saved["undo_id"]}, headers=WEB)
+    assert undone.status_code == 200, undone.text
+    assert _stack(app.pm.load_collection("Main.json")).quantity == 3
+
+
+def test_there_is_no_undo_for_what_it_would_only_undo_in_part(app):
+    edited = app.pm.load_collection("Main.json")
+    _stack(edited).quantity, edited.description = 5, "Another one"
+    assert _restore(app, unsaved_edits.keep(app.pm, edited, "Main.json"))["undo_id"] is None
 
 
 def test_an_interrupted_save_asks_first(app):
@@ -85,6 +101,7 @@ def test_an_interrupted_save_asks_first(app):
 def test_an_answer_to_a_conflict_counts_only_for_that_state(app):
     name = _keep(app, condition="Played")
     _elsewhere(app, condition="Damaged")
+    assert _list(app)[0]["stacks"][0]["after"] is None  # it will be asked
     first = _restore(app, name, "save_conflict")["current"]
     assert first["conflicts"]
     _elsewhere(app, condition="Poor")
@@ -117,6 +134,40 @@ def test_a_damaged_file_is_named_and_can_be_discarded(app):
     assert [kept["state"] for kept in _list(app)] == ["not_saved"]
 
 
+@pytest.mark.parametrize("base", [{"meta": {}, "entries": [], "storage": {}}, {"meta": {}, "entries": {"a": 1}, "storage": {}},
+                                  {"meta": {}, "entries": {"a": {"quantity": 2}}, "storage": {}}, {"meta": 1, "entries": {}, "storage": {}}])
+def test_a_wrong_state_in_a_file_makes_it_damaged_and_hides_no_other(app, base):
+    _keep(app, quantity=5)
+    path = os.path.join(app.pm.data_dir, "Main.json.1.unsaved")
+    with open(path, "w", encoding="utf-8") as file:
+        json.dump({"collection": "Main.json", "kept_at": 1, "base": base, "content": {"name": "Main", "cards": []}}, file)
+    assert [kept["state"] for kept in _list(app)] == ["damaged", "not_saved"]
+    _restore(app, "Main.json.1.unsaved", "damaged")
+    assert app.client.get("/api/v1/recovery/Main.json.1.unsaved/file").status_code == 200
+
+
+def test_discarding_waits_while_they_are_being_saved(app, monkeypatch):
+    name, during, answers = _keep(app, quantity=5), threading.Event(), []
+    real = unsaved_edits.save_and_log
+
+    def slow(*args, **options):
+        during.set()
+        other.join(0.3)  # it cannot end before this does
+        return real(*args, **options)
+
+    def discard():
+        assert during.wait(10)
+        kept = app.client.get("/api/v1/recovery").json()["files"][0]["name"]
+        answers.append(app.client.delete(f"/api/v1/recovery/{kept}", headers=WEB).json().get("code"))
+
+    monkeypatch.setattr(unsaved_edits, "save_and_log", slow)
+    other = threading.Thread(target=discard)
+    other.start()
+    assert _restore(app, name)["left_over"] is False
+    other.join(10)
+    assert answers == ["kept_edits_gone"] and _stack(app.pm.load_collection("Main.json")).quantity == 5
+
+
 def test_saved_but_the_file_stays(app, monkeypatch):
     name = _keep(app, quantity=5)
 
@@ -124,7 +175,7 @@ def test_saved_but_the_file_stays(app, monkeypatch):
         raise PermissionError(13, "in use")
 
     monkeypatch.setattr(unsaved_edits.os, "remove", refuse)
-    assert _restore(app, name) == {"collection": "Main.json", "left_over": True}
+    assert _restore(app, name)["left_over"] is True
     assert _list(app)[0]["state"] == "maybe_saved"  # so it is never saved a second time without a question
 
 
@@ -137,12 +188,28 @@ def test_only_recovery_files_have_an_address(app):
     assert len(_list(app)) == 1 and app.pm.list_collections() == ["Main.json"]
 
 
-def test_who_may(app):
+def test_without_the_right_nothing_is_shown_or_changed(app, monkeypatch):
+    """Rights belong to a key or session, not to single collections: who may not read collections sees no kept edits."""
+    monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=1000))
     name = _keep(app, quantity=5)
-    stranger, reader = app.browser(signed_in=False), app.bearer("read")
-    assert stranger.get("/api/v1/recovery").status_code == 401
-    assert stranger.get("/api/v1/recovery", headers=reader).status_code == 200
-    assert stranger.post(f"/api/v1/recovery/{name}/restore", json={}, headers=reader).status_code == 403
-    assert stranger.delete(f"/api/v1/recovery/{name}", headers=reader).status_code == 403
-    assert app.client.delete(f"/api/v1/recovery/{name}").status_code == 403  # another site could send this
-    assert len(_list(app)) == 1
+    requests = [("GET", "", "read"), ("GET", f"/{name}/file", "read"), ("POST", f"/{name}/restore", "write"), ("DELETE", f"/{name}", "admin")]
+    order = ["none", "wrong", "read", "write", "admin"]
+    stranger = app.browser(signed_in=False)
+    keys = {"none": {}, "wrong": {"Authorization": "Bearer oyk_wrong"}, **{scope: app.bearer(scope) for scope in order[2:]}}
+    for method, path, needed in requests:
+        for scope in order[:order.index(needed)]:
+            answer = stranger.request(method, f"/api/v1/recovery{path}", headers=keys[scope])
+            assert answer.status_code == (401 if scope in ("none", "wrong") else 403), (method, path, scope)
+            assert "Main" not in answer.text and "Test Dragon" not in answer.text and name not in answer.text
+    for method, path, _ in requests[2:]:
+        assert app.client.request(method, f"/api/v1/recovery{path}").status_code == 403  # another site could send this
+    assert len(_list(app)) == 1 and _stack(app.pm.load_collection("Main.json")).quantity == 2
+
+    signed_out = app.browser()
+    assert signed_out.delete("/api/v1/session", headers=WEB).status_code < 300
+    assert signed_out.get("/api/v1/recovery").status_code == 401
+
+    assert stranger.get("/api/v1/recovery", headers=keys["read"]).json()["files"][0]["collection"] == "Main.json"
+    assert stranger.post(f"/api/v1/recovery/{name}/restore", json={}, headers=keys["write"]).status_code == 200
+    assert stranger.delete(f"/api/v1/recovery/{_keep(app, quantity=9)}", headers=keys["admin"]).status_code == 200
+    assert _list(app) == []

@@ -70,6 +70,40 @@ def test_another_card_needs_its_own_printing(scanner):
     refused(lambda: scanner.desk.resolve(["a"], Answer(card_id=2, rarity="Common")), "printing_needed")
 
 
+@pytest.mark.parametrize("typed, stored", [
+    ("ds99 en007", "DS99-EN007"), ("DS99EN007", "DS99-EN007"), ("ds99\u2013en007", "DS99-EN007"), ("ds99 en 007", "DS99-EN007"), ("dds001", "DDS-001"),
+    ("lobe001", None), ("ds99", None), ("007", None), ("some words", None)])
+def test_a_set_code_the_catalog_lacks_is_written_as_on_a_card_or_refused(scanner, typed, stored):
+    ask(scanner)
+    said = Answer(**{**CLEAR, "set_code": typed, "language": "EN"}, not_in_catalog=True)
+    if stored is None:
+        assert refused(lambda: scanner.desk.resolve(["a"], said), "set_code_unclear").field == "set_code"
+    else:
+        assert scanner.desk.resolve(["a"], said)[0].set_code == stored
+
+
+@pytest.mark.parametrize("typed, meant", [("zz99-enoo7", "ZZ99-EN007"), ("ZZ99-ENO61", "ZZ99-EN061"), ("zz99 eno61", "ZZ99-EN061"), ("CCC-ENOO3", "CCC-EN003")])
+def test_the_letter_o_for_a_zero_is_refused_with_what_is_meant(scanner, typed, meant):
+    ask(scanner)
+    said = Answer(**{**CLEAR, "set_code": typed, "language": "EN"}, not_in_catalog=True)
+    assert refused(lambda: scanner.desk.resolve(["a"], said), "set_code_unclear").current["meant"] == meant
+    assert scanner.desk.printings.meant("OOO-EN001") is None, "an O in the name of a set is right"
+
+
+def test_the_edition_for_all_is_one_step_with_its_card(scanner):
+    unread = {"card_id": 2, "set_code": value("AAA-EN002"), "rarity": value("Common"), "image_id": 2, "first_edition": value(None, options=(False, True))}
+    for name in "abc":
+        ask(scanner, name, reason="edition", **unread)
+    session = scanner.session
+    before = [(item.id, item.state, item.first_edition) for item in scanner.items()]
+    done = scanner.desk.resolve(["b"], Answer(first_edition=True, edition_for_all=True))
+    assert [item.id for item in done] == ["b"] and session.state.settings.same_for_all.first_edition is True
+    assert [item.first_edition for item in scanner.items()] == [True] * 3
+    assert "2 more cards" in session.undo_list()[0]["summary"] and session.undo_list()[0]["scope"] == "review"
+    session.undo()
+    assert [(item.id, item.state, item.first_edition) for item in scanner.items()] == before and session.state.settings.same_for_all.first_edition is None
+
+
 def test_a_printing_the_catalog_lacks_has_to_be_confirmed(scanner):
     ask(scanner)
     said = {**CLEAR, "rarity": "Secret Rare"}

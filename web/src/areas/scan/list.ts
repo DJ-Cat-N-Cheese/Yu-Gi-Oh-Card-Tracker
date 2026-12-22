@@ -24,8 +24,29 @@ export function grouped(items: readonly Item[]): Group[] {
   return [...groups.values()];
 }
 
-export type Order = "newest" | "oldest" | "name" | "code" | "rarity" | "quantity";
-export const ORDERS: Record<Order, string> = { newest: "Newest first", oldest: "Oldest first", name: "Name", code: "Set code", rarity: "Rarity", quantity: "Number of copies" };
+export const ORDERS = {
+  newest: "Newest first", oldest: "Oldest first", name: "Name, A to Z", name_down: "Name, Z to A", code: "Set code, A to Z", code_down: "Set code, Z to A",
+  rarity: "Rarity, A to Z", rarity_down: "Rarity, Z to A", quantity: "Most copies", quantity_down: "Fewest copies",
+} as const;
+export type Order = keyof typeof ORDERS;
+const isOrder = (name: string | null): name is Order => name !== null && Object.hasOwn(ORDERS, name);
+
+const KEPT = "openyugi.scan-order";
+/** The order of the address, else the one of last time. */
+export function orderIn(address: string | null): Order {
+  if (isOrder(address)) return address;
+  try {
+    const kept = localStorage.getItem(KEPT);
+    return isOrder(kept) ? kept : "newest";
+  } catch {
+    return "newest";
+  }
+}
+export function rememberOrder(order: Order): void {
+  try {
+    localStorage.setItem(KEPT, order);
+  } catch {} // not remembered, which is no reason to interrupt anyone
+}
 
 /** The same filters, with the same names, as in the collection. */
 export const FACETS = ["rarities", "sets", "kinds", "categories", "races", "attributes", "archetypes", "languages", "conditions", "storages"] as const;
@@ -76,30 +97,40 @@ export function optionsOf(items: readonly Item[], library: Library | undefined):
 const collator = new Intl.Collator("en", { sensitivity: "base", numeric: true });
 const last = "\uffff";
 
-export function chosenItems(items: readonly Item[], { text, order, uncertain, facets }: ListQuestion, library?: Library): Item[] {
+export function chosenItems(items: readonly Item[], { text, order, uncertain, facets }: ListQuestion, library?: Library, texts?: readonly (string | null)[]): Item[] {
   const words = fold(text).split(" ").filter(Boolean);
   const wanted = Object.entries(facets);
   const found = items.filter((item) => {
+    const at = item.card_id === null ? undefined : library?.cardOf.get(item.card_id);
     const all = fold([item.name, item.set_code, item.rarity, item.storage, item.position].filter(Boolean).join(" "));
     const joined = all.replaceAll(" ", "");
-    if (!words.every((word) => all.includes(word) || joined.includes(word)) || (uncertain && !isUncertain(item))) return false;
+    const printed = words.length > 0 && at !== undefined ? fold(texts?.[at] ?? "") : "";
+    if (!words.every((word) => all.includes(word) || joined.includes(word) || printed.includes(word)) || (uncertain && !isUncertain(item))) return false;
     if (wanted.length === 0) return true;
     const own = facetsOf(item, library);
     return wanted.every(([name, value]) => own[name as Facet].includes(value));
   });
   if (order === "oldest") return found.toSorted((a, b) => a.order - b.order);
   const newest = found.toSorted((a, b) => b.order - a.order);
-  if (order === "newest" || order === "quantity") return newest;
+  if (order === "newest" || order === "quantity" || order === "quantity_down") return newest;
   const key: Record<"name" | "code" | "rarity", (item: Item) => string> = {
     name: (item) => item.name ?? last, code: (item) => item.set_code ?? last, rarity: (item) => item.rarity ?? last,
   };
-  return newest.toSorted((a, b) => collator.compare(key[order](a), key[order](b)));
+  const down = order.endsWith("_down");
+  const own = key[order.replace("_down", "") as keyof typeof key];
+  return newest.toSorted((a, b) => {
+    const [one, other] = [own(a), own(b)];
+    if (one === last || other === last) return one === other ? 0 : one === last ? 1 : -1; // not known: at the end either way
+    return down ? collator.compare(other, one) : collator.compare(one, other);
+  });
 }
 
 /** What the page lists: equal cards together, in the chosen order. */
-export function listed(items: readonly Item[], question: ListQuestion, library?: Library): Group[] {
-  const groups = grouped(chosenItems(items, question, library));
-  return question.order === "quantity" ? groups.toSorted((a, b) => b.items.length - a.items.length) : groups;
+export function listed(items: readonly Item[], question: ListQuestion, library?: Library, texts?: readonly (string | null)[]): Group[] {
+  const groups = grouped(chosenItems(items, question, library, texts));
+  if (question.order !== "quantity" && question.order !== "quantity_down") return groups;
+  const way = question.order === "quantity" ? -1 : 1;
+  return groups.toSorted((a, b) => way * (a.items.length - b.items.length));
 }
 
 /** The cards that will be saved and what they are worth. Undefined while prices load. */
@@ -132,9 +163,10 @@ export function ago(at: string, now: number): string {
   return days === 1 ? "1 day" : `${days} days`;
 }
 
-const DOUBTS: Record<NonNullable<Item["question"]>, string> = {
-  card: "Card unsure", printing: "Printing unsure", rarity: "Rarity unsure", artwork: "Artwork unsure", language: "Language unsure",
-  edition: "Edition unsure", possible_copy: "Same card again?",
+/** What is unsure, and in one word for a phone. */
+const DOUBTS: Record<NonNullable<Item["question"]>, readonly [string, string]> = {
+  card: ["Card unsure", "Card?"], printing: ["Printing unsure", "Printing?"], rarity: ["Rarity unsure", "Rarity?"], artwork: ["Artwork unsure", "Artwork?"],
+  language: ["Language unsure", "Language?"], edition: ["Edition unsure", "Edition?"], possible_copy: ["Same card again?", "Again?"],
 };
-export const doubtOf = ({ state, question }: Item): string | undefined =>
-  state === "needs_review" ? DOUBTS[question ?? "card"] : state === "reading" ? "Reading" : undefined;
+export const doubtOf = ({ state, question }: Pick<Item, "state" | "question">): readonly [string, string] | undefined =>
+  state === "needs_review" ? DOUBTS[question ?? "card"] : state === "reading" ? ["Reading", "Reading"] : undefined;

@@ -1,14 +1,14 @@
-import { queryOptions, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useEffectEvent, useRef } from "react";
+import { type QueryClient, queryOptions, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useEffectEvent } from "react";
 
 import { api, take } from "../../api/client";
-import { messageOf } from "../../api/errors";
+import { ApiError, messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
 import { useChange } from "../../data/change";
 import { groupOf, type Library, printingPrice } from "../../data/library";
 import type { PriceValue } from "../../data/money";
 import { collectionName } from "../../data/openCollection";
-import { cardsOf, DEVICE, type Item, type ScanSession, sayAnswered, sayStep, sessionQuery } from "../../data/scan";
+import { cardsOf, DEVICE, type Item, mine, type ScanSession, sayAnswered, sayStep, sessionQuery } from "../../data/scan";
 import { withoutRegion } from "../../data/setCodes";
 import { sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
@@ -22,23 +22,49 @@ export const printingsQuery = (card: number) => queryOptions({
   queryFn: async ({ signal }) => (await take(api.GET("/api/v1/scan/printings", { params: { query: { card_id: card } }, signal }))).printings,
 });
 
+/** Settings on their way to the server, from everywhere on the page. One after the other, so that the last choice wins. */
+let saving: Promise<unknown> = Promise.resolve();
+let refused = 0;
+let lastSave: object | undefined;
+/** What the server had last, for when it refuses a change and cannot be asked. */
+let confirmed: Settings | undefined;
+export type NewPlace = Pick<Settings["defaults"], "condition" | "storage">;
+/**
+ * Where a card goes that is scanned at this moment: what the page shows. A picture waits for this before it is sent, so
+ * that no card goes to the old place while the new one is being saved, or to one that the server refuses.
+ */
+export async function placeOfNewCard(client: QueryClient): Promise<NewPlace | undefined> {
+  const shown = () => client.getQueryData(sessionQuery.queryKey)?.settings.defaults;
+  const [wanted, before] = [shown(), refused];
+  await saving;
+  const defaults = refused === before ? wanted : shown();
+  return defaults && { condition: defaults.condition, storage: defaults.storage };
+}
+
 /** Saves settings at once and shows them before the answer. If the server refuses, the page shows the true ones again. */
 export function useSettings(): (change: SettingsChange) => void {
   const client = useQueryClient();
-  const waiting = useRef<Promise<unknown>>(Promise.resolve());
   return (change) => {
     const key = sessionQuery.queryKey;
     void client.cancelQueries({ queryKey: key });
+    const save = {};
+    if (!lastSave) confirmed = client.getQueryData(key)?.settings;
+    lastSave = save;
     client.setQueryData(key, (old) => old && { ...old, settings: changed(old.settings, change) });
-    // One after the other, so that the last choice wins.
-    waiting.current = waiting.current.then(async () => {
+    saving = saving.then(async () => {
       try {
-        const session = await take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: change }));
+        const session = await take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: change, headers: mine() }));
         client.setQueryData(key, session);
+        confirmed = session.settings;
         sayAnswered(client, session);
       } catch (error) {
         say(`Not saved. ${messageOf(error)}`, { bad: true });
-        await client.invalidateQueries({ queryKey: key });
+        const settings = confirmed;
+        if (settings) client.setQueryData(key, (old) => old && { ...old, settings });
+        refused++;
+        void client.invalidateQueries({ queryKey: key });
+      } finally {
+        if (lastSave === save) lastSave = undefined;
       }
     });
   };
@@ -60,7 +86,7 @@ const REFRESHES = ["scan", "review"] as const;
 export function useItemsChange(onDone?: () => void, onNotSaved?: () => void) {
   const client = useQueryClient();
   return useChange({
-    send: (body: Schemas["ScanItemsBatch"], once) => take(api.POST("/api/v1/scan/items/batch", { body, headers: once })),
+    send: (body: Schemas["ScanItemsBatch"], once) => take(api.POST("/api/v1/scan/items/batch", { body, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, { action, items }) => {
       const word = action === "remove" ? "removed from the session" : "changed";
@@ -74,7 +100,7 @@ export function useItemsChange(onDone?: () => void, onNotSaved?: () => void) {
 export function useOneMore() {
   const client = useQueryClient();
   return useChange({
-    send: ({ id }: Item, once) => take(api.POST("/api/v1/scan/items/{item_id}/copy", { params: { path: { item_id: id } }, headers: once })),
+    send: ({ id }: Item, once) => take(api.POST("/api/v1/scan/items/{item_id}/copy", { params: { path: { item_id: id } }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, { name }) => sayStep(client, `One more ${name ?? "card"}`, saved?.undo_id),
   });
@@ -84,7 +110,7 @@ export function useOneMore() {
 export function useSameAgain() {
   const client = useQueryClient();
   return useChange({
-    send: ({ id, revision }: Item, once) => take(api.POST("/api/v1/review/items/{item_id}/resolve", { params: { path: { item_id: id } }, body: { revision, not_in_catalog: false }, headers: once })),
+    send: ({ id, revision }: Item, once) => take(api.POST("/api/v1/review/items/{item_id}/resolve", { params: { path: { item_id: id } }, body: { revision, not_in_catalog: false, edition_for_all: false }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, { name }) => sayStep(client, `One more ${name ?? "card"}`, saved?.items[0]?.undo_id),
   });
@@ -95,7 +121,7 @@ export function usePictureStep() {
   const client = useQueryClient();
   return useChange({
     send: ({ id, action }: { id: string; action: Schemas["CaptureAction"]["action"] }, once) =>
-      take(api.POST("/api/v1/scan/captures/{capture_id}", { params: { path: { capture_id: id } }, body: { action }, headers: once })),
+      take(api.POST("/api/v1/scan/captures/{capture_id}", { params: { path: { capture_id: id } }, body: { action }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, { action }) => {
       if (action !== "try_again") sayStep(client, action === "ask" ? "Picture sent to Review" : "Picture discarded", saved?.undo_id);
@@ -106,7 +132,7 @@ export function usePictureStep() {
 export function useClear() {
   const client = useQueryClient();
   return useChange({
-    send: (_: { count: number }, once) => take(api.DELETE("/api/v1/scan/session", { headers: once })),
+    send: (_: { count: number }, once) => take(api.DELETE("/api/v1/scan/session", { headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (cleared, { count }) => sayStep(client, `${cardsOf(cleared?.removed ?? count)} removed from the session`, cleared?.undo_id),
   });
@@ -116,10 +142,18 @@ export function useClear() {
 export function useSave(onSaved?: () => void) {
   const client = useQueryClient();
   return useChange({
-    send: (body: Schemas["ScanSaveRequest"], once) => take(api.POST("/api/v1/scan/session/commit", { body, headers: once })),
+    send: async (body: Schemas["ScanSaveRequest"], once) => {
+      try {
+        return await take(api.POST("/api/v1/scan/session/commit", { body, headers: mine(once) }));
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "already_saved") return "elsewhere" as const;
+        throw error;
+      }
+    },
     refreshes: [...REFRESHES, "collections"],
     onSaved: (saved, { items, collection }) => {
-      const text = `${cardsOf(saved?.cards ?? items.length)} saved to ${collectionName(saved?.collection ?? collection ?? "the collection")}`;
+      if (saved === "elsewhere") return void say("Already saved on another device.");
+      const text = `${cardsOf(saved?.cards ?? items.length)} saved to ${collectionName(saved?.collection ?? collection ?? "the collection")}${saved?.in_review ? `, ${saved.in_review.toLocaleString("en-US")} still in Review` : ""}`;
       sayDone(client, text, saved && { undo_id: saved.operation_id });
       saved?.warnings.forEach((warning) => say(warning, { bad: true }));
       onSaved?.();
@@ -130,7 +164,7 @@ export function useSave(onSaved?: () => void) {
 /** After a damaged session file: whether cards of the older scan page are taken over. */
 export function useOlderCards() {
   return useChange({
-    send: (action: "take" | "leave", once) => take(api.POST("/api/v1/scan/session/older", { body: { action }, headers: once })),
+    send: (action: "take" | "leave", once) => take(api.POST("/api/v1/scan/session/older", { body: { action }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (_, action) => say(action === "take" ? "Older cards taken over" : "Older cards left out"),
   });

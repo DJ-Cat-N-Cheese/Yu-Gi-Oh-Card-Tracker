@@ -5,27 +5,29 @@ import { api, CLIENT_HEADERS, take } from "../../api/client";
 import { ApiError, ConnectionError, messageOf } from "../../api/errors";
 import { cardsOf, DEVICE, type Item, itemsQuery, sessionQuery, useScanNews } from "../../data/scan";
 import { newKey } from "../../data/tries";
-import { say } from "../../ui/say";
-import { Capturer, type CaptureMeta, type CaptureState, type Heard } from "./capture";
-import { useLeaving, useSettings } from "./data";
+import { closeMessage, isOpen, say } from "../../ui/say";
+import { Capturer, type CaptureMeta, type CaptureState, type Heard, NOTHING_YET } from "./capture";
+import { placeOfNewCard, useLeaving, useSettings } from "./data";
 import type { Outline } from "./follow";
 import { Frames, pictureOf, type Plane, planeOf } from "./frames";
 import { cameraLine, type Doing, isSameAgain, type Line } from "./line";
-import { Signals } from "./signals";
-import { type Camera, useCamera } from "./useCamera";
+import { mayPass, outbox, send, setScanning } from "./sending";
+import { signals } from "../../ui/signals";
+import { type Camera, useCamera } from "../../ui/useCamera";
 
 const EVERY_MS = 66;
 const SHOWN_MS = 2500;
 
-async function send(picture: Blob, meta: CaptureMeta) {
-  const form = new FormData();
-  form.append("frame", picture, "frame.jpg");
-  form.append("meta", JSON.stringify(meta));
-  return take(api.POST("/api/v1/scan/captures", { body: form as unknown as { frame: string; meta: string } })); // the client sends a form as it is
-}
 const ask = (id: string): Promise<Heard> => take(api.GET("/api/v1/scan/captures/{capture_id}", { params: { path: { capture_id: id } } }));
-/** Refused for good are only pictures the server cannot use; everything else passes. */
-const mayPass = (error: unknown): boolean => !(error instanceof ApiError) || error.status >= 500 || error.status === 401 || error.status === 429;
+const PAGE = `${newKey().slice(0, 8)}.`;
+
+/** One message for all cards that got no picture of use, until somebody closes it. */
+let missed = { count: 0, message: -1 };
+function sayMissed(): void {
+  const count = isOpen(missed.message) ? missed.count + 1 : 1;
+  closeMessage(missed.message);
+  missed = { count, message: say(count === 1 ? "One card was not read. Lay it down again." : `${count} cards were not read. Lay them down again.`, { bad: true }) };
+}
 
 const ownName = (): string => (window.matchMedia("(pointer: coarse)").matches ? "Another phone or tablet" : "Another computer");
 
@@ -34,6 +36,8 @@ export interface Scanner {
   line: Line;
   /** The card that was read last, for as long as it is news. */
   latest: Item | undefined;
+  /** A card lies there that is not in the list yet, so "One more" would add the card before it. */
+  unknown: boolean;
   /** Changes with every card, so that its frame lights up once. */
   flash: { kind: "seen" | "good" | "question"; id: number } | undefined;
   plane: Plane | undefined;
@@ -54,11 +58,17 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   const { data: session } = useQuery(sessionQuery);
   const { data: items } = useQuery(itemsQuery);
   const change = useSettings();
-  const [signals] = useState(() => new Signals());
-  const [capture, setCapture] = useState<CaptureState>({ reading: false, stuck: undefined, placement: 0 });
-  const [capturer] = useState(() => new Capturer({ send, ask, mayPass, newId: newKey, device: DEVICE, onChange: setCapture }));
+  const [capture, setCapture] = useState<CaptureState>(NOTHING_YET);
+  const [capturer] = useState(() => new Capturer({
+    outbox, ask, mayPass, place: () => placeOfNewCard(client), newId: newKey, device: DEVICE, page: PAGE, onChange: setCapture,
+    onMissed: () => {
+      sayMissed();
+      signals.give("unreadable");
+    },
+  }));
   const [problem, setProblem] = useState<{ reason: string; placement: number }>();
   const [latestId, setLatestId] = useState<string>();
+  const [unknown, setUnknown] = useState(false);
   const [flash, setFlash] = useState<Scanner["flash"]>();
   const [plane, setPlane] = useState<Plane>();
   const [sendingFiles, setSendingFiles] = useState(false);
@@ -66,6 +76,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   // What is news: everything that was not there when the page opened. The list itself may be faster than the news.
   const [told] = useState(() => new Map(items?.map(({ id, state }) => [id, state as string])));
   const warned = useRef(-1);
+  const lost = useRef(false); // the card that lies there cannot be read
 
   const settings = session?.settings;
   const rotation = settings?.rotation ?? 0;
@@ -74,14 +85,26 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   const paused = settings?.paused ?? false;
   const looking = running && !elsewhere && !paused;
 
+  useEffect(() => {
+    setScanning(looking);
+    return () => setScanning(false);
+  }, [looking]);
+
   const light = useCallback((kind: "seen" | "good" | "question") => setFlash((old) => ({ kind, id: (old?.id ?? 0) + 1 })), []);
 
   useScanNews(({ type, data }) => {
-    const news = data as Partial<Heard> & { id?: string; state?: string; reason?: string | null; accepted?: boolean; unread?: boolean };
+    const news = data as Partial<Heard> & { id?: string; state?: string; reason?: string | null; accepted?: boolean; unread?: boolean; item_id?: string | null };
     if (type === "capture.done" || (type === "capture.failed" && news.unread)) {
-      capturer.heard({ capture_id: news.capture_id!, state: type === "capture.done" ? "done" : "unread", more: news.more ?? false, after: news.after ?? 0 }, performance.now() / 1000);
+      const isThis = capturer.isOfThis(news.capture_id!);
+      capturer.heard({
+        capture_id: news.capture_id!, state: type === "capture.done" ? "done" : "unread", more: news.more ?? false, after: news.after ?? 0,
+        accepted: news.accepted ?? true, reason: news.reason ?? null, item_id: news.item_id ?? null,
+      });
+      if (!isThis) return; // about a card that is gone: if it got lost, that is said
+      if (news.item_id || news.reason === "no_card") setUnknown(false);
       const reason = type === "capture.failed" ? "not_read" : news.accepted === false ? (news.reason ?? undefined) : undefined;
       setProblem(reason ? { reason, placement: capture.placement } : undefined);
+      lost.current = reason !== undefined && !news.more;
       if (reason && !news.more && running && warned.current !== capture.placement) {
         warned.current = capture.placement; // once for each card
         signals.give("unreadable");
@@ -113,22 +136,27 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
     if (!settings) return;
     signals.allow(settings.sound, settings.vibration);
     capturer.setUp(settings.hands_free, settings.rotation);
-  }, [capturer, settings, signals]);
+  }, [capturer, settings]);
   useEffect(() => {
     if (looking) capturer.resume();
   }, [capturer, looking]);
-  useEffect(() => () => signals.stop(), [signals]);
+  useEffect(() => () => signals.stop(), []);
+  useEffect(() => capturer.open(), [capturer]);
 
   const look = useEffectEvent((frames: Frames) => {
     const element = video.current;
     if (!element || element.readyState < 2 || element.videoWidth === 0) return;
     const now = planeOf(element.videoWidth, element.videoHeight, rotation);
     if (now.width !== plane?.width || now.height !== plane.height) setPlane(now);
-    const { isNew, outline } = capturer.look(frames.view(now, rotation), performance.now() / 1000);
+    const { isNew, gone, outline } = capturer.look(frames.view(now, rotation), performance.now() / 1000);
     outlines.current.forEach((listener) => listener(outline));
+    if (isNew) lost.current = false;
+    if (lost.current) setUnknown(!gone); // taken away, it stands in the way of "One more" no longer
     if (isNew) {
-      light("seen");
+      if (!outbox.full) light("seen");
       setProblem(undefined);
+      setLatestId(undefined); // what was read before says nothing about this one
+      setUnknown(true);
     }
   });
   useEffect(() => {
@@ -164,6 +192,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   const sendFiles = async (files: readonly File[]) => {
     signals.start();
     setSendingFiles(true);
+    const place = await placeOfNewCard(client);
     let sent = 0;
     let trouble: string | undefined;
     const refused: File[] = [];
@@ -172,7 +201,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
       try {
         const picture = await pictureOf(file);
         const capture_id = newKey();
-        const meta: CaptureMeta = { capture_id, device_id: DEVICE, sequence: number, trigger: "file", placement: `file.${capture_id}`, rotation: 0 };
+        const meta: CaptureMeta = { capture_id, device_id: DEVICE, sequence: number, trigger: "file", placement: `file.${capture_id}`, rotation: 0, ...(place && { place }) };
         const reason = await sendUntilTaken(picture, meta);
         if (!reason) sent++;
         else {
@@ -197,7 +226,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
 
   const line = cameraLine({ camera: camera.status, capture, session, problem: problem?.placement === capture.placement ? problem.reason : undefined, latest });
   return {
-    camera, line, latest, flash, plane, start, pause, sendFiles, sendingFiles,
+    camera, line, latest, unknown: unknown && looking, flash, plane, start, pause, sendFiles, sendingFiles,
     takePicture: () => capturer.press(),
     onOutline: useCallback((listener) => {
       outlines.current.add(listener);

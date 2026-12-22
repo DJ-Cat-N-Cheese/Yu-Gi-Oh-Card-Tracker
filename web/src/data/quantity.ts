@@ -21,6 +21,8 @@ interface Step {
   before: number;
   now: number;
   until: number;
+  /** Its time stands still, with this much left. */
+  left?: number | undefined;
   /** The next press begins a new step. */
   closed?: boolean;
 }
@@ -39,6 +41,7 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
   const latest = useRef<Wanted>(undefined); // the same, also between two drawings and after the page is left
   const sent = useRef<Wanted>(undefined);
   const left = useRef(false);
+  const [refused, setRefused] = useState(0);
   /** Everything pressed while Undo shows is one step. */
   const [step, setStep] = useState<Step>();
   const latestStep = useRef<Step>(undefined);
@@ -74,7 +77,8 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
     onNotSaved: ({ saved }) => {
       if (saved !== "no") return;
       const before = savedStep.current; // what was saved before can still be undone
-      show(before && before.until > Date.now() ? { ...before, closed: true } : undefined);
+      show(before && (before.left !== undefined || before.until > Date.now()) ? { ...before, closed: true } : undefined);
+      setRefused((times) => times + 1);
       want(undefined); // until it is known, the page shows what was wanted
     },
   });
@@ -114,7 +118,7 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
   }, []);
 
   useEffect(() => {
-    if (!step) return;
+    if (!step || step.left !== undefined) return;
     const timer = setTimeout(() => setStep(undefined), step.until - Date.now());
     return () => clearTimeout(timer);
   }, [step]);
@@ -142,6 +146,16 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
       show(undefined);
       go(back, true);
     },
+    /** The time of `undo` stands still, because somebody is about to use it; for `UndoPlace`. */
+    hold: (held: boolean) => {
+      if (!step || held === (step.left !== undefined)) return;
+      const now = Date.now();
+      const time = { left: held ? Math.max(0, step.until - now) : undefined, until: held ? step.until : now + step.left! };
+      savedStep.current &&= { ...savedStep.current, ...time };
+      show({ ...step, ...time });
+    },
+    /** How often a change was refused; for `Stepper`. */
+    refused,
     /** Nothing more can be changed until it is known whether the last change was saved. */
     locked: unknown,
     /** The change is not finished, or its note is still there; for `useRowsInUse`. */

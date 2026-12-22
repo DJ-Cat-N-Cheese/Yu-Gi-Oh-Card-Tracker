@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { ACCOUNT, openSignedIn, signIn } from "./helpers";
 
 const name = "User name";
@@ -181,6 +182,23 @@ test("an answer of 401 during work shows why", async ({ page }) => {
   await expect(page.getByText("Your session has ended.")).toBeVisible();
 });
 
+/** The server goes away before the page has loaded its later files, and does not know the browser when it is back. */
+test("the sign-in form is there after a restart, also if later files were never loaded", async ({ page }) => {
+  await signIn(page);
+  let away = false;
+  await page.route("**/*", (route) => (away ? route.abort("connectionrefused") : route.continue()));
+  await page.addInitScript(() => (window.requestIdleCallback = () => 0)); // nothing is fetched ahead
+  await page.goto("/dev/components?part=fields");
+  await page.getByLabel("Notes").fill("Two pictures wait");
+  away = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await expect(page.getByText("Connection lost, trying again")).toBeVisible();
+  await page.context().clearCookies();
+  away = false;
+  await signInAgain(page);
+  await expect(page.getByLabel("Notes")).toHaveValue("Two pictures wait");
+});
+
 test("the old sign-in address never leads to another site", async ({ page }) => {
   await openSignedIn(page, "/login?next=//evil.example/x");
   expect(new URL(page.url()).pathname).toBe("/");
@@ -194,4 +212,26 @@ test("a tab whose session another tab has replaced goes on without asking", asyn
   await page.reload();
   await expect(page.getByRole("heading", { name: "More" })).toBeVisible();
   await expect(page.getByRole("dialog", { name: "Sign in again" })).toHaveCount(0);
+});
+
+test("a second refusal soon after the first does not leave the sign-in window open", async ({ page }) => {
+  await openSignedIn(page, "/more");
+  let refused = 0;
+  await page.route("**/api/v1/preferences", (route) => (refused++ < 2 ? route.fulfill({ status: 401, json: { detail: "Sign in", code: "unauthorized" } }) : route.continue()));
+  await page.reload();
+  await expect.poll(() => refused).toBeGreaterThan(2);
+  await expect(page.getByRole("dialog", { name: "Sign in again" })).toHaveCount(0);
+});
+
+test("the last searches are gone when the session ended by itself", async ({ page }) => {
+  await openSignedIn(page, "/settings");
+  const kept = () => page.evaluate(() => localStorage.getItem("openyugi-recent"));
+  await page.evaluate(() => localStorage.setItem("openyugi-recent", JSON.stringify({ searches: ["dragon"], cards: [1024] })));
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  expect(await kept()).toContain("dragon");
+  await page.context().clearCookies();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Sign in to your collection" })).toBeVisible();
+  expect(await kept()).toBeNull();
 });

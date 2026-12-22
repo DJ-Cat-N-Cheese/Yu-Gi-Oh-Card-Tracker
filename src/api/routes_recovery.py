@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from src.api import common
-from src.api.common import _io_bound, make_router
+from src.api.common import ADMIN, _io_bound, make_router
 from src.api.errors import ApiError
 from src.core.audit import audit
 from src.core.save_merge import SaveConflictError
@@ -44,6 +44,7 @@ class KeptStack(BaseModel):
     before: int = Field(..., description="Copies before the edits")
     edited: int = Field(..., description="Copies the edits lead to")
     now: int = Field(..., description="Copies in the collection now")
+    after: Optional[int] = Field(None, description="Copies after saving them; null if a question comes first")
 
 
 class KeptEdits(BaseModel):
@@ -70,6 +71,7 @@ class RestoreRequest(BaseModel):
 class Restored(BaseModel):
     collection: str
     left_over: bool = Field(..., description="The edits are saved, but their recovery file could not be removed: do not save it again")
+    undo_id: Optional[str] = Field(None, description="For `POST /undo`. Null if they also changed something that is no copy")
 
 
 class Discarded(BaseModel):
@@ -115,10 +117,10 @@ def _answer(conflict: SaveConflictError) -> str:
     return hashlib.sha256(asked.encode()).hexdigest()[:20]
 
 
-def _save(name: str, request: RestoreRequest) -> str:
+def _save(name: str, request: RestoreRequest, logged: List[int]) -> str:
     def save(**options: Any) -> str:
         return unsaved_edits.restore(common.persistence_manager(), common.changelog_manager, name,
-                                     despite_interruption=request.maybe_saved, **options)
+                                     despite_interruption=request.maybe_saved, logged=logged, **options)
 
     try:
         return save()
@@ -130,14 +132,19 @@ def _save(name: str, request: RestoreRequest) -> str:
 
 def _restore(name: str, request: RestoreRequest) -> Restored:
     kept = _known(name)
+    only_copies, logged = not _describe(kept).other_changes, []
+
+    def undo_id() -> Optional[str]:
+        return f"{kept['collection']}#{logged[0]}" if only_copies and len(logged) == 1 else None
+
     try:
-        return Restored(collection=_save(name, request), left_over=False)
+        return Restored(collection=_save(name, request, logged), left_over=False, undo_id=undo_id())
     except unsaved_edits.InterruptedSaveError:
         raise ApiError(409, "An earlier attempt to save these edits did not finish, so the collection may contain them already.",
                        "maybe_saved") from None
     except unsaved_edits.SavedButNotRemovedError as error:
         logger.error("%s", error)
-        return Restored(collection=kept["collection"], left_over=True)
+        return Restored(collection=kept["collection"], left_over=True, undo_id=undo_id())
     except SaveConflictError as conflict:
         if conflict.gone:
             raise ApiError(409, "This collection was renamed or deleted, so the edits cannot be saved into it. You can download them.",
@@ -170,7 +177,7 @@ async def restore_kept_edits(name: str, body: RestoreRequest = RestoreRequest())
     return await _io_bound(_restore, name, body)
 
 
-@router.delete("/recovery/{name}", response_model=Discarded)
+@router.delete("/recovery/{name}", response_model=Discarded, dependencies=ADMIN)  # for good, as deleting a collection
 async def discard_kept_edits(name: str) -> Discarded:
     """Removes them for good. The history keeps what they would have changed."""
     def discard() -> Discarded:

@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { change, expectAccessible, expectNoSidewaysScroll, later, openSignedIn, ownCollection, type TestCopy } from "./helpers";
 
 // Card 1024 is "Azure Wizard 24": DS18-EN024 Common, DS23-EN024 Rare, DS12-EN024 Super Rare.
@@ -122,15 +123,15 @@ test.describe("Card", () => {
     await ownCollection(page, "Card", [{ ...WIZARD, storage_location: "Red Box" }, { ...WIZARD, language: "DE", set_code: "DS18-DE024" }], ["Red Box"]);
     await open(page);
     await expect(page.getByRole("img", { name: "Azure Wizard 24" })).toHaveAttribute("src", /^\/media\/cards\/1024(\?size=large)?$/);
-    await expect(page.locator("figcaption")).toContainText("English, Near Mint, Red Box");
-    await expect(page.locator("figcaption")).toContainText("German, Near Mint, No storage");
+    await expect(copies(page)).toContainText("Red Box");
+    await expect(copies(page)).toContainText("No storage");
     await expect(copies(page).getByRole("listitem")).toHaveCount(2);
     await expect(page.getByRole("region", { name: /Price history/ })).toBeVisible();
     await expect(page.locator(".chart-now b")).toHaveText((await page.locator(".card-price .price-amount").textContent())!);
     await expectNoSidewaysScroll(page);
     await expectAccessible(page);
     await page.getByRole("tab", { name: "Printings 3" }).click();
-    await page.getByRole("button", { name: /DS23-EN024/ }).click();
+    await page.getByRole("button", { name: /^DS23-EN024/ }).click();
     await expect(page).toHaveURL(/code=DS23-EN024/);
     await expect(page.locator(".card-price")).toContainText("DS23-EN024");
     await page.getByRole("tab", { name: "Card text" }).click();
@@ -218,9 +219,9 @@ test.describe("Card", () => {
       await route.continue();
     });
     await copies(page).getByRole("button", { name: "One more" }).click();
-    await expect(page.getByText("Not saved.")).toBeVisible();
+    await expect(page.getByText("This changed on another device. Now 6 copies.")).toBeVisible();
     await expect(copies(page).getByRole("textbox")).toHaveValue("6");
-    await page.getByRole("button", { name: "OK" }).click();
+    await page.getByRole("button", { name: "OK", exact: true }).click();
     await copies(page).getByRole("button", { name: "One more" }).click();
     await expect(page.getByRole("tab", { name: "My copies 7" })).toBeVisible();
   });
@@ -266,15 +267,47 @@ test.describe("Card", () => {
     await expect(row).toContainText("-DE024");
     await expect(row).toContainText("Red Box");
     await row.getByRole("button", { name: "One less" }).click();
-    await expect(page.getByText("You have no copy of this card.")).toBeVisible();
-    await page.getByRole("region", { name: "Messages" }).getByRole("dialog", { name: /DE024 removed/ }).getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByText("You have no copy of this card")).toBeVisible();
+    await page.getByRole("region", { name: "Messages" }).getByRole("dialog", { name: /^\S+DE024 removed/ }).getByRole("button", { name: "Undo" }).click();
     await expect(copies(page).getByRole("listitem")).toContainText("Red Box");
     // The same with the keyboard.
     await row.getByRole("button", { name: "One less" }).click();
-    await expect(page.getByText("You have no copy of this card.")).toBeVisible();
-    await expect(page.getByRole("dialog", { name: /DE024 removed/ })).toBeVisible();
+    await expect(page.getByText("You have no copy of this card")).toBeVisible();
+    await expect(page.getByRole("dialog", { name: /^\S+DE024 removed/ })).toBeVisible();
     await page.keyboard.press("ControlOrMeta+z");
     await expect(copies(page).getByRole("listitem")).toContainText("Red Box");
+  });
+
+  test("without a connection, a copy that may be saved already keeps its note", async ({ page, context }) => {
+    const file = await ownCollection(page, "Open try", [WIZARD]);
+    await open(page);
+    await page.getByRole("button", { name: "Add copy" }).click();
+    const form = page.getByRole("dialog", { name: "Add copy" });
+    const add = form.getByRole("button", { name: "Add", exact: true });
+    await form.getByLabel("Printing").selectOption({ index: 1 });
+    await page.route("**/cards?response=summary", async (route) => {
+      await route.fetch();
+      await route.abort("connectionreset");
+    }, { times: 1 });
+    await add.click();
+    await expect(form.getByText("Trying again is safe")).toBeVisible();
+    await expect(page.getByText("Connection lost, trying again")).toBeHidden(); // that one answer was lost, the server is there
+    await context.setOffline(true);
+    await expect(page.getByText("Connection lost, trying again")).toBeVisible();
+    await form.getByRole("button", { name: "One more" }).click();
+    await add.click();
+    const notSent = page.locator(".toast").filter({ hasText: "No connection. This was not sent." });
+    await expect(notSent).toBeVisible();
+    await add.click();
+    await expect(notSent).toHaveCount(1); // however often somebody presses
+    await expect(form.getByText("Trying again is safe")).toBeVisible();
+    await expect(page.getByText("Nothing was changed")).toHaveCount(0);
+    await context.setOffline(false);
+    await expect(page.getByText("Connection lost, trying again")).toBeHidden({ timeout: 15_000 });
+    await form.getByRole("button", { name: "Try again" }).click();
+    await expect(form).toHaveCount(0);
+    const stored = await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json() as { entries: { quantity: number[] } };
+    expect(stored.entries.quantity.reduce((sum, one) => sum + one)).toBe(2);
   });
 
   test("Add copy takes over a printing only if somebody chose it", async ({ page }) => {
@@ -331,7 +364,7 @@ test.describe("Card", () => {
 
     await add();
     await expect(page.getByRole("tab", { name: "My copies 2" })).toBeVisible();
-    await page.locator(".toast", { hasText: "added" }).getByRole("button", { name: "Close message" }).click();
+    await page.locator(".toast", { hasText: "added" }).filter({ hasNotText: "Undone" }).getByRole("button", { name: "Close message" }).click();
     const menu = page.locator("#content").getByRole("button", { name: "More", exact: true });
     await menu.click();
     await page.getByRole("menuitem", { name: "Undo last" }).click();

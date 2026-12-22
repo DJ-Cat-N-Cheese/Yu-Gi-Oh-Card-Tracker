@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.core import live
 from src.core.audit import audit
 from src.core.constants import CARD_CONDITIONS
 from src.core.file_locks import lock_for
@@ -35,7 +36,7 @@ from src.services.import_drafts.reader import UnreadableSource, printings, read_
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.model import Transaction
 from src.services.ledger.money import MoneyError, exponent, parse_amount, parse_rate
-from src.services.ledger.process_lock import process_lock
+from src.core.process_lock import process_lock
 from src.services.ledger.service import Amount, ConflictError, LedgerService, NotFoundError, fingerprint, ledger_service
 from src.services.operations import Done, Operations, Parts
 from src.services.operations import operations as shared_operations
@@ -158,6 +159,12 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+class UnreadableDraft(ConflictError):
+    def __init__(self, draft_id: str) -> None:
+        super().__init__("This import cannot be read any more. Throw it away and upload the file again if something is "
+                         "missing; what was already saved from it stays.", draft_id)
+
+
 class SourceTooLarge(ValueError):
     def __init__(self) -> None:
         super().__init__(f"the file is larger than {MAX_BYTES // (1024 * 1024)} MB; split it or leave out what is not needed")
@@ -167,11 +174,12 @@ class ImportDraftService:
     def __init__(self, directory: str = IMPORTS_DIR, *, ledger: LedgerService = ledger_service,
                  store: PersistenceManager = persistence, catalog: Any = ygo_service,
                  duplicate_order: Optional[Callable[[str, str], Optional[str]]] = None,
-                 operations: Operations = shared_operations, products: ProductService = product_service) -> None:
+                 operations: Operations = shared_operations, products: ProductService = product_service,
+                 doubts: Optional[Callable[[], Dict[str, Dict[str, Any]]]] = None) -> None:
         self.directory = directory
         self.ledger, self.store, self.products, self.operations = ledger, store, products, operations
-        operations.add_store("import_draft", self._mark)
-        self.resolver = VariantResolver(catalog)
+        operations.add_store("import_draft", self._mark, self._writing)
+        self.resolver = VariantResolver(catalog, doubts=doubts or _known_doubts)
         self._duplicate_order = duplicate_order or _older_order
         self._plans: Dict[str, Tuple[Any, Plan]] = {}
         self._collection: Optional[Tuple[Any, Collection]] = None  # last one compared with, only read
@@ -196,6 +204,9 @@ class ImportDraftService:
                 draft = Draft(**json.load(handle))
         except FileNotFoundError:
             raise NotFoundError(f"import {draft_id} not found") from None
+        except (ValueError, TypeError) as exc:
+            logger.error("Import draft %s cannot be read: %s", draft_id, exc)
+            raise UnreadableDraft(draft_id) from None
         self._keep(self._drafts, draft_id, (signature, draft))
         self._heads[draft_id] = (signature, draft.model_copy(update={"rows": []}))
         return draft
@@ -310,19 +321,28 @@ class ImportDraftService:
                 found[name] = self._heads[name]
             except (FileNotFoundError, NotFoundError):  # a folder without a draft: a create that failed
                 continue
-            except ValueError:
-                logger.exception("Import draft %s cannot be read", name)
+            except UnreadableDraft:  # see ``unreadable``
+                continue
         self._heads = found
         return sorted((head for _, head in found.values()), key=lambda d: d.created_at, reverse=True)
 
+    def unreadable(self) -> List[str]:
+        """Drafts whose file is damaged. They can only be thrown away."""
+        readable = {draft.id for draft in self.list()}
+        return sorted(name for name in (os.listdir(self.directory) if os.path.isdir(self.directory) else ())
+                      if _ID.match(name) and name not in readable and os.path.exists(os.path.join(self.directory, name, "draft.json")))
+
     def delete(self, draft_id: str) -> None:
-        """Throw a draft away. What was already saved stays."""
+        """Throw a draft away, also a damaged one. What was already saved stays."""
         with self._writing():
-            draft = self._load(draft_id)
+            try:
+                name = self._load(draft_id).filename or "pasted text"
+            except UnreadableDraft:
+                name = "a file that could not be read any more"
             shutil.rmtree(self._folder(draft_id))
             self._plans.pop(draft_id, None)
             self._drafts.pop(draft_id, None)
-        audit.record("import_draft", draft_id, "delete", summary=f"Threw away the import of {draft.filename or 'pasted text'}")
+        audit.record("import_draft", draft_id, "delete", summary=f"Threw away the import of {name}")
 
     # ------------------------------------------------------------------ looking at it
     def get(self, draft_id: str) -> DraftView:
@@ -660,6 +680,7 @@ class ImportDraftService:
             after = before.model_copy(update={"state": data["state"], "operation_id": last, "rows": rows})
             if after != before:
                 self._save(after.model_copy(update={"revision": before.revision + 1, "updated_at": _now()}))
+                live.publish("changes", "changed", {"areas": ["imports"]})  # no history entry of its own says it
 
     def _printing(self, row: Row, choice: PrintingChoice) -> Printing:
         card = self.resolver._lookup_card_by_id(choice.card_id)
@@ -690,11 +711,17 @@ def _nothing_saved(draft: Draft) -> None:
         raise ConflictError("a part of these rows is saved already; undo that first", saved)
 
 
+def _known_doubts() -> Dict[str, Dict[str, Any]]:
+    from src.services import updates
+
+    return updates.catalog_updates.store.doubts()
+
+
 def _older_order(platform: str, reference: str) -> Optional[str]:
-    """Orders recorded before the ledger existed."""
+    """Orders that are no purchase of the ledger: not moved yet, or only notes."""
     from src.services.purchases_service import purchases_service
 
-    found = purchases_service.find_duplicate(platform, reference)
+    found = purchases_service.find_outside_ledger(platform, reference)
     return found.id if found else None
 
 

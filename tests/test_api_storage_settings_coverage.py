@@ -1,6 +1,7 @@
 """Storage and settings routes, and scope checks for every #571 route on main.app."""
 
 import json
+import os
 import re
 from types import SimpleNamespace
 
@@ -90,15 +91,16 @@ def test_storage_image_upload_is_sniffed_and_named_by_server(client, env, images
     missing = client.post("/api/v1/collections/main.json/storage/Nope/image", files={"file": ("x.png", PNG, "image/png")})
     assert missing.status_code == 404
     assert len(list(images.iterdir())) == 1
-    # Replacing an image deletes the old generated file (R1-04).
+    # A replaced image stays for undo, and goes when nothing has used it for 30 days.
     r = client.post("/api/v1/collections/main.json/storage/Binder A/image",
                     content=PNG + b"2", headers={"Content-Type": "image/png"})  # raw body works too
     assert r.status_code == 200, r.text
     second = r.json()["image_path"]
-    assert second != name and [p.name for p in images.iterdir()] == [second]
-    # Clearing it removes the file as well.
+    assert {p.name for p in images.iterdir()} == {name, second}
+    for file in images.iterdir():
+        os.utime(file, (0, 0))
     assert client.patch("/api/v1/collections/main.json/storage/Binder A", json={"image_path": None}).json()["image_path"] is None
-    assert list(images.iterdir()) == []
+    assert [p.name for p in images.iterdir()] == [second]
 
 
 def test_image_still_used_by_another_storage_is_kept(client, env, images):
@@ -215,6 +217,7 @@ PRE_571_ROUTES = {  # covered by tests/test_api_keys.py since #581
     ("DELETE", "/api/v1/collections/{filename}/cards/{card_id}"),
     ("GET", "/api/v1/db/cards"), ("GET", "/api/v1/db/cards/{card_id}"), ("GET", "/api/v1/db/sets"),
     ("GET", "/api/v1/db/sets/{set_code}"), ("POST", "/api/v1/db/import/set"), ("POST", "/api/v1/db/import/card"),
+    ("POST", "/api/v1/db/import/card/preview"), ("POST", "/api/v1/db/import/set/preview"),
     ("GET", "/api/v1/collections/{filename}/changelog"), ("GET", "/api/v1/history"),
     ("GET", "/api/v1/history/status"), ("GET", "/api/v1/history/{entry_id}/full"),
     ("GET", "/api/v1/history/{entry_id}"),
@@ -222,7 +225,20 @@ PRE_571_ROUTES = {  # covered by tests/test_api_keys.py since #581
 
 SCAN = "0" * 32
 ROUTES = [  # (method, path, minimum scope)
+    ("GET", "/api/v1/home", "read"),
+    ("GET", "/api/v1/collections/main.json/added", "read"),
+    ("GET", "/api/v1/add/decks", "read"),
+    ("GET", "/api/v1/add/decks/cards", "read"),
+    ("GET", "/api/v1/history/events", "read"),
+    ("GET", "/api/v1/history/events/E", "read"),
+    ("GET", "/api/v1/history/totals", "read"),
+    ("GET", "/api/v1/playtest/duels", "read"),
+    ("POST", "/api/v1/playtest/duels", "write"),
+    ("GET", "/api/v1/playtest/duels/D", "read"),
+    ("DELETE", "/api/v1/playtest/duels/D", "write"),
+    ("POST", "/api/v1/playtest/duels/D/actions", "write"),
     ("GET", "/api/v1/collections/main.json/export", "read"),
+    ("GET", "/api/v1/collections/main.json/last-changes", "read"),
     ("PATCH", "/api/v1/collections/main.json", "write"),
     ("POST", "/api/v1/collections/main.json/rename", "write"),
     ("PATCH", "/api/v1/collections/main.json/entries", "write"),
@@ -241,8 +257,13 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/decks/X", "read"),
     ("GET", "/api/v1/decks/X/ownership?collection=main.json", "read"),
     ("GET", "/api/v1/decks/X/export", "read"),
+    ("GET", "/api/v1/decks/X/summary", "read"),
+    ("GET", "/api/v1/decks/X/pull-list?collection=main.json", "read"),
     ("POST", "/api/v1/decks", "write"),
     ("POST", "/api/v1/decks/import", "write"),
+    ("POST", "/api/v1/decks/summary", "write"),
+    ("POST", "/api/v1/decks/bulk-move", "write"),
+    ("POST", "/api/v1/decks/restore", "write"),
     ("PUT", "/api/v1/decks/X", "write"),
     ("PATCH", "/api/v1/decks/X/metadata", "write"),
     ("POST", "/api/v1/decks/X/rename", "write"),
@@ -251,7 +272,19 @@ ROUTES = [  # (method, path, minimum scope)
     ("POST", "/api/v1/deck-folders", "write"),
     ("PATCH", "/api/v1/deck-folders", "write"),
     ("POST", "/api/v1/deck-folders/rename", "write"),
+    ("GET", "/api/v1/decks/X/suggestions", "read"),
+    ("POST", "/api/v1/decks/X/suggestions", "write"),
+    ("POST", "/api/v1/decks/X/suggestions/S/apply", "write"),
+    ("POST", "/api/v1/decks/X/suggestions/S/dismiss", "write"),
+    ("POST", "/api/v1/decks/X/suggestions/S/undo", "write"),
+    ("GET", "/api/v1/deck-proposals", "read"),
+    ("POST", "/api/v1/deck-proposals", "write"),
+    ("POST", "/api/v1/deck-proposals/P/apply", "write"),
+    ("POST", "/api/v1/deck-proposals/P/dismiss", "write"),
+    ("POST", "/api/v1/deck-proposals/P/undo", "write"),
+    ("GET", "/api/v1/deck-copies?collection=main.json", "read"),
     ("DELETE", "/api/v1/decks/X", "admin"),
+    ("POST", "/api/v1/decks/bulk-delete", "admin"),
     ("DELETE", "/api/v1/deck-folders?path=X", "admin"),
     ("GET", "/api/v1/settings", "admin"),
     ("PATCH", "/api/v1/settings/app", "admin"),
@@ -260,6 +293,13 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/prices/latest?card_id=1", "read"),
     ("POST", "/api/v1/undo", "write"),
     ("GET", "/api/v1/prices/chart?card_id=1&set_code=A-EN001&rarity=Rare", "read"),
+    ("GET", "/api/v1/prices/value?item=card:1/x", "read"),
+    ("GET", "/api/v1/prices/links?item=card:1/x", "read"),
+    ("PUT", "/api/v1/prices/links", "write"),
+    ("DELETE", "/api/v1/prices/links?item=card:1/x", "write"),
+    ("GET", "/api/v1/prices/current", "read"),
+    ("GET", "/api/v1/prices/current/{version}", "read"),
+    ("GET", "/api/v1/collections/main.json/value-history", "read"),
     ("POST", "/api/v1/prices/points", "write"),
     ("POST", "/api/v1/prices/points/batch", "write"),
     ("GET", "/api/v1/purchases", "read"),
@@ -300,8 +340,29 @@ ROUTES = [  # (method, path, minimum scope)
     ("PATCH", "/api/v1/preferences", "write"),
     ("GET", "/api/v1/updates", "read"),
     ("GET", "/api/v1/updates/prices", "read"),
+    ("GET", "/api/v1/updates/catalog", "read"),
+    ("GET", "/api/v1/updates/catalog/questions", "read"),
+    ("POST", "/api/v1/updates/catalog/questions", "admin"),
+    ("GET", "/api/v1/updates/catalog/announced", "read"),
+    ("GET", "/api/v1/updates/catalog/doubts", "read"),
+    ("GET", "/api/v1/updates/catalog/runs", "read"),
+    ("GET", "/api/v1/updates/catalog/runs/{update_id}", "read"),
+    ("POST", "/api/v1/updates/catalog/runs/{update_id}/undo", "admin"),
+    ("GET", "/api/v1/updates/catalog/repair", "read"),
+    ("POST", "/api/v1/updates/catalog/repair/answers", "admin"),
+    ("POST", "/api/v1/updates/catalog/answers/{answer_id}/undo", "admin"),
+    ("GET", "/api/v1/updates/catalog/repairs", "read"),
+    ("GET", "/api/v1/updates/catalog/repairs/{repair_id}", "read"),
+    ("POST", "/api/v1/updates/catalog/repairs/{repair_id}/undo", "admin"),
     ("PATCH", "/api/v1/updates", "admin"),
     ("POST", "/api/v1/updates/run", "admin"),
+    ("GET", "/api/v1/jobs", "read"),
+    ("GET", "/api/v1/jobs/J", "read"),
+    ("POST", "/api/v1/jobs/J/cancel", "admin"),
+    ("GET", "/api/v1/recovery", "read"),
+    ("GET", "/api/v1/recovery/K.unsaved/file", "read"),
+    ("POST", "/api/v1/recovery/K.unsaved/restore", "write"),
+    ("DELETE", "/api/v1/recovery/K.unsaved", "admin"),
 ]
 ORDER = ["read", "write", "admin"]
 
@@ -333,6 +394,9 @@ def test_all_new_routes_are_listed_in_the_scope_table():
         path = path.replace("/db/cards/1/", "/db/cards/{card_id}/")
         path = path.replace("/scan/X/", "/scan/{scan_id}/").replace("/images/89631139.jpg", "/images/{filename}")
         path = path.replace("/catalog/V/", "/catalog/{version}/").replace("/prices/V", "/prices/{version}")
+        path = path.replace("/events/E", "/events/{event_id}").replace("/duels/D", "/duels/{duel_id}")
+        path = path.replace("/suggestions/S/", "/suggestions/{suggestion_id}/").replace("/deck-proposals/P/", "/deck-proposals/{proposal_id}/")
+        path = path.replace("/jobs/J", "/jobs/{job_id}").replace("/recovery/K.unsaved", "/recovery/{name}")
         return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)
 
     listed = {(method, to_template(path)) for method, path, _ in ROUTES}
@@ -350,7 +414,10 @@ def test_all_new_routes_are_listed_in_the_scope_table():
     from tests.test_catalog_overlay import CATALOG_SCOPE_TABLE
     # So do the scan session and Review, and ledger, sealed products and openings.
     from tests.test_ledger_api import LEDGER_SCOPE_TABLE
+    from tests.test_price_imports import IMPORT_ROUTES
+    from tests.test_scan_lab import LAB_ROUTES
+    from tests.test_set_pictures import SAMPLE_AND_SET_PICTURES
     from tests.test_scan_session_api import SCOPE_TABLE
 
-    assert present - PRE_571_ROUTES - listed - set(CATALOG_SCOPE_TABLE) - set(LEDGER_SCOPE_TABLE) - SCOPE_TABLE == set()
+    assert present - PRE_571_ROUTES - listed - set(CATALOG_SCOPE_TABLE) - set(LEDGER_SCOPE_TABLE) - SCOPE_TABLE - LAB_ROUTES - IMPORT_ROUTES - SAMPLE_AND_SET_PICTURES == set()
     assert listed - present == set(), "ROUTES names a route that does not exist"

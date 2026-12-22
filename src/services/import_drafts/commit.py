@@ -54,10 +54,12 @@ def change_collection(collection: Collection, draft: Draft, plan: Plan) -> None:
             if plan_row.status in SAVED:
                 for _card, _variant, entry in stacks.get(_key(plan_row), ()):
                     price, market = _money(draft, plan_row.row)
-                    if price is not None:
+                    if "price" in plan_row.sets and price is not None:
                         set_price(entry, price)
-                    if market is not None:
+                    if "market" in plan_row.sets and market is not None:
                         entry.market_value = market
+                    if "date" in plan_row.sets and (draft.options.overwrite_prices or not entry.purchase_date):
+                        entry.purchase_date = plan_row.row.purchase_date or draft.order.date
         return
     wanted: Dict[StackKey, int] = {}
     if mode == "subtract":

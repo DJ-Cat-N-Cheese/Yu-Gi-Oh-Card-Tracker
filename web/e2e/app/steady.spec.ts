@@ -1,5 +1,6 @@
-import { expect, type Page, type Route, test } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 
+import { test } from "../quiet";
 import { change, later, makeCollection, openSignedIn, ownCollection, type TestCopy } from "./helpers";
 
 // What somebody chose or typed stays and keeps its meaning, whatever arrives from elsewhere in the meantime.
@@ -190,7 +191,7 @@ test("the last copy is removed and the answer is lost: the row stays until it is
   await expect(page.getByText("Trying again is safe")).toBeVisible();
   await expect(row(page).getByRole("textbox")).toHaveValue("0");
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByText("You have no copy of this card.")).toBeVisible();
+  await expect(page.getByText("You have no copy of this card")).toBeVisible();
   await page.locator(".toast", { hasText: "removed" }).getByRole("button", { name: "Undo" }).click();
   await expect(tab(page, 1)).toBeVisible();
   expect(await codes(page, file)).toEqual({ "DS18-EN024": 1 });

@@ -3,10 +3,12 @@ import { useState } from "react";
 import { collectionName } from "../../data/openCollection";
 import { Button } from "../../ui/Button";
 import { Chips, FilterChip } from "../../ui/Chip";
-import { StoragePlace } from "../../ui/CopyMarks";
 import { Dialog } from "../../ui/Dialog";
-import { Select } from "../../ui/Field";
+import { type EditionSaid, editionSaid } from "../../data/scan";
+import { CheckBox, Select } from "../../ui/Field";
 import type { Settings, SettingsChange } from "./data";
+import { Place } from "./ItemRow";
+import { NextSlot } from "./ScanSettings";
 import type { Target } from "./useTarget";
 
 interface NewCardsProps {
@@ -15,25 +17,27 @@ interface NewCardsProps {
   onChange: (change: SettingsChange) => void;
 }
 
+const EDITIONS: Record<`${EditionSaid}`, string> = { ask: "Read from each card", true: "Mostly 1st Edition", false: "Mostly Unlimited", mixed: "Mixed" };
+const saidIn = ({ first_edition: first, mixed_editions: mixed }: Settings["same_for_all"]): EditionSaid => first ?? (mixed ? "mixed" : "ask");
+
 /** Where the scanned cards go and how they are saved, always in view, with everything the owner said about all of them. */
 export function NewCards({ settings, target, onChange }: NewCardsProps) {
   const [open, setOpen] = useState(false);
-  const { defaults, same_for_all: same } = settings;
+  const { defaults, same_for_all: same, auto_slot: slot } = settings;
   const { vocabulary } = target.library ?? {};
   const condition = vocabulary?.conditions.find(({ id }) => id === defaults.condition)?.label ?? defaults.condition;
   const language = same.language && (vocabulary?.languages.find(({ id }) => id === same.language)?.label ?? same.language);
+  const edition = saidIn(same);
   const ask = () => setOpen(true);
   return (
     <div className="scan-new">
       <span className="small">New in</span> <b>{target.name || "no collection"}</b>
       <span>{condition}</span>
-      {defaults.storage && <StoragePlace traits={{ language: { id: "", label: "" }, condition: { id: "", label: "", short: "" }, firstEdition: false, storage: defaults.storage }} />}
-      {(language || same.first_edition !== null) && (
+      <Place storage={defaults.storage} position={slot.enabled ? `P${slot.page}-S${slot.slot}` : null} />
+      {(language || edition !== "ask") && (
         <Chips label="Said for all cards here">
           {language && <FilterChip label="Language" value={`All ${language}`} onOpen={ask} onClear={() => onChange({ same_for_all: { language: null } })} />}
-          {same.first_edition !== null && (
-            <FilterChip label="Edition" value={same.first_edition ? "Mostly 1st Edition" : "Mostly Unlimited"} onOpen={ask} onClear={() => onChange({ same_for_all: { first_edition: null } })} />
-          )}
+          {edition !== "ask" && <FilterChip label="Edition" value={EDITIONS[`${edition}`]} onOpen={ask} onClear={() => onChange({ same_for_all: editionSaid("ask") })} />}
         </Chips>
       )}
       <Button small aria-haspopup="dialog" onClick={ask}>Change</Button>
@@ -44,8 +48,9 @@ export function NewCards({ settings, target, onChange }: NewCardsProps) {
   );
 }
 
-function NewCardsForm({ settings: { defaults, same_for_all: same }, target: { file, files, library }, onChange }: NewCardsProps) {
+function NewCardsForm({ settings: { defaults, same_for_all: same, auto_slot: slot }, target: { file, files, library }, onChange }: NewCardsProps) {
   const { vocabulary, storages = [] } = library ?? {};
+  const language = same.language ?? defaults.language;
   const known = storages.some(({ name }) => name === defaults.storage);
   return (
     <div className="scan-form">
@@ -60,17 +65,14 @@ function NewCardsForm({ settings: { defaults, same_for_all: same }, target: { fi
       <Select label="Condition" value={defaults.condition} onChange={({ target: { value } }) => onChange({ defaults: { condition: value as Settings["defaults"]["condition"] } })}>
         {(vocabulary?.conditions ?? [{ id: defaults.condition, label: defaults.condition }]).map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
       </Select>
-      <h3>For all cards here</h3>
-      <p className="small">The language counts where the scanner cannot read it. The edition comes first in Review. Off again after saving.</p>
-      <Select label="Edition" value={same.first_edition === null ? "" : same.first_edition ? "first" : "unlimited"} onChange={({ target: { value } }) => onChange({ same_for_all: { first_edition: value ? value === "first" : null } })}>
-        <option value="">Read from each card</option>
-        <option value="first">1st Edition</option>
-        <option value="unlimited">Unlimited</option>
+      <Select label="Language" value={language} onChange={({ target: { value } }) => onChange({ defaults: { language: value }, ...(same.language !== null && { same_for_all: { language: value } }) })}>
+        {(vocabulary?.languages ?? [{ id: language, label: language }]).map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
       </Select>
-      <Select label="Language" value={same.language ?? ""} onChange={({ target: { value } }) => onChange({ same_for_all: { language: value || null } })}>
-        <option value="">Read from each card</option>
-        {(vocabulary?.languages ?? []).map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+      <CheckBox label="All cards are in this language" checked={same.language !== null} onChange={({ target }) => onChange({ same_for_all: { language: target.checked ? language : null } })} />
+      <Select label="Edition" value={`${saidIn(same)}`} onChange={({ target: { value } }) => onChange({ same_for_all: editionSaid(value === "true" ? true : value === "false" ? false : (value as "ask" | "mixed")) })}>
+        {(Object.keys(EDITIONS) as `${EditionSaid}`[]).map((said) => <option key={said} value={said}>{EDITIONS[said]}</option>)}
       </Select>
+      <NextSlot slot={slot} onChange={onChange} />
     </div>
   );
 }

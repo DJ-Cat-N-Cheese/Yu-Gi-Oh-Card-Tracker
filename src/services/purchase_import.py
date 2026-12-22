@@ -16,12 +16,14 @@ share a correlation id.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import AbstractSet, Any, Dict, List, Optional, Sequence, Tuple
 
 from src.core.models import Collection, CollectionEntry
 from src.core.stack_cost import set_price, take_copies
+from src.services import operations
 from src.services.cardmarket_parser import CardmarketParser, OrderMeta, parse_order_meta
 from src.services.importers.models import ResolvedImportItem
+from src.services.ledger.service import ConflictError
 from src.services.purchases_service import (
     PurchaseItem,
     PurchaseOrder,
@@ -29,9 +31,14 @@ from src.services.purchases_service import (
     PurchasesService,
     order_fingerprint,
 )
+from src.services.stack_history import (
+    Change, Printing, Stack, as_named_now, certain_copies, changes_since, only_cards, own_copies_only, refilled, renames, without_undone,
+)
 
 MODES = {"new_cards": "New cards", "backfill": "Backfill prices"}
 PURCHASE_SOURCE = "cardmarket-purchase"
+DELETE_ORDER = {True: "Delete purchase order and its cards", False: "Delete purchase order, keep cards"}  # with ``remove_cards``
+ORDER_STORE = "purchase_order"
 
 
 def order_meta_from_upload(content: bytes, filename: str) -> OrderMeta:
@@ -188,57 +195,122 @@ def apply_backfill(collection: Collection, items: List[ResolvedImportItem], orde
     return changed
 
 
-def remove_order_cards(collection: Collection, order: PurchaseOrder, collection_filename: str) -> int:
-    """Remove the cards an order added (linked items of this collection). Returns cards removed."""
-    removed = 0
-    by_card = {card.card_id: card for card in collection.cards}
-    for item in order.items:
-        if item.kind != "card" or item.collection != collection_filename or not item.added_to_collection:
-            continue
-        card = by_card.get(item.card_id)
+def remove_order_cards(collection: Collection, order: PurchaseOrder, collection_filename: str,
+                       changes: Sequence[Change] = (), others: AbstractSet[Any] = frozenset()) -> Tuple[int, List[str]]:
+    """Remove the cards an order added (linked items of this collection). Returns the cards removed and what stayed.
+
+    Only copies that are certainly of this order: from the storage where it put them, or where the recorded
+    ``changes`` since then moved them. The same card anywhere else is another copy and is not touched."""
+    items = [i for i in order.items if i.kind == "card" and i.collection == collection_filename and i.added_to_collection]
+    added: Dict[Printing, Dict[Stack, int]] = {}
+    for item in items:
+        stacks, stack = added.setdefault((item.card_id, item.variant_id), {}), _put_at(item)
+        stacks[stack] = stacks.get(stack, 0) + item.quantity
+    relevant = only_cards(changes, {card_id for card_id, _ in added})
+    for printing, stacks in added.items():
+        unknown = refilled(printing, relevant, set(others))
+        added[printing] = certain_copies({stack: n for stack, n in stacks.items() if stack not in unknown}, printing, relevant, set(others))
+    removed, notes = 0, []
+    for item in items:
+        card = next((c for c in collection.cards if c.card_id == item.card_id), None)
         variant = next((v for v in card.variants if v.variant_id == item.variant_id), None) if card else None
-        if variant is None:
-            continue
-        remaining = item.quantity
-        candidates = [e for e in variant.entries if e.condition == item.condition and e.language == item.language
-                      and e.first_edition == item.first_edition]
-        candidates.sort(key=lambda e: e.storage_location != item.storage_location)
-        for entry in candidates:
-            if remaining <= 0:
-                break
-            take = min(entry.quantity, remaining)
-            take_copies(entry, take, item.unit_price)  # their cost leaves with them
-            remaining -= take
-            removed += take
-        variant.entries = [e for e in variant.entries if e.quantity > 0]
-        if not variant.entries:
-            card.variants = [v for v in card.variants if v is not variant]
-        if not card.variants:
-            collection.cards = [c for c in collection.cards if c is not card]
-            by_card.pop(card.card_id, None)
-    return removed
+        stacks, remaining = added[item.card_id, item.variant_id], item.quantity
+        for entry in sorted(variant.entries if variant else (), key=lambda e: _entry_stack(e) != _put_at(item)):
+            take = min(entry.quantity, remaining, stacks.get(_entry_stack(entry), 0))
+            if take > 0:
+                stacks[_entry_stack(entry)] -= take
+                take_copies(entry, take, item.unit_price)  # their cost leaves with them
+                remaining -= take
+        if remaining:
+            name = " ".join(part for part in (item.card_name or str(item.card_id), item.set_code) if part)
+            notes.append(f"{name}: {remaining} of {item.quantity} copies of this order could not be found for certain, so nothing was taken "
+                         "for them. If you still have them, remove them on the card page.")
+        removed += item.quantity - remaining
+        if variant is not None:
+            variant.entries = [e for e in variant.entries if e.quantity > 0]
+            card.variants = [v for v in card.variants if v.entries]
+            collection.cards = [c for c in collection.cards if c.variants]
+    return removed, notes
 
 
-def delete_order_with_cards(service: PurchasesService, persistence: Any, order_id: str, *, remove_cards: bool,
-                            history: Any = None) -> Dict[str, Any]:
-    """Delete an order; when ``remove_cards`` also remove its linked cards from their collections.
+def _put_at(item: PurchaseItem) -> Stack:
+    return item.condition, item.language, item.first_edition, item.storage_location or None, None
 
-    The caller wraps this in an audit batch so both paths are one audited operation.
-    """
-    order = service.get_order(order_id)
-    removed: Dict[str, int] = {}
-    if remove_cards:
-        for filename in sorted({i.collection for i in order.items if i.collection and i.added_to_collection}):
-            try:
-                collection = persistence.load_collection(filename)
-            except Exception:
-                removed[filename] = 0
-                continue
-            count = remove_order_cards(collection, order, filename)
-            if count:
-                persistence.save_collection(collection, filename)
-            removed[filename] = count
-    service.delete_order(order_id)
-    points_removed = history.remove_order_points(order_id) if history is not None else 0
-    return {"deleted": order_id, "cards_removed": removed, "kept_cards": not remove_cards,
-            "price_points_removed": points_removed}
+
+def _entry_stack(entry: CollectionEntry) -> Stack:
+    return entry.condition, entry.language, entry.first_edition, entry.storage_location or None, entry.storage_position or None
+
+
+def delete_order_with_cards(service: PurchasesService, order_id: str, *, remove_cards: bool, history: Any,
+                            request_id: Optional[str] = None) -> Dict[str, Any]:
+    """Delete an order with its price points and, when ``remove_cards``, its linked cards: one operation with one
+    undo, which brings back all of it (``POST /undo`` with the ``operation_id``)."""
+    combined, payload = operations.operations, order_id
+    again = combined.answered(DELETE_ORDER[remove_cards], payload, request_id)
+    if again is not None:
+        return _deleted(again)
+    combined.add_store(ORDER_STORE, lambda data: _order_follows(service, history, data))
+    order, unread = service.get_order(order_id), {}
+    files = _files_of(order) if remove_cards else []
+    for filename in files:
+        try:
+            combined.store.load_collection(filename)
+        except (OSError, ValueError) as exc:
+            unread[filename] = f"{filename} could not be read, so no card was removed from it: {exc}"
+    files = [filename for filename in files if filename not in unread]
+
+    def prepare(first: Optional[Collection], more: Optional[Dict[str, Collection]] = None) -> operations.Parts:
+        service.check_delete(order_id)  # copies that were sold or opened: refused before a card is touched
+        now = service.get_order(order_id)
+        if remove_cards and _files_of(now) != sorted([*files, *unread]):
+            raise ConflictError("the order was changed meanwhile; nothing was deleted, try again")
+        done = combined.list(limit=1_000_000)
+        removed, warnings = {filename: 0 for filename in unread}, list(unread.values())
+        for filename, collection in {**({files[0]: first} if files else {}), **(more or {})}.items():
+            changes = as_named_now(without_undone(changes_since({filename}, now.created_at), done), renames(done, {filename}))
+            removed[filename], notes = remove_order_cards(collection, now, filename, changes, own_copies_only(done))
+            warnings.extend(notes)
+        points = history.order_points(now.id)
+        name = f"order {now.external_order_id or now.id}"
+        return operations.Parts(
+            {"deleted": order_id, "cards_removed": removed, "kept_cards": not remove_cards, "price_points_removed": len(points), "warnings": warnings},
+            f"Deleted {name} and its cards" if sum(removed.values()) else f"Deleted {name}", lambda key: service.delete_order(order_id, key),
+            [{"store": ORDER_STORE, "data": {"order_id": now.id}}], [{"store": ORDER_STORE, "data": {"order_id": now.id, "restore": points}}],
+            history=("purchase", "delete"))
+
+    return _deleted(combined.run(DELETE_ORDER[remove_cards], prepare, collection=files[0] if files else None, more=files[1:], request_id=request_id, payload=payload))
+
+
+def _files_of(order: PurchaseOrder) -> List[str]:
+    return sorted({i.collection for i in order.items if i.collection and i.added_to_collection})
+
+
+def _deleted(done: operations.Done) -> Dict[str, Any]:
+    names = ("deleted", "cards_removed", "kept_cards", "price_points_removed")
+    return {**{name: done.result[name] for name in names}, "warnings": done.warnings, "operation_id": done.operation_id, "replayed": done.replayed}
+
+
+def _order_follows(service: PurchasesService, history: Any, data: Dict[str, Any]) -> List[str]:
+    """The price points of a deleted order go, and come back with ``restore``. Safe to repeat."""
+    if "restore" not in data:
+        history.remove_order_points(data["order_id"])
+        return []
+    warnings = []
+    kept = history.restore_points(data["restore"], summary="Order brought back: its purchase prices too")
+    if kept:
+        warnings.append(f"{kept} of its {len(data['restore'])} purchase prices did not come back: another price was recorded for the same day since, and that one stays.")
+    order = service.get_order(data["order_id"])
+    twin = service.find_duplicate(order.platform, order.external_order_id, order.import_fingerprint, exclude_id=order.id)
+    if twin is not None:
+        warnings.append("This order was recorded again since, so it is there twice now and its cost counts twice. Delete one of the two.")
+    return warnings
+
+
+def _app_order_follows(data: Dict[str, Any]) -> List[str]:
+    from src.services.pricing_service import pricing_service
+    from src.services.purchases_service import purchases_service
+
+    return _order_follows(purchases_service, pricing_service.history, data)
+
+
+operations.operations.add_store(ORDER_STORE, _app_order_follows)  # also for what a crash left behind, see Operations.recover

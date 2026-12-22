@@ -41,15 +41,13 @@ export interface EditionForAll {
 interface OneQuestionProps {
   details: Details;
   edition: EditionForAll;
-  /** How many cards wait after this one. */
-  after: number;
   onDone: (ids: string[], given?: Given) => void;
   onDiscard: (items: readonly Question[]) => void;
   discarding: boolean;
 }
 
 /** One card, its own picture beside what it could be. One press answers it; what else is open is asked, never guessed. */
-export function OneQuestion({ details, edition, after, onDone, onDiscard, discarding }: OneQuestionProps) {
+export function OneQuestion({ details, edition, onDone, onDiscard, discarding }: OneQuestionProps) {
   const { library } = useOpenLibrary();
   const { data: session } = useQuery(sessionQuery);
   const { data: groups } = useQuery(groupsQuery);
@@ -103,17 +101,22 @@ export function OneQuestion({ details, edition, after, onDone, onDiscard, discar
   const shown = all ? ordered : ordered.slice(0, FIRST);
   // The catalog often names no artwork for a printing; then it is the one the scanner saw, unless that is the question.
   const seenImage = details.open.includes("artwork") ? null : details.image_id;
-  const hand = <ByHand details={details} library={library} busy={answer.busy} onChoose={choose} onSend={send} />;
+  const hand = <ByHand details={details} library={library} busy={answer.busy} onChoose={choose} onSend={(what, printing) => send(what, printing)} />;
   const back = follow && !answer.busy ? () => {
     setFollow(undefined);
     answer.dismiss();
   } : undefined;
+  // Enter takes only what the page itself puts first; without that there is nothing to accept.
+  const first = shown[0];
+  const accept = !pictures ? words.find(({ best }) => best)?.run : artworks.length === 0 && first && first.id === suggested.choice_id ? () => choose(first) : undefined;
   const actions = !pictures ? words.map(({ run }) => run)
     : artworks.length > 0 ? artworks.map((image) => () => choose(chosen!.printing!, image))
       : shown.map((printing) => () => choose(printing));
   useKeys({
     s: skipped ? undefined : () => skip.run(details),
     Escape: back,
+    Enter: inPlace || answer.busy ? undefined : accept,
+    Delete: discarding ? undefined : () => onDiscard([details]),
     ...Object.fromEntries(actions.slice(0, 9).map((run, index) => [`${index + 1}`, run])),
   });
   const printing = chosen?.printing;
@@ -123,14 +126,13 @@ export function OneQuestion({ details, edition, after, onDone, onDiscard, discar
       <div>
         <h2 className="review-asks" ref={heading} tabIndex={-1}>{follow ? FOLLOW[follow.part] : isCopy && details.open[0] ? FOLLOW[details.open[0]] : details.asks.text}</h2>
         <p className="small">
-          {details.name ? `${details.name}${follow && printing ? `, ${printing.set_code}, ${printing.rarity}` : ""}.` : follow && printing?.name ? `${printing.name}, ${printing.set_code}, ${printing.rarity}.` : "The scanner could not name this card."}
+          {details.name ? `${details.name}${follow && printing ? `, ${printing.set_code}, ${printing.rarity}` : ""}.` : follow && printing?.name ? `${printing.name}, ${printing.set_code}, ${printing.rarity}.` : ""}
           {!follow && details.read_code && ` It reads ${details.read_code}, which the catalog does not have.`}
           {part === "edition" && details.looks_first && " It looks like a 1st Edition, but could not be read clearly."}
-          {!follow && after > 0 && ` ${after} more after this one.`}
         </p>
       </div>
       {follow?.why && <p className="field-error" role="status"><Icon name="warning" />{follow.why}</p>}
-      {!follow && <Traits details={details} said={said} likely={part === "edition" ? undefined : likely} library={library} onSay={(next) => setSaid({ ...said, ...next })} />}
+      {!follow && <Traits details={details} said={said} likely={part === "edition" ? undefined : likely} together={together} library={library} onSay={(next) => setSaid({ ...said, ...next })} />}
       {equal && !follow && (pictures || together) && details.question !== "possible_copy" && (
         <CheckBox label={`The same answer for all ${equal.items.length} of this card`} checked={together} onChange={({ target }) => setTogether(target.checked)} />
       )}
@@ -155,20 +157,20 @@ export function OneQuestion({ details, edition, after, onDone, onDiscard, discar
                   <b>{name}</b>
                   <span className="review-printing">{one.set_code} {rarity && <RarityStamp rarity={rarity} />}</span>
                   {one.source === "region" && <small>Known from another language</small>}
-                  <Button {...(best && { look: "main" as const })} small busy={answer.busy && one.id === printing?.id} onClick={() => choose(one)}>This one <span className="sr">{name}, {one.set_code}</span>{index < 9 && <kbd>{index + 1}</kbd>}</Button>
+                  <Button {...(best && { look: "main" as const })} small busy={answer.busy && one.id === printing?.id} onClick={() => choose(one)}>This one <span className="sr">{name}, {one.set_code}</span>{index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>
                 </li>
               );
             })}
           </ul>
         ) : (
           <div className="review-words">
-            {words.map(({ label, best, run }, index) => <Button key={label} {...(best && { look: "main" as const })} busy={answer.busy} onClick={run}>{label} {index < 9 && <kbd>{index + 1}</kbd>}</Button>)}
+            {words.map(({ label, best, run }, index) => <Button key={label} {...(best && { look: "main" as const })} busy={answer.busy} onClick={run}>{label} {index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>)}
             {part === "edition" && forAll && (
               <p className="small">
-                The other cards here start with this answer. <Button look="quiet" small onClick={() => edition.setMixed(true)}>Only this card</Button>
+                For the other cards too. <Button small onClick={() => edition.setMixed(true)}>Only this card</Button>
               </p>
             )}
-            {part === "edition" && edition.open && edition.mixed && <p className="small"><Button look="quiet" small onClick={() => edition.setMixed(false)}>Start the other cards with this answer</Button></p>}
+            {part === "edition" && edition.open && edition.mixed && <p><Button small onClick={() => edition.setMixed(false)}>Start the other cards with this answer</Button></p>}
           </div>
         )}
       </div>
@@ -177,9 +179,9 @@ export function OneQuestion({ details, edition, after, onDone, onDiscard, discar
       <div className="review-actions">
         {follow && <Button disabled={!back} onClick={back}>Back <kbd>Esc</kbd></Button>}
         {!skipped && <Button busy={skip.busy} onClick={() => skip.run(details)}>Skip <kbd>S</kbd></Button>}
-        <Button look="danger" busy={discarding} onClick={() => onDiscard([details])}>Discard</Button>
+        <Button look="danger" busy={discarding} onClick={() => onDiscard([details])}>Discard <kbd>Del</kbd></Button>
         {!follow && pictures && choices.length > shown.length && <Button look="quiet" onClick={() => setAll(true)}>Show all {choices.length}</Button>}
-        {!follow && !byHand && !inPlace && <Button look="quiet" onClick={() => setByHand(true)}>None of these</Button>}
+        {!follow && !byHand && !inPlace && pictures && <Button look="quiet" onClick={() => setByHand(true)}>None of these</Button>}
       </div>
       {!follow && (
         <div className="review-folds">

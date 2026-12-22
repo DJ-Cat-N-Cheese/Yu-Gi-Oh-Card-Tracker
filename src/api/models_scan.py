@@ -62,6 +62,7 @@ class ScanSameForAll(BaseModel):
 
     language: Optional[str] = Field(..., description="null: off")
     first_edition: Optional[bool] = Field(..., description="null: off")
+    mixed_editions: bool = Field(..., description="Both occur: every card is asked about on its own")
 
 
 class ScanAutoSlot(BaseModel):
@@ -99,6 +100,7 @@ class ScanUndoStep(BaseModel):
     at: str
     scope: Literal["scan", "review"]
     summary: str
+    operation_id: Optional[str] = Field(None, description="It is a save: undo this operation instead")
     possible: bool
     reason: str = Field("", description="Why it is not possible")
 
@@ -111,7 +113,7 @@ class ScanSessionOut(BaseModel):
     camera: Optional[ScanCameraState] = Field(None, description="The device that sends pictures now")
     pictures: List[WaitingPicture]
     can_save: bool = Field(..., description="false: this version cannot save scanned cards yet")
-    undo: List[ScanUndoStep] = Field(..., description="Latest first")
+    undo: List[ScanUndoStep] = Field(..., description="Latest first. With `device_id` only what this device did")
     asks_about_older: bool = Field(..., description="The session was damaged. A person has to say whether cards of the older scan page are taken over")
     notice: Optional[str] = Field(None, description="Something about the stored session a person should know")
     undo_id: Optional[str] = Field(None, description="Only after a change of settings that answered waiting cards: its undo step")
@@ -130,6 +132,7 @@ class ScanSameForAllChange(Strict):
 
     language: Optional[str] = None
     first_edition: Optional[bool] = None
+    mixed_editions: Optional[bool] = Field(None, description="Ends an answer for all, and that ends this")
 
     _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))
 
@@ -176,6 +179,11 @@ class CameraRequest(Strict):
     take_over: bool = Field(False, description="Also if another device is scanning")
 
 
+class CapturePlace(Strict):
+    condition: Condition
+    storage: Optional[Place]
+
+
 class CaptureMeta(Strict):
     """What the browser knows about a picture. Unknown = left out, never 0."""
 
@@ -184,10 +192,15 @@ class CaptureMeta(Strict):
     sequence: int = Field(0, ge=0)
     trigger: Optional[Literal["auto", "button", "file"]] = None
     force: bool = Field(False, description="The user says: this is one more copy")
+    camera: Optional[Literal["holds", "held"]] = Field(None, description="holds: this device scans now. held: it did when the card was laid down. "
+                                                                         "Either way the picture is taken, also after a pause or when another device "
+                                                                         "has the camera since. Left out: refused then")
     placement: Optional[Annotated[str, StringConstraints(max_length=64)]] = Field(None, description="Changes when a card was put down")
     covered: Optional[float] = Field(None, ge=0, le=1, description="Largest share of the card area hidden since the last placement")
     at: Optional[float] = Field(None, ge=0, description="The device's running clock in seconds")
     rotation: Optional[Literal[0, 90, 180, 270]] = Field(None, description="Default: that of the session")
+    place: Optional[CapturePlace] = Field(None, description="What the page showed for new cards when the picture was taken. The card gets "
+                                                            "this, also if it is read after a change. Default: the settings when it arrives")
 
 
 class CaptureAnswer(BaseModel):
@@ -238,6 +251,7 @@ class ScanItemOut(BaseModel):
     quantity: int = Field(..., description="1, except for a question of the older review queue")
     question: Optional[QuestionField] = Field(..., description="What is or was unclear first")
     open: List[CardPart] = Field(..., description="Everything that is not certain")
+    for_all: List[CardPart] = Field(..., description="Certain, but not read on this card: said about all of them")
     derived: List[CardPart] = Field(..., description="Certain, but not read: it follows from the rest, for example English from a set code without a region")
     evidence: List[str] = Field(..., description="What agreed: name, artwork, set_code")
     new_printing: bool = Field(..., description="A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan")
@@ -279,11 +293,12 @@ class ScanItemChange(Strict):
     printing_id: Optional[str] = Field(None, max_length=64, description="From GET /scan/printings")
     card_id: Optional[int] = Field(None, gt=0, description="With printing_id, if it is another card")
     image_id: Optional[int] = Field(None, gt=0, description="With printing_id, if the catalog does not know its artwork")
+    more_copies: int = Field(0, ge=0, le=99, description="So many more of the same, as cards of their own")
 
     _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))
 
     def changes(self) -> Dict[str, object]:
-        sent = self.model_dump(exclude_unset=True, exclude={"revision", "printing_id", "card_id", "image_id"})
+        sent = self.model_dump(exclude_unset=True, exclude={"revision", "printing_id", "card_id", "image_id", "more_copies"})
         return {name: value or None if name in ("storage", "position") else value for name, value in sent.items()
                 if value is not None or name in ("storage", "position")}
 

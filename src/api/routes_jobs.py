@@ -4,7 +4,7 @@ from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from src.api.common import _io_bound, make_router, not_found
+from src.api.common import ADMIN, _io_bound, make_router, not_found
 from src.api.errors import ApiError
 from src.services.jobs import OPEN, jobs
 
@@ -45,7 +45,7 @@ async def get_job(job_id: str) -> JobOut:
     return JobOut(**run.public())
 
 
-@router.post("/jobs/{job_id}/cancel", response_model=JobOut)
+@router.post("/jobs/{job_id}/cancel", response_model=JobOut, dependencies=ADMIN)  # as starting updates and picture runs
 async def cancel_job(job_id: str) -> JobOut:
     """Asks the job to end after its present step. What it has saved so far stays. One that has ended stays as it is."""
     run = await _io_bound(jobs.cancel, job_id)

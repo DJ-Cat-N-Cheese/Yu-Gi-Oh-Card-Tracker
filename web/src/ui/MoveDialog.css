@@ -1,0 +1,5 @@
+.move { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); justify-items: start; }
+.move > section, .move > form { width: 100%; }
+.move-new { display: grid; gap: var(--s3); justify-items: start; }
+.move-new > .field { width: 100%; }
+.move h3 { margin: 0 0 var(--s2); font-size: var(--t-ui); }

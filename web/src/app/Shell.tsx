@@ -5,23 +5,25 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLiveChannel } from "../data/live";
 import { useSession, useSignOut } from "../data/session";
 import { undoLast } from "../data/lastUndo";
+import { rememberCard } from "../data/recent";
 import { closeNewest, isSomethingOpen } from "../ui/back";
 import { IconButton } from "../ui/Button";
+import { growFrom } from "../ui/grow";
 import { Icon } from "../ui/Icon";
 import { Link } from "../ui/Link";
+import { loadLater } from "../ui/loadLater";
 import { Logo } from "../ui/Logo";
 import { loadOverlays, useOverlays } from "../ui/overlays/load";
 import { usePageTitle } from "../ui/pageTitle";
 import { CollectionChooser } from "./CollectionChooser";
-import { HistoryWarning } from "./HistoryWarning";
 import { whenQuiet } from "./idle";
 import { AREAS, DOCUMENTATION_URL, type Here, isAt, MORE, whereIs } from "./nav";
 import { loadQuickSearch, QuickSearch } from "./QuickSearch";
-import { loadSignIn } from "./signIn";
 
 /** Only for a new installation, so nobody else loads it. */
 const DefaultPassword = lazy(() => import("./DefaultPassword"));
 const StartNotes = lazy(() => import("./StartNotes"));
+const afterStart = loadLater(() => import("./AfterStart"));
 
 export function Shell() {
   const { data: session } = useSession();
@@ -33,7 +35,12 @@ export function Shell() {
   useBackCloses();
   useLoadAhead();
   useUndoKey();
+  useEffect(() => {
+    const card = /^\/cards\/(\d+)$/.exec(pathname);
+    if (card) rememberCard(Number(card[1]));
+  }, [pathname]);
   useLiveChannel(useQueryClient());
+  const { module: rest } = afterStart.useLater(false);
   const { module: parts } = useOverlays(false);
   return (
     <div className="shell">
@@ -44,7 +51,7 @@ export function Shell() {
       <div className="main">
         <TopBar here={here} path={pathname} />
         <SubTabs here={here} path={pathname} />
-        <HistoryWarning />
+        {rest && <rest.AfterStart />}
         {asksForPassword && (
           <Suspense>
             <DefaultPassword />
@@ -111,7 +118,10 @@ function useFocusOnNewPage(): void {
     const look = () => {
       const link = wanted && [...document.querySelectorAll<HTMLElement>("#content a[href]")].find((one) => one.getAttribute("href") === wanted);
       if (!link && wanted && performance.now() < until) frame = requestAnimationFrame(look);
-      else (link || document.querySelector<HTMLElement>("#content h1"))?.focus({ preventScroll: true });
+      else {
+        if (link) growFrom(link);
+        (link || document.querySelector<HTMLElement>("#content h1"))?.focus({ preventScroll: true });
+      }
     };
     look();
     return () => cancelAnimationFrame(frame);
@@ -130,15 +140,15 @@ function useBackCloses(): void {
   }, [blocker]);
 }
 
-/** Menus, windows, messages, the search and the sign-in window, while nothing else is going on. */
+/** Menus, windows, messages and the search, while nothing else is going on. */
 function useLoadAhead(): void {
   const client = useQueryClient();
   useEffect(
     () =>
       whenQuiet(client, () => {
         void loadOverlays();
-        void loadSignIn();
         void loadQuickSearch();
+        void afterStart.start();
       }),
     [client],
   );
@@ -199,9 +209,9 @@ function TopBar({ here, path }: { here: Here; path: string }) {
   return (
     <header className={isDeep(here, path) ? "top top--deep" : "top"}>
       {isDeep(here, path) && <span className="top-back"><IconButton icon="back" label="Back" onClick={() => void back()} /></span>}
-      <span className="top-title" aria-hidden="true">{title}</span>
+      <span className="top-title" aria-hidden="true">{path === "/" ? <Logo kind="name" alt="" className="top-logo" /> : title}</span>
       <QuickSearch look="field" />
-      <CollectionChooser />
+      <CollectionChooser path={path} />
       <QuickSearch look="icon" />
     </header>
   );
@@ -223,11 +233,11 @@ function SubTabs({ here, path }: { here: Here; path: string }) {
 
 function BottomBar({ here, path }: { here: Here; path: string }) {
   const [home, cards, , decks] = AREAS;
-  const scan = here.page?.to === "/scan";
+  const scan = here.area?.to === "/scan"; // Review, Add by hand and Import belong to it
   const tabs = [home, cards, undefined, decks].map((area) => {
     if (!area) {
       return (
-        <Link key="scan" to="/scan" className="scan" aria-label="Scan" aria-current={scan ? "page" : undefined}>
+        <Link key="scan" to="/scan" className="scan" aria-label="Scan" aria-current={scan ? (here.page?.to === "/scan" ? "page" : true) : undefined}>
           <Icon name="camera" />
         </Link>
       );

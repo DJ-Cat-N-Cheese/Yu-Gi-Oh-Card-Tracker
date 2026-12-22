@@ -1,6 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { openSignedIn } from "./helpers";
+import { test } from "../quiet";
+import { openSignedIn, ownCollection } from "./helpers";
 
 const LINE = "Connection lost, trying again";
 
@@ -23,6 +24,15 @@ test("a page opened without a connection appears afterwards", async ({ page }) =
   await expect(page.getByRole("heading", { level: 1, name: "Decks" })).toBeVisible({ timeout: 15_000 });
 });
 
+test("the same without a network, where Safari remembers the failed files", async ({ page, context }) => {
+  await openSignedIn(page, "/cards");
+  await context.setOffline(true);
+  await page.getByRole("link", { name: "Decks" }).filter({ visible: true }).click();
+  await expect(page.getByRole("heading", { name: "This page could not be loaded" })).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByRole("heading", { level: 1, name: "Decks" })).toBeVisible({ timeout: 15_000 });
+});
+
 test("without a server the first page says so and opens as soon as it answers", async ({ page }) => {
   await openSignedIn(page, "/cards");
   await page.route("**/api/**", (route) => route.abort("connectionrefused"));
@@ -39,4 +49,24 @@ test("a proxy that answers for a stopped server counts as lost", async ({ page }
   await page.route("**/api/**", (route) => route.fulfill({ status: 502, contentType: "text/html", body: "Bad gateway" }));
   await page.reload();
   await expect(page.getByText(LINE)).toBeVisible();
+});
+
+test("what was not saved is still said after the page was loaded anew by itself", async ({ page, context }) => {
+  await ownCollection(page, "Left", [{ card_id: 1024, set_code: "DS18-EN024", rarity: "Common", quantity: 2 }]);
+  await openSignedIn(page, "/cards/1024");
+  const more = page.getByRole("list", { name: "My copies" }).getByRole("button", { name: "One more" });
+  await expect(more).toBeVisible();
+  await page.route("**/entries?*", (route) => route.abort("connectionreset"));
+  await more.click();
+  await expect(page.getByRole("alert").filter({ hasText: "nothing is done twice" })).toBeVisible();
+  await context.setOffline(true);
+  await page.evaluate(() => { Object.assign(window, { before: true }); });
+  await page.getByRole("link", { name: "Decks" }).filter({ visible: true }).click();
+  await expect(page.getByRole("heading", { name: "This page could not be loaded" })).toBeVisible();
+  const message = page.getByRole("alert").filter({ hasText: "Look before you do it again" });
+  await expect(message).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByRole("heading", { level: 1, name: "Decks" })).toBeVisible({ timeout: 15_000 });
+  expect(await page.evaluate(() => "before" in window)).toBe(false); // it was loaded anew
+  await expect(message).toBeVisible();
 });

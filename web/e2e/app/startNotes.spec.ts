@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { change, expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn } from "./helpers";
 
 const WIZARD = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", quantity: 2 };
@@ -21,7 +22,7 @@ test("edits from the last run are shown on Home and System, with what they chang
   await page.goto("/");
   await noteOf(page, file).getByRole("button", { name: "View" }).click();
   const window = page.getByRole("dialog");
-  await expect(window.getByRole("listitem")).toContainText("2 to 5 copies. In the collection now: 2");
+  await expect(window.getByRole("listitem")).toContainText("2 to 5 copies. In the collection now: 2, after saving: 5");
   await expectAccessible(page);
   await expectNoSidewaysScroll(page);
   const [download] = await Promise.all([page.waitForEvent("download"), window.getByRole("link", { name: "Download" }).click()]);
@@ -31,6 +32,9 @@ test("edits from the last run are shown on Home and System, with what they chang
   await expect(page.locator(".toast", { hasText: "The edits are saved" })).toBeVisible();
   await expect(noteOf(page, file)).toHaveCount(0);
   expect(await copiesOf(page, file)).toEqual([5]);
+  await page.locator(".toast", { hasText: "The edits are saved" }).getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator(".toast", { hasText: "Undone" })).toBeVisible();
+  expect(await copiesOf(page, file)).toEqual([2]);
   await page.goto("/cards");
   await expect(page.locator(".shell-note")).toHaveCount(0);
 });
@@ -98,6 +102,7 @@ test("a backup that failed is told and can be made at once", async ({ page }) =>
   const note = page.locator(".shell-note", { hasText: "backup" });
   await expect(note).toContainText("There is not enough free space");
   await note.getByRole("button", { name: "Make it now" }).click();
-  await expect(note).toHaveCount(0); // the end of the job is the news
+  // The end of the job is the news. It takes seconds, because the collections of all the other tests are in it.
+  await expect(note).toHaveCount(0, { timeout: 20_000 });
   expect(asked).toBe(true);
 });

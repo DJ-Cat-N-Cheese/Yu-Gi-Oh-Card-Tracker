@@ -25,11 +25,18 @@ from src.core.models import (  # noqa: E402
     ApiCard, ApiCardSet, Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition,
 )
 from src.core.persistence import PersistenceManager  # noqa: E402
-from src.services import operations as operations_module  # noqa: E402
+from src.services import operations as operations_module, purchase_import  # noqa: E402
 from src.services.import_drafts.service import ImportDraftService, OptionsInput, RowChange  # noqa: E402
-from src.services.ledger.service import LedgerService  # noqa: E402
+from src.services.ledger.service import LedgerService, TransactionInput  # noqa: E402
 from src.services.operations import OperationPending, Operations  # noqa: E402
-from src.services.sealed.products import ProductService  # noqa: E402
+from src.services.price_history import PriceHistoryStore  # noqa: E402
+from src.services.purchases_service import PurchaseItem, PurchaseOrderInput, PurchasesService  # noqa: E402
+from src.services.scan_into_opening import OpeningScanner, Place  # noqa: E402
+from src.services.sales import ApplyTo, SaleService, StackChoice  # noqa: E402
+from src.services.sealed import old_storages, prices, products as products_module  # noqa: E402
+from src.services.sealed.openings import Assignment, OpeningService, StartOpening  # noqa: E402
+from src.services.sealed.products import ProductInput, ProductService  # noqa: E402
+from tests.ledger_helpers import FakePrices, card as scanned  # noqa: E402
 from tests.test_import_tools_ui_redesign import _StubYgoService as StubCatalog  # noqa: E402
 
 ORDER = """Order #9200001
@@ -70,18 +77,30 @@ class App:
         self.imports = ImportDraftService(
             os.path.join(data, "imports"), ledger=self.ledger, store=self.store, catalog=StubCatalog(CARDS),
             operations=self.operations, products=ProductService(self.ledger), duplicate_order=lambda platform, ref: None)
+        prices.price_adapter = FakePrices()
+        self.openings = OpeningService(self.ledger)
+        self.scanner = OpeningScanner(self.operations, self.openings)
+        self.purchases = PurchasesService(os.path.join(data, "purchases"), self.ledger)
+        self.points = PriceHistoryStore(*(os.path.join(data, name) for name in ("prices.json", "none1", "none2")))
+        self.operations.add_store(purchase_import.ORDER_STORE, lambda given: purchase_import._order_follows(self.purchases, self.points, given))
+        operations_module.operations = self.operations
 
     def state(self):
         """Everything that must agree, without ids and times."""
         collection = self.store.load_collection("main.json")
+        others = [self.store.load_collection(name) for name in self.store.list_collections() if name != "main.json"]
         book = self.ledger.book()
         return {
             "cards": sorted([c.name, v.set_code, e.storage_location, e.quantity, e.purchase_price,
                              e.market_value or None]  # 0 and none both mean unknown
                             for c in collection.cards for v in c.variants for e in v.entries),
-            "storages": sorted(s.name for s in collection.storage_definitions),
+            "elsewhere": sorted([v.set_code, e.storage_location, e.quantity, e.purchase_price] for one in others for c in one.cards
+                                for v in c.variants for e in v.entries),
+            "points": sum(len(one["points"]) for one in self.points.series().values()),
+            "storages": sorted([s.name, s.type] for s in collection.storage_definitions),
             "lots": sorted([lot.item.label, lot.quantity, lot.used, lot.cost, lot.expected] for lot in book.lots.values()),
             "balance": book.balance(),
+            "undecided": sum(o.progress.undecided for o in book.openings.values()),
             "drafts": [d.state for d in self.imports.list()],
             "changes": len(self.changelog.load_history("main.json")),
             # Without the extra "undo" note of the changelog, which is written after its marker, not with it.
@@ -90,7 +109,7 @@ class App:
         }
 
     def leftovers(self):
-        found = [name for name in os.listdir(os.path.join(self.data, "collections")) if name != "main.json"]
+        found = [name for name in os.listdir(os.path.join(self.data, "collections")) if name not in ("main.json", "second.json", ".locks")]
         folder = os.path.join(self.data, "operations")
         return found + [name for name in os.listdir(folder) if name not in ("log.jsonl", ".lock")] if os.path.isdir(folder) else found
 
@@ -100,7 +119,8 @@ def prepare(data):
     dragon = CollectionCard(card_id=1001, name="Test Dragon", variants=[CollectionVariant(
         variant_id="v1001", set_code="TDE-EN001", rarity="Ultra Rare", image_id=1001,
         entries=[CollectionEntry(quantity=4, first_edition=True, storage_location="Box", purchase_price=1.0)])])
-    app.store.save_collection(Collection(name="Main", cards=[dragon], storage_definitions=[StorageDefinition(name="Box")]), "main.json")
+    app.store.save_collection(Collection(name="Main", cards=[dragon], storage_definitions=[
+        StorageDefinition(name="Box"), StorageDefinition(name="Old display", type="Sealed Product")]), "main.json")
     view, _ = app.imports.create(ORDER.encode(), options=OptionsInput(default_storage="New box"))
     draft = view.draft.id
     app.imports.change_rows(draft, RowChange(storage="Box", missing=1, refunded="2.00"), row_ids=[1])
@@ -115,6 +135,53 @@ def save(app, seen, key="save-1"):
 
 def undo(app, key="undo-1"):
     return app.operations.undo(app.operations.list()[-1]["id"], request_id=key)
+
+
+def open_box(data):
+    """A box is open, one card is saved from it, one scan waits to be decided."""
+    app = App(data)
+    products = ProductService(app.ledger)
+    box = products.create(ProductInput(name="Test Defenders Box", type="booster_box", set_codes=["TDE"], packs_per_box=2, cards_per_pack=3)).result["id"]
+    products.add_stock(box, 1, "2026-12-01", total="12.00")
+    app.openings.scan_into(app.openings.start(StartOpening(product_id=box, date="2026-12-05")).result["id"])
+    scan(app, 2, "first")
+    app.openings.hold("scan-1")
+    return app.state()
+
+
+def order_in_two_files(data):
+    """An order of the dragon: two copies in Box of main.json, one in second.json, each with a price point."""
+    app = App(data)
+    app.store.save_collection(Collection(name="Second", cards=[c.model_copy(deep=True) for c in app.store.load_collection("main.json").cards],
+                                         storage_definitions=[StorageDefinition(name="Box")]), "second.json")
+    item = {"card_id": 1001, "variant_id": "v1001", "card_name": "Test Dragon", "set_code": "TDE-EN001", "rarity": "Ultra Rare", "unit_price": 1.0,
+            "condition": "Near Mint", "language": "EN", "first_edition": True, "storage_location": "Box", "added_to_collection": True}
+    order = app.purchases.create_order(PurchaseOrderInput(order_date="2026-12-01", items=[
+        PurchaseItem(**item, quantity=2, collection="main.json"), PurchaseItem(**item, quantity=1, collection="second.json")]))
+    app.points.add_points(purchase_import.price_points(order))
+    return [order.id, app.state()]
+
+
+def delete_order(app, order_id):
+    purchase_import.delete_order_with_cards(app.purchases, order_id, remove_cards=True, history=app.points, request_id="d-1")
+
+
+def scan(app, number=5, ref="scan-1"):
+    saved = app.scanner.record(Assignment(card=scanned(number, first_edition=False), source_ref=ref), Place("main.json", "Box"))
+    assert saved.operation_id, saved.result
+    return saved
+
+
+def sell(app):
+    line = {"item": {"kind": "card", "key": "1001/v1001", "label": "Test Dragon"}, "quantity": 2, "amount": "7.00"}
+    SaleService(app.operations).record(TransactionInput(type="sell", date="2026-12-10", lines=[line]), ApplyTo(collection="main.json", entries=[
+        StackChoice(line=0, quantity=2, condition="Near Mint", language="EN", first_edition=True, storage="Box")]), request_id="s-1")
+
+
+def convert_storage(app):
+    operations_module.operations, products_module.product_service = app.operations, ProductService(app.ledger)
+    old_storages.convert(old_storages.Conversion(collection="main.json", storage="Old display", quantity=1, date="2026-12-10",
+                                                 new_product=ProductInput(name="Old display", type="booster_box")), request_id="v-1")
 
 
 # --------------------------------------------------------------------------- trouble
@@ -265,6 +332,40 @@ def main(folder, kinds, stride=1):
         shutil.copytree(template, begun)
         child(lambda: [trouble("kill", step), save(App(begun), seen)] and None)
     cases.append(("recovery", "before-recovery", lambda app, seen: app.operations.recover(), after, after))
+    # The same for one card scanned while a box is open.
+    scans = {"scan": lambda app, seen: scan(app), "correct scan": lambda app, seen: app.scanner.correct("scan-1", scanned(6), request_id="c-1"),
+             "take out scan": lambda app, seen: app.scanner.take_out("scan-1", request_id="t-1"),
+             "sell": lambda app, seen: sell(app), "convert": lambda app, seen: convert_storage(app)}
+    origin = "before-scan"
+    shutil.copytree(template, os.path.join(folder, origin))
+    state = good(child(lambda: open_box(os.path.join(folder, origin))))
+    for name, action in scans.items():
+        def undisturbed(data=os.path.join(folder, f"after-{name}")):
+            app = App(data)
+            action(app, None)
+            return app.state()
+
+        shutil.copytree(os.path.join(folder, origin), os.path.join(folder, f"after-{name}"))
+        changed = good(child(undisturbed))
+        assert changed["balance"]["difference"] == 0 and changed["undecided"] == 0 and changed != state
+        cases.append((name, origin, action, state, changed))
+        origin, state = f"after-{name}", changed
+    origin = "before-delete"
+    shutil.copytree(template, os.path.join(folder, origin))
+    order_id, state = good(child(lambda: order_in_two_files(os.path.join(folder, origin))))
+    first = state
+    for name, action in (("delete order", lambda app, seen: delete_order(app, order_id)), ("undo delete", lambda app, seen: undo(app))):
+        def undisturbed(data=os.path.join(folder, f"after-{name}")):
+            app = App(data)
+            action(app, None)
+            return app.state()
+
+        shutil.copytree(os.path.join(folder, origin), os.path.join(folder, f"after-{name}"))
+        changed = good(child(undisturbed))
+        assert changed["cards"] != state["cards"] and changed["elsewhere"] != state["elsewhere"] and changed["points"] != state["points"]
+        cases.append((name, origin, action, state, changed))
+        origin, state = f"after-{name}", changed
+    assert all(state[name] == first[name] for name in ("cards", "elsewhere", "points", "storages", "lots", "balance", "changes"))
     complaints, summary = [], []
     for name, origin, action, old, new in cases:
         for kind in kinds:

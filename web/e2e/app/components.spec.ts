@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn } from "./helpers";
 
 const PARTS = ["basics", "fields", "windows", "cards", "rows", "choices", "charts"];
@@ -353,4 +354,32 @@ test.describe("price history", () => {
     await page.locator(".dev-section").nth(4).getByRole("button", { name: "Enter a price" }).click();
     await expect(page.locator(".toast")).toContainText("Enter a price");
   });
+});
+
+test("a row that is only there to be ticked is ticked anywhere, and its number field still works", async ({ page }) => {
+  await open(page, "rows");
+  const row = page.getByRole("listitem").filter({ hasText: "With a tick box" });
+  const box = row.getByRole("checkbox");
+  const { width, height } = (await row.boundingBox())!;
+  const before = await box.isChecked();
+  for (const [index, part] of [0.15, 0.35, 0.5].entries()) {
+    await row.click({ position: { x: width * part, y: height / 2 } });
+    expect(await box.isChecked()).toBe(index % 2 === 0 ? !before : before);
+  }
+  await row.getByRole("button", { name: "One more" }).click();
+  expect(await box.isChecked()).toBe(!before);
+});
+
+test("the mouse resting on a small card picture shows it large, a finger does not", async ({ page }) => {
+  await open(page, "cards");
+  const tile = page.getByRole("listitem").filter({ hasText: "Azure Dragon" }).first();
+  if (isPhone(page)) {
+    await tile.getByRole("link").dispatchEvent("pointerover", { pointerType: "touch", bubbles: true });
+    await page.waitForTimeout(800);
+    return expect(page.locator(".large-picture")).toHaveCount(0);
+  }
+  await tile.hover();
+  await expect(page.locator(".large-picture")).toHaveAttribute("src", /size=large/);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".large-picture")).toHaveCount(0);
 });

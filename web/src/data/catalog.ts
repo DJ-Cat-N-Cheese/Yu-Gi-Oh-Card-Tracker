@@ -1,8 +1,9 @@
-import { keepPreviousData, type QueryClient, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, type QueryClient, queryOptions, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 
 import { api, take } from "../api/client";
 import { ApiError } from "../api/errors";
+import { together } from "./allCollections";
 import { collectionKey } from "./keys";
 import { buildLibrary, type Library, type Sources } from "./library";
 import type { ServerHits } from "./query/search";
@@ -75,8 +76,9 @@ export interface LibraryState {
   retry: () => void;
 }
 
-/** The catalog joined with a collection; without a file, the catalog alone. */
-export function useLibrary(file?: string): LibraryState {
+/** The catalog joined with a collection, or with several as one; without a file, the catalog alone. */
+export function useLibrary(source?: string | readonly string[]): LibraryState {
+  const files = typeof source === "string" ? [source] : (source ?? []);
   const client = useQueryClient();
   const manifest = useQuery(manifestQuery);
   const versions = manifest.data;
@@ -86,7 +88,8 @@ export function useLibrary(file?: string): LibraryState {
   const printings = useQuery({ ...printingsQuery(catalog), enabled, placeholderData: keepPreviousData });
   const vocabulary = useQuery({ ...vocabularyQuery(versions?.vocabulary ?? ""), enabled, placeholderData: keepPreviousData });
   const prices = useQuery({ ...pricesQuery(versions?.prices.version ?? ""), enabled, placeholderData: keepPreviousData });
-  const collection = useQuery({ ...collectionQuery(file ?? ""), enabled: file !== undefined });
+  const collections = useQueries({ queries: files.map(collectionQuery) });
+  const collection = allOf(collections.map(({ data }) => data));
 
   const failed = [cards, printings, vocabulary, prices].find(({ error }) => error)?.error;
   useEffect(() => refreshAfterVersionChange(client, failed), [client, failed]);
@@ -96,10 +99,10 @@ export function useLibrary(file?: string): LibraryState {
     printings: printings.data,
     vocabulary: vocabulary.data,
     prices: prices.data ?? (prices.error ? "failed" : undefined),
-    collection: collection.data,
-    complete: file === undefined || collection.data !== undefined,
+    collection,
+    complete: files.length === 0 || collection !== undefined,
   });
-  const needed = [manifest, cards, printings, vocabulary, collection];
+  const needed = [manifest, cards, printings, vocabulary, ...collections];
   const error = needed.find((query) => query.error && query.data === undefined)?.error ?? null;
   return {
     library,
@@ -107,6 +110,18 @@ export function useLibrary(file?: string): LibraryState {
     pricesError: prices.data === undefined ? prices.error : null,
     retry: () => [...needed, prices].filter((query) => query.isError).forEach((query) => void query.refetch()),
   };
+}
+
+type Collection = NonNullable<Sources["collection"]>;
+
+let joined: { from: readonly Collection[]; all: Collection } | undefined;
+
+/** Undefined until all are there. One stays itself, because its stacks can be changed. The same result as long as they are the same. */
+function allOf(collections: readonly (Collection | undefined)[]): Collection | undefined {
+  const from = collections.filter((one) => one !== undefined);
+  if (from.length < collections.length || from.length < 2) return from.length < collections.length ? undefined : from[0];
+  if (joined?.from.length !== from.length || from.some((one, at) => one !== joined?.from[at])) joined = { from, all: together(from) };
+  return joined.all;
 }
 
 type Parts = Partial<Sources> & { complete: boolean };

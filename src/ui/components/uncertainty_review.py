@@ -1,8 +1,7 @@
 """
 Reusable NiceGUI Non-Blocking Uncertainty Review Queue Component.
 
-Mounts standalone in any tab, drawer, or panel for both `src/ui/scan.py`
-and `src/ui/import_tools.py` (#546) without duplicating UI or queue logic.
+Mounts standalone in any tab, drawer, or panel; used by `src/ui/import_tools.py` (#546).
 """
 
 from __future__ import annotations
@@ -455,7 +454,7 @@ class UncertaintyReviewPanel:
     """
     Standalone NiceGUI component for triaging uncertain Scan & Import items.
 
-    Reusable across `src/ui/scan.py` and `src/ui/import_tools.py` (#546).
+    Used by `src/ui/import_tools.py` (#546).
     """
 
     def __init__(

@@ -1,18 +1,19 @@
 import logging
 import random
-import os
-from typing import List, Optional
+from typing import List
+
 from src.services.ygo_api import ygo_service
-from src.core.persistence import persistence, COLLECTIONS_DIR
-from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, StorageDefinition
+from src.core.persistence import persistence
+from src.core.models import ApiCard, Collection, CollectionCard, CollectionVariant, CollectionEntry, StorageDefinition
 from src.core.utils import generate_variant_id, transform_set_code
+from src.services.async_utils import io_bound
 
 logger = logging.getLogger(__name__)
 
 LANGUAGES = ["EN", "DE", "ES", "FR", "PT", "IT"]
 CONDITIONS = ["Mint", "Near Mint", "Played", "Damaged"]
 
-async def generate_sample_collection(base_filename: str = "sample_collection") -> str:
+async def generate_sample_collection(base_filename: str = "Sample Collection") -> str:
     """
     Generates a sample collection with diverse cards and saves it.
     Returns the filename of the saved collection.
@@ -32,7 +33,10 @@ async def generate_sample_collection(base_filename: str = "sample_collection") -
 
     if not cards:
         raise ValueError("Could not load card database. Cannot generate sample.")
+    return await io_bound(_generate, cards, base_filename)
 
+
+def _generate(cards: List[ApiCard], base_filename: str) -> str:
     # 2. Select Candidates
     # Filter for cards that have at least one set
     valid_cards = [c for c in cards if c.card_sets and len(c.card_sets) > 0]
@@ -41,7 +45,8 @@ async def generate_sample_collection(base_filename: str = "sample_collection") -
     # We want some "rich" cards (multiple arts/sets) and some "simple" cards.
 
     rich_cards = [c for c in valid_cards if (c.card_images and len(c.card_images) > 1) or len(c.card_sets) > 5]
-    simple_cards = [c for c in valid_cards if c not in rich_cards]
+    rich_ids = {c.id for c in rich_cards}
+    simple_cards = [c for c in valid_cards if c.id not in rich_ids]
 
     selected_cards = []
 
@@ -73,7 +78,7 @@ async def generate_sample_collection(base_filename: str = "sample_collection") -
     for card in selected_cards:
         variants = []
 
-        is_rich = card in rich_cards
+        is_rich = card.id in rich_ids
 
         if is_rich:
             # Generate 3 to 8 variants
@@ -110,7 +115,7 @@ async def generate_sample_collection(base_filename: str = "sample_collection") -
                 else:
                     image_id = card.card_images[0].id
 
-            var_id = generate_variant_id(card.id, final_set_code, base_set.set_rarity, image_id)
+            var_id = generate_variant_id(card.id, final_set_code, base_set.set_rarity, image_id, base_set.set_name)
 
             # Check if we already added this variant
             if any(v.variant_id == var_id for v in variants):
@@ -172,25 +177,18 @@ async def generate_sample_collection(base_filename: str = "sample_collection") -
         storage_definitions=storages
     )
 
-    # 4. Determine Filename
-    # persistence.list_collections returns list of filenames
-    existing_files = persistence.list_collections()
-
-    # Clean base filename (remove extension if provided, though we expect just name part usually)
-    if base_filename.endswith(".json"):
-        base_name = base_filename[:-5]
-    else:
-        base_name = base_filename
-
+    # 4. Save under a name that is still free
+    base_name = base_filename.removesuffix(".json")
     final_filename = f"{base_name}.json"
     counter = 1
-
-    while final_filename in existing_files:
-        final_filename = f"{base_name}({counter}).json"
-        counter += 1
-
-    # 5. Save
-    persistence.save_collection(collection, final_filename)
+    while True:
+        try:
+            persistence.create_collection(collection, final_filename)
+            break
+        except FileExistsError:
+            final_filename = f"{base_name} ({counter}).json"
+            collection.name = f"Sample Collection ({counter})"
+            counter += 1
     logger.info(f"Saved sample collection to {final_filename}")
 
     return final_filename

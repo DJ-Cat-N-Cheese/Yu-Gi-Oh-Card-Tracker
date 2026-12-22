@@ -52,6 +52,10 @@ This often happens on **Windows** if:
 
 **Solution**: Close any external programs using the file and try again. The app has a built-in retry mechanism, but persistent locks will cause saves to fail.
 
+#### The page does not open after an update
+The first start of a new version makes a backup before it changes anything. With a few GB of data that takes some
+minutes, and the page only opens when it is finished. The console shows it, with the size. Please do not stop the app.
+
 #### App crashes on startup
 Check the console output. Common causes:
 - **Port 8080 in use**: Another app is using the default port. Start with `python main.py --port 8081`.

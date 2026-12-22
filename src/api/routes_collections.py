@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from fastapi import HTTPException, Query, Response, status
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from src.api import common
 from src.api.common import (
@@ -19,7 +20,7 @@ from src.api.common import (
     resolve_api_card as _resolve_api_card,
     safe_collection_filename as _safe_filename,
 )
-from src.api.errors import ApiError
+from src.api.errors import STATUS_CODES, ApiError
 from src.api.models import (
     BatchAdd,
     BatchEdit,
@@ -38,8 +39,10 @@ from src.api.models import (
     EntryEditRequest,
     EntryMoveRequest,
     EntryRefModel,
+    LastChanges,
     MessageResponse,
     MutationResponse,
+    StorageCreateRequest,
 )
 from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
@@ -48,7 +51,9 @@ from src.core.persistence import RevisionError
 from src.core.utils import generate_variant_id
 from src.services import collection_operations as ops
 from src.services import preferences
-from src.services.undo_service import log_records
+from src.services import storage as storage_module
+from src.services.sample_generator import generate_sample_collection
+from src.services.undo_service import log_records, storage_changes
 from src.services.ygo_api import ygo_service
 
 router = make_router("collections", common.revision_guard)
@@ -100,6 +105,19 @@ async def create_collection(request: CollectionCreateRequest) -> Collection:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection already exists") from None
     common.send_revision(filename)
     return collection
+
+
+class SampleCollection(BaseModel):
+    file: str
+
+
+@router.post("/collections/sample", response_model=SampleCollection, status_code=status.HTTP_201_CREATED)
+async def create_sample_collection() -> SampleCollection:
+    """A new collection of about 100 random cards, to try things out. It never takes the place of another."""
+    try:
+        return SampleCollection(file=await generate_sample_collection())
+    except ValueError:
+        raise ApiError(409, "The card database is not loaded yet.", "no_card_database") from None
 
 
 @router.delete("/collections/{filename}", response_model=MessageResponse, dependencies=ADMIN)
@@ -229,6 +247,26 @@ async def get_collection_changelog(filename: str, limit: Optional[int] = Query(N
 # --------------------------------------------------------------------------- details, rename, export
 
 
+def check_storage_name(name: str) -> str:
+    clean = name.strip()
+    if not clean:
+        raise common.bad_request("Storage name must not be empty")
+    if "/" in clean or "\\" in clean or "\0" in clean:
+        raise common.bad_request("Storage names cannot contain '/' or '\\'")
+    return clean
+
+
+def make_storage(collection: Collection, new: StorageCreateRequest) -> bool:
+    name = check_storage_name(new.name)
+    if any(one.name == name for one in collection.storage_definitions):
+        raise ops.OperationError("A storage with that name already exists", status=409)
+    binder = new.layout_type == "binder"
+    return storage_module.storage_service.add_storage(
+        collection, name, new.type, new.description, None, new.set_code, layout_type=new.layout_type,
+        pages=new.pages if binder else None, rows=new.rows if binder else None, cols=new.cols if binder else None,
+        dividers=new.dividers if new.layout_type == "box" else [])
+
+
 def _locked_apply(
     filename: str,
     mutate: Callable[[Collection], ops.OperationResult],
@@ -254,16 +292,19 @@ def _locked_apply(
             pm.check_revision(safe_name, common.expected_revision())
         except RevisionError as exc:
             raise common.revision_changed(exc) from exc
+        storages = [one.model_copy(deep=True) for one in collection.storage_definitions]
         try:
             result = mutate(collection)
         except ops.StackChangedError as exc:
-            raise ApiError(exc.status, str(exc), "stack_changed", current=exc.current) from exc
+            raise ApiError(exc.status, str(exc), "stack_changed", field=exc.field, current=exc.current) from exc
         except ops.OperationError as exc:
-            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+            raise ApiError(exc.status, str(exc), STATUS_CODES[exc.status], field=exc.field) from exc
         if not result.changed:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection was not changed")
-        common.note_saved(safe_name, pm.save_collection(collection, safe_name))
-        common.note_undo(safe_name, log_records(changelog_manager, safe_name, result.records, description or "API change"))
+        with audit.batch():  # the history finds the entry to undo by their common id
+            common.note_saved(safe_name, pm.save_collection(collection, safe_name))
+            common.note_undo(safe_name, log_records(changelog_manager, safe_name, result.records, description or "API change",
+                                                      storage_changes(storages, collection.storage_definitions)))
         return collection
 
 
@@ -284,9 +325,10 @@ def _edit(collection: Collection, request: EntryEditRequest) -> ops.OperationRes
         changes = request.changes.provided()
     except ValueError as exc:
         raise ops.OperationError(str(exc)) from exc
-    if not changes:
+    if not changes and not request.printing:
         raise ops.OperationError("No changes given")
-    return ops.edit_entry(collection, _entry_ref(request.entry), changes)
+    return ops.edit_entry(collection, _entry_ref(request.entry), changes, copies=request.copies,
+                          printing=request.printing and ops.Printing(**request.printing.model_dump()))
 
 
 def _move(collection: Collection, request: EntryMoveRequest) -> ops.OperationResult:
@@ -387,13 +429,20 @@ async def move_collection_entry(filename: str, request: EntryMoveRequest) -> Any
     return common.saved_summary() or collection
 
 
+@router.get("/collections/{filename}/last-changes", response_model=LastChanges)
+async def last_changes(filename: str) -> LastChanges:
+    """When each card and printing was changed last, in seconds since 1970. What was undone does not count."""
+    return LastChanges(**await _io_bound(changelog_manager.last_changes, _safe_filename(filename)))
+
+
 @router.post("/collections/{filename}/batch", **common.changes_collection(BatchResponse))
 async def batch_collection_operations(filename: str, request: BatchRequest) -> Any:
     """Apply several operations as one change: all succeed or none is saved.
 
     Operations: ``add``/``set`` (like ``POST``/``PATCH .../cards``), ``remove``
     (an entry, or ``quantity`` copies of it), ``edit`` and ``move`` (like
-    ``/entries`` and ``/entries/move``). An error names the failing operation's index.
+    ``/entries`` and ``/entries/move``). An error names the card, and in ``field`` the
+    operation (``operations.0``). ``new_storage`` is made first and is undone together with the operations.
     """
     _safe_filename(filename)
     needed = {op.card_id for op in request.operations if isinstance(op, (BatchAdd, BatchSet))}
@@ -409,11 +458,11 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> A
     def mutate(collection: Collection) -> ops.OperationResult:
         # What the caller saw is the collection before the batch, not between two of its steps.
         for index, op in enumerate(request.operations):
-            with _naming(index, op):
+            with _naming(index, op, collection, api_cards):
                 ops.expect(collection, _seen_stack(op))
-        total = ops.OperationResult()
+        total = ops.OperationResult(changed=request.new_storage is not None and make_storage(collection, request.new_storage))
         for index, op in enumerate(request.operations):
-            with _naming(index, op):
+            with _naming(index, op, collection, api_cards):
                 result = _apply_batch_op(collection, _without_expectation(op), api_cards)
             total.changed = total.changed or result.changed
             total.records.extend(result.records)
@@ -425,11 +474,18 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> A
 
 
 @contextmanager
-def _naming(index: int, op: Any) -> Iterator[None]:
+def _naming(index: int, op: Any, collection: Collection, api_cards: Dict[int, ApiCard]) -> Iterator[None]:
     try:
         yield
     except ops.OperationError as exc:
-        exc.args = (f"Operation {index} ({op.op}): {exc}",)
+        ref = _seen_stack(op)
+        card = next((one for one in collection.cards if one.card_id == ref.card_id), None)
+        known = card or api_cards.get(ref.card_id) or ygo_service.get_card(ref.card_id)
+        variant = next((one for one in card.variants if one.variant_id == ref.variant_id), None) if card else None
+        code = variant.set_code if variant else ref.set_code or getattr(op, "set_code", None)
+        which = ", ".join(filter(None, (code, ref.storage_location)))
+        exc.args = (f"{known.name if known else f'Card {ref.card_id}'}{f' ({which})' if which else ''}: {exc}",)
+        exc.field = f"operations.{index}"
         raise
 
 

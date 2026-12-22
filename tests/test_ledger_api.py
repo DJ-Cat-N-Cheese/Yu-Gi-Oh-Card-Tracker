@@ -2,12 +2,13 @@
 
 import json
 import re
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
 
 import main
-from src.api import routes_imports, routes_ledger, routes_openings, routes_sealed, routes_undo
+from src.api import routes_imports, routes_ledger, routes_old_orders, routes_openings, routes_results, routes_sealed, routes_undo
 from src.api.auth import iter_routes
 from src.core import live
 from src.services import auth_middleware
@@ -27,6 +28,11 @@ LEDGER_SCOPE_TABLE = {
     ("GET", "/api/v1/ledger/lots"): "read",
     ("GET", "/api/v1/ledger/balance"): "read",
     ("GET", "/api/v1/ledger/status"): "read",
+    ("GET", "/api/v1/ledger/results"): "read",
+    ("GET", "/api/v1/ledger/items/{ref:path}"): "read",
+    ("POST", "/api/v1/ledger/opening-amount"): "write",
+    ("GET", "/api/v1/ledger/old-orders"): "read",
+    ("POST", "/api/v1/ledger/old-orders/move"): "write",
     ("GET", "/api/v1/ledger/repair"): "admin",
     ("POST", "/api/v1/ledger/missing/accept"): "admin",
     ("POST", "/api/v1/ledger/repair"): "admin",
@@ -55,12 +61,18 @@ LEDGER_SCOPE_TABLE = {
     ("POST", "/api/v1/sealed/products/{product_id}/stock"): "write",
     ("POST", "/api/v1/sealed/products/{product_id}/unpack"): "write",
     ("GET", "/api/v1/sealed/products/{product_id}/contents-proposal"): "read",
+    ("GET", "/api/v1/sealed/old-storages"): "read",
+    ("POST", "/api/v1/sealed/old-storages/convert"): "write",
     ("GET", "/api/v1/openings"): "read",
     ("POST", "/api/v1/openings"): "write",
     ("POST", "/api/v1/openings/suggest"): "write",
     ("GET", "/api/v1/openings/scan-target"): "read",
     ("PUT", "/api/v1/openings/scan-target"): "write",
     ("POST", "/api/v1/openings/assign"): "write",
+    ("POST", "/api/v1/openings/cards/scan"): "write",
+    ("POST", "/api/v1/openings/cards/hold"): "write",
+    ("POST", "/api/v1/openings/cards/drop"): "write",
+    ("POST", "/api/v1/openings/cards/take-out"): "write",
     ("POST", "/api/v1/openings/cards/move"): "write",
     ("POST", "/api/v1/openings/cards/release"): "write",
     ("PATCH", "/api/v1/openings/cards/{pull_id}"): "write",
@@ -113,12 +125,12 @@ def dump(one):
 
 
 def test_every_route_is_listed_and_enforces_its_scope(api):
-    present = {(method, route.path) for module in (routes_imports, routes_ledger, routes_openings, routes_sealed, routes_undo)
+    present = {(method, route.path) for module in (routes_imports, routes_ledger, routes_old_orders, routes_openings, routes_results, routes_sealed, routes_undo)
                for route in iter_routes(module.router.routes) for method in route.methods}
     assert present == set(LEDGER_SCOPE_TABLE)
     for (method, path), needed in LEDGER_SCOPE_TABLE.items():
         path = re.sub(r"\{pack\}", "1", path.removeprefix("/api/v1"))
-        path = re.sub(r"\{\w+\}", "nothing", path)
+        path = re.sub(r"\{[\w:]+\}", "nothing", path)
         assert api(method, path, scope=None).status_code == 401, path
         if needed != "read":
             assert api(method, path, {}, scope="read").status_code == 403, path
@@ -145,7 +157,7 @@ def test_a_box_from_purchase_to_settlement(api):
     assert [(s["decision"], s["pack"]) for s in preview] == [("auto", 1), ("auto", 1), ("auto", 2)]
     result = ok(api("POST", "/openings/assign", {"cards": cards}, key="k1"))
     assert [r["status"] for r in result["results"]] == ["assigned"] * 3
-    assert result["openings"][0]["cards"] == {"recorded": 3, "expected": 4, "left": 1, "not_recorded": 1}
+    assert result["openings"][0]["cards"] == {"recorded": 3, "expected": 4, "left": 1, "not_recorded": 1, "undecided": 0}
     assert ok(api("POST", "/openings/assign", {"cards": cards}, key="k1"))["replayed"]
     assert api("POST", "/openings/assign", {"cards": cards[:1]}, key="k1").status_code == 409
 
@@ -155,7 +167,7 @@ def test_a_box_from_purchase_to_settlement(api):
 
     early = api("POST", f"/openings/{opened['id']}/finish", {})
     assert early.status_code == 409 and early.json()["detail"] == {
-        "code": "not_all_recorded", "message": "not recorded yet: 1 card from recorded packs", "packs": 0, "cards": 1}
+        "code": "not_all_recorded", "message": "not recorded yet: 1 card from recorded packs", "packs": 0, "cards": 1, "undecided": 0}
     done = ok(api("POST", f"/openings/{opened['id']}/finish", {"accept_missing_cards": True}))["opening"]
     assert (done["status"], done["cost"]["recorded_cards"], done["cost"]["not_recorded_cards"]) == ("finished", "6.75", "2.25")
     assert ok(api("GET", "/ledger/balance", scope="read"))["difference"] == "0.00"
@@ -240,10 +252,14 @@ def test_open_pages_hear_of_every_change_of_an_opening(api, world):  # noqa: F81
     receiver = lambda topic, kind, data: topic == "openings" and heard.append((kind, data))  # noqa: E731
     live.connect(receiver)
     opening_news.start()
+    sent = lambda: opening_news._sender.submit(lambda: None).result()  # noqa: E731  (one thread: all before it are done)
     try:
-        # Another device assigns, a third moves the card out again, then somebody undoes that.
+        # Another device assigns, a third moves the card out again, then somebody undoes that. A message shows the
+        # opening at the time of sending, so each one is sent before the next change.
         world.assign(card(1), card(2))
+        sent()
         world.openings.release(["scan-1"])
+        sent()
         world.ledger.undo()
         api("POST", "/openings/assign", {"cards": [{"card": dump(card(1, "XYZ")), "source_ref": "odd"}]})
         ok(api("PUT", "/openings/scan-target", {"opening_id": opening}))
@@ -291,10 +307,25 @@ def test_the_schema_describes_all_answers():
     assert {"OpeningDetail", "SuggestionOut", "OpeningEventOut", "TransactionOut", "ProductOut"} <= names
 
 
+def test_a_ledger_that_could_not_even_be_locked_says_that_nothing_was_saved(api, world, monkeypatch):  # noqa: F811
+    from src.services.ledger import journal
+
+    @contextmanager
+    def full(_path):
+        raise OSError(28, "No space left on device")
+        yield
+
+    sale = {"type": "buy", "date": "2026-12-01", "lines": [{"item": dump(thing("a")), "quantity": 1, "amount": "1.00"}]}
+    monkeypatch.setattr(journal, "process_lock", full)
+    refused = api("POST", "/ledger/transactions", sale)
+    assert refused.status_code == 503 and refused.headers["X-OpenYuGi-Nothing-Saved"] == "true"
+    monkeypatch.undo()
+
+
 def test_a_damaged_ledger_answers_clearly_and_can_be_repaired_over_http(api, world):  # noqa: F811
     for key in "abc":
         ok(api("POST", "/ledger/transactions", {"type": "buy", "date": "2026-12-01", "lines": [
-            {"item": dump(thing(key)), "quantity": 1, "amount": "1.00"}]}), 201)
+            {"item": dump(thing(f"1/{key}")), "quantity": 1, "amount": "1.00"}]}), 201)
     assert ok(api("GET", "/ledger/status", scope="read")) == {
         "state": "ok", "entries": 3, "line": None, "reason": "", "missing": [], "missing_token": None}
     with open(world.path, "rb") as handle:
@@ -319,7 +350,7 @@ def test_a_damaged_ledger_answers_clearly_and_can_be_repaired_over_http(api, wor
 
 def test_wrong_amounts_and_broken_characters_get_a_clear_answer(api, world):  # noqa: F811
     def buy(**row):
-        return {"type": "buy", "date": "2026-12-01", "lines": [{"item": dump(thing("a")), "quantity": 1, **row}]}
+        return {"type": "buy", "date": "2026-12-01", "lines": [{"item": dump(thing("1/a")), "quantity": 1, **row}]}
 
     for amount in ("1e999999999", "1e200000", "1.000", "1,50", "9" * 5000):
         answer = api("POST", "/ledger/transactions", buy(amount=amount))
@@ -333,7 +364,7 @@ def test_wrong_amounts_and_broken_characters_get_a_clear_answer(api, world):  # 
 
 def test_waiting_extras_are_visible_over_http(api):
     made = ok(api("POST", "/ledger/transactions", {"type": "buy", "date": "2026-12-01", "lines": [
-        {"item": dump(thing("a")), "quantity": 1}, {"item": dump(thing("b")), "quantity": 1, "amount": "2.00"}],
+        {"item": dump(thing("1/a")), "quantity": 1}, {"item": dump(thing("1/b")), "quantity": 1, "amount": "2.00"}],
         "extras": [{"kind": "discount", "amount": "5.00"}]}), 201)
     order = made["transaction"]
     assert (order["extras"][0]["amount"], order["extras_not_spread"], order["lines_without_price"]) == ("-5.00", True, 1)
@@ -345,7 +376,7 @@ def test_waiting_extras_are_visible_over_http(api):
 def _buy_over_http(api, *keys):
     for key in keys:
         ok(api("POST", "/ledger/transactions", {"type": "buy", "date": "2026-12-01", "lines": [
-            {"item": dump(thing(key)), "quantity": 1, "amount": "1.00"}]}), 201)
+            {"item": dump(thing(f"1/{key}")), "quantity": 1, "amount": "1.00"}]}), 201)
 
 
 def _write(world, *lines):
@@ -388,7 +419,7 @@ def test_a_place_with_several_candidates_is_decided_by_the_owner_over_http(api, 
 
 
 def test_a_repeated_request_gets_its_first_answer_even_if_the_entry_is_gone(api):
-    order = {"type": "buy", "date": "2026-12-01", "lines": [{"item": dump(thing("a")), "quantity": 1, "amount": "1.00"}]}
+    order = {"type": "buy", "date": "2026-12-01", "lines": [{"item": dump(thing("1/a")), "quantity": 1, "amount": "1.00"}]}
     first = ok(api("POST", "/ledger/transactions", order, key="order"), 201)
     ok(api("DELETE", f"/ledger/transactions/{first['transaction']['id']}"))
     again = ok(api("POST", "/ledger/transactions", order, key="order"), 201)

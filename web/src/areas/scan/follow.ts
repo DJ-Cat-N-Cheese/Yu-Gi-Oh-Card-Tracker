@@ -244,6 +244,8 @@ export interface Step {
   /** This picture starts a placement: send one. */
   isNew: boolean;
   steady: boolean;
+  /** The card of this placement is covered or gone. What the camera shows now may be the next one, which `isNew` says two pictures later. */
+  gone: boolean;
   /** Largest hidden share since the last placement. */
   covered: number;
   outline: Outline;
@@ -303,7 +305,7 @@ export class PlacementFollower {
       this.covered = 0;
       outline = GUIDE;
     }
-    return { placement: this.placement, isNew, steady, covered, outline };
+    return { placement: this.placement, isNew, steady, gone: this.changed, covered, outline };
   }
 }
 
@@ -338,7 +340,7 @@ export class SharpestPicture<Picture> {
   private since: number | undefined;
   private sent = 0;
   private last = 0;
-  private best = 0;
+  private highest = 0;
   private newest: number[] = [];
   private readonly drop: (picture: Picture) => void;
   private readonly keep: number;
@@ -359,7 +361,7 @@ export class SharpestPicture<Picture> {
       this.drop(worst.picture);
     }
     this.newest = [...this.newest, sharp].slice(-3);
-    this.best = Math.max(this.best, sharp);
+    this.highest = Math.max(this.highest, sharp);
   }
 
   /** The next picture to send, or nothing: wait. Ask when the server is free and wants one more. */
@@ -368,10 +370,18 @@ export class SharpestPicture<Picture> {
     const waited = now - (this.sent ? this.last : this.since);
     if (!this.sent && waited < FIRST_WAIT) return undefined;
     const best = this.waiting.reduce((a, b) => (b.sharp > a.sharp ? b : a));
-    if (this.sent && waited < LONGEST_WAIT && (this.gettingSharper() || best.sharp < POOR * this.best)) return undefined;
+    if (this.sent && waited < LONGEST_WAIT && (this.gettingSharper() || best.sharp < POOR * this.highest)) return undefined;
     this.waiting = this.waiting.filter((one) => one !== best);
     this.sent++;
     this.last = now;
+    return best.picture;
+  }
+
+  /** The sharpest one that is there: the card is gone, so there is no better one to wait for. */
+  best(): Picture | undefined {
+    if (this.waiting.length === 0) return undefined;
+    const best = this.waiting.reduce((a, b) => (b.sharp > a.sharp ? b : a));
+    this.waiting = this.waiting.filter((one) => one !== best);
     return best.picture;
   }
 
@@ -382,6 +392,6 @@ export class SharpestPicture<Picture> {
 
   private gettingSharper(): boolean {
     const last = this.newest.at(-1)!;
-    return last >= this.best && last > RISING * this.newest[0]!;
+    return last >= this.highest && last > RISING * this.newest[0]!;
   }
 }

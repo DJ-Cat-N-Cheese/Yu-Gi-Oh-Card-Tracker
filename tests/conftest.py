@@ -2,6 +2,7 @@ import importlib
 import os
 import pkgutil
 import shutil
+import socket
 import sys
 import tempfile
 
@@ -18,7 +19,21 @@ def pytest_configure(config):
     config._openyugi_isolated_cwd = tempfile.mkdtemp(prefix="openyugi-pytest-")
     os.chdir(config._openyugi_isolated_cwd)
     os.environ["OPENYUGI_AUTO_UPDATES"] = "off"  # a test that starts the app must not fetch anything
+    _stay_at_home()
     _load_old_pages()
+
+
+def _stay_at_home():
+    """No test reaches the internet. One that forgot its stand-in downloaded the whole card database, and later tests found it."""
+    look_up = socket.getaddrinfo
+
+    def only_here(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name and name != "localhost" and not name.replace(".", "").isdigit() and ":" not in name:
+            raise socket.gaierror(f"A test asked for {name}. Tests have no internet: give it a stand-in.")
+        return look_up(host, *args, **kwargs)
+
+    socket.getaddrinfo = only_here
 
 
 def _load_old_pages():
@@ -40,6 +55,18 @@ def pytest_unconfigure(config):
     isolated_cwd = getattr(config, "_openyugi_isolated_cwd", None)
     if isolated_cwd and os.path.isdir(isolated_cwd):
         shutil.rmtree(isolated_cwd, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def no_waiting_between_requests(monkeypatch, request):
+    """Requests to a source are spaced; tests replace the request and need not wait."""
+    if "real_spacing" not in request.fixturenames:
+        monkeypatch.setattr("src.services.sources.SPACING.wait", lambda _: 0.0)
+
+
+@pytest.fixture
+def real_spacing():
+    """The spacing of requests as in the app."""
 
 
 @pytest.fixture

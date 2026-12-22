@@ -1,0 +1,169 @@
+"""One total per collection and day: ``data/prices/collection_totals.json``.
+
+Written after the daily prices. A past day is never calculated again: it shows what the collection held and was worth
+on that day, with the rule that was used then. Days on which the app did not run are missing and stay missing. So
+everything a screen may want to say about a day later has to be stored on that day; see :func:`total`.
+
+    {"schema_version": 2, "collections": {"Main.json": {"2026-12-22": {...}}}, "closed": [
+        {"name": "Old.json", "closed_at": "...", "days": {...}}]}        # money in cents, EUR
+
+``closed``: totals of deleted collections. They never mix with a later collection of the same name.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from collections import defaultdict
+from datetime import date
+from typing import Any, Callable, Container, Dict, List, Mapping
+
+from src.core.audit import audit
+from src.core.file_locks import lock_for
+from src.core.persistence import PersistenceManager
+from src.services import price_rule
+from src.services.market_values import CardRef, PriceBook
+from src.services.offload import Check, never
+from src.services.sources import Unreadable, iso, now, read_original, write_json
+
+logger = logging.getLogger(__name__)
+
+EXACT = "exact"  # in ``kinds``: the value has no mark
+
+
+def total(book: PriceBook, collection: Any, day: str) -> Dict[str, Any]:
+    """Copies, value, range, and how the value came about. A copy without a price counts as unpriced, never as 0 euro.
+
+    ``kinds``: copies and value by mark (``market_values.MARKS``, or exact); a copy with two marks is in both.
+    ``states``: copies and value by state (normal, medium, low, converted, offer_only, none); each copy once."""
+    rows = [(CardRef(card.card_id, variant.set_code, variant.rarity, variant.image_id, variant.variant_id), variant.total_quantity)
+            for card in collection.cards for variant in card.variants if variant.total_quantity > 0]
+    found: Dict[str, Any] = {name: 0 for name in ("copies", "value", "low", "high", "unpriced_copies", "unpriced_offers",
+                                                  "uncertain_copies", "uncertain_value")}
+    kinds: Dict[str, Dict[str, int]] = defaultdict(lambda: {"copies": 0, "value": 0})
+    states: Dict[str, Dict[str, int]] = defaultdict(lambda: {"copies": 0, "value": 0})
+    dates: List[str] = []
+    rate = None
+
+    def cents(price: float) -> int:
+        return max(1, round(price * 100))
+
+    for (_, copies), value in zip(rows, book.values([ref for ref, _ in rows], day)):
+        price = value.price
+        found["copies"] += copies
+        states[price.state]["copies"] += copies
+        if price.value is None:
+            found["unpriced_copies"] += copies
+            found["unpriced_offers"] += cents(price.lowest_offer) * copies if price.lowest_offer else 0
+            continue
+        amount = cents(price.value) * copies
+        found["value"] += amount
+        found["low"] += cents(price.low or price.value) * copies
+        found["high"] += cents(price.high or price.value) * copies
+        states[price.state]["value"] += amount
+        for kind in value.marks or (EXACT,):
+            kinds[kind]["copies"] += copies
+            kinds[kind]["value"] += amount
+        if price.confidence == price_rule.LOW:
+            found["uncertain_copies"] += copies
+            found["uncertain_value"] += amount
+        rate = rate or value.rate
+        if value.price_date:
+            dates.append(value.price_date)
+    return {**found, "printings": len(rows), "kinds": dict(kinds), "states": dict(states), "price_date": max(dates, default=None),
+            "oldest_price_date": min(dates, default=None), "usd_per_eur": rate, "rule_version": price_rule.RULE}
+
+
+class CollectionTotals:
+    def __init__(self, book: PriceBook, persistence: Callable[[], PersistenceManager], today: Callable[[], date] = date.today):
+        self.book, self.persistence, self.today = book, persistence, today
+
+    @property
+    def path(self) -> str:
+        return os.path.join(self.book.archive.directory, "collection_totals.json")
+
+    def _document(self) -> Dict[str, Any]:
+        """Raises ``Unreadable`` instead of answering with nothing: the next write would make that true."""
+        return {"schema_version": 2, "currency": "EUR", "collections": {}, "closed": [], **(read_original(self.path) or {})}
+
+    def _all(self) -> Dict[str, Dict[str, Dict[str, Any]]]:
+        return self._document()["collections"]
+
+    def close(self, name: str) -> None:
+        """The collection was deleted. Its totals stay, but no longer under its name."""
+        with lock_for(self.path):
+            document = self._document()
+            if _close(document, name):
+                write_json(self.path, document)
+
+    def rename(self, old: str, new: str) -> None:
+        """The history follows a renamed collection. What is left under the new name belonged to another one."""
+        with lock_for(self.path):
+            document = self._document()
+            stored = document["collections"]
+            if old != new and old in stored:
+                _close(document, new)
+                stored[new] = stored.pop(old)
+                write_json(self.path, document)
+
+    def history(self, collection: str) -> Dict[str, Dict[str, Any]]:
+        return self._all().get(collection) or {}
+
+    def written_today(self) -> bool:
+        day, stored = self.today().isoformat(), self._all()
+        return all(day in stored.get(name, {}) for name in self.persistence().list_collections())
+
+    def stamps(self) -> Dict[str, str]:
+        """Changes with every change of a collection, so that the day's total can be brought up to date."""
+        manager = self.persistence()
+        return {name: str(self.book.changed_at(os.path.join(manager.data_dir, name))) for name in manager.list_collections()}
+
+    def record(self, check: Check = never) -> Dict[str, Any]:
+        """Write today's totals (again, if they are there: the last run of a day counts)."""
+        day, manager, totals, failed = self.today().isoformat(), self.persistence(), {}, []
+        self._all()  # raises before the work if the file cannot be read
+        for name in manager.list_collections():
+            check()
+            try:
+                totals[name] = total(self.book, manager.load_collection(name), day)
+            except Unreadable:  # the stated links: without them every total would be wrong
+                raise
+            except Exception as exc:  # one unreadable collection must not cost the others their day
+                logger.warning("No total for collection %s: %s", name, exc)
+                failed.append(name)
+        check()
+        with lock_for(self.path):
+            document, names = self._document(), set(manager.list_collections())
+            stored = document["collections"]
+            totals = {name: value for name, value in totals.items() if name in names}  # not deleted or renamed meanwhile
+            before = {name: stored.get(name, {}).get(day) for name in totals}
+            for name, value in totals.items():
+                stored.setdefault(name, {})[day] = value
+            if totals and before != totals:
+                write_json(self.path, {**document, "schema_version": 2})
+                audit.record("price", "collection_totals", "update", before={day: before}, after={day: totals},
+                             summary=f"Recorded the value of {len(totals)} collection(s) on {day}")
+        return {"day": day, "collections": len(totals), "failed": failed}
+
+
+def _close(document: Dict[str, Any], name: str) -> bool:
+    days = document["collections"].pop(name, None)
+    if days:
+        document["closed"].append({"name": name, "closed_at": iso(now()), "days": days})
+    return days is not None
+
+
+def close_missing(document: Dict[str, Any], names: Container[str]) -> None:
+    """After a restore: the history of a collection that is not there any more must not go to a later one of its name."""
+    for name in [name for name in document["collections"] if name not in names]:
+        _close(document, name)
+
+
+def join(here: Mapping[str, Any], other: Mapping[str, Any]) -> Dict[str, Any]:
+    """``here`` with the days and closed histories that only ``other`` has; for restoring a backup."""
+    collections = {name: dict(days) for name, days in (here.get("collections") or {}).items()}
+    for name, days in (other.get("collections") or {}).items():
+        collections[name] = {**days, **collections.get(name, {})}
+    closed = list(here.get("closed") or [])
+    closed += [entry for entry in other.get("closed") or [] if entry not in closed]
+    return {**other, **here, "collections": collections, "closed": closed}

@@ -1,5 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
+import { onConnectionRestored } from "../api/connection";
+
 export interface Later<Module> {
   /** Undefined until it is there. */
   module: Module | undefined;
@@ -23,9 +25,14 @@ export function loadLater<Module>(load: () => Promise<Module>) {
     return () => void listeners.delete(listener);
   };
   const get = () => state;
+  // Safari then asks for a file that failed. Chrome never does; there only a new page load helps.
+  onConnectionRestored(() => {
+    if (!state.failed) return;
+    loading = undefined;
+    void start();
+  });
 
   function start(): Promise<void> {
-    // A browser does not ask twice for a failed module; only a new page load helps.
     loading ??= load().then(
       (module) => set({ module, failed: false }),
       () => set({ module: undefined, failed: true }),

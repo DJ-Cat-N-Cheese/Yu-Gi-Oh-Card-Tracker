@@ -12,17 +12,20 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import hashlib
+import io
 import json
 import logging
 import os
 import random
 import re
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import Any, Awaitable, Callable, Dict, Iterator, List, Mapping, Optional
+from typing import IO, Any, Awaitable, Callable, Dict, Iterator, List, Mapping, Optional
 from urllib.parse import urlsplit
 
 from src.core.file_locks import lock_for
@@ -89,6 +92,9 @@ def parse_iso(value: Optional[str]) -> Optional[datetime]:
 # --------------------------------------------------------------------------- settings
 
 
+KEEP_DAILY_PRICES = 90  # daily price files younger than this are never removed
+
+
 class UpdateSettings:
     """``config.json`` → ``updates``. Unknown or damaged values fall back to the defaults."""
 
@@ -112,28 +118,36 @@ class UpdateSettings:
     def get(self) -> Dict[str, Any]:
         stored = self._stored()
         chosen = stored.get("sources") if isinstance(stored.get("sources"), dict) else {}
-        contact = stored.get("contact")
+        contact, days = stored.get("contact"), stored.get("thin_prices_after_days")
         return {
             "enabled": stored.get("enabled") is not False,
+            "catalog": stored.get("catalog") is not False,
             "contact": contact.strip() if isinstance(contact, str) and contact.strip() else DEFAULT_CONTACT,
             "sources": {key: chosen.get(key) is not False for key in SOURCES},
+            "thin_prices_after_days": days if type(days) is int and days >= KEEP_DAILY_PRICES else 0,
         }
 
-    def update(self, *, enabled: Optional[bool] = None, contact: Optional[str] = None,
-               sources: Optional[Mapping[str, bool]] = None) -> Dict[str, Any]:
+    def update(self, *, enabled: Optional[bool] = None, catalog: Optional[bool] = None, contact: Optional[str] = None,
+               sources: Optional[Mapping[str, bool]] = None, thin_prices_after_days: Optional[int] = None) -> Dict[str, Any]:
         """Change the given settings. ValueError for an unknown source or a header that cannot be sent."""
         unknown = set(sources or {}) - set(SOURCES)
         if unknown:
             raise ValueError(f"Unknown source: {', '.join(sorted(unknown))}")
         if contact is not None and (len(contact) > 200 or not contact.isascii() or not contact.isprintable()):
             raise ValueError("Use at most 200 plain characters without line breaks")
+        if thin_prices_after_days and thin_prices_after_days < KEEP_DAILY_PRICES:
+            raise ValueError(f"Daily price files are kept for at least {KEEP_DAILY_PRICES} days; 0 keeps them for ever")
         manager = self.manager
         with manager._lock:
             stored = dict(self._stored())
             if enabled is not None:
                 stored["enabled"] = bool(enabled)
+            if catalog is not None:
+                stored["catalog"] = bool(catalog)
             if contact is not None:
                 stored["contact"] = contact.strip()
+            if thin_prices_after_days is not None:
+                stored["thin_prices_after_days"] = thin_prices_after_days
             if sources:
                 kept = stored.get("sources") if isinstance(stored.get("sources"), dict) else {}
                 stored["sources"] = {**kept, **{k: bool(v) for k, v in sources.items()}}
@@ -208,6 +222,33 @@ def read_json(path: str) -> Optional[Any]:
         return None
 
 
+class Unreadable(OSError):
+    """A file that nothing can build again is there but cannot be read. Whoever wanted to change it must not write."""
+
+
+def read_original(path: str, kind: type = dict) -> Optional[Any]:
+    """For documents that cannot be built again: None only if there is no file. A damaged file stays where it is and is
+    also copied aside, so that neither a repair by hand nor a later write can lose it."""
+    try:
+        with open(path, "rb") as handle:
+            body = handle.read()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise Unreadable(f"{os.path.basename(path)} cannot be read at the moment ({exc.strerror or exc}); nothing was changed") from exc
+    try:
+        value = json.loads(body)
+        if isinstance(value, kind):
+            return value
+    except ValueError:
+        pass
+    aside = f"{path}.damaged-{hashlib.sha256(body).hexdigest()[:8]}"
+    if not os.path.exists(aside):
+        write_atomic(aside, body)
+    raise Unreadable(f"{path} is damaged, so nothing is added to it. Put a good copy from a backup in its place, or move it "
+                     f"away to start again; the damaged content is kept in {os.path.basename(aside)}")
+
+
 class SourceStore:
     def __init__(self, directory: Optional[str] = None):
         self._directory = directory
@@ -232,14 +273,16 @@ class SourceStore:
     def document_path(self, name: str) -> str:
         return os.path.join(self.directory, f"{name}.json.gz")
 
-    def read(self, name: str) -> Optional[Any]:
-        """The last good download, or None."""
+    def read(self, name: str, object_hook: Optional[Callable[[Dict[str, Any]], Any]] = None,
+             parse: Optional[Callable[[IO[bytes]], Any]] = None) -> Optional[Any]:
+        """The last good download, or None. ``object_hook``: as in ``json.loads``, to keep only what is needed;
+        ``parse``: reads the document from the open file instead of ``json.loads``."""
         try:
             with gzip.open(self.document_path(name), "rb") as handle:
-                return json.loads(handle.read())
+                return parse(handle) if parse else json.loads(handle.read(), object_hook=object_hook)
         except FileNotFoundError:
             return None
-        except (OSError, EOFError, ValueError) as exc:
+        except (OSError, EOFError, ValueError, KeyError, TypeError) as exc:
             logger.error("Stored download %s is damaged: %s", name, exc)
             return None
 
@@ -363,6 +406,68 @@ class Checked:
     day: Optional[str] = None  # publication day, if the file says it
 
 
+class Spacing:
+    """When each source may be asked next. One for the whole app, whoever asks."""
+
+    def __init__(self) -> None:
+        self._next: Dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def wait(self, source: Source) -> float:
+        """Take the next turn; the seconds until then."""
+        with self._lock:
+            moment = time.monotonic()
+            turn = max(moment, self._next.get(source.key, moment))
+            self._next[source.key] = turn + source.pause
+            return turn - moment
+
+    def answered(self, source: Source) -> None:
+        with self._lock:
+            self._next[source.key] = max(self._next.get(source.key, 0.0), time.monotonic() + source.pause)
+
+
+SPACING = Spacing()
+
+
+PAUSED = "waiting after an error"
+
+
+def reason(exc: BaseException) -> str:
+    """Why something failed, for people: no names of classes, addresses or hosts."""
+    import requests
+
+    if isinstance(exc, (requests.RequestException, ConnectionError, TimeoutError, asyncio.TimeoutError)):
+        return "No answer"
+    if isinstance(exc, json.JSONDecodeError):
+        return "The answer cannot be read"
+    return ((getattr(exc, "strerror", None) or str(exc))[:500] or type(exc).__name__)
+
+
+def fetch(url: str, params: Optional[Mapping[str, Any]] = None, timeout: float = 120) -> Any:
+    """One request for something a person asked for, outside the daily job: the first card database, a list of
+    decks. Same name, spacing and respect for a refusal as every other request. Blocks: for worker threads.
+    Returns the ``requests`` response whatever its status."""
+    import requests
+
+    client = SourceClient()
+    source = client.source_for(url)
+    entry = client.store.status().get(source.key) or {}
+    until = client.blocked_until(source.key)
+    if until and not str(entry.get("last_error")).startswith("no answer"):  # being offline earlier is no reason to wait
+        raise SourceError(source.key, PAUSED, until)
+    time.sleep(SPACING.wait(source))
+    try:
+        response = requests.get(url, params=params, headers={"User-Agent": client.settings.header()}, timeout=timeout)
+    finally:
+        SPACING.answered(source)
+    status = response.status_code
+    if status in (401, 403):
+        client.note_failure(source.key, f"refused the request (HTTP {status})", refused=True)
+    elif status == 429 or status >= 500:
+        client.note_failure(source.key, f"busy (HTTP {status})")
+    return response
+
+
 class SourceClient:
     def __init__(self, store: Optional[SourceStore] = None, settings: Optional[UpdateSettings] = None,
                  transport: Optional[Transport] = None, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -371,7 +476,7 @@ class SourceClient:
         self.settings = settings or UpdateSettings()
         self.transport = transport or aiohttp_transport
         self.sleep, self.clock = sleep, clock
-        self._last: Dict[str, float] = {}
+        self._spacing = Spacing() if transport else SPACING
         self._locks: Dict[str, asyncio.Lock] = {}
         self._held: Dict[str, tuple] = {}  # facts of downloads that were checked but not yet used
 
@@ -397,17 +502,17 @@ class SourceClient:
         async with self._locks.setdefault(source.key, asyncio.Lock()):
             until = await io_bound(self.blocked_until, source.key)
             if until:
-                raise SourceError(source.key, f"waiting until {iso(until)}", until)
-            pause = source.pause - (time.monotonic() - self._last.get(source.key, float("-inf")))
+                raise SourceError(source.key, PAUSED, until)
+            pause = self._spacing.wait(source)
             if pause > 0:
                 await self.sleep(pause)
             try:
                 response = await self.transport(url, params, {"User-Agent": self.settings.header(), **(headers or {})})
             except Exception as exc:
-                raise await self._failed(source.key, f"no answer ({type(exc).__name__}: {exc})"[:300],
-                                         longest=OFFLINE_BACKOFF) from exc
+                logger.warning("%s did not answer: %s: %s", source.title, type(exc).__name__, exc)
+                raise await self._failed(source.key, "no answer", longest=OFFLINE_BACKOFF) from exc
             finally:
-                self._last[source.key] = time.monotonic()
+                self._spacing.answered(source)
             status = response.status
             if status in (401, 403):
                 raise await self._failed(source.key, f"refused the request (HTTP {status})", refused=True)
@@ -415,6 +520,8 @@ class SourceClient:
                 raise await self._failed(source.key, f"busy (HTTP {status})", retry_after=self._retry_after(response))
             if status not in (200, 304) and not (missing_ok and status == 404):
                 raise await self._failed(source.key, f"unexpected answer (HTTP {status})")
+        # Without the parameters: they can say what somebody owns.
+        logger.info("Fetched from %s: %s (HTTP %s, %.1f kB)", source.key, urlsplit(url).path, status, len(response.body) / 1000)
         return response
 
     @staticmethod
@@ -436,18 +543,20 @@ class SourceClient:
 
     async def _failed(self, source: str, message: str, retry_after: Optional[float] = None,
                       refused: bool = False, longest: float = BUSY_BACKOFF) -> SourceError:
-        def record() -> datetime:
-            moment = self.clock()
-            with self.store.edit_status(source) as entry:
-                entry["failures"] = int(entry.get("failures") or 0) + 1
-                wait = float(MAX_BACKOFF) if refused else min(
-                    float(MAX_BACKOFF),
-                    max(retry_after or 0.0, min(longest, FIRST_BACKOFF * 2.0 ** min(entry["failures"] - 1, 10))))
-                until = moment + timedelta(seconds=wait)
-                entry.update(last_error=message, last_error_at=iso(moment), not_before=iso(until))
-            return until
+        return SourceError(source, message, await io_bound(self.note_failure, source, message, retry_after, refused, longest))
 
-        return SourceError(source, message, await io_bound(record))
+    def note_failure(self, source: str, message: str, retry_after: Optional[float] = None,
+                     refused: bool = False, longest: float = BUSY_BACKOFF) -> datetime:
+        """Until when the source is left alone."""
+        moment = self.clock()
+        with self.store.edit_status(source) as entry:
+            entry["failures"] = int(entry.get("failures") or 0) + 1
+            wait = float(MAX_BACKOFF) if refused else min(
+                float(MAX_BACKOFF),
+                max(retry_after or 0.0, min(longest, FIRST_BACKOFF * 2.0 ** min(entry["failures"] - 1, 10))))
+            until = moment + timedelta(seconds=wait)
+            entry.update(last_error=message, last_error_at=iso(moment), not_before=iso(until))
+        return until
 
     async def succeeded(self, source: str) -> None:
         def record() -> None:
@@ -468,16 +577,19 @@ class SourceClient:
 
     async def download(self, name: str, url: str, params: Optional[Mapping[str, Any]] = None, *,
                        check: Callable[[Any], Checked], accept_smaller: bool = False,
+                       reuse: bool = True, parse: Optional[Callable[[IO[bytes]], Any]] = None,
                        on_refused: Optional[Callable[[bytes], None]] = None) -> Optional[Any]:
         """Download, check and hold a document without storing it: call :meth:`keep` once it was used.
         None when the source says that nothing changed. A download that fails its check, or has more than 5 %
         fewer entries than the last good one, raises SourceError and leaves the old one in place; with
         ``accept_smaller`` it is believed on the third day with the same size (then :meth:`held` has ``smaller_than``).
+        ``reuse``: whether a download that was not finished lately may be used again instead of asking.
+        ``parse`` reads the body into the document and raises ValueError if it cannot.
         ``on_refused`` (called off the event loop) gets the body of a refused download."""
         source = self.source_for(url).key
         entry = ((await io_bound(self.store.status)).get(source) or {}).get("documents", {}).get(name) or {}
         headers = {}
-        left = await io_bound(self.store.held, source, name, self.clock())
+        left = await io_bound(self.store.held, source, name, self.clock()) if reuse else None
         if left:
             body, facts = left
         else:
@@ -496,7 +608,7 @@ class SourceClient:
 
         def examine() -> Any:
             nonlocal shrunk
-            value = json.loads(body)
+            value = parse(io.BytesIO(body)) if parse else json.loads(body)
             found = check(value)
             if found.problem:
                 raise ValueError(found.problem)
@@ -516,7 +628,7 @@ class SourceClient:
             if on_refused:
                 await io_bound(on_refused, body)
             await io_bound(self.store.drop_held, source, name)
-            raise await self._failed(source, f"download refused: {exc}"[:300],
+            raise await self._failed(source, f"download refused: {reason(exc)}"[:300],
                                      retry_after=BUSY_BACKOFF if shrunk else None) from exc
         self._held[name] = (source, {**facts, **more})
         return value

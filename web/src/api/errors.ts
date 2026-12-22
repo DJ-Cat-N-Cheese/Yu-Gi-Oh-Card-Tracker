@@ -22,7 +22,7 @@ export class ApiError extends Error {
   readonly nothingSaved: boolean;
 
   constructor(status: number, body: Partial<ErrorBody> | undefined, headers = new Headers()) {
-    super(sentence(body?.detail) ?? `The server answered with error ${status}.`);
+    super((status === 401 ? "Sign in again." : sentence(body?.detail)) ?? `The server answered with error ${status}.`);
     this.name = "ApiError";
     this.status = status;
     this.code = body?.code ?? `http_${status}`;

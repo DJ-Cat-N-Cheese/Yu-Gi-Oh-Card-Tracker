@@ -5,7 +5,7 @@ export type LivePosition = components["schemas"]["LivePosition"];
 export type LiveEvent = components["schemas"]["LiveEvent"];
 
 /** Everything, so that a page that opens later cannot have missed the beginning. */
-export const TOPICS = ["collection", "changes", "jobs", "scan", "openings"];
+export const TOPICS = ["collection", "changes", "jobs", "scan", "openings", "playtest"];
 
 const FIRST_RETRY_MS = 500;
 const LONGEST_RETRY_MS = 10_000;

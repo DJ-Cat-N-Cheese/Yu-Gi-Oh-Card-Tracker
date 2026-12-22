@@ -5,6 +5,7 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
+import { textsQuery } from "../../data/catalog";
 import { FILTER_LABELS } from "../../data/query/filter";
 import { cardsOf, type Item, itemsQuery, type ScanSession, sessionQuery, useScanNews } from "../../data/scan";
 import { Button, ButtonLink } from "../../ui/Button";
@@ -24,8 +25,8 @@ import { VirtualList } from "../../ui/Virtual";
 import { priceOf, seen, useClear, useSave, useItemsChange, useOneMore } from "./data";
 import { exportSession } from "./export";
 import { ChangeDialog } from "./ItemDialog";
-import { ItemMarks, ItemPrinting, ItemThumb, itemWords } from "./ItemRow";
-import { doubtOf, type Facet, type FacetOption, FACETS, type Group, isUncertain, type ListQuestion, listed, type Order, ORDERS, optionsOf, valueOf } from "./list";
+import { ItemDoubt, ItemMarks, ItemPrinting, ItemThumb, itemWords } from "./ItemRow";
+import { doubtOf, type Facet, type FacetOption, FACETS, type Group, isUncertain, type ListQuestion, listed, type Order, orderIn, ORDERS, optionsOf, rememberOrder, valueOf } from "./list";
 import { SaveCards } from "./SaveCards";
 import { type Target, useTarget } from "./useTarget";
 
@@ -57,10 +58,9 @@ function useListQuestion() {
   const [text, setText] = useState(params.get("q") ?? "");
   const wanted = useDeferredValue(text);
   const question = useMemo<ListQuestion>(() => {
-    const order = params.get("sort");
     return {
       text: wanted,
-      order: order && Object.hasOwn(ORDERS, order) ? (order as Order) : "newest",
+      order: orderIn(params.get("sort")),
       uncertain: params.has("uncertain"),
       facets: Object.fromEntries(FACETS.flatMap((name) => (params.get(name) ? [[name, params.get(name)!]] : []))),
     };
@@ -93,7 +93,9 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
   const [filtering, setFiltering] = useState(false);
   const [changing, setChanging] = useState<readonly Item[]>();
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
-  const groups = useMemo(() => listed(items, question, library), [items, library, question]);
+  // Only once somebody searches: they are the largest part of the catalog.
+  const { data: texts } = useQuery({ ...textsQuery(library?.version ?? ""), enabled: library !== undefined && question.text.trim() !== "" });
+  const groups = useMemo(() => listed(items, question, library, texts?.text), [items, library, question, texts]);
   const options = useMemo(() => optionsOf(items, library), [items, library]);
   const ready = useMemo(() => items.filter(({ state }) => state === "ready"), [items]);
   const value = useMemo(() => valueOf(ready, (item) => priceOf(library, item)), [ready, library]);
@@ -119,7 +121,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
     const many = rest.length > 0;
     return [
       ...(many ? [{ label: `Change all ${all.length}`, icon: "edit" as const, onSelect: () => setChanging(all) }] : []),
-      { label: many ? "Change one of them" : "Change printing or rarity", icon: "edit", onSelect: () => setChanging([first!]) },
+      { label: many ? "Look at one of them" : "Look and change", icon: "edit", onSelect: () => setChanging([first!]) },
       ...(first!.state === "needs_review" ? [{ label: "Answer in Review", icon: "check" as const, to: `/review?card=${first!.id}` }] : []),
       ...(first!.state === "ready" ? [{ label: "One more copy", icon: "copies" as const, onSelect: () => copy.run(first!) }] : []),
       "line",
@@ -134,7 +136,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
       intro="Not in your collection yet."
       actions={
         <div className="scan-all-top">
-          {ready.length > 0 && (value ? <Figures totals={{ rows: ready.length, cards: ready.length, printings: ready.length, copies: ready.length, value }} /> : <Bone className="scan-figures-bone" />)}
+          {ready.length > 0 && (value ? <Figures totals={{ copies: ready.length, value }} /> : <Bone className="scan-figures-bone" />)}
           <ButtonLink to="/scan"><Icon name="camera" />Scan more</ButtonLink>
           <MenuButton
             label="Session" entries={[
@@ -157,7 +159,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
           ))}
           <Button look="quiet" small aria-haspopup="dialog" onClick={() => setFiltering(true)}><Icon name="filter" />All filters</Button>
         </Chips>
-        <MenuButton label={`Sort: ${ORDERS[question.order]}`} entries={(Object.keys(ORDERS) as Order[]).map((name) => ({ label: ORDERS[name], checked: name === question.order, onSelect: () => put({ sort: name }) }))}>
+        <MenuButton label={`Sort: ${ORDERS[question.order]}`} entries={(Object.keys(ORDERS) as Order[]).map((name) => ({ label: ORDERS[name], checked: name === question.order, onSelect: () => { rememberOrder(name); put({ sort: name }); } }))}>
           <Icon name="sort" /><span className="scan-wide">{ORDERS[question.order]}</span>
         </MenuButton>
       </div>
@@ -179,7 +181,6 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
               const item = group.items[0]!;
               const name = item.name ?? "Not recognized";
               const count = group.items.length;
-              const doubt = doubtOf(item);
               return (
                 <Row
                   key={group.key} before={<ItemThumb item={item} />} tip={itemWords(item)}
@@ -187,7 +188,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
                   onOpen={() => setChanging([item])}
                   detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place /></>}
                   select={{ name, checked: group.items.every(({ id }) => ticked.has(id)), onChange: (on) => tick(group, on) }}
-                  figure={doubt ? <span className="scan-doubt"><Icon name="warning" /><small>{doubt}</small></span> : <Price price={priceOf(library, item)} narrow />}
+                  figure={doubtOf(item) ? <ItemDoubt item={item} /> : <Price price={priceOf(library, item)} narrow />}
                   actions={<MenuButton label={`More for ${name}`} entries={entriesOf(group)} />}
                 />
               );
@@ -199,7 +200,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
         <Button onClick={() => setChanging(chosen)}>Change</Button>
         <Button look="danger" busy={change.busy} onClick={() => remove(chosen)}>Remove</Button>
       </SelectionBar>
-      {chosen.length === 0 && <div className="scan-all-save"><SaveCards save={save} session={session} ready={ready} target={target} filtered={isFiltered} /></div>}
+      {chosen.length === 0 && <div className="scan-all-save"><SaveCards save={save} session={session} ready={ready} target={target} /></div>}
       <ChangeDialog items={changing} library={library} onClose={() => setChanging(undefined)} onDone={() => setTicked(new Set())} />
       <Dialog open={filtering} onClose={() => setFiltering(false)} title="Filters" actions={<><Button onClick={clearFilters}>Clear filters</Button><Button look="main" onClick={() => setFiltering(false)}>Show {cardsOf(shown)}</Button></>}>
         <Filters options={options} chosen={question.facets} onChange={(name, next) => put({ [name]: next })} />

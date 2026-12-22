@@ -1,5 +1,6 @@
-import { expect as plain, type Page, test as base } from "@playwright/test";
+import { expect as plain, type Page } from "@playwright/test";
 
+import { test as base } from "../quiet";
 import { change, makeCollection, ownPreferences, signIn } from "../app/helpers";
 import { fakeCamera } from "./fakeCamera";
 
@@ -29,7 +30,7 @@ export const test = base.extend<{ alone: void }>({
 });
 
 const START = {
-  defaults: { language: "EN", condition: "Near Mint", storage: null }, same_for_all: { language: null, first_edition: null },
+  defaults: { language: "EN", condition: "Near Mint", storage: null }, same_for_all: { language: null, first_edition: null, mixed_editions: false },
   auto_slot: { enabled: false, page: 1, slot: 1 }, paused: false, hands_free: true, stack_mode: false, sound: true, vibration: true, rotation: 0,
   keep_card_pictures: true, keep_camera_pictures: false,
 };

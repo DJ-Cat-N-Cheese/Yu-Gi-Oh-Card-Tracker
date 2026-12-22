@@ -61,16 +61,18 @@ export interface Choice {
 
 function pointsOf(series: PriceSeries | undefined): Point[] {
   return (series?.points ?? [])
-    .flatMap((point): Point[] =>
-      point.value === null || point.confidence === "none" ? [] : [{
+    .flatMap((point): Point[] => {
+      const value = point.value ?? (series?.link_confirmed ? null : point.low); // only a range: nothing shows this value
+      return value === null || point.confidence === "none" ? [] : [{
         day: dayNumber(point.date),
         from: point.from_date ? dayNumber(point.from_date) : undefined,
-        value: point.value,
-        low: point.low ?? point.value,
-        high: point.high ?? point.value,
-        confidence: point.confidence,
+        value,
+        low: point.low ?? value,
+        high: point.high ?? value,
+        confidence: point.confidence ?? "high",
         raw: point.raw ?? undefined,
-      }])
+      }];
+    })
     .toSorted((a, b) => a.day - b.day);
 }
 

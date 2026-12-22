@@ -13,6 +13,8 @@ const PROBE_URL = "/api/v1/session"; // answers with or without a session
 type Listener = () => void;
 
 let lost = false;
+/** Asking the server failed too, so it was not only that one request. */
+let confirmed = false;
 let probing = false;
 let delay = FIRST_RETRY_MS;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -22,15 +24,21 @@ const restored = new Set<Listener>();
 function setLost(value: boolean): void {
   if (lost === value) return;
   lost = value;
+  confirmed = false;
   for (const listener of changed) listener();
 }
 
 /** After something failed that is no API request, such as loading a page: ask the server whether it is there. */
 export async function checkConnection(): Promise<void> {
-  if (!lost && !(await serverAnswers())) reportConnectionLost();
+  if (lost || (await serverAnswers())) return;
+  reportConnectionLost();
+  confirmed = true;
 }
 
 export const isConnectionLost = (): boolean => lost;
+
+/** Whether sending something is pointless now: the last question had no answer either. */
+export const isServerAway = (): boolean => confirmed;
 
 export function reportConnectionLost(): void {
   if (lost) return;
@@ -52,6 +60,7 @@ async function probe(): Promise<void> {
   const answered = await serverAnswers();
   probing = false;
   if (!answered) {
+    confirmed = true;
     schedule();
     return;
   }
@@ -75,6 +84,11 @@ export function isGatewayFailure(response: Response): boolean {
 
 function isJson(response: Response): boolean {
   return response.headers.get("content-type")?.includes("json") ?? false;
+}
+
+/** Somebody wants something now, so the next question does not wait. */
+export function askAgainNow(): void {
+  if (lost) void probe();
 }
 
 function probeNow(): void {

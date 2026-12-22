@@ -426,20 +426,26 @@ def test_cli_create_list_revoke(service, capsys):
 
 
 def test_admin_key_catalog_import_sees_key_actor_in_service_worker_thread(api, monkeypatch):
+    from src.services import updates
     from src.services.ygo_api import ygo_service
     from src.services.yugipedia_service import yugipedia_service
 
     seen = []
 
     async def get_card_details(url):
-        return {'name': 'Test', 'sets': []}
+        return {'name': 'Test', 'type': 'Normal Spell', 'desc': 'A test.', 'sets': []}
 
-    async def import_from_yugipedia(card_data, sets):
+    async def import_from_yugipedia(card_data, sets, language='en'):
         seen.append(await ygo_service._run_off_loop(get_current_actor))
         return True, 'Imported'
 
     monkeypatch.setattr(yugipedia_service, 'get_card_details', get_card_details)
     monkeypatch.setattr(ygo_service, 'import_from_yugipedia', import_from_yugipedia)
+
+    async def just_do(language, summary, work):  # what makes it undoable needs a card database
+        return await work(), None
+
+    monkeypatch.setattr(updates.catalog_updates.edits, 'change', just_do)
 
     response = api.client.post(
         '/api/v1/db/import/card', headers=bearer(api.keys['admin']), json={'url': 'https://yugipedia.com/wiki/Test'}

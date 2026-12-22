@@ -32,7 +32,7 @@ from src.services.ledger.book import LedgerError, build_book
 from src.services.ledger.journal import (
     Journal, JournalError, Operation, _LineProblem, _write_all, claimed_sum, newer_line, read_line,
 )
-from src.services.ledger.model import Pull, Transaction
+from src.services.ledger.model import Hold, Pull, Transaction
 
 logger = logging.getLogger(__name__)
 
@@ -545,7 +545,8 @@ def _check(ops: Iterable[Operation]) -> Any:
                 records[key] = value
     try:
         book = build_book({i: Transaction(**v) for (k, i), v in records.items() if k == "tx"},
-                          {i: Pull(**v) for (k, i), v in records.items() if k == "pull"})
+                          {i: Pull(**v) for (k, i), v in records.items() if k == "pull"},
+                          {i: Hold(**v) for (k, i), v in records.items() if k == "hold"})
         return [], book.balance()
     except LedgerError as exc:
         return exc.problems, {}

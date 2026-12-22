@@ -39,6 +39,7 @@ export default defineConfig(({ mode }) => ({
     emptyOutDir: true,
     target: ["chrome111", "firefox115", "safari16.4"],
     assetsInlineLimit: 0,
+    modulePreload: { polyfill: false }, // every target but Safari 16 preloads by itself, and that only loads a little later
     manifest: true, // for scripts/check-size.mjs
   },
   server: {

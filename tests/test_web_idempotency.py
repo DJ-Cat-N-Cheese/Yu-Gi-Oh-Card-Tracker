@@ -330,6 +330,7 @@ def test_exactly_the_routes_that_take_the_key_themselves_are_left_alone():
            if any(one["name"] == idempotency.HEADER for one in route.get("parameters", []))}
     skipped = {(method.upper(), path) for path, methods in paths.items() for method in methods
                if method != "get" and idempotency.keeps_own_record(method.upper(), path)}
+    own.add(("POST", "/api/v1/openings/cards/scan"))  # its ``source_ref`` names the card, for every sender
     # Deciding about an interrupted operation is not repeatable by itself, so it is not among them.
     assert own and own == skipped
 

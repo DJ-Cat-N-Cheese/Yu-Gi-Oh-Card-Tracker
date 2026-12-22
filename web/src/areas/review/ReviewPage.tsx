@@ -6,7 +6,7 @@ import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardPicture } from "../../data/addresses";
-import { cardsOf, sessionQuery, takeBack, useEditionForAll, useScanNews } from "../../data/scan";
+import { cardsOf, itemsQuery, sessionQuery, useEditionForAll, useScanNews, useUndoHere } from "../../data/scan";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Chip, Chips } from "../../ui/Chip";
 import { Dialog } from "../../ui/Dialog";
@@ -16,13 +16,14 @@ import { Loading, LoadingRows } from "../../ui/Loading";
 import { MenuButton } from "../../ui/Menu";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
+import { say } from "../../ui/say";
 import { Row, Thumb } from "../../ui/Row";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { useKeys } from "../../ui/useKeys";
 import { VirtualList } from "../../ui/Virtual";
 import { type Asked, ASKS, KINDS, nextOf, type Question } from "./answer";
 import { AnswerSeveral } from "./AnswerSeveral";
-import { detailsQuery, type Given, isClear, type ListQuestion, questionsQuery, useAcceptClear, useDeletePictures, useDiscard } from "./data";
+import { detailsQuery, isClear, type ListQuestion, questionsQuery, useAcceptClear, useDeletePictures, useDiscard } from "./data";
 import { type EditionForAll, OneQuestion } from "./OneQuestion";
 
 const FEW = 8; // from here on a search is worth its place
@@ -36,7 +37,7 @@ export function Component() {
   const [ticked, setTicked] = useState<ReadonlySet<string>>();
   const [several, setSeveral] = useState<readonly Question[]>();
   const [deleting, setDeleting] = useState(false);
-  const [mixed, setMixed] = useState(false);
+  const [mixedHere, setMixedHere] = useState<boolean>(); // at once, before the server says so
 
   const reason = params.get("show");
   const source = params.get("from");
@@ -48,14 +49,14 @@ export function Component() {
   };
   const list = useQuery({ ...questionsQuery(question), placeholderData: keepPreviousData });
   const session = useQuery(sessionQuery);
-  const put = (changes: Record<string, string | undefined>) => setParams((before) => {
+  const put = (changes: Record<string, string | undefined>, flushSync = false) => setParams((before) => {
     const next = new URLSearchParams(before);
     for (const [name, value] of Object.entries(changes)) {
       if (value) next.set(name, value);
       else next.delete(name);
     }
     return next;
-  }, { replace: true, preventScrollReset: true });
+  }, { replace: true, preventScrollReset: true, flushSync });
 
   // An answered card leaves the list at once; the list from the server follows.
   const items = (list.data?.items ?? []).filter(({ id, revision }) => !answered.has(`${id} ${revision}`));
@@ -82,16 +83,24 @@ export function Component() {
   const editionForAll = useEditionForAll();
   const accept = useAcceptClear();
   const deletePictures = useDeletePictures();
-  const step = session.data?.undo.find(({ possible }) => possible);
-  const undo = step && (() => {
-    setAnswered(new Set()); // it may come back as it was
-    void takeBack(client, step.id, `Undone: ${step.summary}`);
-  });
+  const { undo, tip } = useUndoHere(session.data, "review", () => setAnswered(new Set())); // it may come back as it was
+  const same = session.data?.settings.same_for_all;
+  const mixed = mixedHere ?? same?.mixed_editions ?? false;
+  const setMixed = (on: boolean) => {
+    setMixedHere(on);
+    editionForAll.run(on ? "mixed" : "ask");
+  };
+  const lookAtLatest = async () => {
+    const newest = (await client.fetchQuery(itemsQuery).catch(() => [])).findLast(({ state, skipped: later, frame_url: picture }) => state === "needs_review" && !later && picture);
+    if (!newest) return void say("No scanned card waits.");
+    setText("");
+    put({ show: undefined, from: undefined, skipped: undefined, card: newest.id });
+  };
   const move = (by: number) => {
     const to = current && ids[ids.indexOf(current.id) + by];
-    if (to) put({ card: to });
+    if (to) put({ card: to }, true); // at once: the next key already belongs to that card
   };
-  useKeys({ z: undo, j: () => move(1), k: () => move(-1) });
+  useKeys({ z: undo, j: () => move(1), k: () => move(-1), ArrowDown: () => move(1), ArrowUp: () => move(-1) });
 
   if (!list.data) {
     return (
@@ -120,10 +129,11 @@ export function Component() {
       intro={question.state === "skipped" ? `${cardsOf(skipped)} skipped. They are not saved until you answer.` : pending > 0 && `${cardsOf(pending)} ${pending === 1 ? "needs" : "need"} a decision.`}
       actions={
         <div className="review-top">
-          <Button look="quiet" disabled={!undo} onClick={undo} data-tip={step?.summary}><Icon name="undo" />Undo <kbd>Z</kbd></Button>
+          <Button look="quiet" disabled={!undo} onClick={undo} data-tip={tip}><Icon name="undo" />Undo <kbd>Z</kbd></Button>
           {items.length > 1 && <Button aria-pressed={ticked !== undefined} onClick={() => setTicked(ticked ? undefined : new Set())}>{ticked ? "Done" : "Select several"}</Button>}
           <MenuButton
             label="Review" entries={[
+              { label: "Latest scan", icon: "camera", onSelect: () => void lookAtLatest() },
               { label: `Accept ${cardsOf(clear.length)}`, hint: "Nothing about them is open", icon: "check", disabled: clear.length === 0, onSelect: () => accept.run(clear) },
               { label: "Delete camera pictures", hint: "Of answered cards, for good", icon: "trash", danger: true, onSelect: () => setDeleting(true) },
             ]}
@@ -160,7 +170,7 @@ export function Component() {
       ) : (
         <div className={ticked ? "review review--selecting" : "review"}>
           <section className="review-list" aria-labelledby="review-waiting">
-            <h2 id="review-waiting" data-tip="J and K: next and last">{question.state === "skipped" ? "Skipped" : "Waiting"}</h2>
+            <h2 id="review-waiting" data-tip="Arrow keys: next and last">{question.state === "skipped" ? "Skipped" : "Waiting"}</h2>
             {ticked && <Button look="quiet" small onClick={() => setTicked(new Set(ids))}>Select all {items.length}</Button>}
             <VirtualList
               id="review" label="Waiting cards" count={items.length}
@@ -186,12 +196,9 @@ export function Component() {
             />
           </section>
           <QuestionPlace
-            key={current.id} id={current.id} question={current} after={items.length - 1}
-            edition={{ open: session.data?.settings.same_for_all.first_edition === null, mixed, setMixed }}
-            onDone={(gone, given) => {
-              leave(gone);
-              if (given?.forAll && typeof given.answer.first_edition === "boolean") editionForAll.run(given.answer.first_edition);
-            }}
+            key={current.id} id={current.id} question={current}
+            edition={{ open: same?.first_edition === null, mixed, setMixed }}
+            onDone={leave}
             onDiscard={(gone) => discard.run(gone)} discarding={discard.busy}
           />
         </div>
@@ -220,9 +227,8 @@ export function Component() {
 interface PlaceProps {
   id: string;
   question: Question;
-  after: number;
   edition: EditionForAll;
-  onDone: (ids: string[], given?: Given) => void;
+  onDone: (ids: string[]) => void;
   onDiscard: (items: readonly Question[]) => void;
   discarding: boolean;
 }
@@ -240,11 +246,17 @@ function ComeIntoView({ place }: { place: RefObject<HTMLElement | null> }) {
 function QuestionPlace({ id, question, ...rest }: PlaceProps) {
   const details = useQuery(detailsQuery(id));
   const place = useRef<HTMLElement>(null);
+  const shown = details.data;
+  // To discard a card nobody has to wait for its choices.
+  useKeys({ Delete: shown || rest.discarding ? undefined : () => rest.onDiscard([question]) });
+  // From before the card changed, e.g. was skipped: an answer to that would be refused. The new ones are on their way.
+  // The question stays where it is, with what was entered and with the word that an answer was not saved.
+  const isOld = shown !== undefined && shown.revision < question.revision && details.isFetching;
   return (
-    <section ref={place} className="review-one" aria-label={question.asks.text}>
+    <section ref={place} className="review-one" data-decision inert={isOld} aria-label={question.asks.text}>
       {/* Once more when the choices are there: the page grows then. */}
-      <ComeIntoView key={String(details.data !== undefined)} place={place} />
-      {details.data ? <OneQuestion details={details.data} {...rest} /> : (
+      <ComeIntoView key={String(shown !== undefined)} place={place} />
+      {shown ? <OneQuestion details={shown} {...rest} /> : (
         <>
           <h2 className="review-asks">{question.asks.text}</h2>
           {details.error ? <Empty icon="warning" title="This question could not be loaded" action={<Button onClick={() => void details.refetch()}>Try again</Button>}>{messageOf(details.error)}</Empty> : <Loading lines={6} label="Loading the choices" />}

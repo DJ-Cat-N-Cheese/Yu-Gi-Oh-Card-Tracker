@@ -3,6 +3,11 @@ import "./DevComponents.css";
 import { type ReactNode, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 
+/* oxlint-disable no-restricted-imports -- only here, to try the windows out before a page places them */
+import { SampleCollection } from "../areas/settings/SampleCollection";
+import { PriceFiles } from "../areas/updates/PriceFiles";
+import { SetPictures } from "../areas/updates/SetPictures";
+/* oxlint-enable no-restricted-imports */
 import { api, take } from "../api/client";
 import type { components } from "../api/schema";
 import { messageOf } from "../api/errors";
@@ -16,6 +21,7 @@ import { dayNumber, dayOf, type PriceValue, today } from "../data/money";
 import { useOpenLibrary } from "../data/openLibrary";
 import { evaluate, rowPrice, sortBy, type View } from "../data/query/evaluate";
 import { EMPTY_FILTER } from "../data/query/filter";
+import { knownCodes } from "../data/setCodes";
 import { Button, ButtonLink, IconButton } from "../ui/Button";
 import { CardTile, Wall } from "../ui/CardTile";
 import { PriceChart } from "../ui/chart/PriceChart";
@@ -24,11 +30,13 @@ import { Chip, Chips, FilterChip } from "../ui/Chip";
 import { Combobox } from "../ui/Combobox";
 import { Dialog } from "../ui/Dialog";
 import { CopyMarks, MarkLegend, StoragePlace } from "../ui/CopyMarks";
+import { Board, BoardArea, BoardCard } from "../ui/dnd/Board";
 import { SortableList } from "../ui/dnd/Sortable";
-import { AmountField, CheckBox, DateField, PasswordField, RadioList, readAmount, SearchInput, Select, Switch, TextArea, TextField } from "../ui/Field";
+import { AmountField, CheckBox, DateField, PasswordField, RadioList, SearchInput, Select, SetCodeField, Switch, TextArea, TextField } from "../ui/Field";
 import { Figures } from "../ui/Figures";
 import { FileDrop } from "../ui/FileDrop";
 import { Fold } from "../ui/Fold";
+import { LargePicture } from "../ui/LargePicture";
 import { JobStatus } from "../ui/JobStatus";
 import { Bone, Loading, LoadingRows, LoadingWall } from "../ui/Loading";
 import { MenuAt, MenuButton, type MenuEntry } from "../ui/Menu";
@@ -47,6 +55,7 @@ import { SelectionBar } from "../ui/SelectionBar";
 import { Stepper } from "../ui/Stepper";
 import { type Column, type Sort, Table } from "../ui/Table";
 import { fieldsReady, useField } from "../ui/useField";
+import { useAmount, useDay, useSetCode } from "../ui/useReadField";
 import { Tabs } from "../ui/Tabs";
 import { VirtualList, VirtualWall } from "../ui/Virtual";
 
@@ -57,7 +66,7 @@ const picture = (number: number) => `/media/cards/${1000 + number}`;
 const RARITIES = [["Common", "C"], ["Rare", "R"], ["Super Rare", "SR"], ["Ultra Rare", "UR"], ["Quarter Century Secret Rare", "QCScR"]].map(([label, short]) => ({ label: label!, short: short!, known: true }));
 const eur = (amount: number, state: PriceValue["state"] = "normal", date?: string): PriceValue => ({ amount, currency: "EUR", state, date: date ?? null });
 const PRICES: [string, PriceValue | undefined][] = [
-  ["Normal", eur(12.4)], ["Sources differ", eur(12.4, "medium")], ["Uncertain", eur(12.4, "low")], ["Cheapest offer", eur(12.4, "offer_only")],
+  ["Normal", eur(12.4)], ["Sources differ", eur(12.4, "medium")], ["Uncertain", eur(12.4, "low")], ["Cheapest offer", eur(12.4, "offer_only")], ["Of the card", eur(12.4, "card")],
   ["Converted", eur(12.4, "converted")], ["Several prices", { ...eur(12.4), from: true }], ["None", eur(0, "none")], ["Old", eur(12.4, "normal", dayOf(dayNumber(today()) - 9))], ["Loading", undefined],
 ];
 
@@ -86,7 +95,12 @@ export function Component() {
   );
 }
 
-const GROUPS = { basics: Basics, fields: Fields, windows: Windows, cards: Cards, rows: Rows, choices: Choices, long: LongLists, library: LibraryWall, charts: Charts, saving: Saving };
+const GROUPS = { basics: Basics, fields: Fields, windows: Windows, cards: Cards, rows: Rows, choices: Choices, long: LongLists, library: LibraryWall, charts: Charts, saving: Saving, byHand: ByHand };
+
+/** Windows that a page only places. */
+function ByHand() {
+  return <Section title="By hand"><PriceFiles /><SetPictures /><SampleCollection /></Section>;
+}
 
 /** The pattern for every form that changes something. */
 function Saving() {
@@ -150,7 +164,11 @@ function Basics() {
         <JobStatus job={{ ...JOB, state: "running", step: "Card list DE" }} />
         <JobStatus job={{ ...JOB, state: "done" }} results={({ downloaded }) => [`${downloaded} pictures`]} />
         <JobStatus job={{ ...JOB, state: "failed", error: "The disk is full" }} />
-        <Empty title="No cards yet" action={<Button look="main">Add cards</Button>}>Scan them, import a list or add them by hand.</Empty>
+        {/* The four kinds: nothing yet, nothing matches, all done, failed. */}
+        <Empty icon="cards" title="No cards yet" action={<Button look="main">Add cards</Button>}>Scan them, import a list or add them by hand.</Empty>
+        <Empty icon="search" title="No card matches" action={<Button look="main">Clear filters</Button>} />
+        <Empty icon="check" title="Nothing to review" action={<Button look="main">Scan more</Button>} />
+        <Empty icon="warning" title="Your cards could not be loaded" action={<Button look="main">Try again</Button>}>Nothing is lost.</Empty>
         <Fold title="Details">Only shown when wanted.</Fold>
       </Section>
       <Section title="A form that is checked">
@@ -168,15 +186,19 @@ function Basics() {
   );
 }
 
+const KNOWN = knownCodes(["DS10-EN001", "DS10-DE001", "DS10-EN002", "LOB-EN001"], { EN: "EN", DE: "DE" });
+
 function Fields() {
   const [on, setOn] = useState(true);
   const [search, setSearch] = useState("lantern");
-  const [amount, setAmount] = useState("3,50");
+  const amount = useAmount({ start: 350 });
+  const dollars = useAmount({ currency: "$", optional: true });
+  const day = useDay({ past: true, optional: true });
+  const code = useSetCode({ known: KNOWN, optional: true });
   const [files, setFiles] = useState<string[]>([]);
   const [set, setSet] = useState<string | null>(null);
   const [level, setLevel] = useState<Range>({ from: 4, to: null });
   const [copies, setCopies] = useState(3);
-  const cents = readAmount(amount);
   return (
     <>
       <Section title="Fields">
@@ -184,8 +206,10 @@ function Fields() {
         <TextField label="Pages" error="Enter a number from 1 to 100." defaultValue="0" inputMode="numeric" />
         <PasswordField label="New password" autoComplete="new-password" />
         <Select label="Condition" defaultValue="Near Mint"><option>Mint</option><option>Near Mint</option><option>Played</option></Select>
-        <AmountField label="Price paid" value={amount} onChange={(event) => setAmount(event.target.value)} error={cents === null ? "Enter an amount like 3.50." : undefined} />
-        <DateField label="Bought on" defaultValue="2026-12-22" />
+        <AmountField label="Price paid" {...amount.props} />
+        <AmountField label="Price in dollars" {...dollars.props} />
+        <DateField label="Bought on" {...day.props} />
+        <SetCodeField label="Set code" {...code.props} />
         <TextArea label="Notes" />
         <SearchInput label="Find in this list" value={search} onChange={setSearch} />
         <CheckBox label="First edition" defaultChecked />
@@ -263,6 +287,7 @@ function Cards() {
   return (
     <>
       <Section title="Card tiles">
+        <LargePicture>
         <Wall label="Cards">
           <CardTile name="Azure Dragon" to="/cards/1001" picture={picture(1)} count={3} rarity={RARITIES[3]} price={{ ...eur(12345), from: true }} code="DS10-EN001" />
           <CardTile name={LONG_NAME} to="/cards/1002" picture={picture(2)} count={1} rarity={RARITIES[4]} price={eur(12345, "low")} code="DS10-EN002" copies={SEVERAL} />
@@ -271,6 +296,7 @@ function Cards() {
           <CardTile name="Not owned" to="/cards/1005" picture={picture(5)} count={0} rarity={RARITIES[2]} price={eur(0, "none")} />
           <CardTile name="Price on its way" to="/cards/1006" picture={picture(6)} count={2} rarity={RARITIES[2]} price={undefined} />
         </Wall>
+        </LargePicture>
       </Section>
       <Section title="Selecting">
         <Wall label="Cards to select">
@@ -318,6 +344,9 @@ function Rows() {
       <Section title="Own order">
         <SortableList label="Own order" items={order} render={(item) => <span className="txt"><b>{item.name}</b></span>} onMove={setOrder} />
         <p data-testid="order">{order.map((item) => item.name).join(", ")}</p>
+      </Section>
+      <Section title="Cards to drag between areas">
+        <BoardSample />
       </Section>
       <Section title="Table, from 900 px">
         <Table
@@ -450,7 +479,7 @@ function Charts() {
 /** Fields are checked when they are left. Save is never grey: it marks what is missing and goes there. */
 function CheckedForm() {
   const name = useField("", (text) => (text.trim() ? undefined : "Enter a name"));
-  const price = useField("", (text) => (readAmount(text) === null ? "Enter an amount, for example 12.50" : undefined));
+  const price = useAmount();
   return (
     <form
       noValidate
@@ -463,5 +492,31 @@ function CheckedForm() {
       <AmountField label="Paid" {...price.props} />
       <Button type="submit" look="main">Save the box</Button>
     </form>
+  );
+}
+
+function BoardSample() {
+  const [areas, setAreas] = useState<Record<string, string[]>>({ Left: ["Amber", "Azure"], Right: ["Crimson"] });
+  return (
+    <Board
+      areaName={(area) => area}
+      onDrop={(card, to) => {
+        if (!to) return;
+        const without = Object.fromEntries(Object.entries(areas).map(([area, cards]) => [area, cards.filter((other) => other !== card)]));
+        const cards = without[to.area]!;
+        const at = to.before === undefined ? cards.length : cards.indexOf(to.before);
+        setAreas({ ...without, [to.area]: cards.toSpliced(at < 0 ? cards.length : at, 0, card) });
+      }}
+    >
+      {Object.entries(areas).map(([area, cards]) => (
+        <BoardArea key={area} area={area} className="list" aria-label={`${area} area`}>
+          {cards.map((card) => (
+            <BoardCard key={card} id={card} area={area} name={card} picture={<span className="chip">{card}</span>}>
+              {(lift) => <button type="button" className="chip" {...lift}>{card}</button>}
+            </BoardCard>
+          ))}
+        </BoardArea>
+      ))}
+    </Board>
   );
 }

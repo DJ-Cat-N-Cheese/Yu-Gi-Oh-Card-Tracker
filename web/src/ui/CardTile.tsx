@@ -1,6 +1,6 @@
 import "./CardTile.css";
 
-import { type ReactNode, useState } from "react";
+import { type HTMLAttributes, type ReactNode, type RefCallback, useState } from "react";
 import { Link } from "./Link";
 
 import type { CopySummary } from "../data/copies";
@@ -9,6 +9,7 @@ import type { PriceValue } from "../data/money";
 import { LanguageFlags, type OwnScans, ScansMark, SharedMarks } from "./CopyMarks";
 import { Tick } from "./Field";
 import { counted } from "./Figures";
+import { Icon } from "./Icon";
 import { Price } from "./Price";
 import { RarityStamp } from "./Rarity";
 import { useHold } from "./useHold";
@@ -35,13 +36,19 @@ export interface CardTileProps {
   scans?: OwnScans | undefined;
   /** In select mode a press ticks the card instead of opening it. */
   select?: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
+  /** A press does this instead of opening the card, which a button on the picture does then. `label` says what: "Add ...". */
+  press?: { label: string; run: () => void } | undefined;
+  /** A plus on the picture that leads to adding this one. `label` says what: "Add ...". */
+  add?: { label: string; to: string } | undefined;
   onHold?: ((element: HTMLElement) => void) | undefined;
+  /** From `useDrag`, where the tile can be put somewhere else. */
+  drag?: HTMLAttributes<HTMLElement> & { ref?: RefCallback<HTMLElement> };
   /** The first tiles of a page load at once, the others when they come near. */
   first?: boolean;
 }
 
 /** A card. The card itself is the tile; there is no box around it. */
-export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, onHold, first = false }: CardTileProps) {
+export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, press, add, onHold, drag, first = false }: CardTileProps) {
   const [failed, setFailed] = useState<string>();
   const shown = picture !== undefined && picture !== failed;
   const hold = useHold(onHold);
@@ -61,15 +68,21 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
   );
   return (
     // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- in a long list the row stands in a part without a role
-    <li role="listitem" className={count === 0 ? "tile tile--missing" : "tile"} data-tip={tip || undefined} {...hold}>
+    <li role="listitem" className={count === 0 ? "tile tile--missing" : "tile"} data-tip={tip || undefined} {...hold} {...drag}>
       {select ? (
         <label className="tile-open">
           <Tick name={name} {...select} bare />
           {inside}
         </label>
+      ) : press ? (
+        <>
+          <button type="button" className="tile-open" onClick={press.run}><span className="sr">{press.label}</span><span className="tile-inside" aria-hidden="true">{inside}</span></button>
+          <span className="tile-corner"><Link className="tile-look" to={to} aria-label={`Open ${name}`} data-tip="Open the card"><Icon name="expand" /></Link></span>
+        </>
       ) : (
-        <Link className="tile-open" to={to} draggable={false}>{inside}</Link>
+        <Link className="tile-open" to={to} grows draggable={false}>{inside}</Link>
       )}
+      {add && !select && <Link className="tile-add" to={add.to} aria-label={add.label} data-tip="Add a copy"><Icon name="plus" /></Link>}
       <span className="meta">
         {count === 0 && <span className="sr">Not owned</span>}
         {rarity && <RarityStamp rarity={rarity} />}

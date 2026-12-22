@@ -13,6 +13,7 @@ export function priceText(price: PriceValue): string {
   if (price.state === "medium") return `${from}about ${amount}, sources differ`;
   if (price.state === "low") return `${from}about ${amount}, uncertain`;
   if (price.state === "offer_only") return `from ${amount}, cheapest offer`;
+  if (price.state === "card") return `from ${amount}, price of the card, not of this printing`;
   if (price.state === "converted") return `${from}${amount}, converted US price`;
   return from + amount;
 }
@@ -30,7 +31,7 @@ export function Price({ price, narrow = false }: PriceProps) {
   const { amount, currency, state, date } = price;
   if (amount === null || state === "none") return <span className="price price--none">No price</span>;
   const old = date && dayNumber(today()) - dayNumber(date) > OLD_AFTER_DAYS ? date : undefined;
-  const from = price.from || state === "offer_only" ? "from " : "";
+  const from = price.from || state === "offer_only" || state === "card" ? "from " : "";
   const sign = state === "medium" || (state === "low" && narrow) ? "≈ " : state === "low" ? "about " : "";
   const before = from + sign;
   return (
@@ -50,6 +51,7 @@ function signOf(state: PriceValue["state"]): string {
   if (state === "medium") return "The sources differ";
   if (state === "low") return "Uncertain price";
   if (state === "offer_only") return "Cheapest offer, not a market price";
+  if (state === "card") return "Price of the card, not of this printing";
   return "US price, converted";
 }
 

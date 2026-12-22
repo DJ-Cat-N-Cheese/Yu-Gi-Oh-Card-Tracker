@@ -25,6 +25,7 @@ rebuild their exact shape for the existing price UI.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -34,7 +35,7 @@ import re
 import tempfile
 import threading
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from src.core.audit import audit
 from src.core.file_locks import lock_for
@@ -75,6 +76,7 @@ OUTLIER_FACTOR = 5.0
 MARKET_VIEW_SOURCES = (LEGACY_DAILY_SOURCE, "ygoprodeck-cardmarket", "agent:*", "manual", "cardmarket-chart",
                        "cardmarket-priceguide")
 PURCHASE_SOURCES = frozenset({"cardmarket-purchase", "purchase"})
+OfferDay = Tuple[str, str, str, List[Dict[str, Any]]]  # card id, printing id, date, offers
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 
 
@@ -280,6 +282,7 @@ class PriceHistoryStore:
         return doc
 
     def _write(self, doc: Dict[str, Any]) -> None:
+        self._doc = None  # ``doc`` was changed already: if it cannot be written, the next look reads the file again
         directory = os.path.dirname(os.path.abspath(self.path)) or "."
         os.makedirs(directory, exist_ok=True)
         fd, tmp = tempfile.mkstemp(prefix=".openyugi-price-history-", suffix=".tmp", dir=directory)
@@ -289,7 +292,7 @@ class PriceHistoryStore:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp, self.path)
-            self._mtime = self._file_mtime()
+            self._doc, self._mtime = doc, self._file_mtime()
         finally:
             if os.path.exists(tmp):
                 os.remove(tmp)
@@ -420,18 +423,28 @@ class PriceHistoryStore:
 
     # ------------------------------------------------------------------ writing
     def add_points(self, raw_points: Iterable[Dict[str, Any]], *, summary: Optional[str] = None,
-                   replace_same_day: bool = True) -> Dict[str, Any]:
+                   replace_same_day: bool = True, offers: Iterable[OfferDay] = (),
+                   remember: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
         """Validate and store points. Invalid points are rejected individually.
 
         Returns ``{"accepted": n, "unchanged": n, "rejected": [{"index", "error"}], "outliers": [index]}``.
         A series holds one value per timestamp (like the legacy files): a point for
         an existing ``t`` replaces it when ``replace_same_day``, otherwise it is
-        left alone. Offers use :meth:`set_offers` instead.
+        left alone. ``offers`` are snapshots as :meth:`set_offers` takes them, saved in the same write.
+        ``remember`` gets what :meth:`take_back` needs, before anything is written.
         """
         accepted, unchanged, rejected, outliers = 0, 0, [], []
         changed_subjects: Dict[str, int] = {}
         before_values: Dict[str, Any] = {}
         after_values: Dict[str, Any] = {}
+        changes: Dict[str, Any] = {}
+
+        def note(key: str, series: Dict[str, Any], t: str, before: List[Dict[str, Any]], after: List[Dict[str, Any]]) -> None:
+            if remember is None:
+                return
+            about = changes.setdefault(key, {"series": {k: v for k, v in series.items() if k != "points"}, "times": {}})
+            about["times"].setdefault(t, [before, None])[1] = after  # twice in one import: the first before counts
+
         with self._lock, lock_for(self.path):
             doc = self._load()
             for index, raw in enumerate(raw_points):
@@ -457,8 +470,10 @@ class PriceHistoryStore:
                         continue
                     if len(before_values) < 200:
                         before_values[change_key] = series["points"][existing].get("p")
+                    note(key, series, point["t"], [series["points"][existing]], [point])
                     series["points"][existing] = point
                 else:
+                    note(key, series, point["t"], [], [point])
                     series["points"].append(point)
                     if len(before_values) < 200:
                         before_values[change_key] = None
@@ -467,7 +482,25 @@ class PriceHistoryStore:
                 accepted += 1
                 skey = subject_key(item["subject"])
                 changed_subjects[skey] = changed_subjects.get(skey, 0) + 1
+            for card_id, variant_id, observed, snapshot in offers:
+                key, series, day, old, new = self._offer_day(doc, card_id, variant_id, observed, snapshot)
+                if old == new or (old and not replace_same_day):
+                    unchanged += len(new)
+                    continue
+                note(key, series, day, old, new)
+                series["points"] = [p for p in series["points"] if p.get("t") != day] + new
+                if len(before_values) < 200:
+                    before_values[f"{key}@{day}"], after_values[f"{key}@{day}"] = f"{len(old)} offers", f"{len(new)} offers"
+                accepted += len(new)
+                skey = subject_key(series["subject"])
+                changed_subjects[skey] = changed_subjects.get(skey, 0) + len(new)
             if accepted:
+                if remember is not None:
+                    try:
+                        remember(changes)
+                    except BaseException:
+                        self._doc = None  # ``doc`` was changed already
+                        raise
                 self._write(doc)
                 audit.record(
                     "price", next(iter(changed_subjects)) if len(changed_subjects) == 1 else "price_history",
@@ -481,6 +514,38 @@ class PriceHistoryStore:
         if accepted:
             self._notify()
         return {"accepted": accepted, "unchanged": unchanged, "rejected": rejected, "outliers": outliers}
+
+    def take_back(self, changes: Dict[str, Any], *, summary: str) -> Dict[str, int]:
+        """Undo what ``remember`` of :meth:`add_points` got. A time whose prices were changed again since stays as it is.
+        Safe to repeat. Returns ``{"back": times put back, "kept": times that stay}``."""
+        back = kept = 0
+        changed = False
+        with self._lock, lock_for(self.path):
+            doc = self._load()
+            for key, about in changes.items():
+                series = doc["series"].get(key)
+                for t, (before, after) in about["times"].items():
+                    now = [p for p in series["points"] if p.get("t") == t] if series else None
+                    if now == after:
+                        series["points"] = [p for p in series["points"] if p.get("t") != t] + before
+                        changed = True
+                    if now in (before, after):  # ``before``: an earlier try got this far
+                        back += 1
+                    else:
+                        kept += 1
+            if changed:
+                self._write(doc)
+                audit.record("price", "price_history", "undo", summary=summary, metadata={"put_back": back, "kept": kept})
+        if changed:
+            self._notify()
+        return {"back": back, "kept": kept}
+
+    def holds(self, changes: Dict[str, Any]) -> bool:
+        """Whether the write that ``remember`` was called for has happened."""
+        with self._lock:
+            stored = self._load()["series"]
+            return any([p for p in (stored.get(key) or {"points": []})["points"] if p.get("t") == t] == after
+                       for key, about in changes.items() for t, (_, after) in about["times"].items())
 
     @staticmethod
     def _neighbour_price(points: List[Dict[str, Any]], t: str) -> Optional[float]:
@@ -520,26 +585,116 @@ class PriceHistoryStore:
             self._notify()
         return removed
 
+    def order_points(self, order_id: str) -> List[Dict[str, Any]]:
+        """The purchase price points of one order, as :meth:`restore_points` takes them."""
+        with self._lock:
+            return [{"series": {**{k: v for k, v in series.items() if k != "points"}}, "point": dict(point)}
+                    for series in self._load()["series"].values() if series["price_type"] == "purchase"
+                    for point in series["points"] if (point.get("x") or {}).get("order_id") == order_id]
+
+    def restore_points(self, saved: Iterable[Dict[str, Any]], *, summary: str) -> int:
+        """Put removed points back as they were; safe to repeat. A series holds one value per time: a point recorded
+        there since stays. Returns how many could not come back for that reason."""
+        restored = taken = 0
+        with self._lock, lock_for(self.path):
+            doc = self._load()
+            for one in saved:
+                about, point = one["series"], dict(one["point"])
+                names = ("subject", "source", "currency", "price_type", "condition", "language", "first_edition")
+                values = [about.get(name) for name in names]
+                series = self._ensure_series(doc, series_key(*values), *values)
+                now = next((p for p in series["points"] if p.get("t") == point["t"]), None)
+                if now is None:
+                    series["points"].append(point)
+                    restored += 1
+                elif now != point:
+                    taken += 1
+            if restored:
+                self._write(doc)
+                audit.record("price", "price_history", "update", before={"purchase_points": 0}, after={"purchase_points": restored}, summary=summary)
+        if restored:
+            self._notify()
+        return taken
+
+    @classmethod
+    def _offer_day(cls, doc: Dict[str, Any], card_id: str, variant_id: str, observed: str, offers: List[Dict[str, Any]],
+                   source: str = "cardmarket-offer", currency: str = "EUR") -> Tuple[str, Dict[str, Any], str, List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """The series of a snapshot, its key and day, and the points of that day: those there and those to come."""
+        subject = normalize_subject({"kind": "variant", "card_id": card_id, "variant_id": variant_id})
+        day = _parse_observed(observed)
+        key = series_key(subject, source, currency, "offer")
+        series = cls._ensure_series(doc, key, subject, source, currency, "offer")
+        series.setdefault("legacy_bucket", "cardmarket")
+        return (key, series, day, [p for p in series["points"] if p.get("t") == day],
+                [{"t": day, "p": offer.get("price"), "x": {"offer": offer, "i": index}} for index, offer in enumerate(offers)])
+
     def set_offers(self, card_id: str, variant_id: str, observed: str, offers: List[Dict[str, Any]],
                    *, source: str = "cardmarket-offer", currency: str = "EUR") -> int:
         """Replace the offer snapshot of one variant for one date (legacy behaviour)."""
-        subject = normalize_subject({"kind": "variant", "card_id": card_id, "variant_id": variant_id})
-        day = _parse_observed(observed)
         with self._lock, lock_for(self.path):
             doc = self._load()
-            key = series_key(subject, source, currency, "offer")
-            series = self._ensure_series(doc, key, subject, source, currency, "offer")
-            series.setdefault("legacy_bucket", "cardmarket")
-            previous = sum(1 for p in series["points"] if p.get("t") == day)
-            series["points"] = [p for p in series["points"] if p.get("t") != day]
-            for index, offer in enumerate(offers):
-                series["points"].append({"t": day, "p": offer.get("price"), "x": {"offer": offer, "i": index}})
+            _, series, day, old, new = self._offer_day(doc, card_id, variant_id, observed, offers, source, currency)
+            series["points"] = [p for p in series["points"] if p.get("t") != day] + new
             self._write(doc)
-            audit.record("price", subject_key(subject), "update",
-                         before={"date": day, "offers": previous}, after={"date": day, "offers": len(offers)},
+            audit.record("price", subject_key(series["subject"]), "update",
+                         before={"date": day, "offers": len(old)}, after={"date": day, "offers": len(offers)},
                          summary=f"Recorded {len(offers)} Cardmarket offer(s)")
         self._notify()
         return len(offers)
+
+    # ------------------------------------------------------------------ corrected printings
+    def follow_printings(self, moved: Callable[[Any, Any], Any], remember: Callable[[Dict[str, Any]], None]) -> None:
+        """Prices of printings whose name was corrected go to the new one (``moved(card_id, variant_id).new_id``). A date that
+        already has a price there keeps it. ``remember`` gets the old series before anything is written."""
+        with self._lock, lock_for(self.path):
+            doc = copy.deepcopy(self._load())
+            kept: Dict[str, Any] = {}
+            for key, series in list(doc["series"].items()):
+                subject = series["subject"]
+                move = moved(subject["card_id"], subject["variant_id"]) if subject["kind"] == "variant" else None
+                if move is None:
+                    continue
+                named = {**subject, "variant_id": move.new_id}
+                new_key = series_key(named, series["source"], series["currency"], series["price_type"], series.get("condition"),
+                                     series.get("language"), series.get("first_edition"))
+                target = doc["series"].get(new_key)
+                there = {self._named_point(p) for p in target["points"]} if target else set()
+                added = [p for p in series["points"] if self._named_point(p) not in there]
+                kept[key] = {"series": series, "to": new_key, "added": added, "new": target is None}
+                if target is None:
+                    doc["series"][new_key] = {**series, "subject": named}
+                else:
+                    target["points"].extend(added)
+                del doc["series"][key]
+            if not kept:
+                return
+            remember(copy.deepcopy(kept))
+            self._write(doc)
+            self._doc = doc
+        self._notify()
+
+    @classmethod
+    def _named_point(cls, point: Dict[str, Any]) -> Tuple[Any, ...]:
+        return (*cls._point_identity(point), (point.get("x") or {}).get("order_id"))
+
+    def printings_back(self, kept: Dict[str, Any]) -> None:
+        """Undo :meth:`follow_printings`. Prices recorded since stay where they are."""
+        with self._lock, lock_for(self.path):
+            doc, changed = copy.deepcopy(self._load()), False
+            for key, old in kept.items():
+                target = doc["series"].get(old["to"])
+                if key in doc["series"] or target is None:
+                    continue
+                target["points"] = [p for p in target["points"] if p not in old["added"]]
+                doc["series"][key], changed = old["series"], True
+            for name in {old["to"] for old in kept.values() if old["new"]}:
+                if name in doc["series"] and not doc["series"][name]["points"]:
+                    del doc["series"][name]
+            if not changed:
+                return
+            self._write(doc)
+            self._doc = doc
+        self._notify()
 
     # ------------------------------------------------------------------ reading
     def series(self) -> Dict[str, Dict[str, Any]]:

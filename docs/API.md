@@ -118,12 +118,33 @@ Authentication errors:
 Scope is `read` for `GET`, `write` for other methods, unless marked **admin**. Collection files are
 addressed as `{filename}` (`main.json`); decks as `/decks/{name}?folder=<path>` (`main` is the root,
 nested folders as `Tournament/2026`). Every file and folder name is checked against path traversal
-(raw, URL-decoded and Unicode-normalized); invalid names give `400`.
+(raw, URL-decoded and Unicode-normalized); invalid names give `400`. A deck or deck folder that exists is meant by its
+name on the disk, or by one that differs only in case or in how accents are stored; answers have the name on the disk.
+New folder names can have letters, digits, spaces, `-` and `_`; other characters are refused, not left out.
 
 **Outdated data (`ETag` / `If-Match`).** Reading a collection returns its revision in the `ETag` header, and so
 does every change to its cards, entries or details. Send it back as `If-Match` with a change: if the collection
 was changed since by anyone (another client, a page, the scanner), the answer is `412` with the current `ETag`,
 and nothing is written. Without `If-Match` a change applies to the current state, as before.
+
+An assistant suggests changes to a deck with `POST /decks/{name}/suggestions` (`write`): `asked`, and up to 10 suggestions with a
+`reason` and `changes` (`card_id`, `copies`, `from_section`, `to_section`). The deck stays as it is. A person applies or dismisses each
+one (`POST .../{id}/apply|dismiss`) and can take either back (`POST .../{id}/undo`). Applying needs the `revision` of the deck the person sees;
+if the deck is not the one the suggestion was made for, the answer is 409 `deck_changed` unless `although_changed` is sent. Suggestions
+are kept with the notes and tags of the deck: they follow a new name or folder, deletion and its undo, and the backup, not a copy of
+the deck. At most 30 may be open per deck, texts have at most 400 characters and are plain text; the last 20 decisions are kept.
+A stop of the server in the middle of applying or undoing leaves the deck and the suggestion as before, or both changed.
+
+A whole new deck is proposed with `POST /deck-proposals` (`write`): `name`, `asked`, `reason`, `main`, `extra`, `side`. It is in no list of
+decks before a person makes a deck of it with `POST /deck-proposals/{id}/apply` (`name`, `folder`; it never replaces a deck), or dismisses it
+(`.../dismiss`). `.../undo` takes either back; the deck is removed only if its cards and details are as they were, otherwise 409 `deck_changed`.
+Undoing the change of the deck itself (`POST /undo`) opens a suggestion or a proposal again too.
+At most 10 may be open. `GET /deck-copies?collection=` lists the cards of a collection with the copies no other deck uses (`free`): every saved
+deck counts as built, except the one named with `deck`.
+
+Every change of a deck or a deck folder answers with `undo_id` (null: nothing changed). `POST /undo` with it as `operation_id`
+takes the whole change back, also much later, or says why not (409); see "Undo of decks" in `docs/History.md`. `last_change` of a
+deck is the latest change of its cards, if it still is as that change left it.
 
 Decks have a `revision` in the answer and in `ETag`. `PUT /decks/{name}` with an old one as `If-Match` answers 412 with
 the deck as it is now in `current`.
@@ -157,37 +178,38 @@ collection (`file#number`) has no record: a second time it says 409 `already_und
 
 | Area | Routes |
 | --- | --- |
-| Collections | `GET/POST /collections`, `GET/PATCH /collections/{f}` (name, description), `DELETE /collections/{f}` (**admin**), `POST /collections/{f}/rename` (`new_name`, `display_name`), `GET /collections/{f}/export` (full JSON, `schema_version: 1`; `download=true` for a file) |
-| Cards and entries | `GET/POST /collections/{f}/cards`, `GET/PATCH/DELETE /collections/{f}/cards/{card_id}`, `PATCH /collections/{f}/entries` (`{entry, changes}`: condition, language, edition, storage, position, quantity, purchase price/date, market value; merges into a matching stack), `POST /collections/{f}/entries/move` (`{entry, to_storage, to_position, quantity}`), `POST /collections/{f}/batch` (`add`/`set`/`remove`/`edit`/`move`, up to 1000, all or nothing, one history operation) |
+| Collections | `GET/POST /collections`, `POST /collections/sample` (a new one of random cards; answers its `file`), `GET/PATCH /collections/{f}` (name, description), `DELETE /collections/{f}` (**admin**), `POST /collections/{f}/rename` (`new_name`, `display_name`), `GET /collections/{f}/export` (full JSON, `schema_version: 1`; `download=true` for a file) |
+| Cards and entries | `GET/POST /collections/{f}/cards`, `GET/PATCH/DELETE /collections/{f}/cards/{card_id}`, `PATCH /collections/{f}/entries` (`{entry, changes, copies, printing}`: condition, language, edition, storage, position, quantity, purchase price/date, market value; merges into a matching stack; `copies` changes only so many of the stack; `printing` (`set_code`, `rarity`, `image_id`) corrects the printing, and cost, dates and links of scans stay), `POST /collections/{f}/entries/move` (`{entry, to_storage, to_position, quantity}`), `POST /collections/{f}/batch` (`add`/`set`/`remove`/`edit`/`move`, up to 1000, all or nothing, one history operation; `new_storage` is made first and undone with it), `GET /collections/{f}/last-changes` (when each card and printing was changed last) |
 | Storage | `GET/POST /collections/{f}/storage`, `GET/PATCH/DELETE /collections/{f}/storage/{name}` (a rename moves the cards; delete unassigns them or `remap_to`), `GET/POST /collections/{f}/storage/{name}/image` (JPEG/PNG/GIF/WebP as the multipart field `file` or the raw body, max 10 MB, else `413`; stored under a generated name; the replaced image is deleted) |
-| Decks | `GET /decks` (filters, `collection` for ownership), `GET /decks/tree`, `POST /decks`, `POST /decks/import` (`ydk` text or an `https://ygoprodeck.com/deck/...` `url`; redirects only within ygoprodeck.com, page max 2 MB), `GET/PUT /decks/{name}`, `DELETE /decks/{name}` (**admin**), `PATCH /decks/{name}/metadata`, `POST /decks/{name}/rename|move|duplicate`, `GET /decks/{name}/ownership?collection=`, `GET /decks/{name}/export?format=ydk|csv|json|cardmarket&scope=full|missing&collection=` |
-| Deck folders | `GET/POST/PATCH /deck-folders`, `POST /deck-folders/rename`, `DELETE /deck-folders?path=&mode=move_to_main|delete_contents` (**admin**) |
+| Decks | `GET /decks` (filters, `collection` for ownership, `*` for all collections together, `summary=true` for what is in each deck), `GET /decks/{name}/summary`, `POST /decks/summary` (cards that need not be saved), `GET /decks/{name}/pull-list?collection=`, `GET /decks/tree` (`problem` on `main`: why notes and tags are missing), `POST /decks`, `POST /decks/import` (`ydk` text or an `https://ygoprodeck.com/deck/...` `url`; redirects only within ygoprodeck.com, page max 2 MB; `?preview=true` saves nothing, `keep_both` saves under a free name), `POST /decks/bulk-move`, `POST /decks/bulk-delete` (**admin**), `POST /decks/restore` (brings deleted decks back with folder, notes and tags, unchanged; takes `undo` of the answer to a deletion), `GET/PUT /decks/{name}`, `DELETE /decks/{name}` (**admin**), `PATCH /decks/{name}/metadata`, `POST /decks/{name}/rename|move|duplicate`, `GET/POST /decks/{name}/suggestions` (see below), `GET /decks/{name}/ownership?collection=`, `GET /decks/{name}/export?format=ydk|csv|json|cardmarket&scope=full|missing&collection=` |
+| Proposed decks, free copies | `GET/POST /deck-proposals`, `POST /deck-proposals/{id}/apply|dismiss|undo`, `GET /deck-copies?collection=` (see above) |
+| Deck folders | `GET/POST/PATCH /deck-folders`, `POST /deck-folders/rename`, `DELETE /deck-folders?path=&mode=move_to_main|delete_contents` (**admin**; only decks are moved or deleted: with other files in it the folder stays, and `left` names them; `errors`: decks that stayed, with the reason) |
 | Settings | **admin** only: `GET /settings`, `PATCH /settings/app`, `PATCH /settings/scanner`. Only allow-listed, non-secret settings; credentials are never returned or accepted |
 | Catalog | `GET /db/cards`, `/db/cards/{id}`, `/db/sets`, `/db/sets/{code}`; `POST /db/import/card|set` (**admin**) |
 | Catalog administration | **admin** for changes: overlay (`GET/PUT /db/overlay`, `GET /db/overlay/summary`), migration (`GET /db/overlay/migration`, report, run, possible deletions), reviewed update (`POST /db/update/check`, `POST /db/update/apply`, `POST /db/update/undo`; reads `GET /db/update`, `GET /db/update/items`: read), `POST /db/refresh`, card/variant/set edits under `/db/cards` and `/db/sets/{prefix}`, `GET/PUT /banlists`, `POST /banlists/refresh`. Full table: [Catalog routes](#catalog-card-database-routes) |
-| History | `GET /history`, `/history/status`, `/history/{id}`, `/history/{id}/full` (see `docs/History.md`), `POST /history/legacy-import?dry_run=` (**admin**, legacy changelogs into history) |
-| Scan | `GET /scan/status`, `POST /scan`, `POST /scan/{scan_id}/commit` (see "Photo scan" below) |
+| History | `GET /history/events`, `/history/events/{id}`, `/history/totals` (what happened, for people), `GET /history`, `/history/status`, `/history/{id}`, `/history/{id}/full` (see `docs/History.md`), `POST /history/legacy-import?dry_run=` (**admin**, legacy changelogs into history) |
+| Scan | `GET /scan/status`, `POST /scan`, `POST /scan/{scan_id}/commit` (see "Photo scan" below). For developers, **admin**: `GET /scan/lab`, `POST /scan/lab/analyse`, `/scan/lab/labels?card_id=` (keeps the picture with the right answer), `/scan/lab/benchmark` (a job), `/scan/lab/index`; its camera: `/scan/lab/recordings` with `/{id}/chunks` and `/{id}/end`, `POST /scan/lab/picture`, `PUT/DELETE /scan/lab/picture/{id}`; `GET /scan/lab/scanner` has the last decisions about camera pictures and the limits, `PUT /scan/lab/limits/{name}` changes one until the app restarts (see `docs/CardScanning.md`) |
 | Scan session | `/scan/session`, `/scan/captures`, `/scan/items`: the list of the scan page; see `ScanSession.md` |
 | Review | `/review/items`, `/review/groups`, `/review/batch`: questions about scanned cards; see `ScanSession.md` |
-| Prices | `GET /prices/history`, `GET /prices/latest`, `POST /prices/points`, `POST /prices/points/batch` (see "Prices" below) |
+| Prices | `GET /prices/history`, `GET /prices/latest`, `POST /prices/points`, `POST /prices/points/batch`, imports from files and addresses (see "Prices" below) |
 | Web app data | Whole tables as columns, for clients that keep a copy: `GET /app/manifest` (current versions), `GET /app/catalog/{version}/cards`, `/printings`, `/texts?language=`, `GET /app/prices/{version}`, `GET /app/vocabulary` (names and short forms of rarities, conditions, languages), `GET /collections/{f}/compact` (every stack; send `If-None-Match` to get `304` if nothing changed). An old version answers `404` with code `version_changed`; then ask for the manifest again. `GET /app/search?q=` finds cards in spite of typing errors. `GET/PATCH /preferences`: the last choices of the web app |
 | Purchases | `GET/POST /purchases`, `GET /purchases/summary`, `GET /purchases/cards/{card_id}`, `GET/PUT/DELETE /purchases/{id}` (see "Purchases" below) |
-| Ledger | `GET/POST /ledger/transactions`, `GET/PUT/DELETE /ledger/transactions/{id}`, `POST /ledger/transactions/{id}/receive`, `GET /ledger/lots`, `/ledger/balance`, `/ledger/operations`, `/ledger/status`, `POST /ledger/undo`, admin: `GET/POST /ledger/repair`, `POST /ledger/missing/accept` (see `docs/Ledger.md`) |
+| Ledger | `GET/POST /ledger/transactions`, `GET/PUT/DELETE /ledger/transactions/{id}`, `POST /ledger/transactions/{id}/receive`, `GET /ledger/results`, `GET /ledger/items/{ref}`, `POST /ledger/opening-amount`, `GET /ledger/lots`, `/ledger/balance`, `/ledger/operations`, `/ledger/status`, `POST /ledger/undo`, admin: `GET/POST /ledger/repair`, `POST /ledger/missing/accept` (see `docs/Ledger.md`) |
 | Import drafts | `GET/POST /imports`, `GET/PATCH/DELETE /imports/{id}`, `GET /imports/{id}/rows`, `PATCH .../rows/{row}`, `POST .../rows/batch`, `GET .../rows/{row}/printings`, `GET /imports/{id}/removals`, `POST /imports/{id}/commit` (see `docs/ImportTools.md`) |
-| Undo | `GET /undo?scope=collection:<file>` or `ledger` (what can be undone, newest first), `POST /undo` with `operation_id` or `scope` (the latest). Takes back everything an action changed, or nothing (409) |
+| Undo | `GET /undo?scope=collection:<file>`, `deck:<folder/name>` or `ledger` (what can be undone, newest first), `POST /undo` with `operation_id` or `scope` (the latest). Takes back everything an action changed, or nothing (409) |
 | Interrupted actions | `GET /operations/pending`, `POST /operations/{id}/resolve` with `keep` or `take_back` (see `docs/Ledger.md`) |
 | Sealed products | `GET/POST /sealed/products`, `GET/PUT/DELETE /sealed/products/{id}`, `POST .../stock`, `POST .../unpack` (case into boxes), `GET .../contents-proposal` |
-| Openings | `GET/POST /openings`, `GET/PATCH/DELETE /openings/{id}`, `POST /openings/suggest`, `/openings/assign`, `/openings/cards/move`, `/openings/cards/release`, `PATCH /openings/cards/{pull_id}`, `GET/PUT /openings/scan-target`, `PUT /openings/{id}/packs/{n}`, `POST /openings/{id}/packs/take-out`, `/packs/put-back`, `/prices`, `/contents`, `/finish`, `/reopen`, latest event `GET /openings/events/latest` |
-| Images | `GET /images/{filename}` (read: one file from `data/images`, name `<digits>[_high].jpg|png` only, else `400`; `404` if missing or not an image; `X-Image-Source` header when the sync knows its source), `GET /images/sync` (**admin**: status and last report), `POST /images/sync` (**admin**: `{dry_run: true, high_res, max_downloads, max_lookups, yugipedia, konami, wait}`; `202` in the background or the report with `wait`; `409` while one runs), `POST /images/sync/cancel` (**admin**). See `docs/Settings.md`, "Card images" |
-| Jobs | `GET /jobs` (what runs in the background, then the last run of each kind: `state`, `step`, `done`, `total`, `counts`), `GET /jobs/{id}`, `POST /jobs/{id}/cancel` (409 `not_cancellable` if the work cannot stop halfway). The topic `jobs` of `/live` sends the same while it runs |
-| Kept edits | Edits that could not be saved when the app stopped: `GET /recovery` (when they were made and which stacks they change), `GET /recovery/{name}/file`, `POST /recovery/{name}/restore` with `{maybe_saved, overwrite}` (409 `maybe_saved` or `save_conflict` asks first), `DELETE /recovery/{name}` |
-| Backup | **admin** only: `GET /backup/export?images=true|false&allow_pending_migration=false|true` (zip download; `409` while the catalog migration is not done, unless allowed), `POST /backup/restore?mode=replace|merge&dry_run=true|false` (the zip as the body; dry run by default), `GET/POST /backup/automatic` (the one from before the last update). See `docs/Settings.md` |
+| Openings | `GET/POST /openings`, `GET/PATCH/DELETE /openings/{id}`, `POST /openings/suggest`, `/openings/assign`, `/openings/cards/scan` (collection and pack at once), `/openings/cards/hold`, `/openings/cards/drop`, `/openings/cards/take-out`, `/openings/cards/move`, `/openings/cards/release`, `PATCH /openings/cards/{pull_id}`, `GET/PUT /openings/scan-target`, `PUT /openings/{id}/packs/{n}`, `POST /openings/{id}/packs/take-out`, `/packs/put-back`, `/prices`, `/contents`, `/finish`, `/reopen`, latest event `GET /openings/events/latest` |
+| Images | `GET /images/{filename}` (read: one file from `data/images`, name `<digits>[_high].jpg|png` only, else `400`; `404` if missing or not an image; `X-Image-Source` header when the sync knows its source), `GET /images/sync` (**admin**: status and last report), `POST /images/sync` (**admin**: `{dry_run: true, high_res, max_downloads, max_lookups, yugipedia, konami, wait}`; `202` in the background or the report with `wait`; `409` while one runs), `POST /images/sync/cancel` (**admin**), `POST /images/sets` (**admin**: `{source}`: `ygoprodeck` for the list of sets and missing set pictures, `yugipedia` for its pictures in their place; `202` with the job). See `docs/Settings.md`, "Card images" |
+| Jobs | `GET /jobs` (what runs in the background, then the last run of each kind: `state`, `step`, `done`, `total`, `counts`), `GET /jobs/{id}`, `POST /jobs/{id}/cancel` (**admin**, like starting updates; 409 `not_cancellable` if the work cannot stop halfway). The topic `jobs` of `/live` sends the same while it runs |
+| Kept edits | Edits that could not be saved when the app stopped: `GET /recovery` (when they were made and which stacks they change), `GET /recovery/{name}/file`, `POST /recovery/{name}/restore` with `{maybe_saved, overwrite}` (409 `maybe_saved` or `save_conflict` asks first), `DELETE /recovery/{name}` (**admin**: for good) |
+| Backup | **admin** only: `GET /backup/export?images=true|false&allow_pending_migration=false|true` (zip download; `409` while the catalog migration is not done, unless allowed), `POST /backup/restore?mode=replace|merge&dry_run=true|false` (the zip as the body; dry run by default), `GET/POST /backup/automatic` (the one of the last update; `after_update` says that it was made after the new version had started). See `docs/Settings.md` |
 
 Every change is recorded in the history with the calling key as actor. A key's mutating request is one history batch: its correlation id is returned in the `X-OpenYuGi-Correlation-Id` response header (a client may propose one in the request header of the same name, 8–64 letters, digits, `-`, `_`; it is accepted only if no other key used it), so `GET /history?correlation_id=...` finds exactly that call's entries. Conflicts give `409`
 (name taken, nothing changed), missing things `404`. Values are checked: `language` is a code the
 UI knows (`EN`, `DE`, `FR`, `IT`, `ES`, `PT`, `JP`, `KR`, ...), `purchase_date` an ISO date
 (`2026-12-01`) or date-time, and copies can only be added to a storage location that exists;
-otherwise `422` with the reason (for a batch, prefixed by the operation's index).
+otherwise `422` with the reason (for a batch, with the name of the card, and the operation in `field`, such as `operations.0`).
 
 CSV exports guard against spreadsheet formula injection: a card name that starts with `=`, `+`, `-`
 or `@` gets a leading `'` (so `=HYPERLINK(...)` becomes `'=HYPERLINK(...)`). Strip it if you parse the CSV yourself;
@@ -336,7 +358,7 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | `POST /api/v1/db/duplicates/undo` | Undo a merge (`{"language", "merge_id"}`, default the last) |
 | `POST /api/v1/db/refresh` | Advanced: the old raw download (`{"language": "en"}`), not reviewed; local edits are re-applied; `409` if the overlay file is damaged. Prefer `/db/update` |
 | `POST /api/v1/db/cards` | Add a custom card (`name`, `type`, optional `id`, text and stats) |
-| `PATCH /api/v1/db/cards/{id}` | Edit card fields (`name`, `desc`, `atk`, `def`, `level`, `archetype`, ...) |
+| `PATCH /api/v1/db/cards/{id}` | Edit card fields (`name`, `desc`, `atk`, `def`, `level`, `archetype`, ...). Send the `undo` of the answer to `POST /api/v1/db/cards/{id}/undo` to take the edit back; `409` if the card was edited again |
 | `DELETE /api/v1/db/cards/{id}` | Delete a card (stays deleted after refreshes) |
 | `POST /api/v1/db/cards/{id}/variants` | Add a variant (`set_code`, `set_rarity`, optional `set_name`, `image_id`) |
 | `PATCH /api/v1/db/cards/{id}/variants/{variant_id}` | Edit a variant (`set_code`, `set_rarity`, `image_id`, `cardmarket_url`); `409` if it would duplicate another printing |
@@ -345,8 +367,8 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | `POST /api/v1/db/sets/{prefix}/rarities` | Add a rarity to every card of a set (`{"rarity": "Starlight Rare"}`) |
 | `DELETE /api/v1/db/sets/{prefix}` | Delete every variant of a set |
 | `POST /api/v1/db/import/card`, `POST /api/v1/db/import/set` | Import from Yugipedia (`{"url": ...}`) |
-| `GET /api/v1/banlists`, `GET /api/v1/banlists/{name}` | Banlist names and one banlist |
-| `PUT /api/v1/banlists/{name}` | Create or replace a banlist (`{"cards": {"<id>": "Forbidden"}, "date"?, "type"?, "max_points"?}`) |
+| `GET /api/v1/banlists`, `GET /api/v1/banlists/{name}` | Banlist names (`?details=true`: with date, kind and size) and one banlist |
+| `PUT /api/v1/banlists/{name}` | Create or replace a banlist (`{"cards": {"<id>": "Forbidden"}, "date"?, "type"?, "max_points"?}`). Unknown values and the names of the official lists are refused |
 | `POST /api/v1/banlists/refresh` | Download the TCG, OCG, Goat and Genesys banlists again |
 
 ```bash
@@ -364,6 +386,12 @@ Price history keeps every price as a point with its **source**, **currency**, **
 - `GET /prices/latest?…` (read): the newest point of each matching series.
 - `POST /prices/points` (write): one point; invalid points return 422.
 - `POST /prices/points/batch` (write): up to 5000 points; invalid ones are listed in `rejected`, the rest are stored.
+- `POST /prices/imports` (write): price files as multipart fields `file` (up to 200, 120 MB together): Cardmarket price guides (JSON, CSV), with the product list if you have it, and saved product pages (HTML). Fields `day` (else the date in the file, else today), `overwrite` (default `true`: replace prices of that day), `daily` and `offers` (what to take from product pages). All prices are saved together or none; `left_out_rows` says which rows fit no card.
+  Only euros are saved: prices that name another currency are left out, and a file that names none answers `currency_unknown`; ask, then send it again with `currency=EUR`. A date that can be read in two ways, such as 12/01/2026, answers `day_unknown`; send `day`. Product numbers of Cardmarket are matched as the nightly update does. The link of a saved Cardmarket page goes into the card database.
+- `POST /prices/imports/address` (write): the same from a public web address (`{"address", "day", "overwrite", "daily", "offers"}`; 60 MB, 60 seconds). Private network addresses are refused, also after a redirect; `site_refused` means that the site does not serve programs: save the page and send the file.
+- `POST /prices/imports/pages` (write): load the Cardmarket page of every printing with a link whose price is older than 5 days, one after the other. The answer is a job; it ends if the site refuses programs. `GET` (read) says how many links there are.
+- `POST /prices/imports/ygoprodeck` (write): record the prices of the card database for a day. Nothing is fetched.
+- `GET /prices/imports` (read) and `POST /prices/imports/{id}/undo` (write): the last 10 imports, and putting back the prices from before. Prices that changed again since stay (`kept`); then the import does not count as undone and can be undone again.
 
 Validation: price positive and at most 1,000,000; currency from a fixed list (EUR, USD, GBP, CHF, JPY, …); date not in the future; source is a known source (`manual`, `cardmarket-priceguide`, `cardmarket-chart`, `cardmarket-offer`, `cardmarket-purchase`, `purchase`, `ygoprodeck-cardmarket`, `ygoprodeck-tcgplayer`, `ygoprodeck-setprice`, `legacy-daily`) or `agent:<name>` for agents. A point more than 5× above or below the series' nearest earlier value (or the nearest later one if there is none) is stored with `"flag": "outlier"` and its index is returned in `outliers`. One value is kept per series and timestamp: writing the same date again replaces it.
 
@@ -382,16 +410,16 @@ Storage: `data/prices/price_history.json`. The legacy `daily_card_pricing.json` 
 
 ## Automatic updates (`/api/v1/updates`)
 
-`GET /updates` (read) shows jobs and sources; `PATCH /updates` (admin) sets `enabled`, `contact` and `sources`;
+`GET /updates` (read) shows jobs and sources; `PATCH /updates` (admin) sets `enabled`, `catalog` (automatic card database updates), `contact`, `sources` and `thin_prices_after_days`;
 `POST /updates/run` (admin) queues `{"jobs": ["prices_cardmarket"]}` or, with `{}`, all jobs; `GET /updates/prices`
-(read) lists collected price days, gaps and the newest exchange rate. Details: [Updates.md](Updates.md).
+(read) lists collected price days, gaps, the space used and the newest exchange rate. Details: [Updates.md](Updates.md).
 
 ## Purchases (`/api/v1/purchases`)
 
 - `GET /purchases` (read): orders, newest first, plus totals; filters `platform`, `seller`, `since`, `until`, `card_id`, `q`.
 - `GET /purchases/summary`, `GET /purchases/{id}`, `GET /purchases/cards/{card_id}?variant_id=…` (purchase history and cost basis).
-- `POST /purchases` (write): record an order; 409 when the platform's order id was already recorded (`?allow_duplicate=true` overrides; orders whose import was undone are ignored). Card items with a price and an order date also become `purchase` price points. An item's `collection` must name an existing collection (422 otherwise); `condition` and `language` use the collection API's values. Recording an order adds no cards: an item is linked for `remove_cards` only when it is sent with `"added_to_collection": true` (the caller added those cards itself).
+- `POST /purchases` (write): record an order; 409 when the platform's order id was already recorded (`?allow_duplicate=true` overrides; orders whose import was undone are ignored). Card items with a price and an order date also become `purchase` price points. An item's `collection` must name an existing collection (422 otherwise); `condition` and `language` use the collection API's values. Recording an order adds no cards: an item is linked for `remove_cards` only when it is sent with `"added_to_collection": true` (the caller added those cards itself). With an `Idempotency-Key`, repeating the request records it once.
 - `PUT /purchases/{id}` (write): replace an order's fields.
-- `DELETE /purchases/{id}?remove_cards=true|false` (write): `remove_cards` is required. `true` also removes the cards the order added to its collections; `false` keeps them. Orders whose import was undone (`"status": "undone"`) never remove cards. The order's purchase price points are removed with it.
+- `DELETE /purchases/{id}?remove_cards=true|false` (write): `remove_cards` is required. `true` also removes the cards the order added to its collections; `false` keeps them. Only copies that are certainly of this order are removed: from the storage of the item, or where the history shows they were moved. If copies came to that storage after some had left it, nobody can tell them apart, and they stay. Copies that cannot be found for certain stay and are named in `warnings`. Orders whose import was undone (`"status": "undone"`) never remove cards. The order's purchase price points are removed with it. All of it is one operation: `POST /undo` with the `operation_id` of the answer brings back order, cards (condition, language, edition, price, date, place) and price points. If the same stacks were changed since, the undo answers 409, names the change to undo first, and everything stays as it is. If another price was recorded for the same day, or the order was recorded again since, `warnings` of the undo says so. Accepts `Idempotency-Key`.
 
-Storage: `data/purchases/purchases.json`.
+The ledger is the only store ([Ledger.md](Ledger.md)): every purchase recorded there is listed here too, with `source: "ledger"` if it did not come through this route. An order without a date or without items is kept as a note and does not count as copies or cost. `unit_price` 0 means "unknown" unless `total` equals the sum of all items, shipping and fees. An order whose copies were sold or opened cannot be deleted (409, nothing is changed). Orders of the older file `data/purchases/purchases.json` are listed until they are moved; that file is never written. Order PDFs are in `data/purchases/attachments/`.

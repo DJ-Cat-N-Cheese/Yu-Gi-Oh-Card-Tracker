@@ -1,11 +1,12 @@
 import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { askAgainNow, isServerAway } from "../api/connection";
 import { ApiError } from "../api/errors";
 import { say } from "../ui/say";
 import type { QueryArea } from "./keys";
 import { refresh } from "./refresh";
-import { type Attempt, hasFile, LEFT, newKey, type NotSaved, Tries } from "./tries";
+import { type Attempt, hasFile, LEFT, newKey, NO_CONNECTION, NOT_SENT, type NotSaved, Tries } from "./tries";
 
 /** Add to the call of a change: `{ body, headers: once }`. */
 export type Once = {
@@ -76,7 +77,7 @@ export function useChange<Input, Output>(options: Options<Input, Output>) {
     };
   }, [tries]);
 
-  const isOpen = last?.problem.saved === "unknown";
+  const isOpen = tries.unknown() !== undefined; // whatever the note says; every change to `tries` sets the note too
   useEffect(() => {
     if (!isOpen) return;
     // Loading the page anew forgets the key; the browser asks first.
@@ -110,6 +111,15 @@ export function useChange<Input, Output>(options: Options<Input, Output>) {
   const run = useCallback(
     (input: Input) => {
       if (running.current) return;
+      if (isServerAway() && !tries.isOpen(input)) {
+        askAgainNow(); // it may be back, and the next press then works
+        const open = tries.unknown(); // its note stays, and with it "Try again" for it
+        const problem = open ? NOT_SENT : NO_CONNECTION;
+        if (mounted.current) setLast(open ?? { input, problem });
+        if (open || !mounted.current) say(problem.text, { bad: true });
+        latest.current.onNotSaved?.(problem, input);
+        return;
+      }
       running.current = true;
       setLast(tries.unknown());
       mutate(tries.attempt(input, latest.current.send));

@@ -4,7 +4,7 @@ Put cards under a camera one after the other. OpenYuGi recognises each one on yo
 
 ## What you need
 
-* **A Mac.** Recognition uses the text reader that is part of macOS. From the source it also needs the Xcode command line tools (`xcode-select --install`); the packaged app brings the helper along. **Windows and Linux have no text reader yet:** the scan page says so, and everything else in OpenYuGi works there.
+* **A Mac, or Windows or Linux with more patience.** On a Mac recognition uses the text reader that is part of macOS. From the source it also needs the Xcode command line tools (`xcode-select --install`); the packaged app brings the helper along. Windows and Linux use docTR: about three seconds per picture on a fast computer, about 3 GB of memory while scanning, and more cards that you confirm.
 * **A camera** with 1080p or more, near enough that you can read the small set code in the picture. Browsers allow the camera only on `localhost` or over HTTPS.
 * **Even light from the side.** The most common trouble is a lamp reflected on the lower edge of the card, where the set code is.
 * **Card pictures** in `data/images`. A name is accepted only together with the artwork or the printed set code.
@@ -27,6 +27,7 @@ A card is ready only if its name, set code, rarity, language and edition are all
 | No card is found | Show the whole card on a plain background of another colour |
 | Many questions about the set code | Go closer, hold still, wait for the focus; move the lamp until the lower edge has no reflection |
 | "Getting text recognition ready" | Wait; it happens once after an update |
+| "A simpler one helps out" | The accurate text reader of macOS does not answer. Scanning goes on with a weaker one, so more cards need your confirmation. It changes back by itself |
 | "The scanner is paused" | Text recognition did not answer three times. It is tried again every minute; no picture is lost |
 | Every card is a question, on Windows or Linux | The text reader there (docTR) is slower, and what it reads of the printing is only proposed. The first scan downloads 165 MB |
 | Fewer sure set codes than before | The small print network may be missing. It is made once in the background and needs `python-doctr[torch]` and an internet connection |
@@ -34,3 +35,47 @@ A card is ready only if its name, set code, rarity, language and edition are all
 ## From another program
 
 One photo can be sent to `POST /api/v1/scan`, see [REST API](API.md#photo-scan).
+
+## Private field recording on a development Mac
+
+For developers, on the page **Scan lab** (`/scan/lab`, a session or key with the scope `admin`). It is off until the
+private folder exists on the computer that runs the scanner: `mkdir -m 700 ~/.openyugi-field-preview` (macOS and Linux
+only). Open the camera there; browsers allow it only with https or on the computer itself.
+
+* **Take picture** asks the scanner about the present picture. During a recording the picture and the answer are kept
+  with it.
+* **Share picture** keeps the present picture in `latest.json`, about twice a second, for up to 60 minutes. It is
+  removed when you stop, when the page is closed, and when no new one arrives for 15 seconds.
+* **Record** saves the video of the camera, without sound. Aim for 1080p at 15 to 30 pictures a second and keep private
+  things out of view. In the background a browser can slow the video down.
+* **Stop recording** sends what still waits, and then says **Saved**. Leaving the page does the same; closing the tab,
+  a full disk or a minute without connection leave an incomplete recording with `camera.partial`.
+
+The scan page itself is not recorded: a recording has the pictures taken in the lab, not those the hands-free
+scanner took or turned down.
+
+One recording runs at a time for up to 30 minutes. Budget 4 Mbit/s for the video
+plus transfer overhead and scan JPEGs. Recording can end sooner at 2 GiB per run,
+4 GiB across runs, or 1 GiB remaining disk space. Excess buffering stops recording
+instead of delaying the scanner. Runs stay in
+`~/.openyugi-field-preview/recordings/<session>/` until manually removed. Files
+are private to the Mac user. Removing the preview or stopping preview sharing
+does not delete recordings.
+
+### Inspect and replay a run
+
+The unrotated stream is in `camera.webm` or `camera.mp4`. In `events.jsonl`,
+`start` and `chunk` include dimensions, scanner rotation and, when available,
+source fps, displayed fps and encoder timecode. Displayed fps measures browser
+playback and can drop in a hidden tab. Check encoded frames with
+`ffprobe -count_frames -show_streams camera.webm`. Multiple transport chunks can
+share one video blob timestamp. Use `browser_ms` minus the start value to align
+captures, `previous_ms` for the preceding JPEG, and `epoch_ms` for the client wall
+clock. Server timestamps and gate times are Unix seconds.
+
+An `attempt` is a picture the scanner was asked about. Recordings of the old scan page also have the pictures that
+were turned down, with the reason, and the frame before.
+Join to `result` by `attempt_id` and `request_id`. Results can arrive after the
+video ends. These are recognition outputs, not the final collection edits.
+The optional `finish` object records visual signals, suggestions and the reason
+separately from the scanner's rarity. It excludes the full OCR response.

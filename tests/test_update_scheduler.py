@@ -275,7 +275,70 @@ def test_a_wrong_clock_or_a_damaged_state_file_does_not_block(make, tmp_path):
 
 def test_the_new_modules_do_not_need_nicegui():
     code = ("import sys; import src.services.update_scheduler, src.services.sources, src.services.updates, "
-            "src.services.price_collection, src.services.update_lock; sys.exit('nicegui' in sys.modules)")
+            "src.services.price_collection, src.services.update_lock, src.services.yugipedia_sets, src.services.catalog_updates; sys.exit('nicegui' in sys.modules)")
     done = subprocess.run([sys.executable, "-c", code], check=False, capture_output=True, text=True,
                           cwd=Path(__file__).parent.parent)
     assert done.returncode == 0, done.stderr
+
+
+def test_the_collector_waits_during_heavy_work_and_is_back_afterwards():
+    import gc
+
+    from src.services.offload import heavy, without_collector
+
+    async def work():
+        with pytest.raises(ZeroDivisionError):
+            await heavy(lambda: 1 / 0)
+        return await asyncio.gather(heavy(gc.isenabled), heavy(gc.isenabled))
+
+    assert asyncio.run(work()) == [False, False] and gc.isenabled()
+    gc.disable()
+    try:
+        with without_collector():
+            pass
+        assert not gc.isenabled()  # as it was
+    finally:
+        gc.enable()
+        gc.unfreeze()
+
+
+@pytest.mark.parametrize("trouble", ["stopped", "start", "end"])
+def test_both_pages_hear_how_a_run_ended_whatever_went_wrong(make, monkeypatch, trouble):
+    told = []
+    working = asyncio.Event()
+
+    async def work(_progress):
+        if trouble == "stopped":
+            working.set()
+            await asyncio.sleep(60)
+
+    s = make([job("a", work)], listener=told.append)
+    record = s._record
+
+    def full(key, **values):
+        if ("last_started" in values) if trouble == "start" else ("last_success" in values):
+            raise OSError(28, "No space left on device")
+        record(key, **values)
+
+    if trouble != "stopped":
+        monkeypatch.setattr(s, "_record", full)
+
+    async def go():
+        task = asyncio.create_task(s.run_job("a"))
+        if trouble == "stopped":
+            await working.wait()
+            task.cancel()
+        with pytest.raises((asyncio.CancelledError, OSError)):
+            await task
+
+    asyncio.run(go())
+    assert s.running is None and [t["state"] for t in told] == ["running", "cancelled" if trouble == "stopped" else "failed"]
+    assert trouble == "stopped" or "No space left" in told[-1]["error"]
+
+
+def test_the_jobs_page_also_hears_of_a_run_that_took_the_app_down(make):
+    told = []
+    s = make([job("a", counting())], listener=told.append)
+    s._record("a", unfinished=True)
+    s._count_crashes()
+    assert [(t["state"], t["error"]) for t in told] == [("failed", state(s, "a")["last_error"])]

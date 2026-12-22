@@ -2,7 +2,9 @@
 
 import json
 import os
-from types import SimpleNamespace
+import sys
+from collections import deque
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -10,10 +12,10 @@ from src.core import live
 from src.core.persistence import persistence
 from src.services import scan_session as module
 from src.services.review_queue import ReviewQueueService
-from src.services import scan_core
+from src.services import lab_scanner, scan_core
 from src.services.scan_core import Known, ScanCore
 from src.services.review_desk import Answer, ReviewDesk
-from src.services.scan_session import PictureKept, SessionError
+from src.services.scan_session import PictureKept, SessionError, acting_device
 from tests.scan_helpers import EngineError, ReaderUnavailable, Scanner, catalog, frame, in_threads, jpeg, seen, shows, value
 
 
@@ -88,7 +90,7 @@ def one(scanner):
 
 
 def test_nothing_is_the_same_for_all_cards_at_the_start(scanner):
-    assert scanner.session.state.settings.same_for_all.model_dump() == {"language": None, "first_edition": None}
+    assert scanner.session.state.settings.same_for_all.model_dump() == {"language": None, "first_edition": None, "mixed_editions": False}
     scanner.scan(shows(seen(card_id=2, **UNREAD)))
     assert (one(scanner).state, one(scanner).question, one(scanner).first_edition) == ("needs_review", "edition", None)
 
@@ -152,8 +154,8 @@ def waiting(scanner):
 
 @pytest.mark.parametrize("before", [True, False])
 @pytest.mark.parametrize("read, first, state", [
-    (value(None), True, "needs_review"), (value(None), False, "needs_review"),  # a mixed pile: nothing speaks for this card
-    (value(None, options=(False,)), True, "needs_review"), (value(None, options=(False,)), False, "needs_review"),
+    (value(None), True, "needs_review"), (value(None), False, "ready"),  # a mixed pile: nothing speaks for a 1st Edition
+    (value(None, options=(False,)), True, "needs_review"), (value(None, options=(False,)), False, "ready"),
     (value(None, options=(True,)), True, "ready"), (value(None, options=(True,)), False, "needs_review"),
     (value(False, "suggested"), False, "ready"), (value(True, "suggested"), True, "ready"),
 ])
@@ -239,6 +241,29 @@ def test_the_catalog_is_known_right_after_a_start_and_while_it_is_updated(monkey
     assert core.one_artwork(2)
     service._cards_cache.clear()
     assert core.one_artwork(2)
+
+
+def test_a_card_goes_where_the_page_said_when_its_picture_was_taken(scanner):
+    """Also if it is read, or arrives, after the next place was chosen (G2-S-01)."""
+    scanner.session.update_settings({"defaults": {"storage": "Old", "condition": "Good"}, "auto_slot": {"enabled": True}})
+    scanner.engine.answers += [shows(seen("a")), shows(seen("b")), shows(seen("c")), shows(seen("d"))]
+    scanner.send(placement="1")
+    scanner.session.update_settings({"defaults": {"storage": "New", "condition": "Mint"}})
+    scanner.send(placement="2", place={"condition": "Good", "storage": "Old"})  # sent late
+    scanner.send(placement="3", place={"condition": "Mint", "storage": None})
+    scanner.send(placement="4")
+    scanner.work()
+    assert [(item.storage, item.condition, item.position) for item in scanner.items()] == [
+        ("Old", "Good", None), ("Old", "Good", None), (None, "Mint", None), ("New", "Mint", "P1-S1")]
+
+
+def test_an_unread_picture_that_becomes_a_question_keeps_its_place(scanner):
+    scanner.session.update_settings({"defaults": {"storage": "Old"}})
+    scanner.engine.answers += [EngineError("x")] * 9
+    scanner.send(capture_id="u")
+    scanner.session.update_settings({"defaults": {"storage": "New"}})
+    scanner.work()
+    assert scanner.session.item(scanner.session.ask_about("u")).storage == "Old"
 
 
 def test_a_skipped_card_is_not_answered_with_the_others(scanner):
@@ -469,6 +494,38 @@ def test_only_one_device_sends(scanner):
     assert session.camera_now().name == "Tablet"
 
 
+def test_a_card_laid_down_before_a_pause_or_a_take_over_is_taken(scanner):
+    session = scanner.session
+    session.take_camera("phone", "Phone")
+    session.update_settings({"paused": True})
+    assert scanner.send()["reason"] == "paused" and scanner.send(camera="held")["accepted"] and scanner.send(camera="holds")["accepted"]
+    session.take_camera("tablet", "Tablet", take_over=True)
+    seen = session.camera_now().seen
+    assert scanner.send()["reason"] == "other_camera" and scanner.send(camera="held")["accepted"] and scanner.send(camera="holds")["accepted"]
+    assert (session.camera_now().id, session.camera_now().seen) == ("tablet", seen), "it does not hold the camera for the tablet"
+    session.release_camera("tablet")
+    assert scanner.send(camera="held")["accepted"] and session.camera_now() is None, "a late picture does not take the camera again"
+    assert scanner.send(camera="holds")["accepted"] and session.camera_now().id == "phone"
+
+
+def test_a_card_read_after_the_pause_does_not_wait_for_a_better_picture(scanner):
+    scanner.session.update_settings({"paused": True})
+    scanner.scan(shows(seen(set_code=value("AAA-EN001", "suggested")), more=True), camera="held")
+    assert [item.state for item in scanner.items()] == ["needs_review"]
+
+
+def test_more_copies_are_one_step(scanner):
+    scanner.scan(shows(seen()))
+    first = scanner.session.item("a")
+    session = scanner.session
+    session.edit(["a"], {"condition": "Good"}, seen={"a": first.revision}, more_copies=29)
+    assert len(scanner.items("ready")) == 30 and {item.condition for item in scanner.items("ready")} == {"Good"}
+    assert len({item.id for item in scanner.items()}) == 30
+    refused(lambda: session.edit(["a"], {}, seen={"a": first.revision}, more_copies=1), "item_changed")
+    session.undo()
+    assert [(item.id, item.condition) for item in scanner.items("ready")] == [("a", first.condition)]
+
+
 def test_many_pictures_at_the_same_moment(scanner):
     results = in_threads(*[lambda n=n: scanner.session.submit(f"p{n % 4}", jpeg(n % 4), {}, "phone") for n in range(12)])
     assert all(result["accepted"] for result in results)
@@ -591,7 +648,43 @@ def test_undo_goes_back_step_by_step_and_never_over_a_later_change(scanner):
     session.undo()
     assert session.item("a").condition == "Near Mint"
     session.mark_saved(["a"], "op", "main.json")
-    assert "saving" in refused(session.undo, "cannot_undo").args[0]
+    assert "saving" in refused(lambda: session.undo(first["id"]), "cannot_undo").args[0]
+    assert refused(session.undo, "is_a_save").current == {"operation_id": "op"}  # the latest thing done is the save, nothing before it
+
+
+def test_each_device_is_offered_what_it_did_itself(scanner):
+    session = scanner.session
+    scanner.scan(shows(seen("a")))
+    acting_device.set("desk")
+    session.edit(["a"], {"condition": "Good"})
+    scanner.scan(shows(seen("b")))
+    assert [s["summary"].split()[0] for s in session.undo_list(device="desk")] == ["Changed"]
+    assert [(s["summary"].split()[0], s["possible"]) for s in session.undo_list(device="phone")] == [("Scanned", True), ("Scanned", False)]
+    assert session.undo_list(device="tablet") == [] and len(session.undo_list()) == 3
+    acting_device.set(None)
+
+
+def test_what_was_only_said_for_all_can_be_told_from_what_was_read(scanner):
+    session = scanner.session
+    scanner.scan(shows(seen("a", card_id=2, **UNREAD)))
+    session.update_settings({"same_for_all": {"first_edition": False}})
+    scanner.scan(shows(seen("b", card_id=2, **UNREAD)))
+    scanner.scan(shows(seen("c", card_id=2, first_edition=value(False))))
+    assert [item.for_all for item in scanner.items()] == [("edition",), ("edition",), ()]
+    session.edit(["a"], {"first_edition": True})
+    assert session.item("a").for_all == ()
+
+
+def test_mixed_editions_end_the_one_question_and_the_one_answer(scanner):
+    session = scanner.session
+    scanner.scan(shows(seen(card_id=2, **UNREAD)))
+    assert session.counts()["asks_edition"] == 1
+    session.update_settings({"same_for_all": {"mixed_editions": True}})
+    assert session.counts()["asks_edition"] == 0 and one(scanner).question == "edition"
+    session.update_settings(FIRST)
+    assert not session.state.settings.same_for_all.mixed_editions
+    session.update_settings({"same_for_all": {"mixed_editions": True}})
+    assert session.state.settings.same_for_all.first_edition is None
 
 
 def test_clearing_can_be_undone_however_many_cards_follow(scanner, monkeypatch):
@@ -824,3 +917,22 @@ def test_nothing_is_taken_over_while_the_older_pages_exist(tmp_path):
     (tmp_path / "scans").mkdir()
     (tmp_path / "scans" / "scans_temp.json").write_text(json.dumps([{"card_id": 1, "set_code": "AAA-EN001", "rarity": "Common"}]))
     assert not Scanner(tmp_path, take_over=False).items()
+
+
+def test_the_scan_lab_hears_of_every_picture_and_can_change_the_pace(tmp_path, monkeypatch):
+    monkeypatch.setattr(lab_scanner, "_decisions", deque(maxlen=5))
+    monkeypatch.setattr(lab_scanner, "_limits", {})
+    monkeypatch.setattr(lab_scanner, "_changed", {})
+    core = ModuleType("core")
+    core.ScanSession = SimpleNamespace(LIMITS={"SLOW": (0.5, 10.0), "UNKNOWN": (0, 1)})
+    monkeypatch.setitem(sys.modules, "src.services.scanner.core.session", core)
+    scanner, pace = Scanner(tmp_path), []
+    scanner.engine.set_limits = pace.append
+    light = SimpleNamespace(sharpness=88.0, brightness=120.0, glare=0.0, problems=())
+    scanner.scan([frame("a", light=light), SimpleNamespace(type="item", item=seen("a"))])
+    scanner.scan([frame(None, accepted=False, reason="no_card", light=light)])
+    refused, used = lab_scanner.decisions()
+    assert (refused["used"], refused["reason"], refused["card"]) == (False, "no_card", None)
+    assert (used["used"], used["reason"], used["card"], used["measured"]["sharpness"]) == (True, None, seen("a").name, 88)
+    assert [limit["name"] for limit in lab_scanner.limits()] == ["SLOW"]
+    assert lab_scanner.change("SLOW", 4) and pace == [{"SLOW": 4.0}]

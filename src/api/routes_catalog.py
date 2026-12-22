@@ -8,23 +8,40 @@ scope; reads need ``read``. See docs/Catalog.md.
 
 from __future__ import annotations
 
+import asyncio
 import re
-from typing import Any, Dict, List, Literal, Optional
+from collections import Counter
+from typing import Any, Dict, List, Literal, Optional, Union
 
-from fastapi import Body, Depends, HTTPException, Query, status
+from fastapi import Body, Depends, HTTPException, Query, Request, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.api import uploads
 from src.api.common import ADMIN, _io_bound, make_router
+from src.api.errors import NOTHING_SAVED, ApiError
+from src.api.models_decks import BanListContent, BanListInfo
+from src.api.routes_pictures import _TOO_LARGE as TOO_LARGE, _picture_from as picture_from
+from src.api.models_catalog import (DeletionsChanged, DoubledCards, MergeResult, MergeUndone, MigrationReview, MigrationStatus)
+from src.core import ydk
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet
 from src.services.catalog_duplicates import DuplicatePasscodeError
-from src.services import catalog_overlay
+from src.services import catalog_overlay, deck_rules
+from src.services.catalog_base import CatalogGuardError
 from src.services.banlist_service import banlist_service
+from src.services.catalog_edits import AlreadyUndone, EditRefused, edited_parts
+from src.services.sources import Unreadable, reason
+from src.services import card_pictures, catalog_migration, updates
+from src.services.image_sync import MAX_IMAGE_BYTES
+from src.services.remote_picture import TIMEOUT_SECONDS
 from src.services.ygo_api import CatalogMigrationDeferred, VariantConflict, ygo_service
 
 router = make_router("catalog")
 
 LANGUAGE_PATTERN = r"^[a-z]{2}$"
-_BANLIST_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.\-]{0,99}$")
+# A list may be called "Goat, our house rules"; letters of every language, no character that means something in a path.
+_BANLIST_NAME = re.compile(r"^\w(?:[\w ,'()&+!.\-]{0,98}[\w)!+])?$")
 
 
 def _language(language: str = Query("en", pattern=LANGUAGE_PATTERN, description="Card database language")) -> str:
@@ -118,6 +135,7 @@ class RarityAdd(BaseModel):
 class CountResponse(BaseModel):
     count: int
     message: str
+    undo_id: Optional[str] = Field(None, description="For ``POST /db/edits/{edit_id}/undo``")
 
 
 class PossibleDeletionsAction(BaseModel):
@@ -170,6 +188,16 @@ def _conflict(exc: VariantConflict) -> HTTPException:
                          detail={"message": str(exc), "conflicts": exc.conflicts})
 
 
+async def _saved(language: str, summary: str, work: Any) -> Any:
+    """``(result, undo_id)`` of a change by hand."""
+    try:
+        return await updates.catalog_updates.edits.change(language, summary, work)
+    except catalog_overlay.OverlayError as exc:
+        raise _overlay_unreadable(exc) from exc
+    except DuplicatePasscodeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
 def _overlay_unreadable(exc: Exception) -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
 
@@ -210,7 +238,29 @@ async def get_overlay_summary() -> Dict[str, Any]:
             "languages": catalog_overlay.summarize(doc)}
 
 
-@router.get("/db/overlay/migration", response_model=Dict[str, Any])
+class BakedEdit(BaseModel):
+    card_id: int
+    name: Optional[str]
+    kind: str = Field(description="card, field, variant_add or variant_edit")
+    field: Optional[str] = None
+    variant_id: Optional[str] = None
+    set_code: Optional[str] = None
+
+
+class BakedEdits(BaseModel):
+    language: str
+    total: int
+    items: List[BakedEdit] = Field(description="The first 500")
+
+
+@router.get("/db/overlay/baked", response_model=BakedEdits)
+async def get_baked_edits(language: str = Depends(_language)) -> Dict[str, Any]:
+    """Local edits that an older version also wrote into the base card database (#643). Harmless while the
+    overlay holds them; the next refresh takes them out of the base."""
+    return await ygo_service.baked_edits(language)
+
+
+@router.get("/db/overlay/migration", response_model=MigrationStatus, response_model_exclude_unset=True)
 async def get_migration_status(language: str = Depends(_language)) -> Dict[str, Any]:
     """Whether the one-time overlay migration ran (``status``: pending, deferred, done).
     Backups (#572) should only export an overlay whose status is ``done``."""
@@ -226,7 +276,18 @@ async def get_migration_report(language: str = Depends(_language)) -> Dict[str, 
     return report
 
 
-@router.post("/db/overlay/migration/possible-deletions", response_model=Dict[str, Any], dependencies=ADMIN)
+@router.get("/db/overlay/migration/possible-deletions", response_model=MigrationReview, dependencies=ADMIN)
+async def list_possible_deletions(language: str = Depends(_language), offset: int = Query(0, ge=0),
+                                  limit: int = Query(200, ge=1, le=5000)) -> Any:
+    """Printings and cards that the sources have and the old database did not: perhaps deleted on purpose."""
+    rows = catalog_migration.possible_deletions(await _io(ygo_service.migration_report, language))
+    states = dict(Counter(row.get("state", "pending") for row in rows))
+    rows.sort(key=lambda row: row.get("state", "pending") != "pending")
+    return {"language": language, "items": [{**row, "card": None} for row in rows[offset:offset + limit]],
+            "total": len(rows), "states": states}
+
+
+@router.post("/db/overlay/migration/possible-deletions", response_model=DeletionsChanged, dependencies=ADMIN)
 async def resolve_possible_deletions(request: PossibleDeletionsAction,
                                      language: str = Depends(_language)) -> Dict[str, Any]:
     """Apply, dismiss or undo possible deletions from the migration report. The migration
@@ -240,7 +301,7 @@ async def resolve_possible_deletions(request: PossibleDeletionsAction,
         raise _overlay_unreadable(exc) from exc
 
 
-@router.post("/db/overlay/migration", response_model=Dict[str, Any], dependencies=ADMIN)
+@router.post("/db/overlay/migration", response_model=MigrationStatus, response_model_exclude_unset=True, dependencies=ADMIN)
 async def run_migration(language: str = Depends(_language)) -> Dict[str, Any]:
     """Run the migration now (it also runs at startup and at the first refresh)."""
     try:
@@ -405,13 +466,13 @@ class DuplicateUndoRequest(BaseModel):
     merge_id: Optional[str] = None
 
 
-@router.get("/db/duplicates", response_model=Dict[str, Any])
+@router.get("/db/duplicates", response_model=DoubledCards, response_model_exclude_unset=True)
 async def duplicates_report(language: str = Depends(_language)) -> Dict[str, Any]:
     """Passcodes listed more than once in the card database: copies, differences, printings, merged card."""
     return await ygo_service.duplicate_report(language)
 
 
-@router.post("/db/duplicates/merge", response_model=Dict[str, Any], dependencies=ADMIN)
+@router.post("/db/duplicates/merge", response_model=MergeResult, response_model_exclude_unset=True, dependencies=ADMIN)
 async def duplicates_merge(request: DuplicateMergeRequest = Body(DuplicateMergeRequest())) -> Dict[str, Any]:
     """Merge each duplicated passcode into one card: every printing (variant ids kept) and artwork, per field
     the Yugipedia-confirmed value; local edits still apply on top. Default ``dry_run``; undo with
@@ -424,7 +485,7 @@ async def duplicates_merge(request: DuplicateMergeRequest = Body(DuplicateMergeR
         raise _overlay_unreadable(exc) from exc
 
 
-@router.post("/db/duplicates/undo", response_model=Dict[str, Any], dependencies=ADMIN)
+@router.post("/db/duplicates/undo", response_model=MergeUndone, response_model_exclude_unset=True, dependencies=ADMIN)
 async def duplicates_undo(request: DuplicateUndoRequest = Body(DuplicateUndoRequest())) -> Dict[str, Any]:
     """Undo a duplicate merge (default the last one): the copies are put back."""
     try:
@@ -444,8 +505,10 @@ async def refresh_database(request: RefreshRequest = Body(RefreshRequest())) -> 
         await ygo_service.fetch_card_database(request.language)
     except catalog_overlay.OverlayError as exc:
         raise _overlay_unreadable(exc) from exc
+    except CatalogGuardError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {exc}") from exc
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {reason(exc)}") from exc
     cards, variants = await ygo_service.get_database_counts(request.language)
     return RefreshResponse(language=request.language, cards=cards, variants=variants)
 
@@ -453,40 +516,86 @@ async def refresh_database(request: RefreshRequest = Body(RefreshRequest())) -> 
 # --------------------------------------------------------------------------- cards
 
 
-@router.post("/db/cards", response_model=ApiCard, status_code=status.HTTP_201_CREATED, dependencies=ADMIN)
-async def create_custom_card(request: CustomCardCreate, language: str = Depends(_language)) -> ApiCard:
+class SavedCard(ApiCard):
+    undo_id: Optional[str] = Field(None, description="For ``POST /db/edits/{edit_id}/undo``; missing if nothing was changed")
+
+
+class SavedPrinting(ApiCardSet):
+    undo_id: Optional[str] = None
+
+
+@router.post("/db/cards", response_model=SavedCard, status_code=status.HTTP_201_CREATED, dependencies=ADMIN)
+async def create_custom_card(request: CustomCardCreate, language: str = Depends(_language)) -> Any:
     data = request.model_dump(exclude_unset=True, by_alias=True, mode="json")
     try:
-        return await ygo_service.create_custom_card(data, language)
+        card, undo_id = await _saved(language, f"{request.name} added", lambda: ygo_service.create_custom_card(data, language))
+        return {**card.model_dump(mode="json", by_alias=True), "undo_id": undo_id}
     except ValueError as exc:
         detail = str(exc)
         code = status.HTTP_409_CONFLICT if "already exists" in detail else status.HTTP_400_BAD_REQUEST
         raise HTTPException(status_code=code, detail=detail) from exc
 
 
-@router.patch("/db/cards/{card_id}", response_model=ApiCard, dependencies=ADMIN)
+class CardEditUndo(BaseModel):
+    """What an edit changed. Send it to ``POST /db/cards/{card_id}/undo`` to take the edit back."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    changed: CardFieldsUpdate
+    before: CardFieldsUpdate
+    corrected: List[str] = Field(description="Those of the fields that had a local edit before")
+
+
+class EditedCard(SavedCard):
+    undo: Optional[CardEditUndo] = Field(None, description="Missing if nothing was changed")
+
+
+def _values(values: Dict[str, Any], names: List[str]) -> CardFieldsUpdate:
+    return CardFieldsUpdate(**{name: values.get(name) for name in names})
+
+
+@router.post("/db/cards/{card_id}/undo", response_model=ApiCard, dependencies=ADMIN)
+async def undo_card_edit(card_id: int, request: CardEditUndo, language: str = Depends(_language)) -> ApiCard:
+    """Take back an edit of card fields: the values before it. ``409`` if the card was edited again since."""
+    changed, before = (one.model_dump(exclude_unset=True, by_alias=True, mode="json") for one in (request.changed, request.before))
+    if not before or set(changed) != set(before):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="changed and before must name the same fields")
+    try:
+        return await ygo_service.undo_card_fields(card_id, changed, before, request.corrected, language)
+    except KeyError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card not found in database") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@router.patch("/db/cards/{card_id}", response_model=EditedCard, dependencies=ADMIN)
 async def update_card_fields(card_id: int, request: CardFieldsUpdate,
-                             language: str = Depends(_language)) -> ApiCard:
+                             language: str = Depends(_language)) -> Any:
     fields = request.model_dump(exclude_unset=True, by_alias=True, mode="json")
     if not fields:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No fields to change")
+    before = (await _card(card_id, language)).model_dump(mode="json", by_alias=True)
+    corrected = await ygo_service.corrected_fields(card_id, language)
     try:
-        return await ygo_service.update_card_fields(card_id, fields, language)
+        card, undo_id = await _saved(language, "Card corrected", lambda: ygo_service.update_card_fields(card_id, fields, language))
     except KeyError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card not found in database") from None
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    after = card.model_dump(mode="json", by_alias=True)
+    changed = [name for name in fields if before.get(name) != after.get(name)]
+    undo = CardEditUndo(changed=_values(after, changed), before=_values(before, changed),
+                        corrected=[name for name in changed if name in corrected]) if changed else None
+    return JSONResponse(jsonable_encoder({**after, "undo_id": undo_id,
+                                          "undo": undo and undo.model_dump(exclude_unset=True, by_alias=True)}))
 
 
 @router.delete("/db/cards/{card_id}", response_model=CountResponse, dependencies=ADMIN)
 async def delete_card(card_id: int, language: str = Depends(_language)) -> CountResponse:
-    try:
-        deleted = await ygo_service.delete_card(card_id, language)
-    except DuplicatePasscodeError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    deleted, undo_id = await _saved(language, "Card deleted", lambda: ygo_service.delete_card(card_id, language))
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card not found in database")
-    return CountResponse(count=1, message="Card deleted")
+    return CountResponse(count=1, message="Card deleted", undo_id=undo_id)
 
 
 @router.delete("/db/cards/{card_id}/edits", response_model=CountResponse, dependencies=ADMIN)
@@ -495,67 +604,227 @@ async def forget_card_edits(card_id: int, part: Literal["fields", "variants", "a
                             language: str = Depends(_language)) -> CountResponse:
     """Drop local edits of a card from the overlay (e.g. a migrated text edit that was
     really an upstream errata), or with ``variant_id`` only that variant's add, edit or
-    deletion. The next refresh restores the upstream values. Custom cards: 400."""
+    deletion. The source's values show again at once. Custom cards: 400."""
     try:
-        found = await ygo_service.forget_card_edits(card_id, part, language, variant_id=variant_id)
+        found, undo_id = await _saved(language, "Own changes removed",
+                                      lambda: ygo_service.forget_card_edits(card_id, part, language, variant_id=variant_id))
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     if not found:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No local edits of this kind")
     what = f"variant {variant_id}" if variant_id else part
-    return CountResponse(count=1, message=f"Local {what} edits forgotten; a refresh restores upstream values")
+    return CountResponse(count=1, message=f"Local {what} edits forgotten; the source's values apply again",
+                         undo_id=undo_id)
 
 
-@router.post("/db/cards/{card_id}/variants", response_model=ApiCardSet,
+@router.post("/db/cards/{card_id}/variants", response_model=SavedPrinting,
              status_code=status.HTTP_201_CREATED, dependencies=ADMIN)
-async def add_variant(card_id: int, request: VariantCreate, language: str = Depends(_language)) -> ApiCardSet:
+async def add_variant(card_id: int, request: VariantCreate, language: str = Depends(_language)) -> Any:
     await _card(card_id, language)
     set_name = request.set_name or await ygo_service.get_set_name_by_code(request.set_code) or "Custom Set"
     try:
-        variant = await ygo_service.add_card_variant(
+        variant, undo_id = await _saved(language, f"{request.set_code} added", lambda: ygo_service.add_card_variant(
             card_id=card_id, set_name=set_name, set_code=request.set_code,
             set_rarity=request.set_rarity, set_rarity_code=request.set_rarity_code,
             set_price=request.set_price, image_id=request.image_id, language=language,
-        )
-    except DuplicatePasscodeError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        ))
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     if variant is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Variant already exists")
-    return variant
+    return {**variant.model_dump(by_alias=True), "undo_id": undo_id}
 
 
-@router.patch("/db/cards/{card_id}/variants/{variant_id}", response_model=ApiCardSet, dependencies=ADMIN)
+class ArtworkRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    variant_ids: List[str] = Field(..., min_length=1, max_length=2000)
+    image_id: int = Field(..., gt=0)
+    as_new: bool = Field(False, description="Leave these printings as they are and add one with the artwork beside each")
+
+
+class SkippedPrinting(BaseModel):
+    set_code: str
+    set_rarity: str
+
+
+class ArtworkResult(BaseModel):
+    changed: int
+    skipped: List[SkippedPrinting] = Field(description="They would be the same as another printing of the card")
+    undo_id: Optional[str] = None
+
+
+@router.post("/db/cards/{card_id}/artwork", response_model=ArtworkResult, dependencies=ADMIN)
+async def set_artwork(card_id: int, request: ArtworkRequest, language: str = Depends(_language)) -> Any:
+    """One artwork for several printings of a card."""
+    card = await _card(card_id, language)
+    known = {v.variant_id for v in card.card_sets}
+    if not set(request.variant_ids) <= known:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="One of the printings is not there any more")
+    done, undo_id = await _saved(language, "Artwork changed", lambda: ygo_service.set_artwork(
+        card_id, request.variant_ids, request.image_id, request.as_new, language))
+    return {"changed": done["changed"], "undo_id": undo_id,
+            "skipped": [{"set_code": v.set_code, "set_rarity": v.set_rarity} for v in done["skipped"]]}
+
+
+@router.patch("/db/cards/{card_id}/variants/{variant_id}", response_model=SavedPrinting, dependencies=ADMIN)
 async def update_variant(card_id: int, variant_id: str, request: VariantUpdate,
-                         language: str = Depends(_language)) -> ApiCardSet:
+                         language: str = Depends(_language)) -> Any:
     changes = request.model_dump(exclude_unset=True)
     if not changes:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No fields to change")
     card = await _card(card_id, language)
     current = _variant(card, variant_id)
     try:
-        ok = await ygo_service.update_card_variant(
+        ok, undo_id = await _saved(language, f"{current.set_code} changed", lambda: ygo_service.update_card_variant(
             card_id=card_id, variant_id=variant_id,
             set_code=changes.get("set_code") or current.set_code,
             set_rarity=changes.get("set_rarity") or current.set_rarity,
             image_id=changes["image_id"] if "image_id" in changes else current.image_id,
             language=language,
             cardmarket_url=changes.get("cardmarket_url"),
-        )
+        ))
     except VariantConflict as exc:
         raise _conflict(exc) from exc
     if not ok:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Variant not found")
-    return _variant(await _card(card_id, language), variant_id)
+    return {**_variant(await _card(card_id, language), variant_id).model_dump(by_alias=True), "undo_id": undo_id}
 
 
 @router.delete("/db/cards/{card_id}/variants/{variant_id}", response_model=CountResponse, dependencies=ADMIN)
 async def delete_variant(card_id: int, variant_id: str, language: str = Depends(_language)) -> CountResponse:
-    _variant(await _card(card_id, language), variant_id)
-    if not await ygo_service.delete_card_variant(card_id, variant_id, language):
+    printing = _variant(await _card(card_id, language), variant_id)
+    deleted, undo_id = await _saved(language, f"{printing.set_code} deleted",
+                                    lambda: ygo_service.delete_card_variant(card_id, variant_id, language))
+    if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Variant not found")
-    return CountResponse(count=1, message="Variant deleted")
+    return CountResponse(count=1, message="Variant deleted", undo_id=undo_id)
+
+
+# --------------------------------------------------------------------------- one card for its form, own changes
+
+
+class RemovedPrinting(BaseModel):
+    variant_id: str
+    set_code: str
+    set_rarity: str
+
+
+class CardEntry(BaseModel):
+    card: Optional[ApiCard] = Field(description="Null: deleted by hand")
+    is_own: bool = Field(description="Added by hand; no source has it")
+    fields: List[str] = Field(description="Values changed by hand")
+    printings: Dict[str, Literal["add", "edit", "delete"]] = Field(description="Printings changed by hand, by their id")
+    removed: List[RemovedPrinting]
+    languages: List[str] = Field(description="Of the card databases on this server")
+    in_collections: Optional[List[str]] = Field(description="Its printings of which a collection has copies; null: a collection could not be read")
+
+
+class OwnCard(BaseModel):
+    card_id: int
+    name: str
+    image_id: Optional[int]
+    is_own: bool
+    deleted: bool
+    fields: List[str]
+    added: int
+    edited: int
+    removed: int
+
+
+class OwnSet(BaseModel):
+    set: Optional[str]
+    renamed_to: Optional[str] = Field(description="Null: deleted")
+    at: Optional[str]
+
+
+class OwnChanges(BaseModel):
+    cards: List[OwnCard]
+    sets: List[OwnSet]
+    total: int
+
+
+class EditUndone(BaseModel):
+    id: str
+    summary: str
+
+
+@router.get("/db/cards/{card_id}/entry", response_model=CardEntry)
+async def get_card_entry(card_id: int, language: str = Depends(_language)) -> Any:
+    """A card with everything that can be changed about it, and what of it was changed by hand."""
+    cards = await ygo_service.load_card_database(language)
+    card = next((c for c in cards if c.id == card_id), None)
+
+    def read() -> Any:
+        try:
+            used = updates.catalog_updates.printings_in_collections()
+        except (OSError, ValueError):
+            used = None
+        return ygo_service.overlay.language(language)["cards"].get(str(card_id)), ygo_service.database_languages(), used
+
+    try:
+        entry, languages, used = await _io(read)
+    except (OSError, ValueError) as exc:
+        raise _overlay_unreadable(exc) from exc
+    if card is None and entry is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card not found in database")
+    return {"card": card, "languages": languages, **edited_parts(entry),
+            "in_collections": None if used is None else [s.variant_id for s in (card.card_sets if card else []) if s.variant_id in used]}
+
+
+PICTURE_FORM = {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {"type": "object", "properties": {
+    "file": {"type": "string", "format": "binary", "description": "The picture; or `link`"},
+    "link": {"type": "string", "description": "Address of the picture on the internet"}}}}}}}
+
+
+class PictureStored(BaseModel):
+    image_id: int = Field(description="Give it to a printing; before that nothing shows it")
+
+
+@router.post("/db/cards/{card_id}/pictures", response_model=PictureStored, status_code=status.HTTP_201_CREATED, dependencies=ADMIN,
+             openapi_extra=PICTURE_FORM)
+async def store_picture(card_id: int, request: Request, language: str = Depends(_language)) -> Any:
+    """Keep a new artwork of a card from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB)."""
+    await _card(card_id, language)
+    form = await uploads.read_form(request, MAX_IMAGE_BYTES, TOO_LARGE)
+    try:
+        async with asyncio.timeout(TIMEOUT_SECONDS):
+            picture = await picture_from(form, "")
+    except TimeoutError as exc:
+        raise ApiError(422, "The website took too long to answer.", "picture_not_loaded", field="link") from exc
+    if picture is None:
+        raise ApiError(422, "Choose a picture or enter a link.", "picture_missing", field="file")
+    try:
+        files = await _io(card_pictures.prepare_artwork, picture, None)
+    except card_pictures.UnusablePicture as exc:
+        raise ApiError(422, str(exc), "picture_unusable", field="file") from exc
+    return {"image_id": await _io(card_pictures.store_artwork, await ygo_service.load_card_database(language), *files)}
+
+
+@router.get("/db/edits", response_model=OwnChanges)
+async def get_own_changes(language: str = Depends(_language), offset: int = Query(0, ge=0),
+                          limit: int = Query(200, ge=1, le=5000)) -> Any:
+    """What is different from the sources because somebody changed it by hand."""
+    try:
+        own = await updates.catalog_updates.edits.own(language)
+    except (OSError, ValueError) as exc:
+        raise _overlay_unreadable(exc) from exc
+    return {"cards": own["cards"][offset:offset + limit], "sets": own["sets"], "total": len(own["cards"])}
+
+
+@router.post("/db/edits/{edit_id}/undo", response_model=EditUndone, dependencies=ADMIN)
+async def undo_edit(edit_id: str) -> Any:
+    """Take back one change by hand, completely; ``409`` with the reason if that is not possible any more."""
+    try:
+        return await updates.catalog_updates.edits.undo(edit_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc.args[0])) from exc
+    except AlreadyUndone as exc:
+        raise ApiError(409, str(exc), "already_undone") from exc
+    except (EditRefused, catalog_overlay.OverlayError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except Unreadable as exc:
+        raise HTTPException(status_code=503, detail=str(exc), headers=NOTHING_SAVED) from exc
 
 
 # --------------------------------------------------------------------------- sets
@@ -567,54 +836,80 @@ async def rename_set_prefix(prefix: str, request: PrefixRename, language: str = 
     if old == request.new_prefix:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="New prefix equals the old one")
     try:
-        count = await ygo_service.bulk_update_set_prefix(old, request.new_prefix, language)
+        count, undo_id = await _saved(language, f"{old} renamed to {request.new_prefix}",
+                                      lambda: ygo_service.bulk_update_set_prefix(old, request.new_prefix, language))
     except VariantConflict as exc:
         raise _conflict(exc) from exc
     if not count:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No variants with this set prefix")
-    return CountResponse(count=count, message=f"Renamed {count} variants from {old} to {request.new_prefix}")
+    return CountResponse(count=count, message=f"Renamed {count} variants from {old} to {request.new_prefix}", undo_id=undo_id)
 
 
 @router.post("/db/sets/{prefix}/rarities", response_model=CountResponse, dependencies=ADMIN)
 async def add_rarity_to_set(prefix: str, request: RarityAdd, language: str = Depends(_language)) -> CountResponse:
     target = _prefix(prefix)
-    count = await ygo_service.bulk_add_rarity_to_set(target, request.rarity, language)
-    return CountResponse(count=count, message=f"Added {count} {request.rarity} variants to {target}")
+    count, undo_id = await _saved(language, f"{request.rarity} added to {target}",
+                                  lambda: ygo_service.bulk_add_rarity_to_set(target, request.rarity, language))
+    return CountResponse(count=count, message=f"Added {count} {request.rarity} variants to {target}", undo_id=undo_id)
 
 
 @router.delete("/db/sets/{prefix}", response_model=CountResponse, dependencies=ADMIN)
 async def delete_set(prefix: str, language: str = Depends(_language)) -> CountResponse:
     target = _prefix(prefix)
-    count = await ygo_service.bulk_delete_set(target, language)
+    count, undo_id = await _saved(language, f"{target} deleted", lambda: ygo_service.bulk_delete_set(target, language))
     if not count:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No variants with this set prefix")
-    return CountResponse(count=count, message=f"Deleted {count} variants of {target}")
+    return CountResponse(count=count, message=f"Deleted {count} variants of {target}", undo_id=undo_id)
 
 
 # --------------------------------------------------------------------------- banlists
 
 
-@router.get("/banlists", response_model=List[str])
-async def list_banlists() -> List[str]:
-    return await _io(banlist_service.get_banlists)
+@router.get("/banlists", response_model=Union[List[str], List[BanListInfo]])
+async def list_banlists(
+    details: bool = Query(False, description="With date, kind and size instead of the names only"),
+) -> Union[List[str], List[BanListInfo]]:
+    if not details:
+        return await _io(banlist_service.get_banlists)
+    lists = await _io(deck_rules.ban_lists.all)
+    return [BanListInfo(**{name: getattr(entry, name) for name in BanListInfo.model_fields}) for entry in lists]
 
 
-@router.get("/banlists/{name}", response_model=Dict[str, Any])
-async def get_banlist(name: str) -> Dict[str, Any]:
-    name = _banlist_name(name)
+async def _banlist(name: str) -> BanListContent:
+    content = await banlist_service.load_banlist(name)
+    if not isinstance(content, dict) or not isinstance(content["cards"], dict):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="The file of this ban list has another form than the app knows")
+    cards = {str(card): str(value) for card, value in content["cards"].items()}
+    return BanListContent(**{key: content[key] for key in BanListContent.model_fields if key in content} | {"cards": cards})
+
+
+@router.get("/banlists/{name}", response_model=BanListContent, response_model_exclude_unset=True)
+async def get_banlist(name: str) -> BanListContent:
     if name not in await _io(banlist_service.get_banlists):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Banlist not found")
-    return await banlist_service.load_banlist(name)
+    return await _banlist(name)
 
 
-@router.put("/banlists/{name}", response_model=Dict[str, Any], dependencies=ADMIN)
-async def save_banlist(name: str, request: BanlistSave) -> Dict[str, Any]:
+@router.put("/banlists/{name}", response_model=BanListContent, response_model_exclude_unset=True, dependencies=ADMIN)
+async def save_banlist(name: str, request: BanlistSave) -> BanListContent:
     """Create or replace a banlist (file name ``<name>`` or ``<name>_<date>``)."""
     name = _banlist_name(name)
-    await banlist_service.save_banlist(name, request.cards, date=request.date,
+    if deck_rules.is_official(name):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=(
+            f"{deck_rules.split_name(name)[0]} is the name of an official list. Choose another name for your own"))
+    by_points = request.type == "genesys" or (request.type is None and "genesys" in name.lower())
+    read = deck_rules.points_of if by_points else deck_rules.limit_of
+    wrong = [f"{card}: {value}" for card, value in request.cards.items()
+             if ydk.card_id(card) is None or read(value.strip()) is None]
+    if wrong:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=(
+            f"Not understood: {', '.join(wrong[:3])}. "
+            + ("Points are whole numbers" if by_points else "Use Forbidden, Limited, Semi-Limited or Unlimited")))
+    cards = {card: value.strip() if by_points else deck_rules.usual_word(value) for card, value in request.cards.items()}
+    await banlist_service.save_banlist(name, cards, date=request.date,
                                        banlist_type=request.type, max_points=request.max_points)
-    saved = f"{name}_{request.date}" if request.date else name
-    return await banlist_service.load_banlist(saved)
+    return await _banlist(f"{name}_{request.date}" if request.date else name)
 
 
 @router.post("/banlists/refresh", response_model=List[str], dependencies=ADMIN)
@@ -623,7 +918,7 @@ async def refresh_banlists() -> List[str]:
     try:
         await banlist_service.fetch_default_banlists()
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {exc}") from exc
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {reason(exc)}") from exc
     if banlist_service.problems:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
                             detail=f"Not everything was refreshed: {'; '.join(banlist_service.problems)}")

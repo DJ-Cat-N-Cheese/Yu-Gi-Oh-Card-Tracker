@@ -77,6 +77,16 @@ class ImportUrlRequest(BaseModel):
     url: str = Field(..., min_length=1)
 
 
+class PrintingChoice(BaseModel):
+    set_code: str
+    set_rarity: str
+
+
+class ImportCardRequest(ImportUrlRequest):
+    language: str = Field("en", pattern="^[a-z]{2}$")
+    printings: Optional[List[PrintingChoice]] = Field(None, description="Only these of the page; default: all")
+
+
 class MessageResponse(BaseModel):
     message: str
 
@@ -102,6 +112,7 @@ class SetDetailResponse(BaseModel):
 class ImportResponse(BaseModel):
     success: bool
     message: str
+    undo_id: Optional[str] = Field(None, description="For ``POST /db/edits/{edit_id}/undo``")
 
 
 ChangeAction = Literal["ADD", "REMOVE", "SET"]
@@ -200,9 +211,18 @@ class EntryChanges(BaseModel):
         return values
 
 
+class PrintingModel(BaseModel):
+    set_code: str = Field(..., min_length=1, max_length=40)
+    rarity: str = Field(..., min_length=1, max_length=80)
+    image_id: Optional[int] = None
+
+
 class EntryEditRequest(BaseModel):
     entry: EntryRefModel
     changes: EntryChanges
+    copies: Optional[int] = Field(None, ge=1, description="Change only so many copies of the stack; omit for all")
+    printing: Optional[PrintingModel] = Field(None, description="They are copies of this printing of the card: a "
+                                              "correction, so cost, dates and links of scans stay")
 
 
 class EntryMoveRequest(BaseModel):
@@ -249,9 +269,28 @@ class BatchMove(EntryMoveRequest):
 BatchOperation = Annotated[Union[BatchAdd, BatchSet, BatchRemove, BatchEdit, BatchMove], Field(discriminator="op")]
 
 
+class StorageCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    type: str = Field("Box", min_length=1, max_length=50, description="Box, Binder, Sealed Product, ...")
+    description: str = ""
+    set_code: Optional[str] = None
+    layout_type: Literal["none", "binder", "box"] = "none"
+    pages: Optional[int] = Field(None, ge=1, le=1000)
+    rows: Optional[int] = Field(None, ge=1, le=20)
+    cols: Optional[int] = Field(None, ge=1, le=20)
+    dividers: List[str] = Field(default_factory=list)
+
+
 class BatchRequest(BaseModel):
-    operations: List[BatchOperation] = Field(..., min_length=1, max_length=1000)
+    operations: List[BatchOperation] = Field(..., min_length=1, max_length=10_000)
     description: Optional[str] = Field(None, max_length=200, description="Shown in the undo log")
+    new_storage: Optional[StorageCreateRequest] = Field(
+        None, description="Made before the operations. One undo takes back all of it; the storage only if it is empty then")
+
+
+class LastChanges(BaseModel):
+    cards: Dict[int, float]
+    printings: Dict[str, float] = Field(description="By ``variant_id``")
 
 
 class BatchResponse(BaseModel):
@@ -269,18 +308,6 @@ class CollectionExport(BaseModel):
 # --------------------------------------------------------------------------- storage (#571)
 
 
-class StorageCreateRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=100)
-    type: str = Field("Box", min_length=1, max_length=50, description="Box, Binder, Sealed Product, ...")
-    description: str = ""
-    set_code: Optional[str] = None
-    layout_type: Literal["none", "binder", "box"] = "none"
-    pages: Optional[int] = Field(None, ge=1, le=1000)
-    rows: Optional[int] = Field(None, ge=1, le=20)
-    cols: Optional[int] = Field(None, ge=1, le=20)
-    dividers: List[str] = Field(default_factory=list)
-
-
 class StorageUpdateRequest(BaseModel):
     """Fields to change; omitted fields stay. Renaming also updates every card entry stored there."""
 
@@ -293,6 +320,8 @@ class StorageUpdateRequest(BaseModel):
     rows: Optional[int] = Field(None, ge=1, le=20)
     cols: Optional[int] = Field(None, ge=1, le=20)
     dividers: Optional[List[str]] = None
+    renamed_dividers: Dict[str, Optional[str]] = Field(
+        default_factory=dict, description="Old to new names of dividers whose cards go along; null takes the cards out of the divider")
     image_path: Optional[str] = Field(None, description="File name of an uploaded image; null removes it")
 
 
@@ -306,10 +335,13 @@ DeckCardList = List[int]
 MAX_SECTION = 200  # hard cap per section; play limits (60/15/15) only produce warnings
 
 
+CardId = Annotated[int, Field(ge=1, le=2**31)]
+
+
 class DeckContent(BaseModel):
-    main: List[int] = Field(default_factory=list, max_length=MAX_SECTION)
-    extra: List[int] = Field(default_factory=list, max_length=MAX_SECTION)
-    side: List[int] = Field(default_factory=list, max_length=MAX_SECTION)
+    main: List[CardId] = Field(default_factory=list, max_length=MAX_SECTION)
+    extra: List[CardId] = Field(default_factory=list, max_length=MAX_SECTION)
+    side: List[CardId] = Field(default_factory=list, max_length=MAX_SECTION)
 
 
 class DeckCreateRequest(DeckContent):
@@ -384,6 +416,7 @@ class FolderNodeModel(BaseModel):
     color: str = ""
     icon: str = "folder"
     description: str = ""
+    problem: Optional[str] = Field(None, description="Only on `main`: why notes, tags and folder colours are missing right now")
     children: List["FolderNodeModel"] = Field(default_factory=list)
 
 
@@ -410,6 +443,8 @@ class FolderDeleteResponse(BaseModel):
     deleted: str
     mode: str
     moved: List[Dict[str, str]]
+    left: List[str] = Field([], description="Other files in the folder. If there are any, the folder stays with them")
+    errors: List[Dict[str, str]] = Field([], description="Decks that could not be moved or deleted: `folder`, `filename` and `error`")
 
 
 class OwnershipLineModel(BaseModel):

@@ -1038,7 +1038,7 @@ def _shortened(trail: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 def _loosened(record: Record, before: Link, change: str) -> Record:
     """Note that the link followed its copy, for undoing that change."""
-    step = {"change": change, "stock": True, "before": {"link": before}, "to": record["link"]}
+    step = {"change": change, "stock": True, "before": {"link": before, "printing": record["printing"]}, "to": record["link"]}
     return {**record, "trail": _shortened([*record["trail"], step]), "link_unclear": record["link"] is None}
 
 
@@ -1066,11 +1066,16 @@ def _moved(old: Record, event: Mapping[str, Any]) -> Record:
 
     record = _with_links(old, where)
     if step:
-        return {**record, "trail": [one for one in record["trail"] if one is not step], "link_unclear": False}
-    return record if record["link"] == old["link"] else _loosened(record, old["link"], event["change"])
+        return {**record, "trail": [one for one in record["trail"] if one is not step], "link_unclear": False,
+                "printing": step["before"].get("printing") or record["printing"]}
+    if record["link"] == old["link"]:
+        return record
+    record = _loosened(record, old["link"], event["change"])
+    now_shown = record["link"] and event.get("shows", {}).get(record["link"]["key"])
+    return {**record, "printing": printing_of(now_shown)} if now_shown else record
 
 
-_LINKED = ("link", "link_unclear", "trail", "redo")  # what following a save can change in a record
+_LINKED = ("link", "printing", "link_unclear", "trail", "redo")  # what following a save can change in a record
 
 
 def _reverted(old: Record, event: Mapping[str, Any], scans: Mapping[str, Dict[str, Any]]) -> Record:

@@ -22,7 +22,7 @@ from src.core.audit import audit
 from src.core.file_locks import lock_for
 from src.services.offload import io_bound
 from src.services.update_lock import UpdateLock
-from src.services.sources import SOURCES, SourceError, SourceStore, UpdateSettings, iso, now, parse_iso, read_json, write_json
+from src.services.sources import SOURCES, SourceError, SourceStore, UpdateSettings, iso, now, parse_iso, read_json, reason, write_json
 
 logger = logging.getLogger(__name__)
 
@@ -49,10 +49,11 @@ def switched_off() -> bool:
 class Job:
     key: str
     title: str
-    source: str  # the job rests while this source is off
+    source: Optional[str]  # the job rests while this source is off; None: works only with data that is here
     every: timedelta
     run: Callable[[Progress], Awaitable[Optional[Dict[str, Any]]]]
     due: Optional[Callable[[datetime, Optional[datetime]], bool]] = None  # a finer rule than ``every``
+    setting: Optional[str] = None  # a switch of its own in the settings
 
 
 class UpdateScheduler:
@@ -91,7 +92,7 @@ class UpdateScheduler:
     # status --------------------------------------------------------------
 
     def _usable(self, job: Job, settings: Dict[str, Any]) -> bool:
-        return settings["sources"][job.source]
+        return (job.source is None or settings["sources"][job.source]) and (job.setting is None or settings[job.setting])
 
     def _is_due(self, job: Job, entry: Dict[str, Any], moment: datetime) -> bool:
         retry = parse_iso(entry.get("retry_at"))
@@ -121,7 +122,8 @@ class UpdateScheduler:
                 **{k: entry.get(k) for k in ("last_started", "last_success", "last_error", "retry_at", "result")},
             })
         return {
-            "enabled": settings["enabled"] and not switched_off(), "contact": settings["contact"], "active": self._task is not None,
+            "enabled": settings["enabled"] and not switched_off(), "catalog": settings["catalog"],
+            "contact": settings["contact"], "active": self._task is not None,
             "problem": self.store.write_problem() or self.trouble,
             "other_process": self.lock.held_by_other, "running": self.running, "jobs": jobs,
             "sources": [{
@@ -144,7 +146,7 @@ class UpdateScheduler:
         settings = self.settings.get()
         chosen = [k for k in dict.fromkeys(keys or self.jobs) if self._usable(self.jobs[k], settings)]
         if keys and set(chosen) != set(keys):
-            raise ValueError("The source of this job is switched off")
+            raise ValueError("This job or its source is switched off")
         for key in chosen:
             if key not in self.queue and key != self.running:
                 self.queue.append(key)
@@ -159,15 +161,14 @@ class UpdateScheduler:
         job = self.jobs[key]
         async with self._one:
             self.running, self.progress = key, ""
-            started = self.clock()
             self._tell(job, "running")
-            await io_bound(self._record, key, last_started=iso(started), unfinished=True)
-            actor = Actor(kind="system", name="automatic updates", source="system")
+            ended: Dict[str, Any] = {"state": "cancelled"}  # told in every case, or the jobs page shows it as running
             try:
-                with acting_as(actor), audit.batch(job.title, source="system", correlation_id=str(uuid.uuid4())):
-                    result = await job.run(self._report) or {}
-                values = {"last_success": iso(self.clock()), "last_error": None, "retry_at": None, "failures": 0,
-                          "result": result}
+                await io_bound(self._record, key, last_started=iso(self.clock()), unfinished=True)
+                values = await self._work(job)
+                await io_bound(self._record, key, unfinished=False, **values)
+                ended = {"state": "failed" if values["last_error"] else "done", "error": values["last_error"], "result": values.get("result")}
+                return values
             except asyncio.CancelledError:  # an orderly stop: go on right after the next start
                 try:
                     self._record(key, unfinished=False)
@@ -175,16 +176,25 @@ class UpdateScheduler:
                     logger.warning("The stop of the update %s could not be noted: %s", key, exc)
                 raise
             except Exception as exc:
-                failures, retry = self._next_try((await io_bound(self._state)).get(key) or {})
-                if isinstance(exc, SourceError) and exc.retry_at:
-                    retry = exc.retry_at  # the source layer already backs off
-                logger.warning("Automatic update %s failed: %s", key, exc, exc_info=not isinstance(exc, SourceError))
-                values = {"last_error": str(exc)[:500] or type(exc).__name__, "retry_at": iso(retry), "failures": failures}
+                ended = {"state": "failed", "error": f"The result could not be saved: {getattr(exc, 'strerror', None) or exc}"}
+                raise
             finally:
                 self.running, self.progress = None, ""
-            await io_bound(self._record, key, unfinished=False, **values)
-            self._tell(job, "failed" if values["last_error"] else "done", error=values["last_error"], result=values.get("result"))
-            return values
+                self._tell(job, **ended)
+
+    async def _work(self, job: Job) -> Dict[str, Any]:
+        """What to note about the run. A failure of the job is a result too."""
+        actor = Actor(kind="system", name="automatic updates", source="system")
+        try:
+            with acting_as(actor), audit.batch(job.title, source="system", correlation_id=str(uuid.uuid4())):
+                result = await job.run(self._report) or {}
+            return {"last_success": iso(self.clock()), "last_error": None, "retry_at": None, "failures": 0, "result": result}
+        except Exception as exc:
+            failures, retry = self._next_try((await io_bound(self._state)).get(job.key) or {})
+            if isinstance(exc, SourceError) and exc.retry_at:
+                retry = exc.retry_at  # the source layer already backs off
+            logger.warning("Automatic update %s failed: %s", job.key, exc, exc_info=not isinstance(exc, SourceError))
+            return {"last_error": reason(exc), "retry_at": iso(retry), "failures": failures}
 
     def _next_try(self, entry: Dict[str, Any]) -> Tuple[int, datetime]:
         failures = int(entry.get("failures") or 0) + 1
@@ -196,8 +206,9 @@ class UpdateScheduler:
             if key in self.jobs and entry.get("unfinished"):
                 failures, retry = self._next_try(entry)
                 logger.warning("The app ended in the middle of the update %s; next try after %s", key, iso(retry))
-                self._record(key, unfinished=False, failures=failures, retry_at=iso(retry),
-                             last_error="The app ended in the middle of this update")
+                error = "The app ended in the middle of this update"
+                self._record(key, unfinished=False, failures=failures, retry_at=iso(retry), last_error=error)
+                self._tell(self.jobs[key], "failed", error=error)
 
     def _report(self, text: str) -> None:
         self.progress = text

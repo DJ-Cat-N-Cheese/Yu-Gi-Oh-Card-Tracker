@@ -20,6 +20,7 @@ const merged = (old: Preferences, changes: Preferences): Preferences => ({
   ...changes,
   cards: { ...old.cards, ...changes.cards },
   decks: { ...old.decks, ...changes.decks },
+  sets: { ...old.sets, ...changes.sets },
   new_copies: { ...old.new_copies, ...changes.new_copies },
 });
 

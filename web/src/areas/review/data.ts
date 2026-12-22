@@ -2,7 +2,7 @@ import { queryOptions, useQueryClient } from "@tanstack/react-query";
 
 import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
-import { cardsOf, type Item, sayStep } from "../../data/scan";
+import { cardsOf, type Item, mine, sayStep } from "../../data/scan";
 import { say } from "../../ui/say";
 import type { Answer, Asked, Question } from "./answer";
 
@@ -38,7 +38,7 @@ const nameOf = (item: Pick<Item, "name">): string => item.name ?? "Card";
 export interface Given {
   items: readonly Pick<Item, "id" | "revision" | "name">[];
   answer: Answer;
-  /** The edition in the answer was said about all cards of the session. */
+  /** The edition in the answer counts for the other cards of the session too. One step, so one Undo takes back all of it. */
   forAll?: boolean;
 }
 
@@ -46,20 +46,20 @@ export interface Given {
 export function useAnswer(onDone: (ids: string[], given: Given) => void, onNotSaved?: (error: unknown) => void) {
   const client = useQueryClient();
   return useChange({
-    send: async ({ items, answer: { quantity, ...answer } }: Given, once) => {
-      const whole = { not_in_catalog: false, ...answer };
+    send: async ({ items, answer: { quantity, ...answer }, forAll = false }: Given, once) => {
+      const whole = { not_in_catalog: false, edition_for_all: forAll, ...answer };
       const [only, ...more] = items;
-      if (more.length > 0) return take(api.POST("/api/v1/review/batch", { body: { action: "resolve", items: seen(items), answer: whole, min_confidence: 1 }, headers: once }));
+      if (more.length > 0) return take(api.POST("/api/v1/review/batch", { body: { action: "resolve", items: seen(items), answer: whole, min_confidence: 1 }, headers: mine(once) }));
       return take(api.POST("/api/v1/review/items/{item_id}/resolve", {
-        params: { path: { item_id: only!.id } }, body: { ...whole, revision: only!.revision, ...(quantity && { quantity }) }, headers: once,
+        params: { path: { item_id: only!.id } }, body: { ...whole, revision: only!.revision, ...(quantity && { quantity }) }, headers: mine(once),
       }));
     },
     refreshes: REFRESHES,
     onNotSaved: ({ error }) => onNotSaved?.(error),
     onSaved: (saved, given) => {
-      const { items, answer: { first_edition: first } } = given;
+      const { items, answer: { first_edition: first }, forAll } = given;
       const answered = saved?.items[0];
-      const what = items.length > 1 ? `${cardsOf(items.length)} answered` : [nameOf(answered ?? items[0]!), answered?.set_code, answered?.rarity, typeof first === "boolean" && (first ? "1st Edition" : "Unlimited")].filter(Boolean).join(", ");
+      const what = items.length > 1 ? `${cardsOf(items.length)} answered` : [nameOf(answered ?? items[0]!), answered?.set_code, answered?.rarity, typeof first === "boolean" && `${first ? "1st Edition" : "Unlimited"}${forAll ? " for all" : ""}`].filter(Boolean).join(", ");
       sayStep(client, what, answered?.undo_id);
       onDone(items.map(({ id }) => id), given);
     },
@@ -69,7 +69,7 @@ export function useAnswer(onDone: (ids: string[], given: Given) => void, onNotSa
 export function useSkip(onDone: (ids: string[]) => void) {
   const client = useQueryClient();
   return useChange({
-    send: ({ id }: Question, once) => take(api.POST("/api/v1/review/items/{item_id}/skip", { params: { path: { item_id: id } }, headers: once })),
+    send: ({ id }: Question, once) => take(api.POST("/api/v1/review/items/{item_id}/skip", { params: { path: { item_id: id } }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, item) => {
       sayStep(client, `${nameOf(item)} skipped`, saved?.undo_id);
@@ -82,7 +82,7 @@ export function useDiscard(onDone: (ids: string[]) => void) {
   const client = useQueryClient();
   return useChange({
     send: (items: readonly Pick<Item, "id" | "revision" | "name">[], once) =>
-      take(api.POST("/api/v1/review/batch", { body: { action: "discard", items: seen(items), min_confidence: 1 }, headers: once })),
+      take(api.POST("/api/v1/review/batch", { body: { action: "discard", items: seen(items), min_confidence: 1 }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, items) => {
       sayStep(client, items.length > 1 ? `${cardsOf(items.length)} discarded` : `${nameOf(items[0]!)} discarded`, saved?.undo_id);
@@ -98,7 +98,7 @@ export const isClear = ({ can_accept, confidence }: Question): boolean => can_ac
 export function useAcceptClear() {
   const client = useQueryClient();
   return useChange({
-    send: (items: readonly Question[], once) => take(api.POST("/api/v1/review/batch", { body: { action: "accept_confident", items: seen(items), min_confidence: SURE }, headers: once })),
+    send: (items: readonly Question[], once) => take(api.POST("/api/v1/review/batch", { body: { action: "accept_confident", items: seen(items), min_confidence: SURE }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, items) => sayStep(client, `${cardsOf(saved?.changed ?? items.length)} accepted`, saved?.undo_id),
   });
@@ -106,7 +106,7 @@ export function useAcceptClear() {
 
 export function useDeletePictures() {
   return useChange({
-    send: (_: "answered", once) => take(api.DELETE("/api/v1/review/frames", { params: { query: { completed: true } }, headers: once })),
+    send: (_: "answered", once) => take(api.DELETE("/api/v1/review/frames", { params: { query: { completed: true } }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (done) => say(done ? `${done.deleted.toLocaleString("en-US")} camera pictures deleted` : "Camera pictures deleted"),
   });
