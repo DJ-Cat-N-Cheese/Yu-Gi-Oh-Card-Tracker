@@ -66,6 +66,7 @@ class ScanSettings(BaseModel):
     hands_free: bool
     stack_mode: bool
     sound: bool
+    vibration: bool
     rotation: Literal[0, 90, 180, 270]
     keep_card_pictures: bool = Field(..., description="Keep the straightened picture of each saved card")
     keep_camera_pictures: bool = Field(..., description="Keep the whole camera picture of each saved card")
@@ -125,6 +126,7 @@ class ScanSessionChange(Strict):
     hands_free: Optional[bool] = None
     stack_mode: Optional[bool] = None
     sound: Optional[bool] = None
+    vibration: Optional[bool] = None
     rotation: Optional[Literal[0, 90, 180, 270]] = None
     keep_card_pictures: Optional[bool] = None
     keep_camera_pictures: Optional[bool] = None
@@ -212,6 +214,7 @@ class ScanItemOut(BaseModel):
     collection: Optional[str] = Field(..., description="Where it was saved")
     operation_id: Optional[str] = Field(..., description="With which operation it was saved")
     picture_problem: Optional[str] = Field(..., description="The card is saved, but its picture could not be stored")
+    undo_id: Optional[str] = Field(..., description="Step that takes back the latest change of this card")
 
 
 class ScanItemList(BaseModel):
@@ -269,12 +272,14 @@ class ScanItemsBatch(Strict):
 
 class ScanItemsChanged(BaseModel):
     changed: int
+    undo_id: Optional[str] = Field(..., description="For the undo of this change")
     items: List[ScanItemOut]
 
 
 class ScanCleared(BaseModel):
     removed: int = Field(..., description="Unsaved cards taken off the list")
     in_review: int = Field(..., description="Open questions; they stay")
+    undo_id: Optional[str] = Field(..., description="For the undo; null if the list was empty")
 
 
 class ScanPrinting(BaseModel):

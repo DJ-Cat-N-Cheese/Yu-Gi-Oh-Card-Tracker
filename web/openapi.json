@@ -18134,6 +18134,18 @@
             "type": "integer",
             "title": "Changed"
           },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For the undo of this change; null if nothing changed"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ScanItemOut"
@@ -18145,6 +18157,7 @@
         "type": "object",
         "required": [
           "changed",
+          "undo_id",
           "items"
         ],
         "title": "ReviewBatchDone"
@@ -18433,6 +18446,18 @@
             "title": "Picture Problem",
             "description": "The card is saved, but its picture could not be stored"
           },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "Step that takes back the latest change of this card"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -18537,6 +18562,7 @@
           "collection",
           "operation_id",
           "picture_problem",
+          "undo_id",
           "status",
           "asks",
           "note",
@@ -18947,6 +18973,18 @@
             "title": "Picture Problem",
             "description": "The card is saved, but its picture could not be stored"
           },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "Step that takes back the latest change of this card"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -19030,6 +19068,7 @@
           "collection",
           "operation_id",
           "picture_problem",
+          "undo_id",
           "status",
           "asks",
           "note",
@@ -19326,12 +19365,25 @@
             "type": "integer",
             "title": "In Review",
             "description": "Open questions; they stay"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For the undo; null if the list was empty"
           }
         },
         "type": "object",
         "required": [
           "removed",
-          "in_review"
+          "in_review",
+          "undo_id"
         ],
         "title": "ScanCleared"
       },
@@ -20047,6 +20099,18 @@
             ],
             "title": "Picture Problem",
             "description": "The card is saved, but its picture could not be stored"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "Step that takes back the latest change of this card"
           }
         },
         "type": "object",
@@ -20079,7 +20143,8 @@
           "card_url",
           "collection",
           "operation_id",
-          "picture_problem"
+          "picture_problem",
+          "undo_id"
         ],
         "title": "ScanItemOut",
         "description": "One physical card."
@@ -20175,6 +20240,18 @@
             "type": "integer",
             "title": "Changed"
           },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For the undo of this change"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ScanItemOut"
@@ -20186,6 +20263,7 @@
         "type": "object",
         "required": [
           "changed",
+          "undo_id",
           "items"
         ],
         "title": "ScanItemsChanged"
@@ -20433,6 +20511,17 @@
             ],
             "title": "Sound"
           },
+          "vibration": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vibration"
+          },
           "rotation": {
             "anyOf": [
               {
@@ -20607,6 +20696,10 @@
             "type": "boolean",
             "title": "Sound"
           },
+          "vibration": {
+            "type": "boolean",
+            "title": "Vibration"
+          },
           "rotation": {
             "type": "integer",
             "enum": [
@@ -20637,6 +20730,7 @@
           "hands_free",
           "stack_mode",
           "sound",
+          "vibration",
           "rotation",
           "keep_card_pictures",
           "keep_camera_pictures"

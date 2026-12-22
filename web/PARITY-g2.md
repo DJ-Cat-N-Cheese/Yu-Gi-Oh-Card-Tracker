@@ -45,5 +45,6 @@ The pages add their own rows. All others: open until the pages are built.
 | 7 Perceived performance | `POST /scan/captures` answers as soon as the picture is stored ("seen"); the name follows as `item.changed` | A |
 | 8 Smart defaults | collection, storage, language, condition stay in the session; rarity and edition are never preselected | S defaults, R never preselected |
 | 10 Forgiving format | set codes in answers: lower case, no hyphen, spaces | R as people type it |
-| 11 Reversibility | undo for each step of list and Review; a save through its operation | S, R, V |
+| 11 Reversibility | each change answers with its own `undo_id`, so "Undo" never takes back a card scanned since; clearing needs no question; a save through its operation | S, R, V |
+| 14 Haptic feedback | `sound` and `vibration` are two settings | A |
 | 17 Chunking, 21 Scent | counts per question and source, groups, number of cards to save | R, A |

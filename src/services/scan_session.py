@@ -160,6 +160,7 @@ class SessionSettings(BaseModel):
     hands_free: bool = True
     stack_mode: bool = False
     sound: bool = True
+    vibration: bool = True
     rotation: Literal[0, 90, 180, 270] = 0
     keep_card_pictures: bool = True
     keep_camera_pictures: bool = False
@@ -899,11 +900,12 @@ class ScanSession:
                     pass
             return self.item(new_id)
 
-    def clear(self) -> int:
-        """Empty the list. Open questions stay in Review, and pictures that were not read stay too."""
+    def clear(self) -> Tuple[int, Optional[str]]:
+        """Empty the list. Returns the number of unsaved cards and the undo step. Open questions stay in Review, and pictures that were not read stay too."""
         with self.lock:
             self.settle()
             leaving = [item for item in self.state.items.values() if item.state in ("ready", "saved", "removed")]
+            before = self.undo_id()
             ready = sum(item.quantity for item in leaving if item.state == "ready")
             with self.change(f"Cleared {ready} scanned cards", undo="scan") as draft:
                 for item in leaving:
@@ -911,7 +913,8 @@ class ScanSession:
                 slot = draft.state.settings.auto_slot.model_copy(update={"page": 1, "slot": 1})
                 draft.set_settings(draft.state.settings.model_copy(update={"auto_slot": slot}))
             self._errand(self.core.clear)
-            return ready
+            latest = self.undo_id()
+            return ready, latest if latest != before else None
 
     def _errand(self, work: Callable[[], None]) -> None:
         self._errands.append(work)
@@ -930,6 +933,11 @@ class ScanSession:
             entries = [entry for entry in reversed(self.state.undo) if scope in (None, entry.scope)][:limit]
             return [{"id": e.id, "at": e.at, "scope": e.scope, "summary": e.summary, "possible": not why, "reason": why}
                     for e in entries for why in [self._why_not(e)]]
+
+    def undo_id(self, item_id: Optional[str] = None) -> Optional[str]:
+        """The latest step, or the latest one that changed this card. "Undo" in a message names it: meanwhile another
+        card may have been scanned, and that must not be taken back instead."""
+        return next((e.id for e in reversed(self.state.undo) if item_id is None or item_id in e.after), None)
 
     def _why_not(self, entry: UndoEntry) -> str:
         for item_id, revision in entry.after.items():

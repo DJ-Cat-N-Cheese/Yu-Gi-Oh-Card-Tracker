@@ -52,7 +52,7 @@ def picture_response(data: Optional[bytes]) -> Response:
 def item_out(item: ScanItem) -> m.ScanItemOut:
     session, url = scanning.scan_session, f"/api/v1/scan/items/{item.id}/frame"
     return m.ScanItemOut(
-        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "evidence"}), open=item.open_parts if item.state != "ready" else [],
+        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "evidence"}), undo_id=session.undo_id(item.id), open=item.open_parts if item.state != "ready" else [],
         evidence=list(item.evidence), frame_url=url if session.has_frame(item) else None,
         card_url=f"{url}?view=card" if session.has_frame(item, card=True) else None)
 
@@ -102,9 +102,9 @@ async def change_session(change: m.ScanSessionChange, device_id: Optional[str] =
 async def clear_session() -> m.ScanCleared:
     """Empty the list. Open questions and unread pictures stay. Can be undone."""
     def work() -> m.ScanCleared:
-        removed = scanning.scan_session.clear()
+        removed, undo_id = scanning.scan_session.clear()
         counts = scanning.scan_session.counts()
-        return m.ScanCleared(removed=removed, in_review=counts["needs_review"] + counts["skipped"])
+        return m.ScanCleared(removed=removed, in_review=counts["needs_review"] + counts["skipped"], undo_id=undo_id)
 
     return await _io_bound(work)
 
@@ -294,9 +294,10 @@ async def change_items(request: m.ScanItemsBatch) -> m.ScanItemsChanged:
     def work() -> m.ScanItemsChanged:
         session = scanning.scan_session
         if request.action == "remove":
-            return m.ScanItemsChanged(changed=session.remove(request.item_ids), items=[])
+            with session.lock:
+                return m.ScanItemsChanged(changed=session.remove(request.item_ids), items=[], undo_id=session.undo_id(request.item_ids[0]))
         items = session.edit(request.item_ids, request.changes())
-        return m.ScanItemsChanged(changed=len(items), items=[item_out(i) for i in items])
+        return m.ScanItemsChanged(changed=len(items), undo_id=session.undo_id(items[0].id), items=[item_out(i) for i in items])
 
     return await _io_bound(work)
 

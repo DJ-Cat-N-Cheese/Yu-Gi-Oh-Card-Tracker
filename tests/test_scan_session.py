@@ -285,7 +285,7 @@ def test_one_more_copy_is_a_card_of_its_own(scanner):
 def test_clear_keeps_open_questions(scanner):
     scanner.scan(shows(seen("a")))
     scanner.scan(shows(seen("b", reason="rarity"), more=True))
-    assert scanner.session.clear() == 1
+    assert scanner.session.clear()[0] == 1
     assert [(i.id, i.state) for i in scanner.items()] == [("b", "needs_review")]
     scanner.work()
     assert ("clear",) in scanner.engine.told
@@ -306,6 +306,15 @@ def test_undo_goes_back_step_by_step_and_never_over_a_later_change(scanner):
     assert session.item("a").condition == "Near Mint"
     session.mark_saved(["a"], "op", "main.json")
     assert "saving" in refused(session.undo, "cannot_undo").args[0]
+
+
+def test_undo_in_a_message_means_its_own_change(scanner):
+    scanner.scan(shows(seen("a")))
+    removed, undo_id = scanner.session.clear()
+    scanner.scan(shows(seen("b")))  # scanned while the message still stands there
+    scanner.session.undo(undo_id)
+    assert removed == 1 and [i.id for i in scanner.items("ready")] == ["b", "a"]
+    assert scanner.session.clear()[1] and scanner.session.clear() == (0, None)
 
 
 def test_undoing_a_scan_takes_the_card_and_its_slot_back(scanner):

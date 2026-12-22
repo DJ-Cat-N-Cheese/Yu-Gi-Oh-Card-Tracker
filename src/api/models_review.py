@@ -121,6 +121,7 @@ class ReviewBatch(Strict):
 
 class ReviewBatchDone(BaseModel):
     changed: int
+    undo_id: Optional[str] = Field(..., description="For the undo of this change; null if nothing changed")
     items: List[ScanItemOut]
 
 

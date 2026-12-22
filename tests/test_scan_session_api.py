@@ -101,10 +101,11 @@ def test_correcting_and_removing(app):
     stale = app.client.patch(f"{API}/scan/items/a", json={"revision": 1, "condition": "Good"})
     assert (stale.status_code, stale.json()["code"]) == (409, "item_changed")
     assert app.client.post(f"{API}/scan/items/b/copy").status_code == 201
-    assert app.client.post(f"{API}/scan/items/batch", json={"action": "remove", "item_ids": ["a", "b"]}).json()["changed"] == 2
-    assert app.client.post(f"{API}/scan/session/undo", json={}).json()["item_ids"] == ["a", "b"]
+    removed = app.client.post(f"{API}/scan/items/batch", json={"action": "remove", "item_ids": ["a", "b"]}).json()
+    assert removed["changed"] == 2
+    assert app.client.post(f"{API}/scan/session/undo", json={"id": removed["undo_id"]}).json()["item_ids"] == ["a", "b"]
     assert app.client.get(f"{API}/scan/session/export").json()["items"][0]["id"] == "a"
-    assert app.client.request("DELETE", f"{API}/scan/session").json() == {"removed": 3, "in_review": 0}
+    assert app.client.request("DELETE", f"{API}/scan/session").json()["removed"] == 3
 
 
 def test_review_steps(app):

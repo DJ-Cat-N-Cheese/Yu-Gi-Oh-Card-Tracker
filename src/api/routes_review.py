@@ -133,14 +133,16 @@ async def change_review_items(request: m.ReviewBatch) -> m.ReviewBatchDone:
     def work() -> m.ReviewBatchDone:
         desk = scanning.review_desk
         if request.action == "discard":
-            return m.ReviewBatchDone(changed=desk.discard(request.item_ids or []), items=[])
+            changed = desk.discard(request.item_ids or [])
+            return m.ReviewBatchDone(changed=changed, items=[], undo_id=desk.session.undo_id((request.item_ids or [""])[0]))
         if request.action == "resolve":
             if request.answer is None:
                 raise SessionError("answer_needed", "There is no answer.", status=422, field="answer")
             items = desk.resolve(request.item_ids or [], _answer(request.answer))
         else:
             items = desk.accept_safe(request.item_ids, request.min_confidence)
-        return m.ReviewBatchDone(changed=len(items), items=[item_out(item) for item in items])
+        return m.ReviewBatchDone(changed=len(items), items=[item_out(item) for item in items],
+                                 undo_id=desk.session.undo_id(items[0].id) if items else None)
 
     return await _io_bound(work)
 

@@ -4672,6 +4672,11 @@ export interface components {
         ReviewBatchDone: {
             /** Changed */
             changed: number;
+            /**
+             * Undo Id
+             * @description For the undo of this change; null if nothing changed
+             */
+            undo_id: string | null;
             /** Items */
             items: components["schemas"]["ScanItemOut"][];
         };
@@ -4774,6 +4779,11 @@ export interface components {
              * @description The card is saved, but its picture could not be stored
              */
             picture_problem: string | null;
+            /**
+             * Undo Id
+             * @description Step that takes back the latest change of this card
+             */
+            undo_id: string | null;
             /**
              * Status
              * @enum {string}
@@ -4943,6 +4953,11 @@ export interface components {
              */
             picture_problem: string | null;
             /**
+             * Undo Id
+             * @description Step that takes back the latest change of this card
+             */
+            undo_id: string | null;
+            /**
              * Status
              * @enum {string}
              */
@@ -5080,6 +5095,11 @@ export interface components {
              * @description Open questions; they stay
              */
             in_review: number;
+            /**
+             * Undo Id
+             * @description For the undo; null if the list was empty
+             */
+            undo_id: string | null;
         };
         /** ScanCommitRequest */
         ScanCommitRequest: {
@@ -5343,6 +5363,11 @@ export interface components {
              * @description The card is saved, but its picture could not be stored
              */
             picture_problem: string | null;
+            /**
+             * Undo Id
+             * @description Step that takes back the latest change of this card
+             */
+            undo_id: string | null;
         };
         /** ScanItemsBatch */
         ScanItemsBatch: {
@@ -5366,6 +5391,11 @@ export interface components {
         ScanItemsChanged: {
             /** Changed */
             changed: number;
+            /**
+             * Undo Id
+             * @description For the undo of this change
+             */
+            undo_id: string | null;
             /** Items */
             items: components["schemas"]["ScanItemOut"][];
         };
@@ -5456,6 +5486,8 @@ export interface components {
             stack_mode?: boolean | null;
             /** Sound */
             sound?: boolean | null;
+            /** Vibration */
+            vibration?: boolean | null;
             /** Rotation */
             rotation?: (0 | 90 | 180 | 270) | null;
             /** Keep Card Pictures */
@@ -5517,6 +5549,8 @@ export interface components {
             stack_mode: boolean;
             /** Sound */
             sound: boolean;
+            /** Vibration */
+            vibration: boolean;
             /**
              * Rotation
              * @enum {integer}
