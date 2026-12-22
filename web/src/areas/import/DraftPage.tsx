@@ -15,7 +15,7 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Page } from "../../ui/Page";
 import { say } from "../../ui/say";
-import { countQuery, type Draft, saveOpenLines, useDiscard, useDraftChange, useSaveImport, useUndoImport } from "./data";
+import { countQuery, type Draft, type Kind, saveOpenLines, useDiscard, useDraftChange, useSaveImport, useUndoImport } from "./data";
 import { OrderDetails, OrderKind, orderKey, SaveTo, Target } from "./Options";
 import { Rows } from "./Rows";
 import { SaveButton, SaveNotes } from "./SaveImport";
@@ -45,7 +45,7 @@ function FilePage({ draft, library }: Props) {
   const { data: noted = 0 } = useQuery(countQuery(draft.id, "noted"));
   const saved = counts.saved ?? 0;
   const title = titleOf(draft);
-  const kind = KINDS[source.kind];
+  const kind = KINDS[source.kind as Kind];
   const intro = [kind !== title && kind, some(draft.rows, "row"), csv && `separated by ${(SEPARATORS[csv.separator] ?? csv.separator).toLowerCase()}`].filter(Boolean).join(", ");
   return (
     <Page title={title} intro={intro}>

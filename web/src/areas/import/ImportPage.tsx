@@ -9,7 +9,7 @@ import { useOpenCollection } from "../../data/openCollection";
 import { timeWords } from "../../data/text";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
-import { TextArea } from "../../ui/Field";
+import { Select, TextArea } from "../../ui/Field";
 import { FileDrop } from "../../ui/FileDrop";
 import { Fold } from "../../ui/Fold";
 import { LoadingRows } from "../../ui/Loading";
@@ -19,7 +19,7 @@ import { Page } from "../../ui/Page";
 import { List, Row, Thumb } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { fieldsReady, useField } from "../../ui/useField";
-import { type Head, listQuery, useCreate, useDiscard, useUndoImport } from "./data";
+import { type Head, type Kind, listQuery, useCreate, useDiscard, useUndoImport } from "./data";
 import { KINDS, some, titleOf } from "./words";
 
 const MOST_BYTES = 20 * 1024 * 1024;
@@ -36,49 +36,56 @@ export function Component() {
     void navigate(`/import/${id}`);
   });
   const [reading, setReading] = useState("");
+  const [kind, setKind] = useState<Kind | null>(null);
   return (
     <Page title="Import" intro="Nothing is saved before you have looked at it.">
       <div className="import-start">
         <FileDrop
           label={create.busy && !pasting ? `Reading ${reading}` : "Drop a file here, or choose one"}
-          hint="Cardmarket order (PDF), table (CSV), backup or scan session. The kind is recognized."
+          hint="Cardmarket order (PDF), table (CSV), backup or scan session"
           accept=".pdf,.csv,.tsv,.json,.yaml,.yml,.txt,.xlsx,.xls,.ods" // the answer to a spreadsheet says how to go on
           onFiles={([file]) => {
             if (!file || create.busy) return;
             setTooLarge(file.size > MOST_BYTES ? `${file.name} is larger than 20 MB. Split it into several files.` : undefined);
             if (file.size > MOST_BYTES) return;
             setReading(file.name);
-            create.run({ file });
+            create.run({ file, kind });
           }}
         />
         <span className="sr" role="status">{create.busy && "Reading the file"}</span>
         {tooLarge && <Note kind="bad">{tooLarge}</Note>}
         {!pasting && <NotSavedNote change={create} />}
-        <div><Button onClick={() => setPasting(true)}>Paste text</Button></div>
+        <div className="import-how import-pair">
+          <Select label="Kind" value={kind ?? ""} onChange={({ target }) => setKind((target.value || null) as Kind | null)}>
+            <option value="">Automatic</option>
+            {Object.entries(KINDS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </Select>
+          <Button onClick={() => setPasting(true)}>Paste text</Button>
+        </div>
       </div>
       <Latest />
-      <PasteDialog open={pasting} create={create} onClose={() => setPasting(false)} />
+      <PasteDialog open={pasting} kind={kind} create={create} onClose={() => setPasting(false)} />
     </Page>
   );
 }
 
-function PasteDialog({ open, create, onClose }: { open: boolean; create: ReturnType<typeof useCreate>; onClose: () => void }) {
+function PasteDialog({ open, kind, create, onClose }: { open: boolean; kind: Kind | null; create: ReturnType<typeof useCreate>; onClose: () => void }) {
   const form = useId();
   return (
     <Dialog
       open={open} onClose={onClose} title="Paste text" wide
       actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={form} busy={create.busy}>Read it</Button></>}
     >
-      <PasteForm id={form} create={create} />
+      <PasteForm id={form} kind={kind} create={create} />
     </Dialog>
   );
 }
 
-function PasteForm({ id, create }: { id: string; create: ReturnType<typeof useCreate> }) {
+function PasteForm({ id, kind, create }: { id: string; kind: Kind | null; create: ReturnType<typeof useCreate> }) {
   const text = useField("", (value) => (value.trim() ? undefined : "Paste the text first"));
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (fieldsReady(event.currentTarget, [text])) create.run({ text: text.value });
+    if (fieldsReady(event.currentTarget, [text])) create.run({ text: text.value, kind });
   };
   return (
     <form id={id} className="import-form" onSubmit={submit} noValidate>
@@ -128,7 +135,7 @@ function Heads({ label, heads }: { label: string; heads: readonly Head[] }) {
 
 function HeadRow({ head }: { head: Head }) {
   const undo = useUndoImport();
-  const kind = KINDS[head.source.kind];
+  const kind = KINDS[head.source.kind as Kind];
   const title = titleOf(head);
   return (
     <>

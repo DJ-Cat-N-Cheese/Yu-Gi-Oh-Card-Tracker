@@ -294,3 +294,79 @@ test("keys: arrows move, Enter takes what is put first, Delete discards; copies 
   await page.getByRole("menuitem", { name: "Latest scan" }).click();
   await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
 });
+
+test("the set code could not be read: the likely printings come first, beside the enlarged line; nothing is chosen", async ({ page }) => {
+  await emptySession(page, "Likely");
+  await scanned(page, { number: 51, shows: "rarityUnclear" });
+  await page.goto("/review");
+  await expect(choices(page)).toHaveCount(2);
+  await expect(page.getByRole("img", { name: "Where the set code is printed" })).toBeVisible();
+  await expect(page.locator(".review-choices .btn--main")).toHaveCount(0);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: /^All printings/ }).click();
+  await expect(choices(page)).toHaveCount(3);
+  await choices(page).first().getByRole("button").click();
+  await expect(page.getByRole("img", { name: "Where the edition is printed" })).toBeVisible();
+  await expect(page.locator(".review-words .btn--main")).toHaveCount(0);
+  await page.locator(".review-words").getByRole("button", { name: /^Unlimited/ }).click();
+  await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
+  expect(await items(page)).toMatchObject([{ state: "ready", variant_id: "v51-1", first_edition: false }]);
+});
+
+test("a whole answer of the scanner is confirmed with one press; another printing asks for the rest", async ({ page }) => {
+  await emptySession(page, "Whole");
+  await scanned(page, { number: 61, shows: "rarityUnclear" }, { number: 62, shows: "rarityUnclear" });
+  await page.goto("/review");
+  await expect(page.getByText("Unlimited, please check")).toBeVisible();
+  await expectAccessible(page);
+  if (isPhone(page)) await choices(page).first().getByRole("button").click();
+  else await page.keyboard.press("Enter");
+  await expect(waiting(page)).toHaveCount(1);
+  expect((await items(page))[0]).toMatchObject({ state: "ready", variant_id: "v61-1", language: "EN", first_edition: false });
+  await choices(page).nth(1).getByRole("button").click();
+  await expect(page.locator(".review-words")).toBeVisible(); // the edition belonged to the other printing
+  expect((await items(page))[1]).toMatchObject({ state: "needs_review" });
+});
+
+test("equal cards are answered together, or one of them alone", async ({ page }) => {
+  await emptySession(page, "Groups");
+  await scanned(page, { number: 4, shows: "rarityUnclear" }, { number: 4, shows: "rarityUnclear" }, { number: 4, shows: "rarityUnclear" }, { number: 5, shows: "rarityUnclear" });
+  await page.goto("/review");
+  await page.getByRole("button", { name: "Equal cards 1" }).click();
+  await expect(page).toHaveURL(/groups=1/);
+  await expect(page.getByRole("list", { name: "3 cards" }).getByRole("link")).toHaveCount(3);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await choices(page).first().getByRole("button", { name: /^All 3/ }).click();
+  await expect.poll(async () => (await items(page)).filter(({ state }) => state === "ready").length).toBe(3);
+  await undo(page).click();
+  await expect.poll(async () => (await items(page)).filter(({ state }) => state === "ready").length).toBe(0);
+  await page.goto("/review?groups=1");
+  await page.getByRole("button", { name: /^Discard all 3/ }).click();
+  await expect.poll(async () => (await items(page)).length).toBe(1);
+  await undo(page).click();
+  await expect.poll(async () => (await items(page)).length).toBe(4);
+});
+
+test("one more copy counts at once; what is open about it stays a question, also after a reload", async ({ page }) => {
+  await emptySession(page, "Copy first");
+  await scanned(page, { number: 7 }, { number: 7, shows: "sameCardEditionUnclear" });
+  await page.goto("/review");
+  await page.getByRole("button", { name: "Yes, one more copy" }).click();
+  await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
+  expect(await items(page)).toMatchObject([{ state: "ready" }, { state: "needs_review", question: "edition" }]);
+});
+
+test("a card nobody could name is scanned again: the bad picture goes, Undo brings it back", async ({ page }) => {
+  await emptySession(page, "Again");
+  await scanned(page, { number: 9, shows: "nothingClear" });
+  await page.goto("/review");
+  await page.getByRole("button", { name: "Scan it again" }).click();
+  await expect(page).toHaveURL(/\/scan$/);
+  expect(await items(page)).toHaveLength(0);
+  await undo(page).click();
+  await expect.poll(async () => (await items(page)).length).toBe(1);
+});

@@ -116,6 +116,7 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
   const options = printings.filter(({ image_id: own }) => own === null || artwork === null || own === artwork);
   const show = (image: number) => {
     setArtwork(image);
+    if (isOther) return;
     const fits = printings.filter(({ image_id: own }) => own === null || own === image);
     const same = fits.find((one) => one.set_code === chosen?.set_code && one.rarity === chosen.rarity);
     setPicked((same ?? fits[0])?.id);

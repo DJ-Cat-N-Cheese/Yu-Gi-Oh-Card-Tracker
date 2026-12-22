@@ -12,11 +12,12 @@ export interface Group {
 
 const TRAITS = ["state", "question", "card_id", "set_code", "rarity", "image_id", "language", "first_edition", "condition", "storage", "position"] as const;
 
-export function grouped(items: readonly Item[]): Group[] {
+/** `inPacks`: equal cards of two packs stay apart. */
+export function grouped(items: readonly Item[], inPacks = false): Group[] {
   const groups = new Map<string, Group>();
   for (const item of items) {
     // A card with an open question is never put together with another: nobody knows whether they are the same.
-    const key = item.state === "ready" ? JSON.stringify(TRAITS.map((name) => item[name])) : item.id;
+    const key = item.state === "ready" ? JSON.stringify([...TRAITS.map((name) => item[name]), ...(inPacks && item.product ? [item.product.opening_id, item.product.pack] : [])]) : item.id;
     const group = groups.get(key);
     if (group) group.items.push(item);
     else groups.set(key, { key, items: [item] });
@@ -72,6 +73,7 @@ export interface ListQuestion {
   uncertain: boolean;
   facets: Partial<Record<Facet, string>>;
   ranges?: Ranges;
+  inPacks?: boolean;
 }
 
 export const setOf = (code: string | null): string | undefined => code?.split("-", 1)[0]?.toUpperCase() || undefined;
@@ -147,7 +149,7 @@ export function chosenItems(items: readonly Item[], { text, order, uncertain, fa
 /** What the page lists: equal cards together, in the chosen order. */
 export function listed(items: readonly Item[], question: ListQuestion, library?: Library, texts?: readonly (string | null)[], price?: (item: Item) => PriceValue | undefined): Group[] {
   const copies = question.ranges?.copies;
-  const groups = grouped(chosenItems(items, question, library, texts, price)).filter((group) => !copies || within(group.items.length, copies));
+  const groups = grouped(chosenItems(items, question, library, texts, price), question.inPacks).filter((group) => !copies || within(group.items.length, copies));
   if (question.order !== "quantity" && question.order !== "quantity_down") return groups;
   const way = question.order === "quantity" ? -1 : 1;
   return groups.toSorted((a, b) => way * (a.items.length - b.items.length));

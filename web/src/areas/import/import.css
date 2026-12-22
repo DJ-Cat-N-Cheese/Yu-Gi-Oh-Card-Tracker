@@ -7,6 +7,7 @@
 .import-pair, .import-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); align-items: start; gap: 14px; }
 .import-fields { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .import-how { max-width: 560px; }
+.import-start > .import-how { align-items: end; }
 .import-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .import-line small { display: block; }
 .import-aside .fold small, .import-main .fold small { font-weight: var(--w-text); overflow-wrap: anywhere; }

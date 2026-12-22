@@ -65,7 +65,7 @@ export function Component() {
   );
 }
 
-function useListQuestion() {
+function useListQuestion(inPacks: boolean) {
   const [params, setParams] = useSearchParams();
   const [text, setText] = useState(params.get("q") ?? "");
   const wanted = useDeferredValue(text);
@@ -76,8 +76,9 @@ function useListQuestion() {
       uncertain: params.has("uncertain"),
       facets: Object.fromEntries(FACETS.flatMap((name) => (params.get(name) ? [[name, params.get(name)!]] : []))),
       ranges: rangesIn(params),
+      inPacks,
     };
-  }, [params, wanted]);
+  }, [params, wanted, inPacks]);
   const put = (changes: Record<string, string | undefined>) =>
     setParams((before) => {
       const next = new URLSearchParams(before);
@@ -102,13 +103,13 @@ function useListQuestion() {
 
 function All({ save, session, items, target }: { save: ReturnType<typeof useSave>; session: ScanSession; items: Item[]; target: Target }) {
   const { library } = target;
-  const { question, text, search, put, clear: clearFilters } = useListQuestion();
+  const [inPacks, setInPacks] = useChoice("scan.packs", true);
+  const { question, text, search, put, clear: clearFilters } = useListQuestion(inPacks);
   const [filtering, setFiltering] = useState(false);
   const [changing, setChanging] = useState<readonly Item[]>();
   const [asking, setAsking] = useState<readonly Item[]>();
   const takeOut = useTakeOut();
   const [look, setLook] = useChoice("scan.look", "tiles", LOOKS);
-  const [inPacks, setInPacks] = useChoice("scan.packs", true);
   const [selecting, setSelecting] = useState(false);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   // Only once somebody searches: they are the largest part of the catalog.
@@ -258,7 +259,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
                   const label = [packName(pack), pack.name].filter(Boolean).join(", ");
                   return (
                     <section key={pack.key} className="scan-pack" aria-label={label}>
-                      <h3>{packName(pack)} <small>{[pack.name, cardsOf(cards)].filter(Boolean).join(" · ")}</small></h3>
+                      <h2>{packName(pack)} <small>{[pack.name, cardsOf(cards)].filter(Boolean).join(" · ")}</small></h2>
                       {list(`scan-session ${pack.key}`, label, pack.groups, true)}
                     </section>
                   );

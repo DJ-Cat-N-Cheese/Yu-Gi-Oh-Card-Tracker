@@ -91,13 +91,15 @@ const base64 = (file: File) => new Promise<string>((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
-export type Source = { file: File } | { text: string };
+export type Kind = NonNullable<Schemas["ImportInput"]["kind"]>;
+/** `kind`: what it is, if somebody said so. */
+export type Source = ({ file: File } | { text: string }) & { kind: Kind | null };
 
 /** `into`: the collection that is open; another one can be chosen before saving. */
 export function useCreate(into: string | null | undefined, onDone: (id: string) => void) {
   return useChange({
     send: async (source: Source, once) => {
-      const options = into ? { options: { collection: into } } : {};
+      const options = { kind: source.kind, ...(into && { options: { collection: into } }) };
       const body = "text" in source ? { text: source.text, filename: "", ...options } : { filename: source.file.name, content_base64: await base64(source.file), ...options };
       return told(take(api.POST("/api/v1/imports", { body, headers: once })));
     },

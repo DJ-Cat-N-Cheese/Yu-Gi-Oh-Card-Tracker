@@ -56,7 +56,7 @@ test("from a new product to the result: added, opened, scanned, finished", async
   await page.goto("/scan");
   await expect(into(page)).toContainText("Pack 2");
   await expect(into(page)).toContainText("1 of 2");
-  await expect(page.getByText(`${name}, pack 2`).first()).toBeVisible();
+  await expect(page.getByRole("region", { name: `Pack 2, ${name}` })).toBeVisible();
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
 
@@ -318,4 +318,25 @@ test("a second press while the server is slow does not add twice", async ({ page
   await expect(messages(page).getByText("Added 1 × Slow Box")).toBeVisible();
   expect(sent).toBe(1);
   expect((await productsNow(page))[0]?.stock.sealed).toBe(2);
+});
+
+test("scanned cards stand pack by pack; the product of a row is changed by pressing it", async ({ page }) => {
+  await emptySession(page, "Packs");
+  await noSealed(page);
+  await opened(page, "Pack List");
+  await scanned(page, { number: 12 }, { number: 28 }, { number: 44 });
+  for (const path of ["/scan", "/scan/session"]) {
+    await page.goto(path);
+    await expect(page.getByRole("region", { name: "Pack 2, Pack List" }).getByRole("listitem")).toHaveCount(1);
+    await expect(page.getByRole("region", { name: "Pack 1, Pack List" }).getByRole("listitem")).toHaveCount(2);
+    await expectNoSidewaysScroll(page);
+    await expectAccessible(page);
+  }
+  await page.getByRole("region", { name: "Pack 2, Pack List" }).getByRole("button", { name: /change where .* is from$/ }).click();
+  await expect(dialog(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
+  await page.getByRole("button", { name: /^Sort:/ }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Pack by pack" }).or(page.getByRole("menuitemradio", { name: "Pack by pack" })).or(page.getByRole("menuitem", { name: "Pack by pack" })).click();
+  await expect(page.getByRole("list", { name: "Scanned cards" }).getByRole("listitem")).toHaveCount(3);
 });

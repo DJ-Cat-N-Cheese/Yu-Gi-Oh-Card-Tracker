@@ -41284,6 +41284,25 @@
             ],
             "title": "Content Base64"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cardmarket_order",
+                  "card_list",
+                  "csv",
+                  "collection_backup",
+                  "scan_export"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind",
+            "description": "What it is; null: recognized by the filename and the content"
+          },
           "options": {
             "anyOf": [
               {

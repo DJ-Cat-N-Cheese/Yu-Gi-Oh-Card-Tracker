@@ -11023,6 +11023,11 @@ export interface components {
             filename: string;
             /** Content Base64 */
             content_base64?: string | null;
+            /**
+             * Kind
+             * @description What it is; null: recognized by the filename and the content
+             */
+            kind?: ("cardmarket_order" | "card_list" | "csv" | "collection_backup" | "scan_export") | null;
             options?: components["schemas"]["OptionsInput"] | null;
         };
         /** ImportList */

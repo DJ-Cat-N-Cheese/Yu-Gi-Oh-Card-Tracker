@@ -3,6 +3,7 @@ import { money } from "../../data/money";
 import { collectionName } from "../../data/openCollection";
 
 type Schemas = components["schemas"];
+type Kind = NonNullable<Schemas["ImportInput"]["kind"]>;
 type Draft = Schemas["ImportOut"];
 type ImportRow = Schemas["RowOut"];
 type RowFilter = Schemas["RowFilter"];
@@ -12,7 +13,7 @@ export const number = (value: number): string => value.toLocaleString("en-US");
 export const some = (count: number, one: string, many = `${one}s`): string => `${number(count)} ${count === 1 ? one : many}`;
 export const copies = (count: number): string => some(count, "copy", "copies");
 
-export const KINDS: Record<string, string> = {
+export const KINDS: Record<Kind, string> = {
   cardmarket_order: "Cardmarket order", card_list: "Card list", csv: "Table", collection_backup: "Backup", scan_export: "Scan session",
 };
 export const isOrder = ({ source }: Pick<Draft, "source">): boolean => source.kind === "cardmarket_order";

@@ -433,3 +433,18 @@ test("open rows are saved as a file, and a new collection is made for an import"
   await saveButton(page, "Import 4 copies").click();
   await expect.poll(() => copiesIn(page, `${name}.json`)).toBe(4);
 });
+
+test("the kind of a file can be said when it is not recognized", async ({ page }) => {
+  await ownFile(page, "Kind", [], ["Blue Binder"]);
+  await page.goto("/import");
+  await page.getByLabel("Kind", { exact: true }).selectOption({ label: "Scan session" });
+  const text = { name: "cards.txt", mimeType: "text/plain", buffer: Buffer.from(TABLE) };
+  await page.locator('input[type="file"]').setInputFiles(text);
+  await expect(page.getByRole("alert").filter({ hasText: /./ })).toBeVisible();
+  await expect(page).toHaveURL(/\/import$/);
+  await page.getByLabel("Kind", { exact: true }).selectOption({ label: "Table" });
+  await expectAccessible(page);
+  await page.locator('input[type="file"]').setInputFiles(text);
+  await expect(page).toHaveURL(/\/import\/imp-/);
+  await expect(page.getByText("4 rows read: 1 to decide.")).toBeVisible();
+});

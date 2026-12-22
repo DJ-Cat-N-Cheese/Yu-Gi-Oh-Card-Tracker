@@ -649,6 +649,7 @@ test("the result stands as long as was chosen, and the text reader can be chosen
   const window = await diagnostics(page);
   await window.getByRole("combobox", { name: "Show the result for" }).selectOption({ label: "10 seconds" });
   await window.getByRole("combobox", { name: "Read text with" }).selectOption({ label: "Fast" });
+  await expect(window.getByText("Old scans that are not certain wait until you choose Automatic again.")).toBeVisible();
   await expect(window.getByRole("link", { name: "Open scan lab" })).toHaveAttribute("href", /\/scan\/lab$/);
   await expect.poll(async () => ((await (await page.request.get("/api/v1/scan/session")).json()) as { settings: object }).settings).toMatchObject({ result_ms: 10_000, reader: "fast" });
   await window.getByRole("button", { name: "Done" }).click();
@@ -694,4 +695,81 @@ test("after an hour without input the page closes, and Home says why", async ({ 
   await expect(page).toHaveURL(/\/scan$/); // the key was input
   await page.clock.runFor(20 * 60_000);
   await expect(page.getByText("The scan page was closed.")).toBeVisible();
+});
+
+test("the scanned cards as pictures: open, take one out with the right button, select", async ({ page }) => {
+  await emptySession(page, "Pictures", [], { "scan.look": "tiles" });
+  await scanned(page, { number: 3 }, { number: 3 }, { number: 5 }, { number: 6, shows: "rarityUnclear" });
+  await page.goto("/scan/session");
+  const tiles = page.getByRole("list", { name: "Scanned cards" }).getByRole("listitem");
+  await expect(tiles).toHaveCount(3);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await tiles.getByRole("button", { name: /^Look at Crimson Dragon 3/ }).click();
+  await expect(page.getByRole("dialog", { name: "Crimson Dragon 3" })).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("dialog", { name: "Crimson Dragon 3" })).toHaveCount(0);
+  if (!isPhone(page)) {
+    await tiles.filter({ has: page.getByRole("button", { name: /^Look at Crimson Dragon 3/ }) }).click({ button: "right" });
+    await expect.poll(async () => (await items(page)).length).toBe(3); // one copy, not both
+    await messages(page).getByRole("button", { name: "Undo", exact: true }).first().click();
+    await expect.poll(async () => (await items(page)).length).toBe(4);
+  }
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await tiles.first().getByRole("checkbox").check();
+  await expect(page.getByRole("group", { name: "Selection" })).toBeVisible();
+  await page.getByRole("radio", { name: "List" }).or(page.getByRole("button", { name: "List", exact: true })).first().click();
+  await expect(tiles.first()).toContainText("EN");
+});
+
+test("the list by ranges, which the address knows", async ({ page }) => {
+  await emptySession(page, "Ranges");
+  await scanned(page, { number: 4 }, { number: 4 }, { number: 5 }, { number: 8 });
+  await page.goto("/scan/session?level=5..5");
+  const rows = page.getByRole("list", { name: "Scanned cards" }).getByRole("listitem");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("×2");
+  await page.getByRole("button", { name: "Clear level" }).click();
+  await expect(rows).toHaveCount(3);
+  await page.goto("/scan/session?copies=2..");
+  await expect(rows).toHaveCount(1);
+  await page.getByRole("button", { name: "All filters" }).click();
+  await expect(page.getByRole("dialog", { name: "Filters" }).getByText("Attack").first()).toBeVisible();
+  await expectAccessible(page, ".dialog");
+});
+
+test("a scanned card can become a printing the catalog does not have, once somebody says that it exists", async ({ page }) => {
+  await emptySession(page, "Any code");
+  await scanned(page, { number: 3 });
+  await page.goto("/scan/session");
+  await page.getByRole("list", { name: "Scanned cards" }).getByRole("button", { name: /Crimson Dragon 3/ }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Crimson Dragon 3" });
+  await dialog.getByLabel("Printing").selectOption({ label: "Another set code or rarity" });
+  await dialog.getByLabel("Set code").fill("ds98-en003");
+  await dialog.getByLabel("Rarity").selectOption({ label: "Common" });
+  await dialog.getByRole("button", { name: "Change", exact: true }).click();
+  const exists = dialog.getByRole("checkbox", { name: "It exists, add it to the catalog" });
+  await expect(exists).toBeVisible();
+  expect(await items(page)).toMatchObject([{ set_code: "DS13-EN003" }]);
+  await exists.check();
+  await expectAccessible(page, ".dialog");
+  await dialog.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(await items(page)).toMatchObject([{ state: "ready", set_code: "DS98-EN003", rarity: "Common" }]);
+});
+
+test("several cards take what is set for new cards, and the choice is remembered", async ({ page }) => {
+  await emptySession(page, "Update", ["Staples Box"]);
+  await scanned(page, { number: 3 }, { number: 5 });
+  await change(page, "PATCH", "/scan/session", { defaults: { storage: "Staples Box", condition: "Good" } });
+  await page.goto("/scan/session");
+  await page.getByRole("button", { name: "Select all" }).click();
+  const selection = page.getByRole("group", { name: "Selection" });
+  await selection.getByRole("button", { name: "Change" }).click();
+  const dialog = page.getByRole("dialog", { name: "Change 2 cards" });
+  await dialog.getByRole("button", { name: "Storage", exact: true }).click();
+  await expect(dialog.getByLabel("Storage", { exact: true }).last()).toHaveValue("Staples Box");
+  await dialog.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(await items(page)).toMatchObject([{ storage: "Staples Box", condition: "Near Mint" }, { storage: "Staples Box", condition: "Near Mint" }]);
 });
