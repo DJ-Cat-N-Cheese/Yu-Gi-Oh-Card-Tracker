@@ -77,7 +77,7 @@ def test_codes_with_and_without_letters_are_asked():
     # No card of this set has letters: in English there is nothing to ask, in German there is.
     plain = old_set(("001", 1), ("002", 2))
     english, german = rows("1 Old Dragon 1 001 EN NM TDE R", "1 Old Dragon 1 001 DE NM TDE R", cards=plain).rows
-    assert asked(english) == "TDE-001" and {code for code, *_ in asked(german)} == {"TDE-001", "TDE-DE001"}
+    assert asked(english) == "TDE-001" and {code for code, *_ in asked(german)} == {"TDE-001", "TDE-DE001", "TDE-G001"}
 
 
 def test_a_number_that_belongs_to_another_card_or_rarity_is_asked():
@@ -113,3 +113,14 @@ def test_one_answer_counts_for_equal_lines_and_the_price_follows(imports, monkey
     imports.change_rows(view.draft.id, RowChange(reset=True), row_ids=[1])
     both = imports.change_rows(view.draft.id, RowChange(printing=chosen, for_equal=True), row_ids=[1])
     assert [plan.row.printing and plan.row.printing.set_code for plan in both.plan.rows] == [first.alternatives[1].set_code] * 2 + [None]
+
+
+def test_an_ending_of_the_set_names_an_edition_of_its_own():
+    known = [*old_set(("001", 1), ("EN001", 1), ("KR002", 2)), sample(3, "Old Dragon 3", [("EN003", "Rare", 3)], prefix="ODD")]
+    lines = ("1 Old Dragon 1 001 EN NM TDE-25TH R", "1 Old Dragon 1 001 KO NM TDE-KR R", "1 Old Dragon 2 002 KO NM TDE-KR R", "1 Old Dragon 3 003 EN NM TDE-25TH R")
+    anniversary, korean, listed, elsewhere = rows(*lines, cards=known).rows
+    assert [code for code, *_ in asked(anniversary)] == ["TDE-EN001", "TDE-001"] and "TDE-25TH: the reprint of 2023" in anniversary.problem
+    assert asked(korean) == [("TDE-KR001", "Rare", 1, False)] and korean.language == "KR"
+    assert "TDE-KR, and the catalog does not list" in korean.problem and "shows TDE-KR001" in korean.problem
+    assert asked(listed) == "TDE-KR002"
+    assert elsewhere.printing is None and elsewhere.problem

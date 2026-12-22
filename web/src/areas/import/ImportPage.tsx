@@ -1,7 +1,7 @@
 import "./import.css";
 
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { messageOf } from "../../api/errors";
@@ -54,6 +54,7 @@ export function Component() {
           }}
         />
         <span className="sr" role="status">{create.busy && "Reading the file"}</span>
+        {create.busy && <StillReading />}
         {tooLarge && <Note kind="bad">{tooLarge}</Note>}
         {!pasting && <NotSavedNote change={create} />}
         <div className="import-how import-pair">
@@ -68,6 +69,16 @@ export function Component() {
       <PasteDialog open={pasting} kind={kind} create={create} onClose={() => setPasting(false)} />
     </Page>
   );
+}
+
+/** A long order on a busy computer. Without a word it looks as if nothing happened. */
+function StillReading() {
+  const [isLong, setIsLong] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setIsLong(true), 4000);
+    return () => clearTimeout(timer);
+  }, []);
+  return <div role="status">{isLong && <Note>Still reading. A long order can take a minute on a busy computer. Leave this page open.</Note>}</div>;
 }
 
 function PasteDialog({ open, kind, create, onClose }: { open: boolean; kind: Kind | null; create: ReturnType<typeof useCreate>; onClose: () => void }) {

@@ -18,6 +18,8 @@ from src.services.import_drafts.model import MAX_ALTERNATIVES, Printing, Row
 from src.services.importers.models import normalize_language
 from src.services.importers.resolver import VariantResolver
 
+_ENDING = re.compile(r"-(25TH|KR|JP|AE|CN|TC|SC)$", re.IGNORECASE)
+_ANNIVERSARY = "25th anniversary edition"
 _CODE = re.compile(r"^([A-Z0-9]+)-([A-Z]*)(\d+)$")
 
 
@@ -32,10 +34,14 @@ def ask_again(rows: List[Row], resolver: VariantResolver) -> None:
             continue
         pictures, codes = _artworks(row.printing, resolver), _codes(row.printing, row.language or "EN", resolver)
         named = versions.get(row.printing.variant_id, set())
+        ending = _ENDING.search(row.code or "")
+        if ending:
+            continue  # asked by ``of_ending``
         if len(pictures) > 1 or len(codes) > 1:
             found = [_as(row.printing, code, picture) for code in codes for picture in pictures]
             row.problem = (f"There are {len(pictures)} artworks of this card, and the document does not say which; choose yours." if len(codes) == 1 else
-                           f"This number exists without letters and with them ({', '.join(codes)}), and the document does not say which; look at the card.")
+                           f"This number exists without letters and with them ({', '.join(codes)}), and the document does not say which; look at the card."
+                           + (f" There are also {len(pictures)} artworks." if len(pictures) > 1 else ""))
         elif len(named) > 1:
             found = [row.printing]
             row.problem = f"The document has {len(named)} versions of this card ({', '.join(sorted(named))}), the catalog knows one; choose the printing."
@@ -44,6 +50,35 @@ def ask_again(rows: List[Row], resolver: VariantResolver) -> None:
                 row.notes.append(f"The document says {row.version_hint}, so Cardmarket has several versions of it; the catalog knows only this one.")
             continue
         row.printing, row.alternatives, row.alternatives_total = None, found[:MAX_ALTERNATIVES], len(found)
+
+
+def of_ending(row: Row, number: str, resolver: VariantResolver) -> None:
+    """``DCR-25TH`` and ``IOC-KR``: the ending names an edition of its own, which the codes of the catalog rarely tell apart."""
+    ending = _ENDING.search(row.code or "")
+    if ending is None:
+        return
+    prefix, region = (row.code or "").upper()[:ending.start()], ending[1].upper()
+    if row.printing is not None and row.printing.set_code.upper().startswith(f"{prefix}-{region}"):
+        return  # its own code
+    from src.services.import_drafts.reader import printings
+
+    card = resolver._lookup_card_by_id(row.printing.card_id) if row.printing else resolver._lookup_by_normalized_name(row.name)
+    here = [p for p in printings(resolver, card) if (code := _CODE.match(p.set_code.upper())) and (code[1], code[3]) == (prefix, number.upper())]
+    if not here:
+        if not row.problem:
+            row.printing, row.problem = None, f"The document says {row.code}; choose the printing."
+        return
+    if region == "25TH":
+        # Its codes have letters, but the first edition of Europe had them too, so this only sets the order.
+        here.sort(key=lambda p: (_ANNIVERSARY not in p.set_name.lower(), len(p.set_code.partition("-")[2]) == len(number)))
+        row.problem = (f"The document says {row.code}: the reprint of 2023 for the 25th anniversary, not the first edition. "
+                       "Its codes have letters after the hyphen. Which of these is your card?")
+    else:
+        own = {p.rarity: _as(p, f"{prefix}-{region}{number}", p.image_id) for p in here}  # type: ignore[arg-type]
+        here = list(own.values())  # the others are in another language, so none of them is right
+        row.problem = (f"The document says {row.code}, and the catalog does not list that printing. "
+                       f"If your card shows {here[0].set_code}, keep it with that code and its language; otherwise choose another.")
+    row.printing, row.alternatives, row.alternatives_total = None, here[:MAX_ALTERNATIVES], len(here)
 
 
 def _as(printing: Printing, code: str, picture: int) -> Printing:
@@ -85,7 +120,7 @@ def _codes(printing: Printing, language: str, resolver: VariantResolver) -> List
         return [printing.set_code]  # no card of this set has any
     legacy = LANGUAGE_TO_LEGACY_REGION_MAP.get(language)
     more = [f"{own[1]}-{language}{own[3]}"] if 2 in letters or 1 not in letters else []
-    if legacy and 1 in letters:
+    if legacy and (1 in letters or 2 not in letters):  # sets of that time had one letter: LOB-G005
         more.append(f"{own[1]}-{legacy}{own[3]}")
     # LOB-E022 can be another card than LOB-022: Europe counted differently.
     return [printing.set_code, *(code for code in more if not resolver._lookup_by_exact_set_code(code))]
