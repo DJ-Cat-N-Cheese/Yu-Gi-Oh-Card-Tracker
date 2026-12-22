@@ -19,7 +19,8 @@
 .storage-sums > span { display: inline-flex; align-items: center; gap: 7px; }
 .storage-sums .icon { width: 15px; height: 15px; color: var(--mute); }
 .storage-tile small { color: var(--mute); }
-.storage-sums .total { margin-right: 4px; color: inherit; font-size: inherit; font-weight: inherit; }
+.storage-sums small { display: flex; flex-wrap: wrap; gap: 0 4px; } /* the price of the card may go to a second line */
+.storage-sums .total { color: inherit; font-size: inherit; font-weight: inherit; }
 .storage-name { font-size: var(--t-head); font-weight: var(--w-title); overflow-wrap: anywhere; }
 @media (hover: hover) {
   .storage-tile a:hover .storage-cover { background: var(--up); }
