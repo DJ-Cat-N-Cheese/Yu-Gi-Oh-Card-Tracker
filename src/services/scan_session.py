@@ -334,6 +334,8 @@ class _Draft:
         return self.state.order
 
     def add(self, item_id: str, **fields: Any) -> ScanItem:
+        if item_id in self.state.items:
+            raise ValueError(f"The card {item_id} is there already")  # writing over it would lose one
         self.touched = True
         item = ScanItem(**{"id": item_id, "order": self.order(), "created_at": self.now, "changed_at": self.now, **fields})
         self.state.items[item_id] = item

@@ -13,6 +13,7 @@ Rules that must hold whatever a page sends:
 
 from __future__ import annotations
 
+import uuid
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -190,17 +191,17 @@ class ReviewDesk:
         return self.session.open_items(item_ids, seen)
 
     def _store(self, planned: List[Tuple[ScanItem, Dict[str, Any]]], quantity: Optional[int]) -> List[ScanItem]:
-        items = [item for item, _ in planned]
+        items, done = [item for item, _ in planned], []
         with self.session.change(summary_of("Answered", [item.model_copy(update=fields) for item, fields in planned]), undo="review") as draft:
             for item, fields in planned:
                 fields = {**fields, "state": "ready", "certain": PARTS, "question": item.question, "skipped": False, "edited": True}
                 answered = draft.change(item, **fields, quantity=1)
+                done.append(answered)
                 extra = answered.model_dump(exclude={"id", "order", "revision", "created_at", "changed_at", "position"})
-                for number in range(2, (quantity or item.quantity) + 1):  # each physical card is an item of its own
-                    draft.add(f"{item.id}-{number}", **{**extra, "source": "copy", "copy_of": item.id, "position": draft.next_position()})
+                for _ in range((quantity or item.quantity) - 1):  # each physical card is an item of its own
+                    done.append(draft.add(uuid.uuid4().hex, **{**extra, "source": "copy", "copy_of": item.id, "position": draft.next_position()}))
         self.session.done_with(item.id for item in items)
-        now = self.session.state.items
-        return [card for item in items for card in now.values() if card.id == item.id or (card.copy_of == item.id and card.id.startswith(f"{item.id}-"))]
+        return done
 
     def _complete(self, item: ScanItem, answer: Answer, *, several: bool) -> Dict[str, Any]:
         """Every part of the card from the answer or from a certain reading, or an error that says what is missing."""

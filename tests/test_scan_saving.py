@@ -5,9 +5,10 @@ import pytest
 from src.core.audit_snapshots import collection_snapshot
 from src.core.models import Collection, StorageDefinition
 from src.core.persistence import PersistenceManager
+from src.services.review_desk import Answer
 from src.services.scan_saving import ScanSaver, saving_error, stack_key
 from src.services.scan_session import PARTS, SessionError, write_private
-from tests.scan_helpers import Scanner, in_threads, seen, shows
+from tests.scan_helpers import Scanner, in_threads, seen, shows, value
 from tests.scan_saving_helpers import operations_for
 
 
@@ -186,6 +187,21 @@ def test_a_picture_that_cannot_be_kept_does_not_undo_the_save(desk):
     (item,) = desk.items("saved")
     assert desk.session.counts()["pictures_missing"] == 1
     assert item.picture_problem and sum(stacks(desk).values()) == 1
+
+
+@pytest.mark.parametrize("saved_in_between", [False, True])
+def test_answering_an_opened_card_again_keeps_its_earlier_copies(desk, saved_in_between):
+    desk.scan(shows(seen("a", reason="rarity", rarity=value(None))))
+    desk.desk.resolve(["a"], Answer(rarity="Common", image_id=1, quantity=3))
+    desk.session.remove(["a"])
+    first = desk.saver.save("main.json") if saved_in_between else None
+    desk.desk.reopen("a")
+    assert len(desk.desk.resolve(["a"], Answer(rarity="Common", image_id=1, quantity=2))) == 2
+    desk.saver.save("main.json")
+    assert sum(stacks(desk).values()) == 4 and len({i.id for i in desk.items("saved")}) == 4
+    if first:
+        desk.operations.undo(first.operation_id)
+        assert (len(desk.items("saved")), len(desk.items("ready"))) == (2, 2)  # each of the two saves has its own cards
 
 
 def test_a_position_and_a_storage_go_along(desk):

@@ -105,7 +105,7 @@ def test_a_repeated_card_is_accepted_as_it_was_read_or_discarded(scanner):
 def test_more_copies_are_cards_of_their_own(scanner):
     ask(scanner)
     items = scanner.desk.resolve(["a"], Answer(rarity="Common", image_id=1, quantity=3))
-    assert [i.id for i in items] == ["a", "a-2", "a-3"] and scanner.session.counts()["ready"] == 3
+    assert items[0].id == "a" and len({i.id for i in items}) == 3 == scanner.session.counts()["ready"]
     scanner.session.undo(scope="review")
     assert scanner.session.counts()["ready"] == 0 and scanner.session.item("a").state == "needs_review"
 
