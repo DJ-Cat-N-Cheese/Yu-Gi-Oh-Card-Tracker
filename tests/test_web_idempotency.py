@@ -6,9 +6,10 @@ import threading
 import time
 
 import pytest
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
+from src.core.audit import AuditLog
 from src.services.backup_service import is_excluded
 from src.web import idempotency
 from tests.web_helpers import WEB, server  # noqa: F401  (fixture)
@@ -64,7 +65,7 @@ def test_the_second_try_gets_the_first_answer(server, made):
     first, second = (client.post(ADD, json={"name": "A"}, headers=KEY) for _ in range(2))
     assert first.status_code == second.status_code == 201 and first.json() == second.json() == {"count": 1}
     assert second.headers["ETag"] == '"1"' and second.headers["Idempotency-Replayed"] == "true"
-    assert "Idempotency-Replayed" not in first.headers and made == ["A"]
+    assert first.headers["Idempotency-Replayed"] == "false" and made == ["A"]
 
 
 def test_without_a_key_or_with_another_one_it_is_a_new_change(server, made):
@@ -135,19 +136,107 @@ def test_a_large_answer_is_not_kept_but_the_change_is_not_repeated(server, made)
     assert client.post("/api/v1/test/large", headers=KEY).json()["code"] == "already_done" and made == ["large"]
 
 
-def test_a_large_upload_is_passed_on_whole(server):
-    size = idempotency.MAX_HASHED_BODY + 1
+@pytest.fixture
+def uploads(server):
+    """The size of every body that really arrived at a route."""
+    sizes: list[int] = []
     router = APIRouter()
 
     @router.post("/api/v1/test/upload")
-    def upload(body: dict):
-        return {"size": len(body["text"])}
+    async def upload(request: Request):
+        sizes.append(len(await request.body()))
+        return {"number": len(sizes)}
+
+    @router.post("/api/v1/test/upload/refused")
+    async def refused():
+        raise HTTPException(413, "Too large")
+
+    server.app.router.routes[:0] = router.routes
+    return sizes
+
+
+LARGE = idempotency.MAX_READ_AHEAD + 1
+
+
+@pytest.mark.parametrize("size", [10, LARGE])
+def test_an_upload_is_passed_on_whole_and_made_once(server, uploads, size):
+    client = server.browser()
+    for replayed in ("false", "true"):
+        answer = client.post("/api/v1/test/upload", content=b"x" * size, headers=KEY)
+        assert answer.json() == {"number": 1} and answer.headers["Idempotency-Replayed"] == replayed
+    assert uploads == [size]
+
+
+@pytest.mark.parametrize("size", [10, LARGE])
+def test_another_body_of_the_same_size_is_refused(server, uploads, size):
+    client = server.browser()
+    client.post("/api/v1/test/upload", content=b"x" * size, headers=KEY)
+    answer = client.post("/api/v1/test/upload", content=b"x" * (size - 1) + b"y", headers=KEY)
+    assert answer.status_code == 422 and answer.json()["code"] == "idempotency_key_reused" and len(uploads) == 1
+
+
+def _form(content: bytes, boundary: str) -> dict:
+    body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\n\r\n').encode()
+    return {"content": body + content + f"\r\n--{boundary}--\r\n".encode(),
+            "headers": {**KEY, "Content-Type": f"multipart/form-data; boundary={boundary}"}}
+
+
+@pytest.mark.parametrize("size", [10, LARGE])
+def test_the_same_file_in_a_new_form_is_the_same_change(server, uploads, size):
+    client = server.browser()
+    client.post("/api/v1/test/upload", **_form(b"x" * size, "----one"))
+    again = client.post("/api/v1/test/upload", **_form(b"x" * size, "----another-one"))
+    assert again.json() == {"number": 1} and again.headers["Idempotency-Replayed"] == "true"
+    other = client.post("/api/v1/test/upload", **_form(b"y" * size, "----one"))
+    assert other.json()["code"] == "idempotency_key_reused" and len(uploads) == 1
+
+
+def test_the_hash_does_not_depend_on_the_pieces():
+    def hashed(boundary, size):
+        body = _form(b"some -- content", boundary)
+        body_hash = idempotency._BodyHash(body["headers"]["Content-Type"])
+        for start in range(0, len(body["content"]), size):
+            body_hash.add(body["content"][start:start + size])
+        return body_hash.finish()
+
+    assert len({hashed(boundary, size) for boundary in ("--ab-ab", "xyz") for size in (1, 2, 3, 5, 1000)}) == 1
+
+
+def test_a_large_upload_that_breaks_off_was_not_made(server, uploads):
+    store = idempotency.idempotency_store
+    client = server.browser()
+    assert client.post("/api/v1/test/upload/refused", content=b"x" * LARGE, headers=KEY).status_code == 413
+    assert not store.folder.exists() or list(store.folder.iterdir()) == []
+    assert client.post("/api/v1/test/upload", content=b"x" * LARGE, headers=KEY).json() == {"number": 1}
+
+
+def test_an_answer_says_whether_it_is_the_result_for_its_key(server, made):
+    client = server.browser()
+    marked = lambda answer: "Idempotency-Replayed" in answer.headers  # noqa: E731
+    assert marked(client.post(ADD, json={}, headers=KEY))
+    assert marked(client.post("/api/v1/test/refused", headers={**KEY, "Idempotency-Key": "key-00002"}))
+    assert not marked(server.browser(signed_in=False).post(ADD, json={}, headers=KEY))
+    assert not marked(client.post(ADD, json={"name": "other"}, headers=KEY))
+
+
+def test_a_refusal_after_a_part_was_saved_is_no_refusal(server, tmp_path):
+    log = AuditLog(str(tmp_path / "audit"))
+    tries = []
+    router = APIRouter()
+
+    @router.post("/api/v1/test/steps")
+    def steps(fail: int = 400):
+        tries.append(fail)
+        log.record("deck", "Test.ydk", "update", after={"favorite": True})
+        raise HTTPException(fail, "The second step was refused")
 
     server.app.router.routes[:0] = router.routes
     client = server.browser()
-    for replayed in (None, "true"):
-        answer = client.post("/api/v1/test/upload", json={"text": "x" * size}, headers=KEY)
-        assert answer.json() == {"size": size} and answer.headers.get("Idempotency-Replayed") == replayed
+    for _ in range(2):
+        answer = client.post("/api/v1/test/steps", headers=KEY)
+        assert answer.status_code == 409 and answer.json()["code"] == "outcome_unknown"
+    assert tries == [400]  # not done again
+    assert client.post("/api/v1/test/steps", headers=WEB).status_code == 400  # without a key as before
 
 
 def test_secrets_are_not_kept_and_the_files_are_private(server, made):

@@ -41,6 +41,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Tuple, TypeVar
 
+from src.core import work_done
 from src.core.actor_context import get_current_actor
 
 try:  # POSIX advisory lock keeps lines whole across processes too.
@@ -353,6 +354,7 @@ class AuditLog:
         Never raises. If the entry cannot be written it is spooled and retried
         (see :meth:`status`); the returned entry then has ``"pending": True``.
         """
+        work_done.note_saved()
         if not self.enabled:
             return None
         try:

@@ -139,12 +139,14 @@ correlation_id}`. `complete: false` means that too much changed to list it; load
 **Sending a change again (`Idempotency-Key`).** Give a change a key of your own (8 to 128 visible characters, new for
 every change). If the connection breaks before the answer, send the same request with the same key: it is made once, and
 you get the first answer with the header `Idempotency-Replayed: true`. Keys count per user or API key, for 24 hours, also
-after a restart. A refused change (4xx) frees its key. Special answers:
+after a restart. Every answer with this header, `true` or `false`, is the result for the key; one without it (401, 413,
+429 ...) was refused before and says nothing about an earlier try, so keep the key. A refused change (4xx) frees its
+key. The whole body counts, whatever its size, but not the boundary of a form. Special answers:
 
 | Status, `code` | Meaning |
 | --- | --- |
 | 422 `idempotency_key_reused` | The key was used for another request |
-| 409 `outcome_unknown` | The first try ended without a result (the server stopped or failed). Check before trying with a new key |
+| 409 `outcome_unknown` | The first try ended without a result (the server stopped or failed), or was refused after a part of it was saved. Check before trying with a new key |
 | 409 `already_done` | The change was made, but its answer was too large to keep (over 256 kB) |
 
 `/keys` and `/session` ignore the header, because their answers contain secrets.
