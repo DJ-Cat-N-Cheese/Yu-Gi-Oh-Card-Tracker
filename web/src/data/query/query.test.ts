@@ -105,6 +105,15 @@ describe("copies", () => {
     expect(ask(library, { copies: { max: 0 }, kinds: ["skill"] }).names).toEqual(["Gamma Rule"]);
   });
 
+  test("both views say how many rows the other one has", () => {
+    const questions: Ask[] = [{}, { owned: "owned" }, { owned: "missing" }, { rarities: ["Rare"] }, { languages: ["DE"] }, { copies: { min: 2 } }, { price: { min: 2 } }, { text: "dragon" }];
+    for (const question of questions) {
+      const [cards, printings] = (["cards", "printings"] as const).map((view) => ask(library, { ...question, view }).totals);
+      expect({ ...question, cards: cards!.cards, printings: cards!.printings }).toEqual({ ...question, cards: cards!.rows, printings: printings!.rows });
+      expect({ ...question, cards: printings!.cards, printings: printings!.printings }).toEqual({ ...question, cards: cards!.rows, printings: printings!.rows });
+    }
+  });
+
   test("[C8] totals follow every filter", () => {
     expect(ask(library, { owned: "owned" }).totals).toMatchObject({ rows: 2, cards: 2, copies: 155, value: { amount: 12.5 } });
     expect(ask(library, { rarities: ["Rare"] }).totals).toMatchObject({ copies: 5, value: { amount: 5 } });

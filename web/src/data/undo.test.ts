@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { closeMessage, messageStore } from "../ui/say";
 import type { CollectionChange } from "./collectionChange";
 import { undoLast } from "./lastUndo";
-import { type SameKind, sayDone } from "./undo";
+import { fileRenamed, rememberDone, type SameKind, sayDone } from "./undo";
 
 /** What the server was asked to undo, and what it refuses. */
 let undone: string[] = [];
@@ -81,4 +81,16 @@ test("undone already is as good as undone", async () => {
   refused = { "a.json#1": [409, "already_undone"] };
   await press("Undo");
   expect(texts()).toEqual(["Undone"]);
+});
+
+test("a change can be undone after its collection got another name", async () => {
+  rememberDone(client, ["old.json#1", "old.json#2", "co-7"]);
+  fileRenamed("old.json", "new.json");
+  fileRenamed("new.json", "newer.json");
+  undoLast();
+  await vi.waitFor(() => expect(undone).toEqual(["co-7", "newer.json#2", "newer.json#1"]));
+  fileRenamed("newer.json", "old.json");
+  rememberDone(client, ["old.json#3"]);
+  undoLast();
+  await vi.waitFor(() => expect(undone.at(-1)).toBe("old.json#3"));
 });

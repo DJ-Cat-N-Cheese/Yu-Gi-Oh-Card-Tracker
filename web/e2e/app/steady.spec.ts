@@ -151,3 +151,78 @@ test("back closes the window, and only then the page", async ({ page }) => {
   await expect(page).toHaveURL(/\/cards$/);
   await expect(link).toBeFocused();
 });
+
+const row = (page: Page) => page.getByRole("list", { name: "My copies" }).getByRole("listitem").first();
+const tab = (page: Page, copies: number) => page.getByRole("tab", { name: `My copies ${copies}` });
+
+test("Ctrl+Z takes back the same as the small Undo, and never the Undo itself", async ({ page }) => {
+  await ownCollection(page, "Undo", [{ ...WIZARD, quantity: 3 }]);
+  await openSignedIn(page, "/cards/1024");
+  for (const now of [4, 5, 6]) {
+    await row(page).getByRole("button", { name: "One more" }).click();
+    await expect(tab(page, now)).toBeVisible();
+  }
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(tab(page, 3)).toBeVisible();
+  await row(page).getByRole("button", { name: "One more" }).click();
+  await expect(tab(page, 4)).toBeVisible();
+  await row(page).getByRole("button", { name: "Undo" }).click();
+  await expect(tab(page, 3)).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.waitForTimeout(500);
+  await expect(tab(page, 3)).toBeVisible();
+  await page.locator("#content").getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Undo last" })).toBeDisabled();
+});
+
+test("the last copy is removed and the answer is lost: the row stays until it is known", async ({ page }) => {
+  const file = await ownCollection(page, "Last copy", [WIZARD]);
+  await openSignedIn(page, "/cards/1024");
+  let lost = false;
+  await page.route("**/entries?response=summary", async (route) => {
+    if (lost) return route.continue();
+    lost = true;
+    await route.fetch();
+    await expect(page.getByRole("tab", { name: "My copies 0" })).toBeVisible(); // the news of it comes first
+    await route.abort("connectionreset");
+  });
+  await row(page).getByRole("button", { name: "One less" }).click();
+  await expect(page.getByText("Trying again is safe")).toBeVisible();
+  await expect(row(page).getByRole("textbox")).toHaveValue("0");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("You have no copy of this card.")).toBeVisible();
+  await page.locator(".toast", { hasText: "removed" }).getByRole("button", { name: "Undo" }).click();
+  await expect(tab(page, 1)).toBeVisible();
+  expect(await codes(page, file)).toEqual({ "DS18-EN024": 1 });
+});
+
+test("a number that was typed is saved, also when back is pressed without leaving the field", async ({ page }) => {
+  const file = await ownCollection(page, "Typed", [WIZARD]);
+  await openSignedIn(page, "/cards");
+  await page.locator(".tile-open").first().click();
+  await row(page).getByRole("textbox").fill("9");
+  await page.goBack();
+  await expect(page.locator(".tile .count")).toContainText("9");
+  expect(await codes(page, file)).toEqual({ "DS18-EN024": 9 });
+});
+
+test("the open tab is still open after a reload", async ({ page }) => {
+  await ownCollection(page, "Tab", [WIZARD]);
+  await openSignedIn(page, "/cards/1024");
+  await page.getByRole("tab", { name: "Card text" }).click();
+  await expect(page).toHaveURL(/tab=text/);
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "Card text" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "Printings 3" }).click();
+  await page.getByRole("list", { name: "Printings" }).getByRole("button", { name: /DS23-EN024/ }).first().click();
+  await expect(page).toHaveURL(/code=DS23-EN024.*tab=printings/);
+});
+
+test("both views say the same number of printings", async ({ page }) => {
+  await ownCollection(page, "Counted", [WIZARD, { ...WIZARD, card_id: 1012, set_code: "DS22-EN012" }]);
+  for (const view of ["cards", "printings"]) {
+    await openSignedIn(page, `/cards?view=${view}`);
+    await expect(page.getByRole("radio", { name: "2 cards" })).toBeAttached();
+    await expect(page.getByRole("radio", { name: "2 printings" })).toBeAttached();
+  }
+});
