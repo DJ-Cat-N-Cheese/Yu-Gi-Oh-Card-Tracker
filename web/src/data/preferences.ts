@@ -22,6 +22,7 @@ const merged = (old: Preferences, changes: Preferences): Preferences => ({
   decks: { ...old.decks, ...changes.decks },
   sets: { ...old.sets, ...changes.sets },
   new_copies: { ...old.new_copies, ...changes.new_copies },
+  choices: { ...old.choices, ...changes.choices },
 });
 
 /** The storages used last, with this one in front; for `remember({ recent_storages: ... })`. */

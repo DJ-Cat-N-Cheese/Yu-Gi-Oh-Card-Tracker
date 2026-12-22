@@ -12,6 +12,7 @@ from src.core.file_locks import lock_for
 from src.core.persistence import persistence
 
 logger = logging.getLogger(__name__)
+MOST_CHOICES = 200
 
 
 def preferences_path() -> str:
@@ -48,5 +49,7 @@ def update_preferences(changes: Dict[str, Any]) -> Dict[str, Any]:
                 stored[name] = {**stored[name], **value}
             else:
                 stored[name] = value
+        if isinstance(stored.get("choices"), dict):  # these names come and go with the pages
+            stored["choices"] = dict([(name, value) for name, value in stored["choices"].items() if value is not None][-MOST_CHOICES:])
         persistence._atomic_write_text(path, lambda file: json.dump(stored, file, indent=2, ensure_ascii=False))
     return stored
