@@ -65,6 +65,7 @@ SOURCES = frozenset({
     "manual",
 })
 AGENT_SOURCE = re.compile(r"^agent:[A-Za-z0-9][A-Za-z0-9 ._@-]{0,63}$")
+PRODUCT_ID = re.compile(r"^sp-[A-Za-z0-9]{1,62}$")
 PRICE_TYPES = frozenset({"low", "trend", "avg", "avg1", "avg7", "avg30", "market", "mid", "high", "sold", "offer", "purchase"})
 CURRENCIES = frozenset({"EUR", "USD", "GBP", "CHF", "JPY", "CAD", "AUD", "SEK", "NOK", "DKK", "PLN", "CZK"})
 SUBJECT_KINDS = frozenset({"variant", "card", "set", "product"})
@@ -121,6 +122,9 @@ def normalize_subject(subject: Dict[str, Any]) -> Dict[str, str]:
     name = _norm_opt(subject.get("name"))
     if not name:
         raise PriceValidationError("product subject needs name")
+    product_id = _norm_opt(subject.get("product"))
+    if product_id and PRODUCT_ID.match(product_id):  # one of the ledger: its price stays when it gets another name
+        return {"kind": kind, "name": name, "product": product_id}
     return {"kind": kind, "name": name}
 
 
@@ -132,7 +136,7 @@ def subject_key(subject: Dict[str, str]) -> str:
         return f"card:{subject['card_id']}"
     if kind == "set":
         return f"set:{subject['set_code']}:{subject['product']}"
-    return f"product:{subject['name'].lower()}"
+    return f"product:{(subject.get('product') or subject['name']).lower()}"
 
 
 def series_key(subject: Dict[str, str], source: str, currency: str, price_type: str,
@@ -228,11 +232,20 @@ class PriceHistoryStore:
         self._doc: Optional[Dict[str, Any]] = None
         self._mtime: Optional[int] = None
         self._listeners: List[Any] = []
+        self.printing_ids: Any = None  # a ``PrintingIds``; without the catalog every id stands for itself
 
     # ------------------------------------------------------------------ storage
     def add_listener(self, callback: Any) -> None:
         """``callback()`` runs after every change (used to refresh legacy views)."""
         self._listeners.append(callback)
+
+    def printing(self, card_id: Any, variant_id: str) -> str:
+        """The catalog's id of a printing that is recorded, or asked for, under this one."""
+        return self.printing_ids.of(card_id, variant_id) if self.printing_ids else variant_id
+
+    def names_stamp(self) -> Any:
+        """Changes when :meth:`printing` can give another answer."""
+        return self.printing_ids.stamp() if self.printing_ids else None
 
     def _notify(self) -> None:
         for callback in list(self._listeners):
@@ -717,9 +730,14 @@ class PriceHistoryStore:
               limit: int = 1000) -> List[Dict[str, Any]]:
         """Matching series, each with its points filtered to [since, until] and sorted by date."""
         out: List[Dict[str, Any]] = []
+        asked = self.printing(card_id, variant_id) if card_id and variant_id else None
         with self._lock:
             for key, series in self._load()["series"].items():
                 subject = series["subject"]
+                if subject["kind"] == "variant":
+                    same = self.printing(subject["card_id"], subject["variant_id"])
+                    if same != subject["variant_id"] or same == asked:
+                        subject = {**subject, "variant_id": variant_id if variant_id and same == asked else same}
                 if kind and subject["kind"] != kind:
                     continue
                 if card_id and subject.get("card_id") != str(card_id):
@@ -728,7 +746,7 @@ class PriceHistoryStore:
                     continue
                 if set_code and subject.get("set_code") != set_code.upper():
                     continue
-                if product and (subject.get("product") or subject.get("name", "")).lower() != product.lower():
+                if product and product.lower() not in (str(subject.get(n) or "").lower() for n in ("product", "name")):
                     continue
                 if source and series["source"] != source:
                     continue
@@ -743,7 +761,7 @@ class PriceHistoryStore:
                 if not points:
                     continue
                 points.sort(key=lambda p: p["t"])
-                meta = {k: v for k, v in series.items() if k not in ("points", "legacy_bucket")}
+                meta = {**{k: v for k, v in series.items() if k not in ("points", "legacy_bucket")}, "subject": subject}
                 out.append({"key": key, **meta, "points": points[-limit:]})
         return out
 
@@ -796,7 +814,8 @@ class PriceHistoryStore:
                     candidates.append((rank, series, "cardmarket"))
             for rank, series, bucket in candidates:
                 subject = series["subject"]
-                card_id, variant_id = subject["card_id"], subject["variant_id"]
+                card_id = subject["card_id"]
+                variant_id = self.printing(card_id, subject["variant_id"])
                 is_offer = series["price_type"] == "offer"
                 per_day: Dict[str, float] = {}
                 for point in series["points"]:

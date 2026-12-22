@@ -97,6 +97,7 @@ class PricingService:
         self._daily_view: Optional[Dict[str, Any]] = None
         self._offers_view: Optional[Dict[str, Any]] = None
         self._view_meta: Optional[Dict[Any, Dict[str, Any]]] = None
+        self._view_names: Any = None
         self._card_view: Optional[Dict[str, Dict[str, Any]]] = None
         self.history.add_listener(self._invalidate_views)
 
@@ -115,8 +116,10 @@ class PricingService:
     @property
     def daily_pricing(self) -> Dict[str, Any]:
         """``{card_id: {variant_id: {"cardmarket": {date: EUR price}}}}`` built from price history."""
-        if self._daily_view is None:
+        names = self.history.names_stamp()
+        if self._daily_view is None or self._view_names != names:
             self._daily_view, self._view_meta = self.history.market_view()
+            self._view_names = names
         return self._daily_view
 
     def market_price_info(self, card_id: Any, variant_id: Any) -> Optional[Dict[str, Any]]:
@@ -128,6 +131,7 @@ class PricingService:
         """
         view = self.daily_pricing  # also builds the source metadata
         if variant_id is not None:
+            variant_id = self.history.printing(card_id, str(variant_id))
             days = ((view.get(str(card_id)) or {}).get(str(variant_id)) or {}).get("cardmarket") or {}
             if days:
                 day = max(days)

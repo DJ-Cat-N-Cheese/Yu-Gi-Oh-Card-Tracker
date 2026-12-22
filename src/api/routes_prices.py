@@ -36,7 +36,7 @@ class PriceSubject(BaseModel):
     card_id: Optional[str] = Field(None, description="Card (passcode) id for variant and card subjects")
     variant_id: Optional[str] = None
     set_code: Optional[str] = Field(None, description="Set code for set subjects, e.g. LOB")
-    product: Optional[str] = Field(None, description="Set product, e.g. booster-box (default: set)")
+    product: Optional[str] = Field(None, description="Set product, e.g. booster-box (default: set); for a product subject the id of your sealed product")
     name: Optional[str] = Field(None, description="Sealed product name for product subjects")
 
 

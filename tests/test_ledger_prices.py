@@ -5,15 +5,18 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.core.utils import generate_variant_id
 from src.services import results_service, updates
 from src.services.ledger.model import ItemRef
 from src.services.ledger.service import LedgerService
 from src.services.market_values import CardRef
+from src.services.price_chart import price_chart
+from src.services.printing_ids import PrintingIds
 from src.services.sealed import prices as sealed_prices
 from src.services.sealed.prices import CollectedPrices
 from src.services.sealed.products import ProductInput, ProductService
 from src.services.sealed.yugioh import CardInput
-from tests.test_market_values import CARDS, DAY, OPEN, PLAIN, collection, prices as market, run, world  # noqa: F401
+from tests.test_market_values import CARDS, DAY, OPEN, PLAIN, catalog, collection, prices as market, run, world  # noqa: F401
 from tests.test_price_series import cardmarket
 from tests.test_shown_price import record, shown  # noqa: F401
 
@@ -118,6 +121,21 @@ def test_a_copy_saved_without_its_picture_number_has_the_price_of_its_printing(w
     assert amounts("OLD-EN007", "Rare", None) is None and amounts("OLD-EN007", "Super Rare", 99) is None
 
 
+def test_a_price_recorded_under_the_id_of_the_file_counts_everywhere(world, shown, quotes):  # noqa: F811
+    cards = SimpleNamespace(times_shown={}, get_card={card.id: card for card in catalog()}.get)
+    world.history.printing_ids = PrintingIds(lambda: cards)
+    stored = CardRef(OPEN.card_id, OPEN.set_code, OPEN.rarity, None, generate_variant_id(OPEN.card_id, OPEN.set_code, OPEN.rarity))
+    record(world, 9.0, stored)
+    for ref in (OPEN, stored):
+        assert (shown.table({}).of(ref).cents, quotes.quote(item(ref), DAY).amount) == (900, 900)
+        assert price_chart(shown, ref)["series"][0]["points"][-1]["value"] == 9.0
+        line, = world.history.query(card_id=str(ref.card_id), variant_id=ref.variant_id)
+        assert line["subject"]["variant_id"] == ref.variant_id  # as it was asked for
+    assert [line["subject"]["variant_id"] for line in world.history.latest(card_id="3") if line["source"] == "manual"] == [OPEN.variant_id]
+    run(world)  # the calculation finds it too, where the market is not sure
+    assert shown.table({}).of(OPEN).cents == 900
+
+
 def test_a_closed_product_has_the_collected_price_of_its_number(world, quotes, tmp_path):  # noqa: F811
     run(world)
     ledger = LedgerService(str(tmp_path / "ledger.jsonl"))
@@ -162,6 +180,19 @@ def test_a_price_entered_by_hand_counts_until_a_source_has_one(world, quotes, tm
     add("cardmarket-priceguide", "2026-12-20", 60.0)
     found = quotes.quote(tin.item(), DAY)
     assert (found.amount, found.price_date) == (6000, "2026-12-20")  # not the lower one of the two
+
+
+def test_an_own_price_stays_when_the_product_is_renamed(world, quotes, tmp_path):  # noqa: F811
+    run(world)
+    products = ProductService(LedgerService(str(tmp_path / "ledger.jsonl")))
+    world.book.sealed_number = lambda key: -1
+    made = products.create(ProductInput(name="Old tin", type="tin")).result["id"]
+    done = world.history.add_points([{"subject": {"kind": "product", "name": "Old tin", "product": made}, "source": "manual", "currency": "EUR",
+                                      "price_type": "trend", "observed_at": "2026-12-20", "price": 35.0}])
+    assert not done["rejected"], done
+    products.update(made, ProductInput(name="Tin of 2026", type="tin"))
+    assert quotes.quote(products.get(made).item(), DAY).amount == 3500
+    assert world.history.query(product="old tin") and world.history.query(product=made)
 
 
 def test_broken_prices_never_stop_recording(quotes, shown, monkeypatch):  # noqa: F811

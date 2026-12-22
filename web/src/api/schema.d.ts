@@ -16250,7 +16250,7 @@ export interface components {
             set_code?: string | null;
             /**
              * Product
-             * @description Set product, e.g. booster-box (default: set)
+             * @description Set product, e.g. booster-box (default: set); for a product subject the id of your sealed product
              */
             product?: string | null;
             /**

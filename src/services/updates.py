@@ -20,6 +20,7 @@ from src.services.price_archive_import import PriceArchiveImport
 from src.services.price_collection import PriceArchive, PriceCollection
 from src.services.price_thinning import PriceThinning
 from src.services.pricing_service import pricing_service
+from src.services.printing_ids import PrintingIds
 from src.services.sealed.shop_products import ShopProducts
 from src.services.shown_price import ShownPrices
 from src.services.sources import SourceClient
@@ -85,6 +86,7 @@ def _fill_rates() -> int:
 source_client = SourceClient()
 banlist_service.client = source_client
 price_archive = PriceArchive()
+pricing_service.history.printing_ids = PrintingIds(_catalog)
 price_book = PriceBook(price_archive, source_client.store, _history, sealed_number=_sealed_number)
 shop_products = ShopProducts(lambda: source_client.store)
 shown_prices = ShownPrices(pricing_service, price_book)

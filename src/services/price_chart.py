@@ -102,7 +102,8 @@ def price_chart(prices: ShownPrices, ref: CardRef, start: Optional[str] = None, 
     """The prices and the purchases of one printing: the market prices, or the recorded ones if no product is known."""
     item = f"card:{ref.card_id}/{ref.variant_id}"
     found = prices.pricing.history.query(card_id=str(ref.card_id), limit=_ALL)
-    own = [series for series in found if series["subject"].get("variant_id") == ref.variant_id]
+    name = prices.pricing.history.printing(ref.card_id, ref.variant_id)
+    own = [series for series in found if series["subject"].get("variant_id") == name]
     series = prices.book.chart(ref, item, start, end, max_points) if prices.book else []
     if all(one["kind"] == "archived" for one in series):
         series = _recorded(found, own, item, start, end, max_points)

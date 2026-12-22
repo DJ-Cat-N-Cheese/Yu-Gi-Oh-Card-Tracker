@@ -490,7 +490,7 @@ class PriceBook:
     def _recorded_printings(self, references: Iterable[CardRef]) -> Dict[Printing, CardRef]:
         """The printings somebody recorded a price for, as the bulk file names them (without the picture)."""
         known = self._recorded_items()
-        return {ref.printing: ref for ref in references if f"{ref.card_id}/{ref.variant_id}" in known}
+        return {ref.printing: ref for ref in references if f"{ref.card_id}/{self.history().printing(ref.card_id, ref.variant_id)}" in known}
 
     def _stated_price(self, item: Any, day: str) -> Optional[Value]:
         """The newest EUR price a person or an assistant recorded; only used where the market gives no sure value."""
@@ -509,7 +509,7 @@ class PriceBook:
     def _recorded_series(self, item: Any) -> List[Dict[str, Any]]:
         index = self._recorded_items()
         if isinstance(item, CardRef):
-            return index.get(f"{item.card_id}/{item.variant_id}", [])
+            return index.get(f"{item.card_id}/{self.history().printing(item.card_id, item.variant_id)}", [])
         row = self._link_index()["sealed"].get(self.sealed_number(str(item)))
         return index.get(row["name"].lower(), []) if row else []
 
@@ -517,7 +517,7 @@ class PriceBook:
         store = self.history()
         everything = store.series()
         with self._lock:
-            mark = (id(everything), self.changed_at(store.path), len(everything))
+            mark = (id(everything), self.changed_at(store.path), len(everything), store.names_stamp())
             if self._recorded_index is None or self._recorded_index[0] != mark:
                 index: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
                 for series in list(everything.values()):
@@ -525,7 +525,7 @@ class PriceBook:
                     if series["source"] in PURCHASE_SOURCES or series["price_type"] == "purchase":
                         continue  # what the owner paid is not a market price; the ledger shows it
                     if subject["kind"] == "variant":
-                        index[f"{subject['card_id']}/{subject['variant_id']}"].append(series)
+                        index[f"{subject['card_id']}/{store.printing(subject['card_id'], subject['variant_id'])}"].append(series)
                     elif subject["kind"] == "product" and subject.get("name"):
                         index[subject["name"].lower()].append(series)
                 self._recorded_index = (mark, dict(index))

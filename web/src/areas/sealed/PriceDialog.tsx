@@ -31,13 +31,13 @@ export function PriceDialog({ open, product, onClose }: { open: boolean; product
       open={open && product !== undefined} onClose={onClose} title="Enter a price"
       actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={form} busy={change.busy}>Save price</Button></>}
     >
-      {product && <PriceForm id={form} name={product.product.name} onSave={change.run} />}
+      {product && <PriceForm id={form} product={product.product} onSave={change.run} />}
       <NotSavedNote change={change} />
     </Dialog>
   );
 }
 
-function PriceForm({ id, name, onSave }: { id: string; name: string; onSave: (point: Point) => void }) {
+function PriceForm({ id, product: { id: product, name }, onSave }: { id: string; product: Product["product"]; onSave: (point: Point) => void }) {
   const amount = useAmount({ check: (cents) => (cents > 0 ? undefined : "Enter an amount above 0") });
   const day = useDay({ start: today(), past: true });
   const [place, setPlace] = useState("");
@@ -47,7 +47,7 @@ function PriceForm({ id, name, onSave }: { id: string; name: string; onSave: (po
     const from = place.trim();
     const isLink = /^https?:\/\/\S+$/i.test(from);
     onSave({
-      subject: { kind: "product", name }, source: "manual", currency: "EUR", price: amount.value! / 100, observed_at: day.value!, price_type: "trend",
+      subject: { kind: "product", name, product }, source: "manual", currency: "EUR", price: amount.value! / 100, observed_at: day.value!, price_type: "trend",
       ...(isLink && { source_url: from }), ...(from && !isLink && { extra: { note: from } }),
     });
   };
@@ -57,7 +57,7 @@ function PriceForm({ id, name, onSave }: { id: string; name: string; onSave: (po
       <AmountField label="Price for one closed copy" {...amount.props} />
       <DateField label="On" {...day.props} />
       <TextField label="Where from, optional" placeholder="Shop or link" value={place} onChange={({ target }) => setPlace(target.value)} />
-      <p className="small">Shown as your own price until a source has one. It belongs to this name: if you rename the product, enter it again.</p>
+      <p className="small">Shown as your own price until a source has one.</p>
     </form>
   );
 }
