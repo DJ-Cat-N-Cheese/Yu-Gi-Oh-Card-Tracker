@@ -839,6 +839,31 @@ test("reading can wait: the pictures are seen, one is taken away, the others are
   await expect(recent(page).first()).toContainText("EN072");
 });
 
+test("the second look is downloaded only after a question, and the download can be cancelled and deleted", async ({ page }) => {
+  await emptySession(page, "Second look");
+  await startScanning(page);
+  await page.getByRole("button", { name: "Scan settings" }).click();
+  const window = page.getByRole("dialog", { name: "Scan settings" });
+  const look = window.getByRole("switch", { name: /^Second look at hard cards/ });
+  await look.click();
+  const asks = page.getByRole("dialog", { name: "Download the second look?" });
+  await expect(asks).toContainText("no picture leaves it");
+  await asks.getByRole("button", { name: "Cancel" }).click();
+  await expect(asks).toBeHidden();
+  await expect(look).not.toBeChecked();
+  await look.click();
+  await asks.getByRole("button", { name: "Download 1.6 GB" }).click();
+  await expect(window.getByRole("progressbar", { name: "Downloading" })).toBeVisible();
+  await expect(window.getByText("431 MB of 1.6 GB")).toBeVisible();
+  await expect(look).toBeChecked();
+  await expectAccessible(page, "[role=dialog]");
+  await expectNoSidewaysScroll(page);
+  await window.getByRole("button", { name: "Cancel download" }).click();
+  await expect(look).not.toBeChecked();
+  await window.getByRole("button", { name: "Delete the download" }).click();
+  await expect(window.getByRole("button", { name: "Delete the download" })).toHaveCount(0);
+});
+
 test("the result stands as long as was chosen, and the text reader can be chosen", async ({ page }) => {
   await emptySession(page, "Result time");
   await scanned(page, { number: 73 }); // from now on the scanner says what it has

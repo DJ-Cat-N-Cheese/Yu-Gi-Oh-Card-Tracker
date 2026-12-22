@@ -18,7 +18,8 @@ import cv2
 import numpy as np
 
 from .align import CARD_H, CARD_W, rectify
-from .catalog import REGIONS, code_language, fold
+from .catalog import DIGIT_SEEN_AS, REGIONS, code_language, fold, misread
+from .edition import says_first, says_limited, says_other
 from .readers import Line
 
 logger = logging.getLogger(__name__)
@@ -52,13 +53,6 @@ _PRINTED = {*REGIONS, "JP", "JA", "KR", "AE", "TC", "SC", "CN", "ES", "GA", "GC"
 _OLD_FREE_CODE = re.compile(r"[A-Z0-9]{2,4}-[EGFISP]?[0-9O]{3}(?![A-Z0-9])")
 _OLD_CODE = re.compile(r"[A-Z0-9]+-[EGFISP]?\d+")
 _SET_LETTERS = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{3,4})\s?[-–—]\s?[A-Z0-9]")
-# The whole "1st" must be read, in any of the languages. A lone stroke before the word may be what is left of
-# "Limited", so it does not count, and only "1st" itself may be read with a letter for the digit.
-_FIRST = re.compile(r"(?:^|[^a-z0-9])(?:[1il|!]\s?(?:s[tf7]|5t)\s?\.?\s*[eé]di[tlf][il1]on"
-                    r"|1\s?(?:[eèé]?re|er|e)\s?\.?\s*[eé]di[tlf][il1]on|1\s?[.,]\s*auflage"
-                    r"|1\s?[aª°º]\s?\.?\s*(?:edizione|edi[cç][il1][oó]n|edi[cç][aã]o))", re.IGNORECASE)
-# "Duel Terminal" is such a line. "Speed Duel" under the picture names the game and says nothing about the edition.
-_NOT_FIRST = re.compile(r"[il1]{1,2}[mrn]{1,3}[il1]t|(?<!d )(?<!d)du[ea]l|term[il1]n", re.IGNORECASE)
 
 
 def lower_card(gray, matrix) -> np.ndarray:
@@ -88,9 +82,6 @@ def _words(lines: Iterable[Line], matrix: np.ndarray) -> List[_Word]:
     return found
 
 
-# A line that says in full what else it is. Anything less than that is only a sign that it is no first edition.
-_LIMITED = re.compile(r"\b(?:un)?[l1i|][i1l|]m[i1l|]ted\s+ed[i1l|]t[i1l|]on|\blimitierte\s+auflage|\bduel terminal\b"
-                      r"|\bedizione\s+limitata|\bedici[oó]n\s+limitada|\b[eé]dition\s+limit[eé]e", re.IGNORECASE)
 # Behind the passcode there is room for a "1st" of which only the "1" was read. "LIMITED EDITION" is far longer and
 # there in capitals, so a small "dition" is asked for.
 _BEHIND_PASSCODE = re.compile(r"(\d{4,8})\W{0,2}\s?(1\S{0,2}|[Il|][sS5]\S?)\s?[EÉeé]dition\b")
@@ -117,7 +108,7 @@ def _edition_lines(lower: Iterable[Line], pendulum: bool) -> List[Line]:
 
 def _is_first_edition(footer: Iterable[Line]) -> bool:
     readings = [reading for line in footer if line.left < 140 * _LOWER_SCALE for reading in line.readings]
-    return any(_FIRST.search(r) for r in readings) and not any(_NOT_FIRST.search(r) for r in readings)
+    return any(map(says_first, readings)) and not any(map(says_other, readings))
 
 
 def _behind_passcode(lines: Iterable[Line], passcodes: Iterable[int]) -> Tuple[bool, bool]:
@@ -132,8 +123,8 @@ def _behind_passcode(lines: Iterable[Line], passcodes: Iterable[int]) -> Tuple[b
             whole = _WITH_PASSCODE.search(reading)
             if whole and whole[1] in own:
                 rest = reading[whole.end():]
-                other = other or bool(_NOT_FIRST.search(rest))
-                first = first or bool(_FIRST.search(rest))
+                other = other or says_other(rest)
+                first = first or says_first(rest)
             short = _BEHIND_PASSCODE.search(reading)
             first = first or bool(short) and any(number.endswith(short[1]) for number in own)
     return first and not other, other
@@ -250,7 +241,7 @@ class GlyphNet:
         for view in views:
             log = view.log.astype(np.float32)
             seen = log.copy()
-            for digit, glyphs in _DIGIT_SEEN_AS.items():
+            for digit, glyphs in DIGIT_SEEN_AS.items():
                 for glyph, share in glyphs.items():
                     column = self._columns[digit]
                     seen[:, column] = np.logaddexp(seen[:, column], log[:, self._columns[glyph]] + math.log(share))
@@ -275,10 +266,7 @@ class GlyphNet:
         return found
 
 
-# What the network, made for ordinary print, calls the small glyphs of a set code instead: shares against the right
-# glyph, counted on recorded cards and equal on those kept for checking. The thin "I-" melts into one "F".
-_DIGIT_SEEN_AS = {"0": {"O": .6, "U": .1}, "1": {"I": .3, "T": .1}, "4": {"A": .1}, "5": {"S": 1.},
-                  "7": {"T": .15}, "8": {"S": .15}}
+# The dash of a code, seen as a letter or not at all: shares as in ``DIGIT_SEEN_AS``. The thin "I-" melts into one "F".
 _DASH_SEEN_AS, _I_DASH_AS_F = .08, .7
 
 
@@ -437,6 +425,31 @@ class PrintLook:
     proof: bool = True                          # read by a reader whose lines may prove something
 
 
+# Cuts for the helper, which reads better with a little of the surroundings: the code, and the places of the edition.
+_CODE_CUT, _LINK_CODE_CUT, _PENDULUM_CODE_CUT = (152, 268, 260, 304), (134, 268, 260, 304), (8, 350, 122, 391)
+_EDITION_CUTS = ((12, 366, 150, 391), (12, 270, 150, 300))      # the second one not on a pendulum or a link, as above
+
+
+def _cut(image, matrix, box, scale: float, stretch: bool = False) -> bytes:
+    x0, y0, x1, y1 = box
+    to_picture = np.asarray(matrix, np.float64) @ np.float64([[1 / scale, 0, x0], [0, 1 / scale, y0], [0, 0, 1]])
+    view = cv2.warpPerspective(image, to_picture, (round((x1 - x0) * scale), round((y1 - y0) * scale)),
+                               flags=cv2.WARP_INVERSE_MAP | cv2.INTER_CUBIC, borderValue=(128, 128, 128))
+    if stretch:
+        light = view.astype(np.float32)
+        low, high = np.percentile(light if light.ndim == 2 else light.mean(2), (1, 97))
+        view = np.clip((light - low) * 235 / max(12, high - low) + 10, 0, 255).astype(np.uint8)
+    return cv2.imencode(".jpg", view, [cv2.IMWRITE_JPEG_QUALITY, 93])[1].tobytes()
+
+
+def code_cut(image, matrix, link: bool, pendulum: bool) -> bytes:
+    return _cut(image, matrix, _PENDULUM_CODE_CUT if pendulum else _LINK_CODE_CUT if link else _CODE_CUT, 8.)
+
+
+def edition_cuts(image, matrix, link: bool, pendulum: bool) -> Tuple[bytes, ...]:
+    return tuple(_cut(image, matrix, box, 6., stretch=True) for box in _EDITION_CUTS[:1 if link or pendulum else 2])
+
+
 def code_area(matrix: np.ndarray, link: bool, width: int, height: int) -> Optional[Tuple[float, float, float, float]]:
     """x0, y0, x1, y1 of the printed code as shares of the picture, or None when it lies outside."""
     x0, y0, x1, y1 = _LINK_CODE_BOX if link else _CODE_BOX
@@ -486,6 +499,8 @@ class PrintEvidence:
         self._editions: List[PrintLook] = []
         self._edition_other = False
         self._final: Optional[tuple] = None
+        self._helped_code: Optional[str] = None     # by the helper, see ``help``. No proof, and never against a reading.
+        self._helped_first = False
 
     def __getstate__(self):
         return {**self.__dict__, "_net": None, "_cannot_be": None}     # network and catalogue are loaded, never sent
@@ -500,7 +515,7 @@ class PrintEvidence:
     def release(self) -> None:
         """No more pictures will be added: keep the result and give the memory back."""
         if self._final is None:
-            self._final = (self.code(),)
+            self._final = (self._own_code(),)
             self._views = []
 
     def _known_codes(self, words: Iterable[_Word]) -> Set[str]:
@@ -547,7 +562,7 @@ class PrintEvidence:
 
         lines = _edition_lines(lower, self._pendulum)
         read = _is_first_edition(lines) or beside[0]
-        other = any(_NOT_FIRST.search(reading) for line in lines for reading in line.readings)
+        other = any(says_other(reading) for line in lines for reading in line.readings)
         word = first = empty = trace = False
         if self._net is not None and not (read and proof):   # in full: needs no second opinion
             seen = read_edition(gray, matrix, self._net, self._link or self._pendulum)
@@ -555,7 +570,7 @@ class PrintEvidence:
             trace = seen.strongest > EDITION_EMPTY
             empty = not trace and _shows_passcode(lower, self._passcodes) and _evenly_lit(gray, matrix)
         readings = [reading for line in lines for reading in line.readings]
-        limited = any(map(_LIMITED.search, readings)) and not any(map(_FIRST.search, readings))
+        limited = any(map(says_limited, readings)) and not any(map(says_first, readings))
         return PrintLook(set(), True, found, free, letters, views, values, supported, read, word, first,
                          other or beside[1], limited, empty, trace, proof)
 
@@ -675,8 +690,24 @@ class PrintEvidence:
         return self._net is not None and bool(self._views) and all(len(other) != len(own) or sum(map(str.__ne__, other, own)) >= 2
                    for other in map(fold, self.spellings) if other != own)
 
+    def help(self, code: Optional[str], first: bool) -> None:
+        """What the helper read, see ``helper.py``. It settles only what the pictures left open, also after ``release``."""
+        self._helped_code = code if code in self.spellings else self._helped_code
+        self._helped_first = self._helped_first or first
+
     def code(self) -> Optional[str]:
         """The one code the evidence supports, or None. Never the least bad of several."""
+        return self._own_code() or self._code_of_helper()
+
+    def _code_of_helper(self) -> Optional[str]:
+        """Nothing that was read on the card may say otherwise: another code of it, one read twice, or one that is
+        neither a small misreading nor impossible here."""
+        code = self._helped_code
+        if code not in self.spellings or self.unknown_code() or any(count and read != code for read, count in self.reads.items()):
+            return None
+        return None if any(misread(read, code) is None and not self._impossible(read) for read in self.free) else code
+
+    def _own_code(self) -> Optional[str]:
         if self._final is not None:
             return self._final[0] if self._final[0] in self.spellings else None
         ranking = self.ranking()
@@ -710,7 +741,7 @@ class PrintEvidence:
         """Only pictures that show the same copy: a line seen before another code came to light proves nothing.
 
         Where the line itself is seen on one of them, a picture without any readable code may add to it."""
-        code = self.code()
+        code = self._own_code()
         looks = [look for look in self._editions if code is None or code in look.supported]
         if code is not None and any(look.edition_read or look.edition_word for look in looks):
             looks += [look for look in self._editions if not (look.supported or look.free or look.hints)]
@@ -718,6 +749,10 @@ class PrintEvidence:
 
     def first_edition(self) -> Optional[bool]:
         """True, or False if another line was read in full or the place is empty on a card that is clearly visible."""
+        own = self._own_first_edition()
+        return True if own is None and self._helped_first and not self._edition_other else own
+
+    def _own_first_edition(self) -> Optional[bool]:
         looks = self._edition_looks()
         first = any(look.edition_read or look.edition_first for look in looks)
         if any(look.edition_limited and look.proof for look in looks) and not first:
@@ -727,7 +762,7 @@ class PrintEvidence:
         if any(look.edition_empty for look in looks):
             # Whatever may be the line in any picture, of this copy or not, makes it a question.
             seen = any(look.edition_trace or look.edition_read or look.edition_word for look in self._editions)
-            return None if seen or not _ENGLISH_CODE.fullmatch(self.code() or "") else False
+            return None if seen or not _ENGLISH_CODE.fullmatch(self._own_code() or "") else False
         by_network = any(look.edition_word for look in looks) and any(look.edition_first for look in looks)
         return True if by_network or any(look.edition_read and look.proof for look in looks) else None
 

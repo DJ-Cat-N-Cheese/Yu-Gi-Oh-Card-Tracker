@@ -13,6 +13,7 @@ import { useField } from "../../ui/useField";
 import { PictureButton } from "./CameraView";
 import type { Settings, SettingsChange } from "./data";
 import { PictureList } from "./Pictures";
+import { SecondLook } from "./SecondLook";
 import { canVibrate } from "../../ui/signals";
 import type { Scanner } from "./useScanner";
 
@@ -49,6 +50,7 @@ export function ScanSettings({ session, scanner, onChange }: ScanSettingsProps) 
       </Select>
       <Switch label="Keep a picture of each card" checked={settings.keep_card_pictures} onChange={({ target }) => onChange({ keep_card_pictures: target.checked })} />
       <Switch label={<Words title="Keep whole camera pictures" hint="Shows your table too, also in backups" />} checked={settings.keep_camera_pictures} onChange={({ target }) => onChange({ keep_camera_pictures: target.checked })} />
+      <SecondLook settings={settings} />
       {camera.status !== "off" && <Button onClick={camera.stop}><Icon name="camera" />Switch the camera off</Button>}
       <Diagnostics session={session} scanner={scanner} onChange={onChange} />
     </div>

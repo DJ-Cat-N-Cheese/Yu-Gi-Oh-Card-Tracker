@@ -32,6 +32,32 @@ def fold(text: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", text.upper()).translate(_FOLD)
 
 
+# What a reader, made for ordinary print, calls the small glyphs of a set code instead: shares against the right glyph,
+# counted on recorded cards and equal on those kept for checking.
+DIGIT_SEEN_AS = {"0": {"O": .6, "U": .1}, "1": {"I": .3, "T": .1}, "4": {"A": .1}, "5": {"S": 1.},
+                 "7": {"T": .15}, "8": {"S": .15}}
+# Further pairs that are taken for each other in both directions, mostly in the region: "FN" and "1N" for "EN".
+_ALSO_ALIKE = ("38", "EF", "E1", "FP")
+_ALIKE = {frozenset(map(fold, pair)) for pair in (*_ALSO_ALIKE, *(a + b for a, seen in DIGIT_SEEN_AS.items() for b in seen))}
+MISREAD, APART = 2, 2       # so many such glyphs in one code; and any other code of the card so many further away
+
+
+def misread(read: str, code: str) -> Optional[int]:
+    """How many glyphs of this code were taken for one that looks similar. ``None``: it is another code. Spelling and
+    glyphs that ``fold`` makes equal count nothing."""
+    one, other = fold(read), fold(code)
+    wrong = [frozenset(pair) for pair in zip(one, other) if pair[0] != pair[1]]
+    return len(wrong) if len(one) == len(other) and all(pair in _ALIKE for pair in wrong) else None
+
+
+def nearest(read: str, codes: Iterable[str]) -> Optional[str]:
+    """The one of these codes that was read, small misreadings aside. ``None`` if none is close, or two are."""
+    close = sorted((count, code) for code in codes if (count := misread(read, code)) is not None)
+    if not close or close[0][0] > MISREAD or len(close) > 1 and close[1][0] - close[0][0] < APART:
+        return None
+    return close[0][1]
+
+
 def _rarity(text: Optional[str]) -> str:
     """The rarity, or "" where the catalogue has a note about the print run instead (``New``, ``Reprint``, ``2``)."""
     text = (text or "").strip()
