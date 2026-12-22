@@ -159,7 +159,7 @@ export function ago(at: string, now: number): string {
 /** What is unsure, and in one word for a phone. */
 const DOUBTS: Record<NonNullable<Item["question"]>, readonly [string, string]> = {
   card: ["Card unsure", "Card?"], printing: ["Printing unsure", "Printing?"], rarity: ["Rarity unsure", "Rarity?"], artwork: ["Artwork unsure", "Artwork?"],
-  language: ["Language unsure", "Language?"], edition: ["Edition unsure", "Edition?"], possible_copy: ["Same card again?", "Again?"],
+  language: ["Language unsure", "Language?"], edition: ["Edition unsure", "Edition?"], possible_copy: ["Same card again?", "Again?"], product: ["Which product?", "Product?"],
 };
 export const doubtOf = ({ state, question }: Pick<Item, "state" | "question">): readonly [string, string] | undefined =>
   state === "needs_review" ? DOUBTS[question ?? "card"] : state === "reading" ? ["Reading", "Reading"] : undefined;
