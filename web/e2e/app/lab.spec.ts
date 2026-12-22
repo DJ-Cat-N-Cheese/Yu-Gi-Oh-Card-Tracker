@@ -88,6 +88,36 @@ test("card pictures are read again, once, with their progress, and damaged ones 
   if (process.env["SHOTS"]) await page.screenshot({ path: `${process.env["SHOTS"]}/pictures.png`, fullPage: true });
 });
 
+test("the result of the benchmark appears when it has ended, without a reload", async ({ page }) => {
+  const run = { id: "b1", kind: "scan_lab", title: "Scan lab benchmark", step: null, done: 1, total: 3, counts: {}, error: null, can_cancel: true, started_at: null, ended_at: null };
+  let job: object | undefined;
+  let tell: ((news: object) => void) | undefined;
+  await page.routeWebSocket(/\/api\/v1\/live/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      const { seq } = JSON.parse(String(message)) as { seq: number };
+      tell = (data) => socket.send(JSON.stringify({ topic: "jobs", type: "changed", seq, data }));
+      socket.send(message);
+    });
+  });
+  await page.route("**/api/v1/jobs", (route) => route.fulfill({ json: { jobs: job ? [job] : [] } }));
+  await openLab(page);
+  await page.route("**/api/v1/scan/lab/benchmark", (route) => {
+    job = { ...run, state: "running" };
+    return route.fulfill({ status: 202, json: job });
+  });
+  const section = page.getByRole("region", { name: "Benchmark" });
+  await section.getByRole("button", { name: "Run" }).click();
+  await expect(section.getByText("1 of 3")).toBeVisible();
+  await expect.poll(() => tell !== undefined).toBe(true);
+  await page.route("**/api/v1/scan/lab", (route) => route.fulfill({ json: { available: true, message: "Scanner ready", references: 12_000, building: false, labelled: 2, cards: 0, cards_without_picture: 0, camera: true, benchmark: RESULT } }));
+  job = { ...run, state: "done", done: 3, can_cancel: false, ended_at: "2026-01-02T10:00:00+00:00" };
+  tell!(job);
+  await expect(section.getByText("67%")).toBeVisible();
+  await expect(section.getByText("Wrong or not sure (1)")).toBeVisible();
+});
+
 test("without the scanner it says why, and the benchmark needs pictures", async ({ page }) => {
   await openLab(page, { available: false, message: "Photo scanning needs torch" });
   await expect(page.getByText("Photo scanning needs torch")).toBeVisible();
