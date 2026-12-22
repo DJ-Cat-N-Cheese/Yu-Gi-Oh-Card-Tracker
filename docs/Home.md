@@ -13,7 +13,7 @@
 ## Add cards
 
 - **[Scan](CardScanning.md)**: with the camera
-- **[Add by hand](BulkAdd.md)**: search and tap
+- **[Add or remove](BulkAdd.md)**: search and tap
 - **[Import](ImportTools.md)**: orders, tables, lists and backups
 
 ## Look after it

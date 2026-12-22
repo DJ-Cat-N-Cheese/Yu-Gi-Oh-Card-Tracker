@@ -5,7 +5,7 @@ import { expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, open
 
 const PLACES = [
   ["/", "Home"], ["/cards", "Collection"], ["/storage", "Storage"], ["/sealed", "Sealed products"], ["/sets", "Sets"],
-  ["/scan", "Scan"], ["/review", "Review"], ["/add", "Add by hand"], ["/import", "Import"],
+  ["/scan", "Scan"], ["/review", "Review"], ["/add", "Add or remove"], ["/import", "Import"],
   ["/decks", "Decks"], ["/playtest", "Playtest"], ["/money", "Profit and loss"], ["/money/purchases", "Purchases and sales"],
   ["/history", "History"], ["/updates", "Updates"], ["/catalog", "Card catalog"], ["/settings", "Settings"],
 ] as const;

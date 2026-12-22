@@ -61,7 +61,7 @@ export function Component() {
             ) : <Value totals={totals} open={open} pricesFailed={pricesError !== null} spent={status.data?.money} />}
             <div className="home-start-buttons">
               <ButtonLink look="main" to="/scan"><Icon name="camera" />Scan cards</ButtonLink>
-              <ButtonLink to="/add"><Icon name="plus" />Add by hand</ButtonLink>
+              <ButtonLink to="/add"><Icon name="plus" />Add or remove</ButtonLink>
               <ButtonLink to="/import"><Icon name="file" />Import</ButtonLink>
             </div>
           </>

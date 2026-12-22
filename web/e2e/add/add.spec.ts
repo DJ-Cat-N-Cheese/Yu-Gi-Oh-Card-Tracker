@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { expectAccessible, expectNoSidewaysScroll, openSignedIn } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, openSignedIn } from "../app/helpers";
 import { demoCopies, places, remembered, stored } from "../storage/helpers";
 
 const main = (page: Page) => page.locator("main");
@@ -12,9 +12,9 @@ const undo = (page: Page) => page.locator(".toast").getByRole("button", { name: 
 const isWide = (page: Page) => page.viewportSize()!.width >= 1100;
 /** The list of what was added stands beside the cards, or in a window where there is no room. */
 async function added(page: Page) {
-  if (isWide(page)) return page.getByRole("complementary", { name: /^Added now/ });
-  await button(page, /^Added now/).click();
-  return dialog(page, /^Added now/);
+  if (isWide(page)) return page.getByRole("complementary", { name: "Changed now" });
+  await button(page, /^Changed /).click();
+  return dialog(page, "Changed now");
 }
 /** On a phone it is in the menu. */
 const addAll = async (page: Page, name: string | RegExp) => {
@@ -23,7 +23,7 @@ const addAll = async (page: Page, name: string | RegExp) => {
   await page.getByRole("menuitem", { name }).click();
 };
 const closeAdded = async (page: Page) => {
-  if (!isWide(page)) await dialog(page, /^Added now/).getByRole("button", { name: "Done" }).click();
+  if (!isWide(page)) await dialog(page, "Changed now").getByRole("button", { name: "Done" }).click();
 };
 
 test("a tap adds a copy, quick taps add several, and the numbers can be put right", async ({ page }) => {
@@ -46,7 +46,7 @@ test("a tap adds a copy, quick taps add several, and the numbers can be put righ
   await list.getByRole("button", { name: "One less" }).click();
   await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue - x4"]);
   await closeAdded(page);
-  await expect(isWide(page) ? page.getByRole("heading", { name: "Added now, 4 copies" }) : button(page, "Added now, 4 copies")).toBeVisible();
+  await expect(isWide(page) ? page.getByRole("heading", { name: "Added +4 cards" }) : button(page, "Changed +4")).toBeVisible();
   // The card itself is one button further, and the list is still there afterwards.
   await tile.getByRole("link", { name: "Open Azure Wizard 24" }).click();
   await expect(page.locator("h1")).toHaveText("Azure Wizard 24");
@@ -300,7 +300,7 @@ test("Undo last takes back one tap at a time once the message is closed, and nam
   expect(await places(page, file)).toEqual(["Azure Wizard 24: - - x1"]);
 });
 
-test("One more in Added now, saved but the answer was lost: Try again finds that out", async ({ page }) => {
+test("One more in Changed now, saved but the answer was lost: Try again finds that out", async ({ page }) => {
   const file = await stored(page, "More lost", []);
   await openSignedIn(page, "/add?q=azure%20wizard%2024");
   await page.locator(".wall:not(.wall--measure) .tile").filter({ hasText: "DS18-EN024" }).getByRole("button", { name: /^Add / }).click();
@@ -356,40 +356,117 @@ async function drag(page: Page, from: Locator, to: Locator): Promise<void> {
   await page.mouse.up();
 }
 
-test("with a mouse: the right button adds one and takes one out, and so does dragging", async ({ page }) => {
+const tileOf = (page: Page, code: string) => page.locator(".wall:not(.wall--measure) .tile").filter({ hasText: code });
+
+test("with a mouse: a click adds one, the right button takes one out, and dragging does both", async ({ page }) => {
   test.skip(!isWide(page), "a mouse and room for both lists");
   const file = await stored(page, "Mouse", [{ name: "Blue" }]);
   await openSignedIn(page, "/add?q=azure%20wizard%2024&storage=Blue");
-  const tile = page.locator(".wall:not(.wall--measure) .tile").filter({ hasText: "DS18-EN024" });
-  const list = page.getByRole("complementary", { name: /^Added now/ });
+  const tile = tileOf(page, "DS18-EN024");
+  const list = page.getByRole("complementary", { name: "Changed now" });
   const row = list.getByRole("listitem").filter({ hasText: "DS18-EN024" });
   // A press means the number that the page shows; from an older one the server refuses it, and the page says so.
-  const has = async (copies: string) => {
-    await expect.poll(() => places(page, file)).toEqual([`Azure Wizard 24: Blue - x${copies.split(" ")[0]}`]);
-    await expect(page.getByRole("complementary", { name: `Added now, ${copies}`, exact: true })).toBeVisible();
+  const has = async (copies: number) => {
+    await expect.poll(() => places(page, file)).toEqual(copies === 0 ? [] : [`Azure Wizard 24: Blue - x${copies}`]);
+    if (copies > 0) await expect(list.getByRole("heading", { name: `Added +${copies} card${copies === 1 ? "" : "s"}` })).toBeVisible();
+    else await expect(list).toContainText("Nothing yet");
   };
   await tile.locator(".art").click({ button: "right" });
-  await has("1 copy");
+  await expect(toast(page, "None in this collection")).toBeVisible();
+  await tile.locator(".art").click();
+  await has(1);
   await drag(page, tile.locator(".art"), list);
-  await has("2 copies");
+  await has(2);
   await expect(page).toHaveURL(/\/add\?/);
   await drag(page, tile.locator(".art"), list);
-  await has("3 copies");
-  await row.click({ button: "right", position: { x: 80, y: 20 } });
-  await has("2 copies");
+  await has(3);
+  await tile.locator(".art").click({ button: "right" });
+  await has(2);
   await drag(page, row.locator(".add-line"), page.locator(".add-main"));
-  await has("1 copy");
+  await has(1);
   await expect(page).toHaveURL(/\/add\?/); // the row is a link, and dragging does not follow it
   // The last one out, and back with Undo.
   await row.click({ button: "right", position: { x: 80, y: 20 } });
-  await expect.poll(() => places(page, file)).toEqual([]);
-  // The one in the message brings back this copy; the small one in the row, while it is still there, all three.
+  await has(0);
   await page.locator(".toast", { hasText: "removed" }).getByRole("button", { name: "Undo" }).click();
-  await has("1 copy");
+  await has(1);
 
   await page.goto("/add/collection");
   await main(page).getByRole("list", { name: "Copies" }).getByRole("listitem").first().click({ button: "right", position: { x: 80, y: 20 } });
   await expect.poll(() => places(page, file)).toEqual([]);
+});
+
+test("the minus takes copies out, fast and never too many; the list shows them, and they can be put back", async ({ page }) => {
+  const [first, second] = await demoCopies(page, 2);
+  const file = await stored(page, "Out", [{ name: "Blue" }], [{ copy: { ...first!, quantity: 3 }, storage: "Blue" }, { copy: second!, storage: "Blue" }]);
+  await openSignedIn(page, "/add");
+  await main(page).getByRole("button", { name: "Owned", exact: true }).click();
+  await expect(page.locator(".wall:not(.wall--measure) .tile")).toHaveCount(2);
+  await expect(page).toHaveURL(/owned=owned/);
+  await expectAccessible(page);
+  const tile = tileOf(page, first!.set_code);
+  const minus = tile.getByRole("button", { name: /^Remove one / });
+  // Five fast presses at one place: three copies go, and none of the card that would come there.
+  const { x, y, width, height } = (await minus.boundingBox())!;
+  for (let time = 0; time < 5; time++) await page.mouse.click(x + width / 2, y + height / 2);
+  const left = `${second!.set_code}`;
+  await expect.poll(async () => (await places(page, file)).length).toBe(1);
+  await expect(tileOf(page, left)).toHaveCount(1);
+  await expect(page.locator(".wall:not(.wall--measure) .tile")).toHaveCount(1);
+  const list = await added(page);
+  await expect(list.getByRole("heading", { name: "Removed −3 cards" })).toBeVisible();
+  const line = list.getByRole("listitem").filter({ hasText: first!.set_code });
+  await expect(line).toContainText("Blue");
+  await expectAccessible(page);
+  await line.getByRole("button", { name: "One more" }).click();
+  await expect(list.getByRole("heading", { name: "Removed −2 cards" })).toBeVisible();
+  await expect.poll(async () => (await places(page, file)).filter((one) => one.endsWith("Blue - x1")).length).toBe(2);
+  await line.getByRole("button", { name: "One more" }).click();
+  await expect(list.getByRole("heading", { name: "Removed −1 card" })).toBeVisible();
+  await line.getByRole("button", { name: "One less" }).click();
+  await expect(list.getByRole("heading", { name: "Removed −2 cards" })).toBeVisible();
+  await expect(line.getByRole("button", { name: "Undo" })).toBeVisible();
+});
+
+test("several kinds of a card, none like the new copies: the app asks which one goes, once", async ({ page }) => {
+  const [copy] = await demoCopies(page, 1);
+  const file = await stored(page, "Which", [{ name: "Blue" }], [
+    { copy: { ...copy!, condition: "Played", quantity: 3 }, storage: "Blue" },
+    { copy: { ...copy!, condition: "Good" }, storage: null },
+  ]);
+  await openSignedIn(page, "/add?owned=owned");
+  const minus = tileOf(page, copy!.set_code).getByRole("button", { name: /^Remove one / });
+  await minus.click();
+  const ask = dialog(page, "Take out which copy?");
+  await expect(ask.getByRole("listitem")).toHaveCount(2);
+  await expectAccessible(page);
+  expect(await places(page, file)).toHaveLength(2);
+  await ask.getByRole("button", { name: /Blue/ }).click();
+  await expect(ask).toBeHidden();
+  await minus.click();
+  await expect.poll(async () => (await places(page, file)).filter((one) => one.includes("Blue"))).toEqual([expect.stringContaining("x1")]);
+  await expect(ask).toBeHidden();
+  // One like the new copies goes without a question.
+  await tileOf(page, copy!.set_code).locator(".tile-open").click();
+  await expect.poll(async () => (await places(page, file)).length).toBe(3);
+  await minus.click();
+  await expect.poll(async () => (await places(page, file)).length).toBe(2);
+  await expect(ask).toBeHidden();
+});
+
+test("a copy that another device has taken meanwhile is not taken twice", async ({ page }) => {
+  const [copy] = await demoCopies(page, 1);
+  const file = await stored(page, "Both", [], [{ copy: copy!, storage: null }]);
+  await page.routeWebSocket("**/api/v1/live", () => undefined); // the news comes late
+  await openSignedIn(page, "/add?owned=owned");
+  const minus = tileOf(page, copy!.set_code).getByRole("button", { name: /^Remove one / });
+  await expect(minus).toBeVisible();
+  const { card_id, set_code, rarity } = copy!;
+  await change(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "remove", entry: { card_id, set_code, rarity } }] });
+  await minus.click();
+  await expect(main(page).getByRole("alert")).toBeVisible();
+  expect(await places(page, file)).toEqual([]);
+  await expect(page.locator(".wall:not(.wall--measure) .tile")).toHaveCount(0);
 });
 
 test("1st edition and the order of the cards are remembered", async ({ page }) => {

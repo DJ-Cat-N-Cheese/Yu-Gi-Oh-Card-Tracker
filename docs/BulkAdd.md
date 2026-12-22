@@ -1,14 +1,20 @@
-# Add by hand
+# Add or remove
 
-**Add → Add by hand** is for boosters, bought lots and everything you do not want to scan.
+**Add → Add or remove** is for boosters, bought lots and everything you do not want to scan, and for cards that leave
+your collection.
 
-![Add by hand](images/add.jpg)
+![Add or remove](images/add.jpg)
 
 1. Look at the line under the title. It says what new copies get: collection, language, condition, edition and storage.
    **Change** sets it.
-2. Search a card, or use the filters.
+2. Search a card, or use the filters. **Owned** shows only what you have.
 3. Tap a card to add one copy. Tap again for one more.
-4. **Added now** on the right shows what you added. You can change or take back every line.
+4. Press the minus beside the number to take one out. With a mouse you can also right-click the card.
+5. **Changed now** on the right shows what you added and what you removed. You can change every line, and put back what
+   you took out.
+
+Which copy goes? One that is like your new copies in the line under the title. If you have only one kind, that one. In
+every other case the app asks, and more presses on this card take the same kind.
 
 More:
 

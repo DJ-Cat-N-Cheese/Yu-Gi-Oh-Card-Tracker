@@ -1,13 +1,13 @@
 import "./add.css";
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 
 import { messageOf } from "../../api/errors";
 import { cardAddress } from "../../data/addresses";
 import { summarise } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
-import { idOfPrinting, type Library, printingName, printingPrice } from "../../data/library";
+import { groupOf, idOfPrinting, type Library, printingName, printingPrice } from "../../data/library";
 import { collectionName, useOtherCollection } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { evaluate, SORT_LABELS, sortBy } from "../../data/query/evaluate";
@@ -16,7 +16,7 @@ import { overviewQuery, rowPicture } from "../../data/rowPicture";
 import { useAddressFilter } from "../../data/useAddressFilter";
 import { Button, ButtonLink } from "../../ui/Button";
 import { CardTile, type CardTileProps } from "../../ui/CardTile";
-import { Chips } from "../../ui/Chip";
+import { Chip, Chips } from "../../ui/Chip";
 import { CopyMarks } from "../../ui/CopyMarks";
 import { Dialog } from "../../ui/Dialog";
 import { Places, useDrag, useDrop } from "../../ui/dnd/Places";
@@ -34,6 +34,8 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { PartsSaved } from "../../ui/PartsSaved";
+import { say } from "../../ui/say";
+import { signed } from "../../ui/Stepper";
 import { reloadPage } from "../../ui/reloadPage";
 import { RightClick } from "../../ui/RightClick";
 import { useMedia } from "../../ui/useMedia";
@@ -42,16 +44,18 @@ import { useAdded } from "./added";
 import { type AddedLine, addedLines, AddedMenu, AddedNow } from "./AddedNow";
 import { addOperation, type NewCopies, oncePerPrinting, onePerPrinting, stacksInAllLanguages, withoutPrinting } from "./copies";
 import { useLines } from "./lines";
-import { type Addition, useAddCopies } from "./useAddCopies";
+import { type Kind, type Source, sourcesOf, sourceToTake } from "./stacks";
+import { Facts } from "./StackLine";
+import { addStep, type Step, takeStep, useAddCopies } from "./useAddCopies";
 import { useNewCopies } from "./useNewCopies";
 import { useSort } from "./useSort";
 
 const windows = loadLater(() => import("./windows"));
-const FIXED: Partial<Filter> = { owned: "all" };
+const FIXED: Partial<Filter> = {};
 const MOST_NAMED = 5;
 const CHIPS: ListFilter[] = ["sets", "rarities"];
 
-/** Every printing there is: a tap adds a copy of it. What was just added stands beside it, to put it right. */
+/** Every printing there is: a tap adds a copy of it, the minus or a right click takes one out. What was changed stands beside it, to put it right. */
 export function Component() {
   const { library, error, retry, open, isOld } = useOpenLibrary();
   const question = useAddressFilter(FIXED);
@@ -59,14 +63,23 @@ export function Component() {
   const { sort, entries: sorts } = useSort(question, "name", "add.sort");
   const [copies, setCopies] = useNewCopies(library);
   const [window_, setWindow] = useState<"copies" | "deck" | "all" | "added">();
+  /** Copies of several kinds: which one goes is asked, for this printing. */
+  const [asked, setAsked] = useState<number>();
+  const chosen = useRef(new Map<string, Kind>());
   const file = open.file ?? "";
-  useOtherCollection(open.file, () => setWindow(undefined));
+  useOtherCollection(open.file, () => {
+    setWindow(undefined);
+    setAsked(undefined);
+    chosen.current.clear();
+  });
   const add = useAddCopies(file);
   const added = useAdded(file);
   const known = useLines();
   const beside = useMedia("(min-width: 1100px)");
   const phone = useMedia("(max-width: 699px)");
   const undo = useUndoEntry();
+  /** Where a press can take a card out of the list or to another place in it, its place stays for a moment. */
+  const goes = filter.owned !== "all" || sort.key === "copies";
   const { module: more, failed } = windows.useWindows(window_ !== undefined && window_ !== "added");
   const standsFor = useMemo(() => library && onePerPrinting(library, copies.language), [library, copies.language]);
   const result = useMemo(() => library && standsFor && oncePerPrinting(evaluate(library, { filter, sort, view: "printings", serverHits }), standsFor), [library, standsFor, filter, sort, serverHits]);
@@ -74,26 +87,43 @@ export function Component() {
   const searches = filter.text.trim() !== "";
   const unlisted = useMemo(() => (library && searches ? withoutPrinting(library, evaluate(library, { filter, sort: sortBy("relevance"), view: "cards", serverHits })) : []), [library, searches, filter, serverHits]);
   const filters = useFilters({ library, filter, onChange: setFilter, own: CHIPS, rows: counted(rows, "printing") });
-  const lines = useMemo(() => (library ? addedLines(library, added) : { lines: [], copies: 0 }), [library, added]);
+  const lines = useMemo(() => (library ? addedLines(library, added) : { came: [], went: [], added: 0, removed: 0 }), [library, added]);
 
   if (error) {
     return (
-      <Page title="Add by hand">
+      <Page title="Add or remove">
         <Empty icon="warning" title="The cards could not be loaded" action={<Button look="main" onClick={retry}>Try again</Button>}>Nothing is lost. {messageOf(error)}</Empty>
       </Page>
     );
   }
-  if (!library || !result || !standsFor) return <Page title="Add by hand"><LoadingWall label="Loading the cards" /></Page>;
+  if (!library || !result || !standsFor) return <Page title="Add or remove"><LoadingWall label="Loading the cards" /></Page>;
 
-  const addition = (printing: number, quantity = 1, rarity?: string): Addition => ({ file, key: idOfPrinting(library, printing), operation: addOperation(library, printing, copies, quantity, rarity) });
+  const addition = (printing: number, quantity = 1, rarity?: string): Step => addStep(file, idOfPrinting(library, printing), addOperation(library, printing, copies, quantity, rarity));
   const addAll = () => add.addAll(Array.from(result.printing, (printing) => addition(printing)), `Added ${counted(rows, "copy")}, one of each`);
   const isFiltered = searches || activeFilters(filter).length > 0;
   const close = () => setWindow(undefined);
   const allLabel = `Add all ${rows.toLocaleString("en-US")}`;
   const startAll = () => (isFiltered ? addAll() : setWindow("all"));
   const canAddAll = rows > 0 && open.file !== null;
-  const addedTitle = `Added now, ${counted(lines.copies, "copy")}`;
-  const addOne = (printing: number) => add.addOne(addition(printing));
+  const isChanged = lines.added + lines.removed > 0;
+  const sums = <>{lines.added > 0 && <b className="add-more">{signed(lines.added)}</b>}{lines.removed > 0 && <b className="add-less">{signed(-lines.removed)}</b>}</>;
+  const addOne = (printing: number) => add.step(addition(printing));
+  const sourcesNow = (printing: number) => sourcesOf(library, standsFor, printing, copies, add.latest(idOfPrinting(library, printing)));
+  const takeFromSource = (printing: number, { kind, stack }: Source) => add.step(takeStep(library, file, idOfPrinting(library, printing), kind, stack));
+  /** Never guesses: if it is not clear which kind goes, it is asked. */
+  const takeOne = (printing: number) => {
+    const sources = sourcesNow(printing);
+    const source = sourceToTake(sources, chosen.current.get(idOfPrinting(library, printing)));
+    if (source) takeFromSource(printing, source);
+    else if (sources.length > 0) setAsked(printing);
+    else say("None in this collection", { brief: true });
+  };
+  const putBack = ({ was }: AddedLine) => {
+    const card = library.cards.id.indexOf(was.kind.card_id);
+    const { storage_position, ...kind } = was.kind;
+    const printing = [...groupOf(library.printingsOfCard, card)].find((one) => library.printings.code[one] === kind.set_code && library.rarities[library.printings.rarity[one]!]!.label === kind.rarity);
+    add.step({ file, key: printing === undefined ? "" : idOfPrinting(library, standsFor[printing]!), kind: was.kind, copies: 1, operation: { op: "add", ...kind, exact_code: true, quantity: 1, storage_position, purchase_price: was.paid, purchase_date: was.bought } });
+  };
   /** From the cards to the list beside them adds a copy, back takes one out. */
   const drop = (item: string, place: string) => {
     const at = item.indexOf(":") + 1;
@@ -103,13 +133,13 @@ export function Component() {
   const rightClick = (target: Element): boolean => {
     const printing = printingOf(target);
     if (printing === undefined || !open.file) return false;
-    addOne(Number(printing));
+    takeOne(Number(printing));
     return true;
   };
-  const lifted = (item: string) => <Lifted library={library} item={item} lines={lines.lines} />;
+  const lifted = (item: string) => <Lifted library={library} item={item} lines={[...lines.came, ...lines.went]} />;
   return (
     <Page
-      title="Add by hand"
+      title="Add or remove"
       isOld={isOld}
       intro={<NewIn library={library} file={open.file} copies={copies} onChange={() => setWindow("copies")} />}
       actions={!phone &&
@@ -124,13 +154,15 @@ export function Component() {
         <Main>
           <div className="add-bar">
             <SearchInput label="Search all cards" value={typed} onChange={search} />
-            <Chips label="Filters">{filters.chips}</Chips>
+            <Chips label="Filters"><Chip on={filter.owned === "owned"} onChange={(on) => setFilter({ ...filter, owned: on ? "owned" : "all" })}>Owned</Chip>{filters.chips}</Chips>
             <MenuButton label={`Sort: ${SORT_LABELS[sort.key]}`} entries={sorts}><Icon name="sort" /><span className="add-sort">{SORT_LABELS[sort.key]}</span></MenuButton>
           </div>
           <div className="add-count">
             <span role="status">{counted(rows, "printing")}</span>
+            {/* On a phone the button with the changes takes its place, so nothing moves with the first one. */}
+            {(!phone || !isChanged) && <span className="add-how">{phone ? "Tap adds one, the minus takes one out." : "A click adds one. A right click or the minus takes one out."}</span>}
             {canAddAll && !phone && <Button small look="quiet" onClick={startAll}>{allLabel}</Button>}
-            {!beside && lines.copies > 0 && <Button small onClick={() => setWindow("added")}>{addedTitle}</Button>}
+            {!beside && isChanged && <Button small onClick={() => setWindow("added")}>Changed {sums}</Button>}
             {phone && (
               <MenuButton
                 label="More"
@@ -157,7 +189,8 @@ export function Component() {
                   id="add"
                   label="Printings"
                   count={rows}
-                  render={(row) => <PrintingTile key={idOfPrinting(library, result.printing[row]!)} library={library} printing={result.printing[row]!} standsFor={standsFor} waiting={add.waiting} first={row < 14} lifts={beside} onAdd={open.file ? () => addOne(result.printing[row]!) : undefined} />}
+                  keyAt={goes ? (row) => idOfPrinting(library, result.printing[row]!) : undefined}
+                  render={(row) => <PrintingTile key={idOfPrinting(library, result.printing[row]!)} library={library} printing={result.printing[row]!} standsFor={standsFor} coming={add.coming} first={row < 14} lifts={beside} onAdd={open.file ? () => addOne(result.printing[row]!) : undefined} onTake={() => takeOne(result.printing[row]!)} />}
                 />
               </LargePicture></RightClick>
             )
@@ -165,17 +198,41 @@ export function Component() {
         </Main>
         {beside && (
           <Beside>
-            <div className="add-beside-head"><h2 id="added-now">{addedTitle}</h2><AddedMenu file={file} empty={lines.lines.length === 0} /></div>
-            <AddedNow library={library} file={file} added={added} lines={known} lifts />
+            <div className="add-beside-head"><h2 id="added-now">Changed now</h2><AddedMenu file={file} empty={!isChanged} /></div>
+            <AddedNow library={library} file={file} added={added} lines={known} putBack={putBack} lifts />
             <WholeLink />
           </Beside>
         )}
       </div>
       </Places>
       {filters.dialogs}
-      <Dialog open={window_ === "added"} onClose={close} title={addedTitle} actions={<><AddedMenu file={file} empty={lines.lines.length === 0} /><Button onClick={close}>Done</Button></>}>
-        <AddedNow library={library} file={file} added={added} lines={known} />
+      <Dialog open={window_ === "added"} onClose={close} title="Changed now" actions={<><AddedMenu file={file} empty={!isChanged} /><Button onClick={close}>Done</Button></>}>
+        <AddedNow library={library} file={file} added={added} lines={known} putBack={putBack} />
         <WholeLink />
+      </Dialog>
+      <Dialog open={asked !== undefined} onClose={() => setAsked(undefined)} title="Take out which copy?">
+        {asked !== undefined && (
+          <>
+            <p className="small">There are several kinds of {library.cards.name[library.printings.card[asked]!]}, and none is like your new copies. The next ones of this card go from the same kind.</p>
+            <ul className="add-which">
+              {sourcesNow(asked).map((source) => (
+                <li key={JSON.stringify(source.kind)}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      chosen.current.set(idOfPrinting(library, asked), source.kind);
+                      takeFromSource(asked, source);
+                      setAsked(undefined);
+                    }}
+                  >
+                    <span className="add-line"><Facts code={source.kind.set_code} rarity={library.rarities[library.printings.rarity[asked]!]!} traits={source.traits} /></span>
+                    <b>{counted(source.copies, "copy")}</b>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </Dialog>
       {failed && window_ && window_ !== "added" && <Note kind="bad" action={<Button small onClick={reloadPage}>Reload the page</Button>}>This window could not be loaded.</Note>}
       {more && (
@@ -226,13 +283,13 @@ function NewIn({ library, file, copies: { language, condition, firstEdition, sto
   return (
     <div className="add-new">
       {file ? <span>New in <b>{collectionName(file)}</b></span> : <span>There is no collection yet.</span>}
-      {file && <><CopyMarks traits={traits} always /><span>{firstEdition ? "1st edition" : "Unlimited"}</span><span className="add-new-place"><Icon name="storage" />{storage ?? "No storage"}</span></>}
+      {file && <><CopyMarks traits={traits} always /><span className="add-edition">{firstEdition ? "1st edition" : "Unlimited"}</span><span className="add-new-place"><Icon name="storage" />{storage ?? "No storage"}</span></>}
       <Button small look="quiet" onClick={onChange}>{file ? "Change" : "Create one"}</Button>
     </div>
   );
 }
 
-function PrintingTile({ library, printing, standsFor, waiting, first, lifts, onAdd }: { library: Library; printing: number; standsFor: Int32Array; waiting: ReadonlyMap<string, number>; first: boolean; lifts: boolean; onAdd: (() => void) | undefined }) {
+function PrintingTile({ library, printing, standsFor, coming, first, lifts, onAdd, onTake }: { library: Library; printing: number; standsFor: Int32Array; coming: ReadonlyMap<string, readonly Step[]>; first: boolean; lifts: boolean; onAdd: (() => void) | undefined; onTake: () => void }) {
   const { cards, printings, rarities } = library;
   const overview = useQuery(overviewQuery).data;
   // Only the mouse drags here: a finger held on a tile shows its words, and moves the page.
@@ -243,7 +300,7 @@ function PrintingTile({ library, printing, standsFor, waiting, first, lifts, onA
   const code = printings.code[printing]!;
   const rarity = rarities[printings.rarity[printing]!]!;
   const stacks = stacksInAllLanguages(library, standsFor, printing);
-  const owned = stacks.reduce((sum, stack) => sum + library.stacks.quantity[stack]!, 0) + (waiting.get(idOfPrinting(library, printing)) ?? 0);
+  const owned = stacks.reduce((sum, stack) => sum + library.stacks.quantity[stack]!, 0) + (coming.get(idOfPrinting(library, printing)) ?? []).reduce((sum, { copies }) => sum + copies, 0);
   return (
     <CardTile
       name={name}
@@ -251,6 +308,7 @@ function PrintingTile({ library, printing, standsFor, waiting, first, lifts, onA
       picture={rowPicture(library, overview, card, printing, [], { asCard: false, ownScans: false }).address}
       press={onAdd && { label: `Add ${name}, ${code}, ${rarity.label}. ${owned === 0 ? "None" : counted(owned, "copy")} in the collection`, run: onAdd }}
       count={owned}
+      take={onAdd && { label: `Remove one ${name}, ${code}, ${rarity.label}`, run: onTake }}
       rarity={rarity}
       price={printingPrice(library, printing)}
       code={code}

@@ -145,7 +145,7 @@ Card pictures are fetched when you first see them. To have all of them at once, 
 | [Sealed](docs/Ledger.md#on-the-pages) | Displays, packs and decks, closed and opened |
 | [Sets](docs/BrowseSets.md) | What is in a set and what is missing |
 | [Scan and Review](docs/CardScanning.md) | Add cards with the camera |
-| [Add by hand](docs/BulkAdd.md) | Search and tap |
+| [Add or remove](docs/BulkAdd.md) | Search and tap |
 | [Import](docs/ImportTools.md) | Orders, tables, lists and backups |
 | [Merge](docs/Collection.md#collections) | One collection out of two |
 | [Decks](docs/DeckBuilder.md) | Build, check and playtest |
@@ -447,7 +447,7 @@ The README is the front door; these guides are the rooms. 🚪
 | [Storage](docs/Storage.md) | Boxes, binders, location details, and card movement |
 | [Decks](docs/DeckBuilder.md) | Building, ban lists, playtest, import and export |
 | [Sets](docs/BrowseSets.md) | What is in a set and what is missing |
-| [Add by hand](docs/BulkAdd.md) | Many cards without scanning |
+| [Add or remove](docs/BulkAdd.md) | Many cards in or out without scanning |
 | [Import](docs/ImportTools.md) | Orders, tables, lists and backups |
 | [Card catalog](docs/DBEditor.md) | Correcting cards, printings and sets |
 | [Card Scanning](docs/CardScanning.md) | Using the scanner, what it asks and what helps |
