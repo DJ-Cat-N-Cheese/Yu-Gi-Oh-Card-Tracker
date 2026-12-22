@@ -233,7 +233,13 @@
 .decks-pull .row .txt small { white-space: normal; }
 .decks-pull { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
 .decks-pull h2 { display: flex; align-items: center; gap: 10px; }
-.decks-pull > p { margin: 0; }
+.decks-pull-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); }
+.decks-pull-head p { margin: 0; }
+@media print {
+  .decks-pull .thumb, .decks-pull .btn:not(.decks-spot .btn) { display: none; }
+  .decks-pull .row { break-inside: avoid; min-height: 0; padding-block: 4px; }
+  .decks-pull h2 { break-after: avoid; }
+}
 .decks-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: var(--s6) var(--s8); }
 .decks-curve { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; font-size: var(--t-small); }
 .decks-curve li { display: grid; grid-template-columns: 62px 1fr 24px; align-items: center; gap: 10px; }
