@@ -8,21 +8,24 @@ import { sessionQuery, undoHere } from "./scan";
 /** What the server has, the newest first, and what it was asked to take back. */
 let steps: string[] = [];
 let undone: string[] = [];
+let isDown = false;
 let client = new QueryClient();
 let leave = () => undefined as void;
 
 beforeEach(async () => {
   steps = ["answered"];
   undone = [];
+  isDown = false;
   vi.stubGlobal("location", { origin: "http://local.test" });
   vi.stubGlobal("fetch", async (request: Request) => {
+    if (isDown) return Response.json({ error: { code: "internal", message: "Out of order" } }, { status: 500 });
     if (request.method === "GET") return Response.json({ undo: steps.map((id) => ({ id, scope: "review", summary: id, possible: true })) });
     const { id } = (await request.json()) as { id: string };
     undone.push(id);
     steps = steps.filter((one) => one !== id);
     return Response.json({ id });
   });
-  client = new QueryClient();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   leave = new QueryObserver(client, sessionQuery).subscribe(() => undefined);
   await vi.waitFor(() => expect(client.getQueryData(sessionQuery.queryKey)?.undo).toHaveLength(1));
 });
@@ -56,5 +59,16 @@ test("Undo waits for a change that is being saved, and does nothing if it is not
   steps = ["discarded", "answered"];
   answer.yes();
   await saved;
+  await vi.waitFor(() => expect(undone).toEqual(["discarded"]));
+});
+
+test("Undo takes nothing back if it cannot find out what the last step is", async () => {
+  isDown = true;
+  undoHere(client, "review");
+  await vi.waitFor(() => expect(messageStore.get().map(({ text }) => text)).toEqual([expect.stringMatching(/^Not undone\. /)]));
+  expect(undone).toEqual([]);
+  isDown = false;
+  steps = ["discarded", "answered"];
+  undoHere(client, "review");
   await vi.waitFor(() => expect(undone).toEqual(["discarded"]));
 });
