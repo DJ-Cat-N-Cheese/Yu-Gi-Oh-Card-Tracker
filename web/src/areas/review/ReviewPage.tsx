@@ -49,14 +49,14 @@ export function Component() {
   };
   const list = useQuery({ ...questionsQuery(question), placeholderData: keepPreviousData });
   const session = useQuery(sessionQuery);
-  const put = (changes: Record<string, string | undefined>) => setParams((before) => {
+  const put = (changes: Record<string, string | undefined>, flushSync = false) => setParams((before) => {
     const next = new URLSearchParams(before);
     for (const [name, value] of Object.entries(changes)) {
       if (value) next.set(name, value);
       else next.delete(name);
     }
     return next;
-  }, { replace: true, preventScrollReset: true });
+  }, { replace: true, preventScrollReset: true, flushSync });
 
   // An answered card leaves the list at once; the list from the server follows.
   const items = (list.data?.items ?? []).filter(({ id, revision }) => !answered.has(`${id} ${revision}`));
@@ -98,7 +98,7 @@ export function Component() {
   };
   const move = (by: number) => {
     const to = current && ids[ids.indexOf(current.id) + by];
-    if (to) put({ card: to });
+    if (to) put({ card: to }, true); // at once: the next key already belongs to that card
   };
   useKeys({ z: undo, j: () => move(1), k: () => move(-1), ArrowDown: () => move(1), ArrowUp: () => move(-1) });
 
@@ -248,6 +248,8 @@ function QuestionPlace({ id, question, ...rest }: PlaceProps) {
   const details = useQuery(detailsQuery(id));
   const place = useRef<HTMLElement>(null);
   const shown = details.data;
+  // To discard a card nobody has to wait for its choices.
+  useKeys({ Delete: shown || rest.discarding ? undefined : () => rest.onDiscard([question]) });
   // From before the card changed, e.g. was skipped: an answer to that would be refused. The new ones are on their way.
   // The question stays where it is, with what was entered and with the word that an answer was not saved.
   const isOld = shown !== undefined && shown.revision < question.revision && details.isFetching;

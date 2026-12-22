@@ -269,6 +269,12 @@ test("keys: arrows move, Enter takes what is put first, Delete discards; copies 
   test.skip(isPhone(page), "keys");
   await emptySession(page, "More keys");
   await scanned(page, { number: 4, shows: "rarityUnclear" }, { number: 4, shows: "rarityUnclear" }, { number: 31, shows: "editionUnclear" });
+  // The choices of the last card come late: the keys do not wait for them.
+  const last = (await items(page)).at(-1)!.id;
+  await page.route(`**/review/items/${last}`, async (route) => {
+    await new Promise((done) => { setTimeout(done, 3000); });
+    await route.fallback();
+  });
   await page.goto("/review");
   await page.getByRole("button", { name: "Change", exact: true }).click();
   await expect(page.getByLabel("Copies")).toBeVisible();
