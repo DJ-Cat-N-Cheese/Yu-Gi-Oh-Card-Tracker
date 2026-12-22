@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, List, Literal, Optional, TypeVar, Union
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
@@ -102,8 +103,11 @@ def note_saved(filename: str, saved: SavedChange) -> None:
 def note_undo(filename: str, change_id: Optional[int]) -> None:
     """Add to the summary what ``POST /undo`` needs to take this change back."""
     revision = _revision.get()
-    if revision and revision.change is not None and change_id is not None:
-        revision.change["undo_id"] = f"{filename}#{change_id}"
+    if revision and change_id is not None:
+        undo_id = f"{filename}#{change_id}"
+        revision.response.headers["X-OpenYuGi-Undo-Id"] = quote(undo_id)  # also for whoever gets the whole collection
+        if revision.change is not None:
+            revision.change["undo_id"] = undo_id
 
 
 def saved_summary() -> Optional[CollectionChange]:

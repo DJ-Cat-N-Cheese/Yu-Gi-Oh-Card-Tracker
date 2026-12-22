@@ -19609,7 +19609,10 @@ export interface operations {
     commit_scan_api_v1_scan__scan_id__commit_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
             path: {
                 scan_id: string;
             };

@@ -14519,6 +14519,24 @@
               "type": "string",
               "title": "Scan Id"
             }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since.",
+              "title": "If-Match"
+            },
+            "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since."
           }
         ],
         "requestBody": {

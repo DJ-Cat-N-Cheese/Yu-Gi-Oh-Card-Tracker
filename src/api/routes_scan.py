@@ -17,7 +17,7 @@ import binascii
 import json
 from typing import Any, Dict, Optional
 
-from fastapi import HTTPException, Query, Request, status
+from fastapi import Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from src.api import common, routes_collections
@@ -145,7 +145,8 @@ async def scan_photo(request: Request, rotation: int = Query(0, description="Rot
         raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="Scanning took too long") from None
 
 
-@router.post("/scan/{scan_id}/commit", response_model=ScanCommitResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/scan/{scan_id}/commit", response_model=ScanCommitResponse, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(common.revision_guard)])
 async def commit_scan(scan_id: str, request: ScanCommitRequest) -> ScanCommitResponse:
     """Add candidate ``rank`` of a scan to a collection (audited, source ``scan``).
 

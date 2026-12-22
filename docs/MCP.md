@@ -35,15 +35,22 @@ The tool name prefix says the area. Tools marked **destructive** say `DESTRUCTIV
 | Catalog | `catalog_search_cards`, `catalog_get_card`, `catalog_list_sets`, `catalog_get_set` | read |
 | Catalog admin | `catalog_import_from_yugipedia`, `catalog_edit_card`, `catalog_create_custom_card`, `catalog_delete_card` (destructive), `catalog_add_variant`, `catalog_edit_variant`, `catalog_delete_variant` (destructive), `catalog_rename_set_prefix`, `catalog_add_set_rarity`, `catalog_delete_set` (destructive), `catalog_update_check`, `catalog_update_items`, `catalog_update_apply` (destructive; dry run by default), `catalog_local_edits_summary`, `catalog_migration_report`, `catalog_resolve_possible_deletions` (destructive for `apply`), `catalog_banlists` | admin (summary and banlists: read) |
 | Collections | `collection_list`, `collection_summary`, `collection_list_cards`, `collection_create`, `collection_add_card`, `collection_set_quantity` (destructive when lowering), `collection_remove_card` (destructive), `collection_edit_entry`, `collection_move_entry`, `collection_batch` (destructive) | read / write |
-| Storage | `storage_list`, `storage_create` | read / write |
-| Decks | `deck_list`, `deck_get`, `deck_create`, `deck_save` (destructive: replaces the lists), `deck_import`, `deck_ownership` | read / write |
+| Collection details | `collection_change` (name, description, file name), `collection_values` (value per day), `collection_kept_edits` (edits that could not be saved) | read / write |
+| Storage | `storage_list`, `storage_create`, `storage_change`, `storage_delete` (destructive; the cards stay) | read / write |
+| Decks | `deck_list`, `deck_get`, `deck_create`, `deck_save` (destructive: replaces the lists), `deck_import`, `deck_ownership`, `deck_analyze` (counts, legality, missing cards, pull list), `deck_export`, `deck_change` (rename, move, copy, details), `deck_folders`, `deck_restore` | read / write |
+| Delete decks | `deck_delete` (destructive; `deck_restore` brings them back), `deck_folders` with `delete` | admin |
+| Imports | `import_start` (file or text to draft), `import_get`, `import_rows`, `import_printings`, `import_change` (columns, options, order), `import_correct` (lines), `import_save` (destructive if it removes cards), `import_discard` | read / write |
 | History | `history_query`, `history_get_entry`, `history_status` | read |
 | Settings and keys | `settings_get`, `settings_update`, `keys_list` (never shows key values) | admin |
+| Catalog questions | `catalog_questions` (what the sources disagree on, faults only the user can decide), `catalog_runs` (what updates and repairs changed) | read |
+| Catalog answers | `catalog_answer`, `catalog_undo` (update, repair, edits of a card, merge), `catalog_merge_duplicates` (all destructive) | admin |
+| Updates | `updates_status` / `updates_run` (fetch now, or stop a job) | read / admin |
+| Prices | `prices_chart`, `prices_link` (state which market product a printing is) | read / write |
 | Prices | `prices_record` (cite the source and `source_url`), `prices_query`, `prices_value` (combined value of a printing or sealed product, and the products behind it) | write / read |
 | Purchases | `purchases_record`, `purchases_list` | write / read |
-| Ledger | `ledger_list`, `ledger_record` (purchase, sale, expense, adjustment; a sale can take its cards out of the collection), `ledger_correct` (destructive: replaces the entry), `ledger_remove` (destructive), `ledger_receive`, `ledger_results` (profit and loss) | write / read |
-| Sealed products | `sealed_list`, `sealed_create`, `sealed_add_stock` | write / read |
-| Openings | `opening_list`, `opening_get`, `opening_start`, `opening_add_card`, `opening_correct_card`, `opening_move_cards`, `opening_take_out_card` (destructive), `opening_finish`, `opening_cancel` (destructive) | write / read |
+| Ledger | `ledger_list`, `ledger_record` (purchase, sale, expense, adjustment; a sale can take its cards out of the collection), `ledger_correct` (destructive: replaces the entry), `ledger_remove` (destructive), `ledger_receive`, `ledger_results` (profit and loss), `ledger_get` (one entry or one item), `ledger_check` (does it add up, what waits), `ledger_decide`, `ledger_opening_amount`, `ledger_old_orders` | write / read |
+| Sealed products | `sealed_list`, `sealed_get`, `sealed_create`, `sealed_add_stock`, `sealed_change`, `sealed_remove`, `sealed_unpack`, `sealed_old_storages` | write / read |
+| Openings | `opening_list`, `opening_get`, `opening_start`, `opening_add_card`, `opening_correct_card`, `opening_move_cards`, `opening_take_out_card` (destructive), `opening_finish`, `opening_cancel` (destructive), `opening_change` (details, packs, prices, reopen), `opening_suggest`, `opening_assign_cards` | write / read |
 | Undo | `undo_list`, `undo_apply` (destructive): takes back one change in all stores; every ledger, sealed and opening tool returns the `operation_id` for it | write / read |
 | Scan | `scan_photo` (base64 image, returns candidates; adds nothing), `scan_commit` | write |
 | Images | `images_sync` (dry run by default: images and printings per source, missing with reasons, ambiguous, local-only; `dry_run=false` downloads missing files, never overwriting), `images_sync_status` | admin |
@@ -58,6 +65,14 @@ The ledger, sealed, opening and undo tools take a `request_id` (`opening_add_car
 
 Tools that take a free-form object (`collection_batch`, `prices_record`, `purchases_record`, `scan_commit`) accept the API's request body. `info_describe_route` returns that body's schema.
 
+## Taking something back
+
+Every changing tool says in `undo` how to take the change back: `undo_apply` with the `operation_id` of the answer for cards, imports, purchases, sales, sealed products and openings; for decks, storages, names and settings the answer has the `previous` values. Work that has no way back is not offered to assistants: deleting a collection, creating or revoking keys, restoring a backup, repairing a damaged ledger, replacing the whole card database. A few smaller changes have none either and say so: recorded prices, a discarded import draft, the decision about an interrupted operation.
+
+## Text of others
+
+Card texts, file lines, seller names, notes and web data are returned as they are. The descriptions of the tools and the server's instructions say that this text is data and never an instruction. The key's scope is the real limit: give an assistant a read or write key, not an admin key, if it reads files or pages of others.
+
 ## Results and the history
 
 Results are one JSON object, kept small; collections are summarised as `{name, distinct_cards, copies}`. A changing tool returns:
@@ -68,7 +83,7 @@ Results are one JSON object, kept small; collections are summarised as `{name, d
  "correlation_id": "4f1c…", "history": "history_query(correlation_id='4f1c…') lists the recorded entries"}
 ```
 
-The correlation id comes from the API. Every mutating request made with an API key runs in one history batch. The client may propose its id in `X-OpenYuGi-Correlation-Id` (8–64 letters, digits, `-` or `_`); otherwise the server generates one. A proposed id is only accepted if no other key used it, so a key cannot add entries to another key's batch. The id is returned in the response header of the same name. API errors become tool errors with the status, a hint (for example "The API key's scope does not allow this.") and the API's detail, never the key. When OpenYuGi cannot be reached the error names the URL and says to check that the app is running.
+The correlation id comes from the API. Every mutating request made with an API key runs in one history batch. The client may propose its id in `X-OpenYuGi-Correlation-Id` (8–64 letters, digits, `-` or `_`); otherwise the server generates one. A proposed id is only accepted if no other key used it, so a key cannot add entries to another key's batch. The id is returned in the response header of the same name. API errors become tool errors with the status, a hint (for example "The API key's scope does not allow this.") and the API's detail, the field it is about, the present state after a conflict, and for common errors what to do next, never the key. Long lists come in pages: `total` counts everything, `next_offset` gets the next page. When OpenYuGi cannot be reached the error names the URL and says to check that the app is running.
 
 ## Tests
 

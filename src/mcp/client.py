@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 import re
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -34,9 +34,11 @@ SCHEMA_TTL_SECONDS = 300
 class ApiError(Exception):
     """An API call failed; ``str()`` is a message an agent can act on."""
 
-    def __init__(self, status: int, detail: Any, method: str, path: str):
+    def __init__(self, status: int, detail: Any, method: str, path: str, body: Any = None):
         self.status = status
         self.detail = detail
+        body = body if isinstance(body, dict) else {}
+        self.code = body.get("code")
         hint = {
             401: "The API key is missing, invalid, revoked or expired.",
             403: "The API key's scope does not allow this.",
@@ -45,7 +47,41 @@ class ApiError(Exception):
             422: "The request was rejected as invalid.",
             429: "Too many failed authentication attempts; wait and retry.",
         }.get(status, "")
-        super().__init__(f"{method} {path} failed with {status}. {hint} Detail: {detail}".replace("  ", " "))
+        if isinstance(detail, dict) and detail.get("message"):  # the sentence first, then what it is about
+            rest = {k: v for k, v in detail.items() if k not in ("message", "code") and v not in (None, [], {}) and k not in body}
+            code = "" if self.code in (None, "conflict", "invalid") else f" ({self.code})"
+            detail = f"{str(detail['message']).rstrip('.')}{code}{f'. {rest}' if rest else ''}"
+        if isinstance(detail, list) and all(isinstance(issue, dict) and "loc" in issue for issue in detail):  # wrong fields
+            detail = "; ".join(f"{'.'.join(str(part) for part in issue['loc'][1:])}: {issue.get('msg')}" for issue in detail)
+        more = [f"{name}: {_short(body[name])}" for name in ("field", "current") if body.get(name) is not None]
+        if self.code in NEXT and (self.code != "conflict" or "existing_id" in str(detail)):
+            more.append(NEXT[self.code])
+        super().__init__(" ".join((f"{method} {path} failed with {status}. {hint} Detail: {_short(detail).rstrip('.')}.".replace("  ", " "), *more)))
+
+
+# What helps after an error, by the server's stable error code.
+NEXT = {
+    "revision_changed": "Next: read it again, show the user what is different, then repeat with the new revision.",
+    "conflict": "Next: read it again before you repeat anything. existing_id names what is recorded already.",
+    "does_not_add_up": "Next: something later uses these copies. Look at it with ledger_get, or undo the later entry first (undo_list).",
+    "not_all_recorded": "Next: ask the user what became of the missing packs and cards, then call again with their answer.",
+    "missing_values": "Next: ask the user for the named fields; do not guess.",
+    "already_undone": "Next: nothing to do; it is taken back already.",
+    "operation_pending": "Next: ledger_check shows what waits for the user's decision.",
+    "busy": "Next: nothing was saved; try again in a few seconds.",
+    "stack_changed": "Next: the number of copies changed meanwhile. Read it again (collection_list_cards), then decide.",
+    "unreadable_source": "Next: ask for the file in another form, for example CSV or the order as text.",
+    "validation_failed": "Next: correct the named field; info_describe_route shows what the route takes.",
+    "not_saved": "Next: nothing was saved. Tell the user the reason, for example a full disk.",
+    "save_conflict": "Next: show the user both sides; to keep the edits, answer with overwrite = current.answer.",
+    "ledger_damaged": "Next: tell the user. The app shows the repair under purchases; ledger_check says what is wrong.",
+}
+MAX_ERROR_TEXT = 3000
+
+
+def _short(value: Any) -> str:
+    text = str(value)
+    return text if len(text) <= MAX_ERROR_TEXT else f"{text[:MAX_ERROR_TEXT]} ... (shortened)"
 
 
 def seg(value: Any) -> str:
@@ -71,6 +107,7 @@ class Result:
     data: Any
     status: int
     correlation_id: Optional[str] = None
+    undo_id: Optional[str] = None  # what ``POST /undo`` takes
 
 
 @dataclass
@@ -121,19 +158,21 @@ class OpenYuGiApi:
             raise ApiError(response.status_code, "redirected (is the URL an OpenYuGi server?)", method, url)
         if response.status_code >= 400:
             try:
-                detail = response.json().get("detail", response.text)
-            except ValueError:
-                detail = response.text[:500]
-            raise ApiError(response.status_code, detail, method, url)
+                body = response.json()
+                detail = body.get("detail", response.text)
+            except (ValueError, AttributeError):
+                body, detail = None, response.text[:500]
+            raise ApiError(response.status_code, detail, method, url, body)
         correlation = response.headers.get("x-openyugi-correlation-id")
+        undo_id = unquote(response.headers.get("x-openyugi-undo-id") or "") or None
         if raw:
-            return Result(response.content, response.status_code, correlation)
+            return Result(response.content, response.status_code, correlation, undo_id)
         try:
             data = response.json() if response.content else None
         except ValueError:
             raise ApiError(response.status_code, "the response is not JSON (is OPENYUGI_URL an OpenYuGi server?)",
                            method, url) from None
-        return Result(data, response.status_code, correlation)
+        return Result(data, response.status_code, correlation, undo_id)
 
     async def download(self, path: str, target, *, params: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
         """Stream a GET response body into the open binary file ``target``. Returns the byte
