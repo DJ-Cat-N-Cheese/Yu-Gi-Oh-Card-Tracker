@@ -126,9 +126,13 @@ class Refusal:
     rarity: str = ""
 
 
-def _unexpected(card_id: int, name: Optional[str], error: Exception, code: Optional[str] = None, rarity: Optional[str] = None) -> Refusal:
-    logger.error("Card %s could not be looked at for the correction", card_id, exc_info=error)
-    return Refusal(name or "", f"an unexpected error came up ({type(error).__name__})", code or "", rarity or "")
+def _unexpected(failed: Dict[int, Refusal], card_id: int, name: Optional[str], error: Exception, code: Optional[str] = None,
+                rarity: Optional[str] = None) -> None:
+    """Note the card, so that the others go on without it. With too many the mistake is not in the cards."""
+    logger.error("Card %s could not be looked at for the correction: %r", card_id, error, exc_info=None if failed else error)
+    failed[card_id] = Refusal(name or "", f"an unexpected error came up ({type(error).__name__})", code or "", rarity or "")
+    if len(failed) > LEFT_AT_MOST:
+        raise TooManyRefused(f"More than {LEFT_AT_MOST} cards could not be corrected. {_of(failed)}")
 
 
 def _same(rarity: Optional[str]) -> str:
@@ -208,7 +212,7 @@ def correct_collection(collection: Collection, corrections: Mapping[Key, Target]
         except Exception as exc:
             if failed is None:
                 raise
-            failed[card.card_id] = _unexpected(card.card_id, card.name, exc)
+            _unexpected(failed, card.card_id, card.name, exc)
     return done, held, list(moves.values())
 
 
@@ -243,7 +247,7 @@ class LanguageRepair:
                 try:
                     new = self._edits(card, copy.deepcopy(dict(entry)))
                 except Exception as exc:
-                    self.failed[int(cid)] = _unexpected(int(cid), card.get("name"), exc)
+                    _unexpected(self.failed, int(cid), card.get("name"), exc)
                     continue
                 if new != entry:
                     self.overlay["cards"][cid] = new
@@ -255,7 +259,7 @@ class LanguageRepair:
                 try:
                     card = self._card(card)
                 except Exception as exc:
-                    self.failed[card["id"]] = _unexpected(card["id"], card.get("name"), exc)
+                    _unexpected(self.failed, card["id"], card.get("name"), exc)
             self.new_base.append(card)
         self.overlay["cards"] = {cid: e for cid, e in self.overlay["cards"].items()
                                  if e or cid in (self.old_overlay.get("cards") or {}) and e == self.old_overlay["cards"][cid]}
@@ -638,7 +642,7 @@ class CatalogRepair:
                 verdict = catalog_faults.judge(lists, *key, use.languages or catalog_faults.language_of(key[1]))
             except Exception as exc:
                 if key[0] not in left:
-                    failed[key[0]] = _unexpected(key[0], use.name, exc, *key[1:])
+                    _unexpected(failed, key[0], use.name, exc, *key[1:])
                 verdict = Verdict(FINE)
             if verdict.state == FINE and lists.rarities(key[0], key[1].upper())[0]:
                 verdict = Verdict(FINE, "listed")
@@ -999,8 +1003,6 @@ class CatalogRepair:
         """The last one: cards for which it cannot be done. Raises if one is among them that is left alone already."""
         plan = LanguageRepair(language, current.base, current.view, current.overlay, found, Lists(self.store), upstream, records, check).run()
         if plan.failed:
-            if len(plan.failed) > LEFT_AT_MOST:
-                raise TooManyRefused(f"{len(plan.failed)} cards could not be corrected. {_of(plan.failed)}")
             return plan, None, [], [], plan.failed
         if not plan.changes and plan.overlay == plan.old_overlay:
             return plan, None, [], [], {}
