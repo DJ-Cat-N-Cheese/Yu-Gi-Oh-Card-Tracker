@@ -1,6 +1,8 @@
 """Recognition core on invented cards and drawn pictures."""
 import json
 import os
+import pickle
+import sys
 import threading
 import time
 from dataclasses import replace
@@ -13,12 +15,14 @@ cv2 = pytest.importorskip("cv2")
 
 from src.core.models import ApiCard
 from src.services.scanner.core import readers
+from src.services.scanner.core import second as second_module
 from src.services.scanner.core.align import CARD_H, CARD_W, Picture, outline_shift, place_by_text
 from src.services.scanner.core.catalog import CoreCatalog, code_language, fold
 from src.services.scanner.core.light import measure
 from src.services.scanner.core.portrait import from_frame
 from src.services.scanner.core.rarity import by_likelihood
 from src.services.scanner.core.readers import Line, ReaderUnavailable
+from src.services.scanner.core.second import SecondLook, Waiting
 from src.services.scanner.core.session import FrameMeta, Known, ScanSession
 from src.services.scanner.core.small_print import GlyphNet, PrintEvidence, PrintLook, ctc_score
 
@@ -634,6 +638,239 @@ def test_a_card_becomes_ready_when_the_better_reader_is_back(table):
     for name in "de":
         session.add_frame(photo(cards[10000001]), FrameMeta(name))
     assert session._table.shown.state == "ready" and session._table.shown.id == shown.id
+
+
+class Second(ScriptedReader):
+    """docTR as the session sees it."""
+    state = "ready"
+
+    def __init__(self):
+        super().__init__()
+        self.gate, self.deadlines = threading.Event(), []
+        self.gate.set()
+
+    def read(self, gray, deadline=None):
+        self.gate.wait(10)
+        self.deadlines.append(deadline)
+        return super().read(gray)
+
+
+@pytest.fixture
+def helped(table):
+    """The first reader, a weak one, reads the name but not the code. The second one reads it all."""
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN, edition=False)
+    reader.whole = [replace(one, proof=False) for one in reader.whole]
+    reader.second = Second()
+    reader.second.show(*A)
+    yield session, reader, cards
+    session._second.close()
+
+
+def looked(session, picture, *names):
+    """The events of the pictures, and what the second reader changed after each."""
+    found = []
+    for name in names:
+        events = session.add_frame(picture, FrameMeta(name))
+        end = time.monotonic() + 10
+        while (session._second._waiting or session._second._now) and time.monotonic() < end:
+            time.sleep(.002)
+        found.append((items(events), session.second_opinions()))
+    return found
+
+
+def test_the_first_reader_names_the_card_and_the_second_makes_it_ready(helped):
+    session, reader, cards = helped
+    found = looked(session, photo(cards[10000001]), "a", "b", "c")
+    first = found[0][0][0]
+    assert (first.card_id, first.state) == (10000001, "needs_review")
+    assert [one.state for _, later in found for one in later] == ["ready"]          # told once, when it is
+    last = session._table.shown
+    assert (last.state, last.set_code.value, last.id) == ("ready", "TSTA-EN001", first.id) and last.pictures <= 3
+    assert not session.waiting and session._table.second is None
+    asked = reader.second.calls
+    assert not looked(session, photo(cards[10000001]), "d")[0][1] and reader.second.calls == asked      # settled
+
+
+def test_a_person_does_not_wait_for_the_second_reader(helped):
+    session, reader, cards = helped
+    reader.second.gate.clear()
+    try:
+        shown, = items(session.add_frame(photo(cards[10000001]), FrameMeta("a")))
+        assert shown.card_id == 10000001 and session.waiting and not session.second_opinions()
+        for name in "bcde":
+            session.add_frame(photo(cards[10000001]), FrameMeta(name))
+        assert len(session._second._waiting) <= 1       # one picture for each card, whatever comes
+    finally:
+        reader.second.gate.set()
+
+
+@pytest.mark.parametrize("what", ["other name", "other code", "no first edition"])
+def test_the_second_reader_does_not_overrule_what_the_first_one_read(helped, what):
+    session, reader, cards = helped
+    if what == "other name":
+        reader.second.show("Clockwork Heron", CLOCK, "TSTA-EN002")
+    elif what == "other code":
+        reader.lower = [replace(line("TSTA-EN002", 760, 40), proof=False)]
+    else:
+        reader.lower = [replace(line("Limited Edition", 200, 420), proof=False)]
+    looked(session, photo(cards[10000001]), "a", "b", "c", "d")
+    shown = session._table.shown
+    assert shown.card_id == 10000001 and shown.state == "needs_review"
+    assert what != "other name" or session._table.second is None
+
+
+@pytest.mark.parametrize("how", ["forget", "clear"])
+def test_a_card_a_person_dealt_with_is_not_touched_any_more(helped, how):
+    session, reader, cards = helped
+    reader.second.gate.clear()
+    shown, = items(session.add_frame(photo(cards[10000001]), FrameMeta("a")))
+    placed = session._table
+    session.forget(shown.id) if how == "forget" else session.clear()
+    reader.second.gate.set()
+    wait = time.monotonic() + 10
+    while session._second._now and time.monotonic() < wait:
+        time.sleep(.002)
+    assert session.second_opinions() == [] and not session.waiting
+    assert placed.second is None and (how == "clear" or placed.picture is None)
+
+
+def test_the_second_reader_is_not_asked_when_the_better_one_reads_or_none_is_there(helped):
+    session, reader, cards = helped
+    reader.whole = [replace(one, proof=True) for one in reader.whole]
+    looked(session, photo(cards[10000001]), "a")
+    assert reader.second.calls == 0
+    session.clear()
+    reader.whole = [replace(one, proof=False) for one in reader.whole]
+    second, reader.second = reader.second, None         # too little memory, or the accurate level is back
+    looked(session, photo(cards[10000001]), "b")
+    assert second.calls == 0 and session._table.shown.card_id == 10000001
+
+
+def test_readings_that_come_after_the_better_reader_are_dropped(helped):
+    session, reader, cards = helped
+    session.add_frame(photo(cards[10000001]), FrameMeta("a"))
+    while not session._second._read:
+        time.sleep(.002)
+    reader.second = None
+    assert session.second_opinions() == [] and not session.waiting and session._table.second is None
+
+
+def test_a_single_picture_uses_the_second_reader_only_when_it_is_loaded(helped):
+    session, reader, cards = helped
+    reader.deadline = 123.
+    reader.whole, reader.second.state = [], "cold"
+    session.images_dir = "nowhere"
+    assert session.read_picture(photo(cards[10000001])).card_id is None and reader.second.calls == 0
+    reader.second.state = "ready"
+    assert session.read_picture(photo(cards[10000001])).card_id == 10000001
+    assert set(reader.second.deadlines) == {123.}       # it may take no longer than the picture
+
+
+def test_what_the_second_reader_saw_survives_a_restart(helped):
+    session, reader, cards = helped
+    looked(session, photo(cards[10000001]), "a")
+    assert session._table.second is not None
+    kept = pickle.loads(pickle.dumps(session.changes()))
+    again = ScanSession(session.catalog, reader, session.images_dir, session.net)
+    again.restore(kept[1], kept[2])
+    looked(again, photo(cards[10000001]), "b", "c")
+    assert again._table.shown.state == "ready"
+    again._second.close()
+
+
+def test_the_queue_reads_one_at_a_time_a_card_only_so_often_and_keeps_the_sharpest():
+    reading, most, read, gate = [0], [0], [], threading.Event()
+
+    def look(reader, one):
+        reading[0] += 1
+        most[0] = max(most[0], reading[0])
+        gate.wait(10)
+        read.append((one.item_id, one.sharpness))
+        reading[0] -= 1
+        return "seen"
+    second = SecondLook(look, lambda: "reader")
+    second.MOST_WAITING = 2
+
+    def add(item_id, sharpness=1.):
+        second.add(Waiting(item_id, None, None, None, sharpness))
+
+    def until(condition):
+        end = time.monotonic() + 10
+        while not condition() and time.monotonic() < end:
+            time.sleep(.002)
+        assert condition()
+    add("a")
+    until(lambda: second._now == "a")
+    for item_id, sharpness in (("b", 1.), ("c", 3.), ("c", 2.), ("d", 1.)):
+        add(item_id, sharpness)
+    gate.set()
+    until(lambda: not second._waiting and second._now is None)
+    assert read == [("a", 1.), ("c", 3.), ("d", 1.)] and most == [1]            # "b" made room
+    for _ in range(4):
+        add("a")
+        until(lambda: not second._waiting and second._now is None)
+    assert [one for one, _ in read].count("a") == second.READINGS
+    assert len(second.collect()) == 5 and not second.busy
+    second.close()
+
+
+def test_the_second_reader_works_at_low_priority(monkeypatch):
+    low = []
+    for module in (readers, second_module):
+        monkeypatch.setattr(module, "stand_back", lambda: low.append(threading.current_thread().name))
+    second = SecondLook(lambda reader, one: low.append("read"), lambda: "reader")
+    second.add(Waiting("a", None, None, None, 1.))
+    end = time.monotonic() + 10
+    while second.busy and time.monotonic() < end:
+        time.sleep(.002)
+    second.close()
+    assert low == ["second-reader", "read"]
+    for background in (True, False):
+        reader = readers.DoctrReader(lambda: None, background=background)
+        reader._start()
+        reader._loading.join(5)
+    assert low[2:] == ["doctr"]
+    monkeypatch.undo()
+    monkeypatch.setattr(readers.DoctrReader, "installed", staticmethod(lambda: True))
+    helping = [one for one in readers.MacReader().inner if isinstance(one, readers.DoctrReader)]
+    assert [(one.background, one._load.args) for one in helping] == [(True, (2,))]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the priority of a thread on a Mac")
+def test_low_priority_reaches_the_system_and_only_this_thread():
+    import ctypes
+    now = ctypes.CDLL(None).qos_class_self
+    before, seen = now(), []
+
+    def work():
+        readers.stand_back()
+        seen.append(now())
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join(5)
+    assert seen == [0x11] and now() == before
+
+
+def test_a_reader_that_still_loads_is_waited_for_and_one_that_fails_is_not():
+    reader = SimpleNamespace(state="preparing")
+    asked = []
+
+    def look(reader, one):
+        asked.append(one.item_id)
+        if len(asked) < 3 or one.item_id == "b":
+            raise TimeoutError
+        reader.state = "ready"
+        return "seen"
+    second = SecondLook(look, lambda: reader)
+    second.AGAIN = .01
+    for item_id in "ab":
+        second.add(Waiting(item_id, None, None, None, 1.))
+    end = time.monotonic() + 10
+    while (second._waiting or second._now) and time.monotonic() < end:
+        time.sleep(.002)
+    assert asked == ["a", "a", "a", "b"] and [one.item_id for one, _ in second.collect()] == ["a"]
+    second.close()
 
 
 def test_likely_rarities_come_first_and_two_spellings_are_one():
