@@ -48,7 +48,7 @@ from src.services.sealed.products import SealedProduct
 from src.services.sealed.yugioh import CardInput, check_language, code_language, in_language
 from src.services.sellers import same_seller
 from src.services.stack_history import (
-    Stack, as_named_now, certain_copies, changes_since, moment_of, only_cards, own_copies_only, printing_now, refilled, renames, without_undone,
+    Stack, as_named_now, certain_copies, changes_of, moment_of, only_cards, own_copies_only, printing_now, refilled, renames, without_undone,
 )
 
 NAME = "change order"
@@ -718,18 +718,19 @@ class _Work:
         mine = [row for row in rows if row["state"] == "done" and not row["undone"] and not row["undoes"] and row["collection"] and (
             row["result"].get("transaction_id") == tx.id or (row["result"].get("id") == entry.id and row["name"] in (NAME, "receive into collection"))
             or row["result"].get("source_ref") in scans or scans & set(row["result"].get("copies") or ()))]
-        added: List[Tuple[str, Tuple[Any, Any], Stack, int, str]] = []
+        files, added = set(self.service.operations.store.list_collections()), []  # type: ignore[var-annotated]
         for row in mine:
             full = self.service.operations._full(row["id"])
             for part in (full, *full["more"]):
-                names = renames(rows, {part["collection"]})
+                file = self._file(part, row)
+                names = renames(rows, {part["collection"], file})
                 for stack in part["stacks"]:
                     delta = ((stack["after"] or {}).get("quantity") or 0) - ((stack["before"] or {}).get("quantity") or 0)
                     if delta > 0:
                         data = stack["card_data"]
                         printing = printing_now((data["card_id"], data["variant_id"]), moment_of(row["at"]), names)
-                        added.append((self._file(part, row), printing, (data["condition"], data["language"], bool(data["first_edition"]),
-                                                                       data.get("storage_location") or None, data.get("storage_position") or None), delta, row["at"]))
+                        added.append((file, printing, (data["condition"], data["language"], bool(data["first_edition"]),
+                                                      data.get("storage_location") or None, data.get("storage_position") or None), delta, row["at"]))
         for line in entry.lines:
             if line.item is None or line.item.kind != "card" or "/" not in line.item.key:
                 continue
@@ -741,6 +742,7 @@ class _Work:
                 if item is not None:
                     found = [(line.collection, (item.condition, item.language, bool(item.first_edition), item.storage_location or None, None), item.quantity,
                               entry.order.created_at)]
+            found = [one for one in found if one[0] in files]  # of a collection that was deleted nothing is left to change
             if found:
                 out[line.id] = found
         return out
@@ -750,7 +752,10 @@ class _Work:
         name = part["collection"]
         if name in self.service.operations.store.list_collections() or part.get("id") != row["id"]:
             return name
-        return self.service.operations.where_now(dict(row)) or name
+        try:
+            return self.service.operations.where_now(dict(row)) or name
+        except ConflictError:  # it was deleted
+            return name
 
     def _usual(self) -> Optional[Tuple[str, Optional[str]]]:
         """Where most copies of the order went."""
@@ -811,7 +816,8 @@ class _Work:
         sure: Counter = Counter()
         rows = self.service.operations.list(limit=1_000_000)
         for file, stack, count, at in places:
-            changes = only_cards(as_named_now(without_undone(changes_since({file}, at), rows), renames(rows, {file})), {printing[0]})
+            named = changes_of(file, at)
+            changes = only_cards(as_named_now(without_undone(named, rows), renames(rows, {file, *(one["entity_id"] for one in named)})), {printing[0]})
             others = own_copies_only(rows)
             changes = [one for one in changes if moment_of(one["timestamp"]) > moment_of(at) and one.get("correlation_id") not in self._groups(rows, at)]
             if stack not in refilled(printing, changes, others):

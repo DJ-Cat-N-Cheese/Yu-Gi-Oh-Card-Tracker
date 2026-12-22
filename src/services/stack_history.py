@@ -36,6 +36,27 @@ def changes_since(files: Set[Any], at: str) -> List[Change]:
     return out[::-1]
 
 
+def changes_of(file: str, at: str) -> List[Change]:
+    """As :func:`changes_since`, of the one collection that is called ``file`` today, under each name it had. Another collection
+    that has or had one of these names at another time is not meant."""
+    out, names, since = [], {file}, moment_of(at)
+    for entry in audit.iter_entries():
+        if moment_of(entry["timestamp"]) < since:
+            break
+        if entry.get("entity_type") != "collection":
+            continue
+        about, name = entry.get("metadata") or {}, entry.get("entity_id")
+        if about.get("renamed_to") in names and name != about["renamed_to"]:
+            names = names - {about["renamed_to"]} | {name}
+        elif about.get("merged_into") in names:
+            names = names | {name}
+        if name in names:
+            out.append(_whole(entry))
+        if about.get("was") and name in names:  # it was deleted, and brought back under another name
+            names = names - {name} | {about["was"]}
+    return out[::-1]
+
+
 class Departures:
     """When copies of a printing left a collection file. Reads the history once and then only what was added."""
 

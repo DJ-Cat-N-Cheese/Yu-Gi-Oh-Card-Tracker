@@ -116,15 +116,15 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         changes: Annotated[List[Dict[str, Any]], Field(min_length=1, description=(
             "[{do, line, quantity, to, price, refund, amount, date, note}]. do: remove (not sent; refund: what came back for it) | change (to: only what is "
             "different, such as {language: 'DE'}, {condition: 'EX'}, {first_edition: false}; price) | replace (to: what came instead; the price stays unless "
-            "given) | add (to; price of one copy, left out if not known, '0' if free) | tip | refund | other (amount; of the whole order, or of `line`). "
-            "line: its id, or the card name or set code. quantity: copies, default all. to: {name, code: 'TDE-EN001', rarity, language, condition, "
+            "given) | add (to; price of one copy, '0' if free) | tip | refund | other (amount; of the order, or of `line`). "
+            "line: its id, card name or set code. quantity: default all. to: {name, code: 'TDE-EN001', rarity, language, condition, "
             "first_edition}, {kind: sealed|accessory, name} or {item: 'card:<card_id>/<variant_id>'}. date: of the money, default today. note: short, why"))],
-        answers: Annotated[Optional[Dict[str, str]], Field(description="To the `questions` of the call before: {question id: choice id}")] = None,
+        answers: Annotated[Optional[Dict[str, str]], Field(description="To the `questions` before: {question id: choice id}")] = None,
         token: Annotated[Optional[str], Field(description="Of the preview the user agreed to. Without it nothing is saved")] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE with `token` (cards can leave the collection), else only a preview: change an order after a message from the seller
-        ("I do not have X any more", "Y is German", "Z instead of X"), with its cards and the money, in one step. First call without token: what
+        """DESTRUCTIVE with `token` (cards can leave the collection), else a preview: change an order after a message from the seller
+        ("I do not have X any more", "Y is German", "Z instead of X"), with its cards and money. First call without token: what
         happens, in words, or `questions`; ask the user, never guess. Then the same order, changes and answers with the `token` save exactly this."""
         body = {"order": order, "changes": changes, **given(answers=answers, token=token)}
         r = await call("POST", "/money/orders/change", json=body, request_id=request_id if token else None)

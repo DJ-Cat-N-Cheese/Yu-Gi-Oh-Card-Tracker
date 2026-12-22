@@ -4,6 +4,7 @@ import os
 
 import pytest
 
+from src.core.models import Collection
 from src.api import common
 from src.services.changed_orders import OrderChanges
 from src.services.ledger.service import ORDER_CHANGES
@@ -151,6 +152,31 @@ def test_a_copy_that_was_moved_with_others_is_asked_about(imports, order, api): 
     assert "2 copies come out of Box in main" in preview["steps"][0]["words"][1]
     change(api, {"do": "remove", "line": "Lonely Knight"}, answers={"1.stack": "none"})
     assert stacks(imports) == before
+
+
+def test_what_happened_before_a_collection_was_renamed_counts(imports, order, api, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("src.core.changelog_manager.changelog_manager", imports.operations.changelog)
+    collection = imports.store.load_collection("main.json")
+    [knight] = [v.entries for c in collection.cards for v in c.variants if v.set_code == "TLK-EN004"]
+    mine = knight[0].model_copy(update={"storage_location": "Box"})  # both were moved
+    knight[:] = [mine]
+    imports.store.save_collection(collection, "main.json")
+    knight.append(mine.model_copy(update={"storage_location": "New", "quantity": 5}))  # and others took their place
+    imports.store.save_collection(collection, "main.json")
+    imports.store.rename_collection("main.json", "between.json")
+    imports.store.rename_collection("between.json", "other.json")
+    imports.store.save_collection(Collection(name="Another"), "main.json")  # not meant
+    preview = look(api, {"do": "remove", "line": "Lonely Knight"})
+    words = " ".join(preview["steps"][0]["words"])
+    assert preview["questions"] or ("Box in other" in words and "New in other" not in words)
+
+
+def test_an_order_can_be_changed_after_its_collection_was_deleted(imports, order, api, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("src.core.changelog_manager.changelog_manager", imports.operations.changelog)
+    imports.store.delete_collection("main.json")
+    preview, _ = change(api, {"do": "remove", "line": "Lonely Knight", "refund": "2.10"}, {"do": "change", "line": "Test Dragon", "to": {"language": "German"}})
+    assert preview["questions"] == [] and "Your collection stays as it is" in " ".join(preview["steps"][0]["words"])
+    assert detail(api, order)["line_list"][1]["never_came"] == 2
 
 
 def test_a_deck_that_would_lose_a_card_is_asked_about(imports, order, api):  # noqa: F811
