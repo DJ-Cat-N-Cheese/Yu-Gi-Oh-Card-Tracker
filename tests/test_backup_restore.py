@@ -921,7 +921,9 @@ def test_every_kept_folder_is_named_can_be_used_and_is_deleted_only_when_asked(a
     folders = kept()
     assert len(folders) == 3 and folders[0]["folder"] == last["kept_in"] and all(one["bytes"] > 500 for one in folders)
     assert folders[0]["at"] >= folders[2]["at"] > "2026"
-    (instance.parent / "data.pre-restore-mine").mkdir()  # not one of ours
+    place = (instance.parent / folders[0]["folder"]).parent
+    for name in ("mine", "99999999-999999", "20260230-000000"):  # not one of ours
+        (place / f"{'before-' if volume else 'data.pre-restore-'}{name}").mkdir()
     assert kept() == folders
 
     for mode, content in (("merge", body), ("replace", body)):  # one that keeps nothing, and one that fails
@@ -945,7 +947,7 @@ def test_every_kept_folder_is_named_can_be_used_and_is_deleted_only_when_asked(a
         assert api.delete("/api/v1/backup/kept", params={"folder": wrong}).status_code == 404
     left = api.delete("/api/v1/backup/kept", params={"folder": now[1]["folder"]}).json()["folders"]
     assert left == [now[0], now[2]] == kept() and not (instance.parent / now[1]["folder"]).exists()
-    assert (instance / "collections" / "Later0.json").exists() and (instance.parent / "data.pre-restore-mine").is_dir()
+    assert (instance / "collections" / "Later0.json").exists() and (place / f"{'before-' if volume else 'data.pre-restore-'}mine").is_dir()
 
 
 def test_a_page_says_which_process_does_not_go_on(instance, tmp_path, monkeypatch):
