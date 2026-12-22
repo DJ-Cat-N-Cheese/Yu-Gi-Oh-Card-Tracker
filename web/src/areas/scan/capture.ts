@@ -11,6 +11,8 @@ export interface CaptureMeta {
   trigger: "auto" | "button" | "file";
   placement?: string;
   covered?: number;
+  /** Laid down while this device was scanning: taken also after a pause, or when another device scans by now. */
+  camera?: "held";
   /** Where the page says new cards go. */
   place?: { condition: Schemas["ScanDefaults"]["condition"]; storage: string | null };
   at?: number;
@@ -263,7 +265,7 @@ export class Capturer {
   private post(shot: Shot, trigger: CaptureMeta["trigger"], now: number, card = this.laid): void {
     const id = this.tools.newId();
     const meta: CaptureMeta = {
-      capture_id: id, device_id: this.tools.device, sequence: this.sequence++, trigger, at: now, rotation: this.rotation,
+      capture_id: id, device_id: this.tools.device, sequence: this.sequence++, trigger, camera: "held", at: now, rotation: this.rotation,
       ...(card?.name && { placement: card.name }),
       ...(this.covered !== undefined && { covered: Math.min(1, this.covered) }),
     };

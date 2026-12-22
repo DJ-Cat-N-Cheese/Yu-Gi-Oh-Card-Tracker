@@ -196,7 +196,7 @@ export function Component() {
             />
           </section>
           <QuestionPlace
-            key={current.id} id={current.id} question={current} after={items.length - 1}
+            key={current.id} id={current.id} question={current}
             edition={{ open: same?.first_edition === null, mixed, setMixed }}
             onDone={leave}
             onDiscard={(gone) => discard.run(gone)} discarding={discard.busy}
@@ -227,7 +227,6 @@ export function Component() {
 interface PlaceProps {
   id: string;
   question: Question;
-  after: number;
   edition: EditionForAll;
   onDone: (ids: string[]) => void;
   onDiscard: (items: readonly Question[]) => void;

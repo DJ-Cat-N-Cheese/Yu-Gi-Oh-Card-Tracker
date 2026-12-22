@@ -39,6 +39,7 @@ export class Outbox {
   private waiting: Waiting[] = [];
   private sending = false;
   private listener: Listener | undefined;
+  private readonly watchers = new Set<() => void>();
   private round = 0;
   private readonly tools: Tools;
 
@@ -61,9 +62,16 @@ export class Outbox {
     this.listener = listener;
   }
 
+  /** Hears when `count` may have changed, on whatever page. */
+  watch(watcher: () => void): () => void {
+    this.watchers.add(watcher);
+    return () => void this.watchers.delete(watcher);
+  }
+
   add(picture: Promise<Blob>, place: Waiting["place"], meta: CaptureMeta): void {
     picture.catch(() => undefined); // looked at when it is its turn
     this.waiting.push({ picture, place, meta, pause: 1 });
+    this.changed();
     void this.sendNext();
   }
 
@@ -95,12 +103,17 @@ export class Outbox {
       this.sending = false;
     }
     this.listener?.onChange();
+    this.changed();
     if (pause === 0) return void this.sendNext();
     first.pause = Math.min(LONGEST_PAUSE, pause * 2);
     const round = ++this.round;
     this.tools.after(pause, () => {
       if (round === this.round) void this.sendNext();
     });
+  }
+
+  private changed(): void {
+    this.watchers.forEach((watcher) => watcher());
   }
 
   private gone(id: string, what: "onSent" | "onRefused"): void {

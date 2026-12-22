@@ -277,9 +277,9 @@ test("keys: arrows move, Enter takes what is put first, Delete discards; copies 
   });
   await page.goto("/review");
   await page.getByRole("button", { name: "Change", exact: true }).click();
-  await expect(page.getByLabel("Copies")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Copies" })).toBeVisible();
   await page.getByRole("checkbox", { name: "The same answer for all 2 of this card" }).check();
-  await expect(page.getByLabel("Copies")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Copies" })).toHaveCount(0);
   await page.locator("h1").click();
   await page.keyboard.press("Enter"); // nothing is put first: nothing happens
   expect((await items(page)).filter(({ state }) => state === "ready")).toHaveLength(0);

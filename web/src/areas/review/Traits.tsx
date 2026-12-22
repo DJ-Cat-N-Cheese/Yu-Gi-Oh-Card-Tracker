@@ -4,6 +4,7 @@ import type { Library } from "../../data/library";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Field";
 import { Flag } from "../../ui/Flag";
+import { Stepper } from "../../ui/Stepper";
 import type { Details, Said } from "./answer";
 
 interface TraitsProps {
@@ -52,9 +53,7 @@ export function Traits({ details, said, likely, together, library, onSay }: Trai
             <option value="">No storage</option>
             {storages.map(({ name }) => <option key={name} value={name}>{name}</option>)}
           </Select>
-          {!together && <Select label="Copies" value={`${said.quantity ?? details.quantity}`} onChange={({ target }) => onSay({ quantity: Number(target.value) })}>
-            {[...new Set([...Array.from({ length: 10 }, (_, index) => index + 1), details.quantity])].map((count) => <option key={count} value={count}>{count}</option>)}
-          </Select>}
+          {!together && <div className="review-copies"><span>Copies</span><Stepper label="Copies" min={1} max={100} value={said.quantity ?? details.quantity} onChange={(quantity) => onSay({ quantity })} /></div>}
         </div>
       )}
     </div>

@@ -23,3 +23,10 @@ test("a code the catalog lacks is written as on a card, or not accepted; the sam
   expect(anySetCodeIn("LOB-001", none)).toMatchObject({ is: "read", value: "LOB-001" });
   expect(anySetCodeIn("lob", none).is).toBe("wrong");
 });
+
+test("the letter O for a zero is asked, also in a code written in full; the same on the server", () => {
+  const codes = knownCodes(["LOB-EN001", "DS23-EN061"], { EN: "EN", DE: "DE" });
+  const meant = { "ds23-eno61": "DS23-EN061", "ds23 eno61": "DS23-EN061", "L0B-EN999": "LOB-EN999", "ZZ99-ENOO7": "ZZ99-EN007" };
+  for (const [typed, code] of Object.entries(meant)) expect(anySetCodeIn(typed, codes)).toMatchObject({ is: "ask", choices: [{ text: code }] });
+  expect(anySetCodeIn("DS23-EN099", codes)).toMatchObject({ is: "read", value: "DS23-EN099" });
+});

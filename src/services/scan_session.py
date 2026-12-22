@@ -877,9 +877,10 @@ class ScanSession:
                     raise SessionError("capture_id_reused", "This capture_id belongs to another picture.", field="capture_id")
                 return self._answer(True)
             holder = self.camera_now()
-            if holder and holder.id != device_id:
+            earlier = meta.get("camera")  # the card was laid down while this device was scanning: it must not get lost
+            if holder and holder.id != device_id and not earlier:
                 return self._answer(False, "other_camera")
-            if state.settings.paused:
+            if state.settings.paused and not earlier:
                 return self._answer(False, "paused")
             if self.core.status()["status"] == "unavailable" and (not self.core.can_start() or time.monotonic() < self._blocked_until):
                 return self._answer(False, "scanner_unavailable")
@@ -897,9 +898,9 @@ class ScanSession:
                 remove_file(path)
                 raise
             now = time.monotonic()
-            if holder:
+            if holder and holder.id == device_id:
                 holder.seen = now
-            else:  # after a restart of the server the scanning device simply goes on
+            elif holder is None and earlier != "held":  # after a restart of the server the scanning device simply goes on
                 self.camera = Camera(device_id, "Another device", now, now)
             live.publish("scan", "capture.queued", {"capture_id": capture_id})
             self._ensure_worker()
@@ -1064,7 +1065,7 @@ class ScanSession:
                 # A blurry picture says nothing about the card that is being read: that ends with another card, with
                 # nothing lying there, or with time.
                 if reading.item_id or reading.reason == "no_card":
-                    self._settle_in(draft, reading.item_id if reading.more or again else None)
+                    self._settle_in(draft, reading.item_id if (reading.more or again) and not draft.state.settings.paused else None)
                     self._busy_at = time.monotonic()
                 self._keep_pictures(shown, result)
                 if reading.item_id:
@@ -1239,12 +1240,13 @@ class ScanSession:
                 self._settle_in(draft, None)
             return draft.state.settings
 
-    def edit(self, item_ids: Sequence[str], changes: Dict[str, Any], *, seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
-        """Change cards, all or none. What an unclear card is belongs to its question; only condition and place are free."""
+    def edit(self, item_ids: Sequence[str], changes: Dict[str, Any], *, seen: Optional[Mapping[str, int]] = None, more_copies: int = 0) -> List[ScanItem]:
+        """Change cards, all or none. What an unclear card is belongs to its question; only condition and place are free.
+        ``more_copies``: so many more of each, in the same step."""
         with self.lock:
             items = self.open_items(item_ids, seen)
             unclear = [item.id for item in items if item.state != "ready"]
-            if unclear and changes.keys() - {"condition", "storage", "position"}:
+            if unclear and (more_copies or changes.keys() - {"condition", "storage", "position"}):
                 raise SessionError("needs_review", f"{len(unclear)} of these cards still have an open question. Answer it first.",
                                    current={"item_ids": unclear})
             for item in items if changes.keys() & {"language", "set_code"} else ():
@@ -1255,6 +1257,9 @@ class ScanSession:
                         draft.change(item, **changes, **({"edited": True} if item.state == "ready" else {}),
                                      **({"derived": ()} if "language" in changes and "derived" not in changes else {}),
                                      **({"for_all": tuple(part for part in item.for_all if part != "edition")} if "first_edition" in changes else {}))
+                copies = [(item.id, self._put_copy(draft, draft.state.items[item.id])) for item in items for _ in range(more_copies)]
+            for source, new_id in copies:
+                self._copy_pictures(source, new_id)
             self.done_with(item.id for item in items if item.state == "ready")
             return [self.item(item.id) for item in items]
 
@@ -1273,18 +1278,26 @@ class ScanSession:
             item = self.item(item_id)
             if item.state in ("removed", "reading"):
                 raise SessionError("already_removed" if item.state == "removed" else "still_reading", f"{summary_name(item)} is {item.state}.")
-            new_id = uuid.uuid4().hex
-            keep = item.model_dump(exclude={"id", "order", "revision", "created_at", "changed_at", *OF_ONE_SAVE})
             with self.change(f"One more copy of {summary_name(item)}", undo="scan") as draft:
-                draft.add(new_id, **{**keep, "state": "needs_review" if item.state == "needs_review" else "ready", "source": "copy", "quantity": 1,
-                                     "copy_of": item.id, "edited": True, "skipped": False, "position": draft.next_position()})
-            for card in (False, True):
-                try:
-                    with open(self.picture_path(item.id, card), "rb") as file:
-                        write_private(self.picture_path(new_id, card), file.read())
-                except OSError:
-                    pass
+                new_id = self._put_copy(draft, item)
+            self._copy_pictures(item.id, new_id)
             return self.item(new_id)
+
+    @staticmethod
+    def _put_copy(draft: _Draft, item: ScanItem) -> str:
+        new_id = uuid.uuid4().hex
+        keep = item.model_dump(exclude={"id", "order", "revision", "created_at", "changed_at", *OF_ONE_SAVE})
+        draft.add(new_id, **{**keep, "state": "needs_review" if item.state == "needs_review" else "ready", "source": "copy", "quantity": 1,
+                             "copy_of": item.id, "edited": True, "skipped": False, "position": draft.next_position()})
+        return new_id
+
+    def _copy_pictures(self, item_id: str, new_id: str) -> None:
+        for card in (False, True):
+            try:
+                with open(self.picture_path(item_id, card), "rb") as file:
+                    write_private(self.picture_path(new_id, card), file.read())
+            except OSError:
+                pass
 
     def clear(self) -> Tuple[int, Optional[str]]:
         """Empty the list of ready and saved cards. Returns the number of unsaved cards and the undo step. Open questions stay in Review, and pictures that were not read stay too."""

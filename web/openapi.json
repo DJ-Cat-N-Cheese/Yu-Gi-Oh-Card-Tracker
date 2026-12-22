@@ -37315,6 +37315,14 @@
             ],
             "title": "Image Id",
             "description": "With printing_id, if the catalog does not know its artwork"
+          },
+          "more_copies": {
+            "type": "integer",
+            "maximum": 99.0,
+            "minimum": 0.0,
+            "title": "More Copies",
+            "description": "So many more of the same, as cards of their own",
+            "default": 0
           }
         },
         "additionalProperties": false,

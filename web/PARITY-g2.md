@@ -26,6 +26,7 @@ Status "page": built and tested in the browser (Es = `web/e2e/scan/scan.spec.ts`
 | Stack mode | `stack_mode` | page: scan settings; the same card again is asked about | S, Es the same card scanned again |
 | Picture of the scan beside the card | `card_url` | page: Look and change | Es a ready card can be compared |
 | Camera list, start, stop | page; `POST/DELETE /scan/session/camera` decides who sends | page | S one device, Es one device, blocked camera; a real phone is not tested |
+| `open_single_view_collection`: number of copies, add and subtract | `more_copies` in `PATCH /scan/items/{id}`; to subtract: Remove, also for several | page: Look and change, "More copies of it"; Review: Copies, up to 100 | S more copies, Es thirty equal cards |
 | `_ensure_global_variant_exists` | after saving, `add_card_variant(origin="scan")`: own entry "from a scan, not confirmed" | page: said below the form for a missing printing | V catalog, `test_catalog_overlay.py`, Er a printing the catalog lacks |
 | `save_settings`, second part: reading mode, thresholds, overlay time | lab | open (with the lab) | |
 | `save_raw_scan` (whole camera pictures) | `keep_camera_pictures`; stays in the backup, the setting says so | page: Scan settings | V, not tested in the browser |

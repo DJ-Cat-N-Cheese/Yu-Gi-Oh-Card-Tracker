@@ -5,7 +5,7 @@ import { useMemo, useRef, useState } from "react";
 
 import { messageOf } from "../../api/errors";
 import type { Library } from "../../data/library";
-import { cardsOf, type Item, itemsQuery, type ScanSession, sessionQuery, useEditionForAll, useUndoHere } from "../../data/scan";
+import { type Item, itemsQuery, type ScanSession, sessionQuery, useEditionForAll, useUndoHere } from "../../data/scan";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Figures } from "../../ui/Figures";
@@ -111,11 +111,6 @@ function Scan({ session, items }: { session: ScanSession; items: Item[] }) {
           <div className="scan-notes">
             <NotSavedNote change={copy} />
             <NotSavedNote change={again} />
-            {counts.needs_review > 0 && (
-              <Note kind="warn" action={<ButtonLink look="quiet" small to="/review">Review</ButtonLink>}>
-                <b>{cardsOf(counts.needs_review)} {counts.needs_review === 1 ? "needs" : "need"} a second look.</b>
-              </Note>
-            )}
             <Pictures session={session} />
           </div>
         </div>

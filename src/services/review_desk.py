@@ -319,6 +319,10 @@ class ReviewDesk:
         if code is None:  # it would stay in the collection and in the catalog like that, and never fit the real printing
             raise SessionError("set_code_unclear", "Enter the set code as it is printed, for example LOB-EN001.", status=422, field="set_code",
                                current={"item_id": item.id})
+        meant = self.printings.meant(code)
+        if meant:
+            raise SessionError("set_code_unclear", f"Did you mean {meant}? Enter the set code with zeros, not with the letter O.", status=422, field="set_code",
+                               current={"item_id": item.id, "meant": meant})
         return Printing(full["card"], name, code, full["rarity"], source="said")
 
     def _check_older_rules(self, item: ScanItem, full: Dict[str, Any], printing: Printing, several: bool) -> None:

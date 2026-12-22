@@ -117,3 +117,7 @@
   .scan-row-actions { flex-direction: column; }
 }
 @media (forced-colors: active) { .scan-dot, .scan-frame { forced-color-adjust: none; } }
+
+.scan-more { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+/* A message at the bottom must not cover Save at the end of the page. */
+@media (max-width: 559px), (max-width: 699px) and (min-height: 500px) { .scan-session { padding-bottom: 84px; } }

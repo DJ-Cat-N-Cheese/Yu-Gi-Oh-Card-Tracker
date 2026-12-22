@@ -13,6 +13,7 @@ import { Dialog } from "../../ui/Dialog";
 import { Select, TextField } from "../../ui/Field";
 import { Icon } from "../../ui/Icon";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { Stepper } from "../../ui/Stepper";
 import { printingsQuery, seen, useItemsChange } from "./data";
 
 type Schemas = components["schemas"];
@@ -63,11 +64,12 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
   const [condition, setCondition] = useState(item.condition);
   const [storage, setStorage] = useState(item.storage ?? "");
   const [position, setPosition] = useState(item.position ?? "");
+  const [more, setMore] = useState(0);
   const change = useChange({
     send: (body: Schemas["ScanItemChange"], once) => take(api.PATCH("/api/v1/scan/items/{item_id}", { params: { path: { item_id: item.id } }, body, headers: mine(once) })),
     refreshes: ["scan", "review"],
     onSaved: (saved) => {
-      sayStep(client, `${item.name ?? "Card"} changed`, saved?.undo_id);
+      sayStep(client, more > 0 ? `${more} more ${item.name ?? "copies"}` : `${item.name ?? "Card"} changed`, saved?.undo_id);
       onBusy(false);
       onDone();
     },
@@ -76,7 +78,7 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const body: Schemas["ScanItemChange"] = {
-      revision: item.revision,
+      revision: item.revision, more_copies: more,
       ...(condition !== item.condition && { condition: condition as Condition }),
       ...(storage !== (item.storage ?? "") && { storage: storage || null }),
       ...(position.trim() !== (item.position ?? "") && { position: position.trim() || null }),
@@ -86,7 +88,7 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
         printing_id: chosen.id, ...(chosen.image_id === null && artwork !== null && { image_id: artwork }),
       }),
     };
-    if (Object.keys(body).length === 1) return onDone();
+    if (Object.keys(body).length === 2 && more === 0) return onDone();
     onBusy(true);
     change.run(body);
   };
@@ -121,9 +123,10 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
       ) : <ButtonLink to={`/review?card=${item.id}`}>Answer in Review</ButtonLink>}
       <Select label="Condition" value={condition} onChange={({ target }) => setCondition(target.value)}><Conditions library={library} /></Select>
       <div className="scan-pair">
-        <Select label="Storage" value={storage} onChange={({ target }) => setStorage(target.value)}><option value="">No storage</option><Storages library={library} /></Select>
+        <Select label="Storage" value={storage} onChange={({ target }) => setStorage(target.value)}><option value="">No storage</option>{item.storage && library && !library.storages.some(({ name }) => name === item.storage) && <option value={item.storage}>{item.storage}, not in this collection</option>}<Storages library={library} /></Select>
         <TextField label="Position" value={position} autoComplete="off" onChange={({ target }) => setPosition(target.value)} />
       </div>
+      {clear && <div className="scan-more"><span>More copies of it</span><Stepper label="More copies of it" min={0} max={99} value={more} onChange={setMore} /></div>}
       <NotSavedNote change={change} />
     </form>
   );

@@ -38,13 +38,14 @@ export function cameraLine({ camera, capture, session, problem, latest }: Situat
   if (camera === "none") return { tone: "bad", text: "No camera found", action: { label: "Try again", does: "retry" } };
   if (camera === "gone") return { tone: "bad", text: "Camera gone", action: { label: "Try again", does: "retry" } };
   if (camera === "starting" || !session) return { tone: "warn", text: "Starting the camera" };
+  const late = capture.waiting > 0 ? `, ${capture.waiting} ${capture.waiting === 1 ? "picture" : "pictures"} to send` : "";
   if (session.camera && !session.camera.this_device) {
-    return { tone: "warn", text: `${session.camera.name} is scanning`, action: { label: "Scan here", does: "takeOver" } };
+    return { tone: "warn", text: `${session.camera.name} is scanning${late}`, action: { label: "Scan here", does: "takeOver" } };
   }
   if (capture.full) return { tone: "bad", text: `Wait, ${capture.waiting} pictures to send` };
   if (capture.stuck === "connection") return { tone: "bad", text: capture.waiting > 1 ? `Connection lost, ${capture.waiting} pictures wait` : "Connection lost, trying again" };
   if (capture.stuck === "refused") return { tone: "bad", text: "The pictures are refused. Load this page again." };
-  if (session.settings.paused) return { tone: "warn", text: "Paused", action: { label: "Go on", does: "resume" } };
+  if (session.settings.paused) return { tone: "warn", text: `Paused${late}`, action: { label: "Go on", does: "resume" } };
   const waiting = session.counts.waiting_pictures;
   if (session.engine.status === "unavailable" || capture.stuck === "scanner_unavailable") {
     return { tone: "bad", text: session.engine.message ?? "The scanner does not work right now. Pictures wait." };

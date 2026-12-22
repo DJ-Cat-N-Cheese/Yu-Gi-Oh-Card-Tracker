@@ -10158,6 +10158,12 @@ export interface components {
              * @description With printing_id, if the catalog does not know its artwork
              */
             image_id?: number | null;
+            /**
+             * More Copies
+             * @description So many more of the same, as cards of their own
+             * @default 0
+             */
+            more_copies: number;
         };
         /** ScanItemList */
         ScanItemList: {

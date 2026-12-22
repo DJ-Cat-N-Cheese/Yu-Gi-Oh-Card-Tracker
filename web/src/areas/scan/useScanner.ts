@@ -11,30 +11,14 @@ import { placeOfNewCard, useLeaving, useSettings } from "./data";
 import type { Outline } from "./follow";
 import { Frames, pictureOf, type Plane, planeOf } from "./frames";
 import { cameraLine, type Doing, isSameAgain, type Line } from "./line";
-import { Outbox } from "./outbox";
+import { mayPass, outbox, send, setScanning } from "./sending";
 import { signals } from "../../ui/signals";
 import { type Camera, useCamera } from "./useCamera";
 
 const EVERY_MS = 66;
 const SHOWN_MS = 2500;
 
-async function send(picture: Blob, meta: CaptureMeta) {
-  const form = new FormData();
-  form.append("frame", picture, "frame.jpg");
-  form.append("meta", JSON.stringify(meta));
-  return take(api.POST("/api/v1/scan/captures", { body: form as unknown as { frame: string; meta: string } })); // the client sends a form as it is
-}
 const ask = (id: string): Promise<Heard> => take(api.GET("/api/v1/scan/captures/{capture_id}", { params: { path: { capture_id: id } } }));
-/** Refused for good are only pictures the server cannot use; everything else passes. */
-const mayPass = (error: unknown): boolean => !(error instanceof ApiError) || error.status >= 500 || error.status === 401 || error.status === 429;
-
-/** Of this tab, also while another page is open: what was laid down is sent. */
-const outbox = new Outbox({ send, mayPass, after: (seconds, run) => void setTimeout(run, seconds * 1000) });
-if (typeof window !== "undefined") {
-  window.addEventListener("beforeunload", (event) => {
-    if (outbox.count > 0) event.preventDefault();
-  });
-}
 const PAGE = `${newKey().slice(0, 8)}.`;
 
 /** One message for all cards that got no picture of use, until somebody closes it. */
@@ -92,6 +76,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   // What is news: everything that was not there when the page opened. The list itself may be faster than the news.
   const [told] = useState(() => new Map(items?.map(({ id, state }) => [id, state as string])));
   const warned = useRef(-1);
+  const lost = useRef(false); // the card that lies there cannot be read
 
   const settings = session?.settings;
   const rotation = settings?.rotation ?? 0;
@@ -99,6 +84,11 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   const elsewhere = session?.camera ? !session.camera.this_device : false;
   const paused = settings?.paused ?? false;
   const looking = running && !elsewhere && !paused;
+
+  useEffect(() => {
+    setScanning(looking);
+    return () => setScanning(false);
+  }, [looking]);
 
   const light = useCallback((kind: "seen" | "good" | "question") => setFlash((old) => ({ kind, id: (old?.id ?? 0) + 1 })), []);
 
@@ -114,6 +104,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
       if (news.item_id || news.reason === "no_card") setUnknown(false);
       const reason = type === "capture.failed" ? "not_read" : news.accepted === false ? (news.reason ?? undefined) : undefined;
       setProblem(reason ? { reason, placement: capture.placement } : undefined);
+      lost.current = reason !== undefined && !news.more;
       if (reason && !news.more && running && warned.current !== capture.placement) {
         warned.current = capture.placement; // once for each card
         signals.give("unreadable");
@@ -157,8 +148,10 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
     if (!element || element.readyState < 2 || element.videoWidth === 0) return;
     const now = planeOf(element.videoWidth, element.videoHeight, rotation);
     if (now.width !== plane?.width || now.height !== plane.height) setPlane(now);
-    const { isNew, outline } = capturer.look(frames.view(now, rotation), performance.now() / 1000);
+    const { isNew, gone, outline } = capturer.look(frames.view(now, rotation), performance.now() / 1000);
     outlines.current.forEach((listener) => listener(outline));
+    if (isNew) lost.current = false;
+    if (lost.current) setUnknown(!gone); // taken away, it stands in the way of "One more" no longer
     if (isNew) {
       if (!outbox.full) light("seen");
       setProblem(undefined);

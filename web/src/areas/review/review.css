@@ -78,3 +78,4 @@
   .review-choices .btn { padding-inline: 4px; }
   .review-words { flex: 1 1 170px; }
 }
+.review-copies { display: grid; gap: 6px; justify-items: start; font-size: var(--t-small); }

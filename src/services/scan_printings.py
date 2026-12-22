@@ -101,6 +101,22 @@ class Printings:
         fits = {known_code for known_code in known if _letters(known_code) == _letters(code)}
         return code if code in known or len(fits) != 1 else fits.pop()
 
+    def meant(self, code: str) -> Optional[str]:
+        """The code with its zeros, if somebody wrote the letter O for one: ``DS23-ENO61``. No printed number has an O before
+        a digit. ``None``: nothing speaks against ``code``."""
+        known = {code_of(row.set_code) for cards in self._cards().values() for card in cards for row in card.card_sets or ()}
+        if code in known:
+            return None
+        alike = sorted(one for one in known if one.replace("O", "0") == code.replace("O", "0"))
+        if alike:
+            return alike[0]
+        prefix, _, rest = code.partition("-")
+        prefixes = {one.partition("-")[0] for one in known}
+        if prefix not in prefixes:
+            prefix = min((one for one in prefixes if one.replace("O", "0") == prefix.replace("O", "0")), default=prefix)
+        fixed = f"{prefix}-{re.sub(r'O+(?=[0-9])', lambda found: '0' * len(found[0]), rest)}"
+        return None if fixed == code else fixed
+
     def with_code(self, card_id: Optional[int], code: str) -> List[Printing]:
         """The printings under ``code``. The catalog often lists fewer rarities for a regional code than for its
         sisters, so theirs are offered too, marked ``region``."""

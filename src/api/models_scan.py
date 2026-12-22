@@ -192,6 +192,9 @@ class CaptureMeta(Strict):
     sequence: int = Field(0, ge=0)
     trigger: Optional[Literal["auto", "button", "file"]] = None
     force: bool = Field(False, description="The user says: this is one more copy")
+    camera: Optional[Literal["holds", "held"]] = Field(None, description="holds: this device scans now. held: it did when the card was laid down. "
+                                                                         "Either way the picture is taken, also after a pause or when another device "
+                                                                         "has the camera since. Left out: refused then")
     placement: Optional[Annotated[str, StringConstraints(max_length=64)]] = Field(None, description="Changes when a card was put down")
     covered: Optional[float] = Field(None, ge=0, le=1, description="Largest share of the card area hidden since the last placement")
     at: Optional[float] = Field(None, ge=0, description="The device's running clock in seconds")
@@ -290,11 +293,12 @@ class ScanItemChange(Strict):
     printing_id: Optional[str] = Field(None, max_length=64, description="From GET /scan/printings")
     card_id: Optional[int] = Field(None, gt=0, description="With printing_id, if it is another card")
     image_id: Optional[int] = Field(None, gt=0, description="With printing_id, if the catalog does not know its artwork")
+    more_copies: int = Field(0, ge=0, le=99, description="So many more of the same, as cards of their own")
 
     _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))
 
     def changes(self) -> Dict[str, object]:
-        sent = self.model_dump(exclude_unset=True, exclude={"revision", "printing_id", "card_id", "image_id"})
+        sent = self.model_dump(exclude_unset=True, exclude={"revision", "printing_id", "card_id", "image_id", "more_copies"})
         return {name: value or None if name in ("storage", "position") else value for name, value in sent.items()
                 if value is not None or name in ("storage", "position")}
 

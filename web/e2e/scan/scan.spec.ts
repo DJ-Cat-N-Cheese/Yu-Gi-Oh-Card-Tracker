@@ -1,9 +1,14 @@
 import type { Page } from "@playwright/test";
 
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone, signIn } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection as emptyCollection, signIn } from "../app/helpers";
 import { fakeCamera, lay, pictureFile } from "./fakeCamera";
 import { copiesIn, emptySession, expect, items, scanned, test } from "./session";
 
+const messages = (page: Page) => page.getByRole("region", { name: "Messages" });
+async function startScanningAgain(page: Page): Promise<void> {
+  await page.goto("/scan");
+  await page.getByRole("button", { name: "Start scanning" }).click();
+}
 const recent = (page: Page) => page.getByRole("list", { name: "Scanned last" }).getByRole("listitem");
 const line = (page: Page) => page.getByRole("region", { name: "Camera" }).getByRole("status");
 
@@ -22,7 +27,7 @@ test("cards laid down one after the other are listed and saved, and the save can
   await expect(recent(page)).toHaveCount(2);
   await lay(page, 14, "rarityUnclear");
   await expect(recent(page)).toHaveCount(3);
-  await expect(page.getByText("1 card needs a second look.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Review 1 card" })).toBeVisible();
   // The same card lies there on and on: still one.
   await page.waitForTimeout(1500);
   expect(await items(page)).toHaveLength(3);
@@ -172,7 +177,7 @@ test("without a live camera, pictures work as files", async ({ page }) => {
   await expect(dialog.getByRole("listitem")).toHaveCount(1);
   await expectAccessible(page, ".dialog");
   await dialog.getByRole("button", { name: "To Review" }).click();
-  await expect(page.getByText("1 card needs a second look.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Review 1 card" })).toBeVisible();
 });
 
 test("another browser shows a scanned card without a reload", async ({ page, browser }) => {
@@ -489,4 +494,115 @@ test("two pages save the same cards: once, and the slower one is told", async ({
   await page.getByRole("button", { name: "Save 1 card" }).click();
   await expect(page.getByRole("region", { name: "Messages" }).getByText("Already saved on another device.")).toBeVisible();
   expect(await copiesIn(page, file)).toBe(1);
+});
+
+test("cards laid down before Pause are not forgotten, and Save names them", async ({ page }) => {
+  await emptySession(page, "Pause late");
+  await startScanning(page);
+  await page.route("**/api/v1/scan/captures", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    await route.fallback();
+  });
+  for (const number of [60, 61, 62, 63]) {
+    await lay(page, number);
+    await page.waitForTimeout(1200);
+  }
+  await page.getByRole("button", { name: /^Pause/ }).click();
+  await expect(line(page)).toHaveText(/^Paused, \d pictures? to send$/);
+  await expect(page.getByText(/pictures? still to send\. Save/)).toBeVisible();
+  await expect.poll(async () => (await items(page)).length, { timeout: 20_000 }).toBe(4);
+  await expect(line(page)).toHaveText("Paused");
+  await expect(page.getByText(/still to send/)).toBeHidden();
+});
+
+test("cards laid down before another device takes over still arrive, and leave it the camera", async ({ page }) => {
+  await emptySession(page, "Take over late");
+  await startScanning(page);
+  let cut = true;
+  await page.route("**/api/v1/scan/captures", (route) => (cut ? route.abort("connectionreset") : route.fallback()));
+  for (const number of [64, 65, 66]) {
+    await lay(page, number);
+    await page.waitForTimeout(1500);
+  }
+  await change(page, "POST", "/scan/session/camera", { device_id: "tablet", name: "The tablet", take_over: true });
+  await expect(line(page)).toHaveText("The tablet is scanning, 3 pictures to send");
+  cut = false;
+  await expect.poll(async () => (await items(page)).length, { timeout: 20_000 }).toBe(3);
+  await expect(line(page)).toHaveText("The tablet is scanning");
+  // Nobody holds the camera, and the page is left with a picture on its way: that does not take the camera again.
+  await change(page, "DELETE", "/scan/session/camera?device_id=tablet", undefined);
+  await expect(line(page)).not.toContainText("is scanning");
+  cut = true;
+  await lay(page, 67);
+  await page.waitForTimeout(1500);
+  await page.getByRole("link", { name: /^Review/ }).filter({ visible: true }).first().click();
+  await expect(page.getByRole("heading", { name: "Review", level: 1 })).toBeAttached();
+  cut = false;
+  await expect.poll(async () => (await items(page)).length, { timeout: 20_000 }).toBe(4);
+  expect(((await (await page.request.get("/api/v1/scan/session")).json()) as { camera: unknown }).camera).toBeNull();
+});
+
+test("thirty equal cards are a number, in the list and in Review; one step takes them back", async ({ page }) => {
+  await emptySession(page, "Thirty");
+  await scanned(page, { number: 60 }, { number: 6, shows: "rarityUnclear" });
+  await page.goto("/scan");
+  await recent(page).filter({ hasText: "DS" }).filter({ hasNotText: "Rarity" }).last().getByRole("button").first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "More copies of it" }).fill("29");
+  await expectAccessible(page, ".dialog");
+  await dialog.getByRole("button", { name: "Change", exact: true }).click();
+  await expect.poll(async () => (await items(page)).filter(({ state }) => state === "ready").length).toBe(30);
+  await undoButton(page).click();
+  await expect.poll(async () => (await items(page)).filter(({ state }) => state === "ready").length).toBe(1);
+  await page.goto("/review");
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("textbox", { name: "Copies" }).fill("30");
+  await page.getByRole("button", { name: /^This one/ }).first().click();
+  await expect.poll(async () => (await items(page)).filter(({ state }) => state === "ready").length).toBe(31);
+});
+
+test("a storage the other collection lacks: the message leads to the choice", async ({ page }) => {
+  const file = await emptySession(page, "Storages", ["Red Box"]);
+  await change(page, "PATCH", "/scan/session", { defaults: { storage: "Red Box" } });
+  await scanned(page, { number: 60 }, { number: 61 });
+  const other = await emptyCollection(page, "No storages");
+  await change(page, "PATCH", "/scan/session", { collection: other, defaults: { storage: null } });
+  await page.goto("/scan");
+  await page.getByRole("button", { name: "Save 2 cards" }).click();
+  await page.getByRole("button", { name: "Choose a storage" }).click();
+  const dialog = page.getByRole("dialog", { name: "Change 2 cards" });
+  await dialog.getByLabel("Storage").selectOption({ label: "No storage" });
+  await dialog.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Choose a storage" })).toBeHidden();
+  await page.getByRole("button", { name: "Save 2 cards" }).click();
+  await expect.poll(() => copiesIn(page, other)).toBe(2);
+  expect(await copiesIn(page, file)).toBe(0);
+});
+
+test("One more works again when the unreadable card is taken away", async ({ page }) => {
+  await emptySession(page, "Unreadable away");
+  await startScanning(page);
+  await lay(page, 60);
+  await expect(recent(page)).toHaveCount(1);
+  const more = page.getByRole("button", { name: /^One more/ });
+  await expect(more).toBeEnabled();
+  await lay(page, 61, "unreadable");
+  await expect(more).toBeDisabled();
+  await expect(line(page)).toContainText("Not readable");
+  await lay(page, null);
+  await expect(more).toBeEnabled();
+});
+
+test("a message at the bottom does not cover Save at the end of the page", async ({ page }) => {
+  await emptySession(page, "Bottom");
+  await scanned(page, ...[60, 61, 62, 63, 64, 65].map((number) => ({ number })));
+  await startScanningAgain(page);
+  await lay(page, 66, "blurry");
+  await page.waitForTimeout(1500);
+  await lay(page, 67);
+  const said = messages(page).getByText("One card was not read. Lay it down again.");
+  await expect(said).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const [save, box] = [await page.getByRole("button", { name: /^Save \d/ }).boundingBox(), await said.boundingBox()];
+  expect(save!.y + save!.height <= box!.y || box!.y + box!.height <= save!.y || save!.x + save!.width <= box!.x || box!.x + box!.width <= save!.x).toBe(true);
 });

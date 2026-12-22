@@ -492,6 +492,38 @@ def test_only_one_device_sends(scanner):
     assert session.camera_now().name == "Tablet"
 
 
+def test_a_card_laid_down_before_a_pause_or_a_take_over_is_taken(scanner):
+    session = scanner.session
+    session.take_camera("phone", "Phone")
+    session.update_settings({"paused": True})
+    assert scanner.send()["reason"] == "paused" and scanner.send(camera="held")["accepted"] and scanner.send(camera="holds")["accepted"]
+    session.take_camera("tablet", "Tablet", take_over=True)
+    seen = session.camera_now().seen
+    assert scanner.send()["reason"] == "other_camera" and scanner.send(camera="held")["accepted"] and scanner.send(camera="holds")["accepted"]
+    assert (session.camera_now().id, session.camera_now().seen) == ("tablet", seen), "it does not hold the camera for the tablet"
+    session.release_camera("tablet")
+    assert scanner.send(camera="held")["accepted"] and session.camera_now() is None, "a late picture does not take the camera again"
+    assert scanner.send(camera="holds")["accepted"] and session.camera_now().id == "phone"
+
+
+def test_a_card_read_after_the_pause_does_not_wait_for_a_better_picture(scanner):
+    scanner.session.update_settings({"paused": True})
+    scanner.scan(shows(seen(set_code=value("AAA-EN001", "suggested")), more=True), camera="held")
+    assert [item.state for item in scanner.items()] == ["needs_review"]
+
+
+def test_more_copies_are_one_step(scanner):
+    scanner.scan(shows(seen()))
+    first = scanner.session.item("a")
+    session = scanner.session
+    session.edit(["a"], {"condition": "Good"}, seen={"a": first.revision}, more_copies=29)
+    assert len(scanner.items("ready")) == 30 and {item.condition for item in scanner.items("ready")} == {"Good"}
+    assert len({item.id for item in scanner.items()}) == 30
+    refused(lambda: session.edit(["a"], {}, seen={"a": first.revision}, more_copies=1), "item_changed")
+    session.undo()
+    assert [(item.id, item.condition) for item in scanner.items("ready")] == [("a", first.condition)]
+
+
 def test_many_pictures_at_the_same_moment(scanner):
     results = in_threads(*[lambda n=n: scanner.session.submit(f"p{n % 4}", jpeg(n % 4), {}, "phone") for n in range(12)])
     assert all(result["accepted"] for result in results)

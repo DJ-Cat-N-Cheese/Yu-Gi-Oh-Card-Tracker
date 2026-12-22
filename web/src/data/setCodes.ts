@@ -103,9 +103,30 @@ export function printedCode(typed: string): string | undefined {
   return PRINTED.test(code) ? code : undefined;
 }
 
-/** As `setCodeIn`, for a printing the catalog may lack. Somebody who writes the whole code is not asked for another one. */
+/** The code with its zeros, if somebody wrote the letter O for one. No printed number has an O before a digit. As `meant` on the server. */
+function meant(code: string, { all, alike }: KnownCodes): readonly string[] {
+  if (all.has(code)) return [];
+  const same = alike.get(zeros(code)) ?? [];
+  if (same.length > 0) return same;
+  const [prefix, rest] = [code.slice(0, code.indexOf("-")), code.slice(code.indexOf("-") + 1)];
+  let set = prefix;
+  for (const one of all) {
+    const other = one.slice(0, Math.max(0, one.indexOf("-")));
+    if (other === prefix) {
+      set = prefix;
+      break;
+    }
+    if (zeros(other) === zeros(prefix)) set = other;
+  }
+  const fixed = `${set}-${rest.replaceAll(/O+(?=\d)/g, (found) => "0".repeat(found.length))}`;
+  return fixed === code ? [] : [fixed];
+}
+
+/** As `setCodeIn`, for a printing the catalog may lack. Somebody who writes the whole code is only asked about O and 0. */
 export function anySetCodeIn(typed: string, codes: KnownCodes): Reading<string> {
   const code = printedCode(typed);
+  const others = code === undefined ? [] : meant(code, codes);
+  if (others.length > 0) return { is: "ask", question: "Did you mean", choices: choicesOf(others) };
   if (code !== undefined && code === typed.trim().toUpperCase()) return read(code);
   const found = setCodeIn(typed, codes);
   if (found.is === "read" || found.is === "empty" || found.is === "ask") return found;

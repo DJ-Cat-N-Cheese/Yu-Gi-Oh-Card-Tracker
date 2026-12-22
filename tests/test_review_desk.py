@@ -82,6 +82,14 @@ def test_a_set_code_the_catalog_lacks_is_written_as_on_a_card_or_refused(scanner
         assert scanner.desk.resolve(["a"], said)[0].set_code == stored
 
 
+@pytest.mark.parametrize("typed, meant", [("zz99-enoo7", "ZZ99-EN007"), ("ZZ99-ENO61", "ZZ99-EN061"), ("zz99 eno61", "ZZ99-EN061"), ("CCC-ENOO3", "CCC-EN003")])
+def test_the_letter_o_for_a_zero_is_refused_with_what_is_meant(scanner, typed, meant):
+    ask(scanner)
+    said = Answer(**{**CLEAR, "set_code": typed, "language": "EN"}, not_in_catalog=True)
+    assert refused(lambda: scanner.desk.resolve(["a"], said), "set_code_unclear").current["meant"] == meant
+    assert scanner.desk.printings.meant("OOO-EN001") is None, "an O in the name of a set is right"
+
+
 def test_the_edition_for_all_is_one_step_with_its_card(scanner):
     unread = {"card_id": 2, "set_code": value("AAA-EN002"), "rarity": value("Common"), "image_id": 2, "first_edition": value(None, options=(False, True))}
     for name in "abc":
