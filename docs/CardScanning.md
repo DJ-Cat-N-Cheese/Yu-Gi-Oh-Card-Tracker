@@ -4,14 +4,23 @@ Put cards under a camera one after the other. OpenYuGi recognises each one on yo
 
 <img src="images/scan-phone.jpg" alt="The scan page on a phone" width="260">
 
-1. Open **Scan** and look at the line that says what new cards get. **Change** sets it.
+1. Open **Scan** and look at the line **New in**. It says which collection the cards go to and what they get. **Change** sets it.
 2. Press **Start scanning**. The camera never starts by itself.
 3. Put a card down and keep it still. The picture is taken by itself, unless you switch **Hands-free** off.
 4. Answer the open questions in **Review**, then save the cards to your collection.
 
+## Where the cards go
+
+* **A collection for scans.** Without a choice under **Change**, cards go to the collection that is open. If you choose one
+  there, scans go to it whatever you look at meanwhile, on every device. If it is deleted, you are asked; no other one is
+  taken by itself.
+* **An opened product.** If you are opening a display or a pack, the page asks whether you scan into it. Its cards are then
+  saved at once, each in its pack. **Pack ends here** starts the next one, **No product** is for other cards in between. The
+  choice ends when the product is finished or after 12 hours without a card. See [Money and sealed products](Ledger.md#on-the-pages).
+
 ## What you need
 
-* **A Mac, or Windows or Linux with more patience.** On a Mac recognition uses the text reader that is part of macOS. From the source it also needs the Xcode command line tools (`xcode-select --install`); the packaged app brings the helper along. Windows and Linux use docTR: about three seconds per picture on a fast computer, about 3 GB of memory while scanning, and more cards that you confirm.
+* **A Mac, or Windows or Linux with more patience.** On a Mac recognition uses the text reader that is part of macOS. From the source it also needs the Xcode command line tools (`xcode-select --install`); the packaged app brings the helper along. Accurate reading needs **18 GB of free disk space**, because macOS prepares it once; with less, a simpler reader works and more cards need your confirmation. Windows and Linux use docTR: about three seconds per picture on a fast computer, about 3 GB of memory while scanning, and more cards that you confirm.
 * **A camera** with 1080p or more, near enough that you can read the small set code in the picture. Browsers allow the camera only on `localhost` or over HTTPS.
 * **Even light from the side.** The most common trouble is a lamp reflected on the lower edge of the card, where the set code is.
 * **Card pictures** in `data/images`. A name is accepted only together with the artwork or the printed set code.
@@ -24,6 +33,8 @@ A card is ready only if its name, set code, rarity, language and edition are all
 
 * **Several rarities.** The set code does not tell them apart. You choose.
 * **Edition.** "1st Edition" counts only if it was read. A missing line is no proof of an unlimited card: sleeves and light hide it. Say it once for the whole session if all cards are alike.
+* **Language.** A language that is known stays, also when you choose or type a set code with other letters: `LOB-EN001` becomes
+  `LOB-DE001` for a German card. Only the field **Language** changes it.
 * **A set code the catalog does not have** is shown as read and never replaced by a similar one.
 * **The same card again** may be another copy or the same one, moved. A picture cannot tell, so you are asked.
 
@@ -35,9 +46,16 @@ A card is ready only if its name, set code, rarity, language and edition are all
 | Many questions about the set code | Go closer, hold still, wait for the focus; move the lamp until the lower edge has no reflection |
 | "Getting text recognition ready" | Wait; it happens once after an update |
 | "A simpler one helps out" | The accurate text reader of macOS does not answer. Scanning goes on with a weaker one, so more cards need your confirmation. It changes back by itself |
+| "More accurate reading needs 18 GB of free disk space" | Make room on the disk. It is looked at again every 30 seconds; nothing is deleted for you |
 | "The scanner is paused" | Text recognition did not answer three times. It is tried again every minute; no picture is lost |
 | Every card is a question, on Windows or Linux | The text reader there (docTR) is slower, and what it reads of the printing is only proposed. The first scan downloads 165 MB |
 | Fewer sure set codes than before | The small print network may be missing. It is made once in the background and needs `python-doctr[torch]` and an internet connection |
+
+**Scan settings → Diagnostics** shows what the scanner is doing. **Read text with** chooses the text reader, for example if
+one does not work on your computer; **Automatic** is right for nearly everybody.
+
+**Scan lab** (System → Settings) puts one picture through the scanner and shows each step, what every text reader sees, and how
+long it takes. Nothing there changes your collection.
 
 ## From another program
 

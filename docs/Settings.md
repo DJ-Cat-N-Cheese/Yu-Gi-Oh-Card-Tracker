@@ -1,8 +1,8 @@
 # Settings
 
-OpenYuGi requires a login before any collection, API, image, debug, or settings route is available. On first run, sign in with username `admin` and password `admin`, then change the default credentials from the dedicated **Settings** page in the sidebar.
+OpenYuGi requires a login before any collection, API, image, debug, or settings route is available. On first run, sign in with username `admin` and password `admin`, then choose your own; **System → Settings** changes them later.
 
-## Account Security
+## Account
 
 - **Username**: Change the single local account name (maximum 64 characters).
 - **Current password**: Required before either credential can be changed.
@@ -11,7 +11,7 @@ OpenYuGi requires a login before any collection, API, image, debug, or settings 
 
 Passwords are stored as salted scrypt hashes, never plaintext. The credential hash and the list of sessions are local files, so deployments should use HTTPS and restrict filesystem access to the OpenYuGi service account. Set `OPENYUGI_SECURE_COOKIES=true` when served over HTTPS.
 
-## API Keys
+## Assistants and API
 
 Create named keys that let scripts, agents and the MCP server call the `/api/v1` API without a browser session.
 

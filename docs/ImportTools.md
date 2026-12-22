@@ -16,7 +16,8 @@
 
 You can stop at any time and go on later; unfinished imports are on the same page. An import can be undone as a whole.
 
-An order can also be recorded as a purchase, with postage and fees.
+An order can also be recorded as a purchase, with postage and fees. Prices in another currency are converted at the rate of
+their day, and the preview says which. You can enter another rate, see [Exchange rates](Updates.md#exchange-rates).
 
 To put two collections together, use **Add → Merge**.
 
