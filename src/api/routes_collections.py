@@ -284,9 +284,10 @@ def _edit(collection: Collection, request: EntryEditRequest) -> ops.OperationRes
         changes = request.changes.provided()
     except ValueError as exc:
         raise ops.OperationError(str(exc)) from exc
-    if not changes:
+    if not changes and not request.printing:
         raise ops.OperationError("No changes given")
-    return ops.edit_entry(collection, _entry_ref(request.entry), changes)
+    return ops.edit_entry(collection, _entry_ref(request.entry), changes, copies=request.copies,
+                          printing=request.printing and ops.Printing(**request.printing.model_dump()))
 
 
 def _move(collection: Collection, request: EntryMoveRequest) -> ops.OperationResult:

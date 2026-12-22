@@ -200,9 +200,18 @@ class EntryChanges(BaseModel):
         return values
 
 
+class PrintingModel(BaseModel):
+    set_code: str = Field(..., min_length=1, max_length=40)
+    rarity: str = Field(..., min_length=1, max_length=80)
+    image_id: Optional[int] = None
+
+
 class EntryEditRequest(BaseModel):
     entry: EntryRefModel
     changes: EntryChanges
+    copies: Optional[int] = Field(None, ge=1, description="Change only so many copies of the stack; omit for all")
+    printing: Optional[PrintingModel] = Field(None, description="They are copies of this printing of the card: a "
+                                              "correction, so cost, dates and links of scans stay")
 
 
 class EntryMoveRequest(BaseModel):

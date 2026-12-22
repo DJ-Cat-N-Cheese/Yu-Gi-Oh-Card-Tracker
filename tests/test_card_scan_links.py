@@ -16,7 +16,7 @@ from src.core.models import Collection, CollectionCard, CollectionVariant, Stora
 from src.services import backup_service, card_scans as module, scan_journal
 from src.services.card_scans import CardScans, ScanError
 from src.services.collection_editor import CollectionEditor
-from src.services.collection_operations import edit_entry, move_entry
+from src.services.collection_operations import OperationError, Printing, edit_entry, move_entry
 from src.services.undo_service import UndoService
 from tests.api_coverage_helpers import CARDS, client, env, history  # noqa: F401
 from tests.web_helpers import WEB, server  # noqa: F401
@@ -726,3 +726,57 @@ def test_r2_01_a_saved_session_some_moves_and_both_undone(store, env, combined):
     combined.undo(session)
     assert rows(env.pm) == [] and all(
         store.get(scan["scan_id"])["link"] is None and store.get(scan["scan_id"])["link_unclear"] for scan in linked.values())
+
+
+# --------------------------------------------------------------------------- a printing is corrected
+
+RIGHT = Printing("SDK-001", "Ultra Rare", 1)
+BOUGHT = {"purchase_price": 12.5, "purchase_date": "2026-03-04", "market_value": 20.0, "scanned_at": "2026-03-05T10:00:00"}
+
+
+def stacks_of(pm):
+    return {(v.set_code, e.storage_location): e for c in pm.load_collection(FILE).cards for v in c.variants for e in v.entries}
+
+
+def test_correcting_the_printing_keeps_scan_cost_and_dates_and_can_be_undone(store, scans, env):  # noqa: F811
+    [scan] = scans(entry(2, **BOUGHT))
+    change(env.pm, lambda c: edit_entry(c, ref(), {"condition": "Played"}, printing=RIGHT))
+    assert list(stacks_of(env.pm)) == [("SDK-001", "Box")]
+    right = stacks_of(env.pm)["SDK-001", "Box"]
+    assert {name: getattr(right, name) for name in BOUGHT} == BOUGHT and (right.quantity, right.condition) == (2, "Played")
+    assert key_of(store, scan) == rows(env.pm)[0]
+    undo(env.pm)
+    back = stacks_of(env.pm)["LOB-001", "Box"]
+    assert {name: getattr(back, name) for name in BOUGHT} == BOUGHT and back.condition == "Near Mint"
+    assert key_of(store, scan) == rows(env.pm)[0]
+
+
+def test_correcting_some_copies_shares_the_cost_and_guesses_no_scan(store, scans, env):  # noqa: F811
+    [scan] = scans(entry(3, **BOUGHT))
+    change(env.pm, lambda c: edit_entry(c, ref(), {}, copies=1, printing=RIGHT))
+    old, new = stacks_of(env.pm)["LOB-001", "Box"], stacks_of(env.pm)["SDK-001", "Box"]
+    assert (old.quantity, new.quantity) == (2, 1)
+    assert old.purchase_price == new.purchase_price == 12.5 and new.purchase_date == "2026-03-04"
+    assert new.scanned_at == BOUGHT["scanned_at"]
+    assert "|v|" in key_of(store, scan)  # as after every split: it stays with the old stack
+
+
+def test_corrected_copies_join_equal_ones_and_wrong_numbers_are_refused(store, scans, env):  # noqa: F811
+    scans(entry(2, purchase_price=10.0), entry(1, "Shelf", purchase_price=4.0))
+    change(env.pm, lambda c: edit_entry(c, ref(), {"storage_location": "Shelf"}, copies=1))
+    assert {place: (e.quantity, e.purchase_price) for (_, place), e in stacks_of(env.pm).items()} == {"Box": (1, 10.0), "Shelf": (2, 7.0)}
+    before = rows(env.pm)
+    for wrong in ({"copies": 2}, {"copies": 0}):
+        with pytest.raises(OperationError, match="copies must be"):
+            change(env.pm, lambda c, wrong=wrong: edit_entry(c, ref(), {}, **wrong))
+    with pytest.raises(OperationError, match="step of its own"):
+        change(env.pm, lambda c: edit_entry(c, ref(), {"quantity": 5}, printing=RIGHT))
+    assert rows(env.pm) == before
+
+
+def test_a_batch_corrects_a_printing(client, store, scans, env):  # noqa: F811
+    [scan] = scans(entry(1, **BOUGHT))
+    answer = client.post(f"{BATCH}/batch", json={"operations": [
+        {"op": "edit", "entry": at("Box"), "changes": {}, "printing": {"set_code": "SDK-001", "rarity": "Ultra Rare", "image_id": 1}}]})
+    assert answer.status_code == 200, answer.text
+    assert ("SDK-001", "Box") in stacks_of(env.pm) and key_of(store, scan) == rows(env.pm)[0]

@@ -3696,6 +3696,13 @@ export interface components {
             entry: components["schemas"]["EntryRefModel"];
             changes: components["schemas"]["EntryChanges"];
             /**
+             * Copies
+             * @description Change only so many copies of the stack; omit for all
+             */
+            copies?: number | null;
+            /** @description They are copies of this printing of the card: a correction, so cost, dates and links of scans stay */
+            printing?: components["schemas"]["PrintingModel"] | null;
+            /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
@@ -5321,6 +5328,13 @@ export interface components {
         EntryEditRequest: {
             entry: components["schemas"]["EntryRefModel"];
             changes: components["schemas"]["EntryChanges"];
+            /**
+             * Copies
+             * @description Change only so many copies of the stack; omit for all
+             */
+            copies?: number | null;
+            /** @description They are copies of this printing of the card: a correction, so cost, dates and links of scans stay */
+            printing?: components["schemas"]["PrintingModel"] | null;
         };
         /** EntryMoveRequest */
         EntryMoveRequest: {
@@ -7134,6 +7148,15 @@ export interface components {
         PrintingList: {
             /** Printings */
             printings: components["schemas"]["Printing"][];
+        };
+        /** PrintingModel */
+        PrintingModel: {
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Image Id */
+            image_id?: number | null;
         };
         /** ProductChange */
         ProductChange: {

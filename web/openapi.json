@@ -18282,6 +18282,30 @@
           "changes": {
             "$ref": "#/components/schemas/EntryChanges"
           },
+          "copies": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copies",
+            "description": "Change only so many copies of the stack; omit for all"
+          },
+          "printing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintingModel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "They are copies of this printing of the card: a correction, so cost, dates and links of scans stay"
+          },
           "op": {
             "type": "string",
             "const": "edit",
@@ -22870,6 +22894,30 @@
           },
           "changes": {
             "$ref": "#/components/schemas/EntryChanges"
+          },
+          "copies": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copies",
+            "description": "Change only so many copies of the stack; omit for all"
+          },
+          "printing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintingModel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "They are copies of this printing of the card: a correction, so cost, dates and links of scans stay"
           }
         },
         "type": "object",
@@ -27795,6 +27843,39 @@
           "printings"
         ],
         "title": "PrintingList"
+      },
+      "PrintingModel": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "rarity"
+        ],
+        "title": "PrintingModel"
       },
       "ProductChange": {
         "properties": {

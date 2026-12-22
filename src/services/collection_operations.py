@@ -61,6 +61,15 @@ class EntryRef:
 
 
 @dataclass
+class Printing:
+    """A printing of a card, as a collection names it."""
+
+    set_code: str
+    rarity: str
+    image_id: Optional[int] = None
+
+
+@dataclass
 class OperationResult:
     """What an operation did: changelog changes for undo and whether anything changed."""
 
@@ -165,18 +174,23 @@ def _recorded(collection: Collection, card_id: int, change: Any) -> OperationRes
     return OperationResult(changed=bool(records), records=records)
 
 
-def edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any]) -> OperationResult:
+def edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any], *, copies: Optional[int] = None,
+               printing: Optional[Printing] = None) -> OperationResult:
     """Change fields of one entry: identity fields (condition, language, edition,
     storage location/position), value fields (purchase price/date, market value)
     and quantity (0 removes it). An entry whose new identity equals another
     entry's is merged into it (quantities and known cost added). A purchase
-    price given here applies to every copy of the entry."""
-    result = _recorded(collection, ref.card_id, lambda: _edit_entry(collection, ref, changes))
+    price given here applies to every copy of the entry.
+
+    ``copies``: change only so many of them; they take their share of the cost along. ``printing``: they are copies of
+    this printing. That is a correction and not a sale and a purchase: cost, dates and links of scans stay."""
+    result = _recorded(collection, ref.card_id, lambda: _edit_entry(collection, ref, changes, copies, printing))
     result.changed = True  # a valid edit to the same values still succeeds
     return result
 
 
-def _edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any]) -> None:
+def _edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any], copies: Optional[int],
+                printing: Optional[Printing]) -> None:
     unknown = set(changes) - set(IDENTITY_FIELDS) - set(VALUE_FIELDS) - {"quantity"}
     if unknown:
         raise OperationError(f"Unknown fields: {', '.join(sorted(unknown))}")
@@ -184,6 +198,21 @@ def _edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any]) 
     old_storage = entry.storage_location
     if "storage_location" in changes:
         require_storage(collection, changes["storage_location"])
+    if copies is not None and not 1 <= copies <= entry.quantity:
+        raise OperationError(f"copies must be between 1 and {entry.quantity}")
+    part = copies is not None and copies < entry.quantity
+    target = _variant_of(card, printing) if printing else variant
+    if "quantity" in changes and (part or target is not variant):
+        raise OperationError("Change the quantity in a step of its own")
+    if part:
+        entry = CollectionEditor.split_entry(entry, copies)
+    elif target is not variant:
+        remove_entry(variant, entry)
+    if part or target is not variant:
+        target.entries.append(entry)
+        if not variant.entries:
+            card.variants.remove(variant)
+        variant = target
     if "quantity" in changes:
         quantity = changes["quantity"]
         if quantity is None or int(quantity) < 0:
@@ -225,11 +254,23 @@ def _edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any]) 
         if entry.storage_location != old_storage:
             entry.storage_position = None  # a position belongs to the old storage
 
-    if identity_changed:
+    if identity_changed or part or printing:
         twin = next((e for e in variant.entries if e is not entry and _same_identity(e, entry)), None)
         if twin is not None:
             remove_entry(variant, entry)
             merge_stack(twin, entry)
+
+
+def _variant_of(card: CollectionCard, printing: Printing) -> CollectionVariant:
+    """The variant of the card for this printing; a new one if there is none."""
+    variant_id = generate_variant_id(card.card_id, printing.set_code, printing.rarity, printing.image_id)
+    variant = next((one for one in card.variants if one.variant_id == variant_id
+                    or (one.set_code, one.rarity, one.image_id) == (printing.set_code, printing.rarity, printing.image_id)), None)
+    if variant is None:
+        variant = CollectionVariant(variant_id=variant_id, set_code=printing.set_code, rarity=printing.rarity,
+                                    image_id=printing.image_id, entries=[])
+        card.variants.append(variant)
+    return variant
 
 
 def _same_identity(a: CollectionEntry, b: CollectionEntry) -> bool:

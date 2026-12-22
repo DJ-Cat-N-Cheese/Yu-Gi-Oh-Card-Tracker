@@ -13,7 +13,7 @@ import { counted } from "../../ui/Figures";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Stepper } from "../../ui/Stepper";
-import { codeOf, type CopyForm, equalStack, formOf, type Known, operationsOf } from "./editCopy";
+import { codeOf, type CopyForm, equalStack, formOf, operationOf } from "./editCopy";
 import { stackWithKey } from "./pictures";
 import { printingWords } from "./queries";
 
@@ -77,17 +77,10 @@ function EditForm({ library, file, card, stack, id, merges, onMerges, onBusy, on
   const all = start.form.quantity;
   const storageKept = form.storage === "" || storages.some(({ name }) => name === form.storage);
   const change = useCollectionChange<{ form: CopyForm }>({
-    send: async ({ form: wanted }, once) => {
-      const path = { filename: file };
-      const card_id = cards.id[card]!;
-      const now = await take(api.GET("/api/v1/collections/{filename}/cards/{card_id}", { params: { path: { ...path, card_id } } }));
-      const { entry } = start;
-      const known: Known = now.variants?.find((one) => one.variant_id === entry.variant_id)?.entries?.find((one) =>
-        one.condition === entry.condition && one.language === entry.language && one.first_edition === entry.first_edition &&
-        (one.storage_location ?? null) === (entry.storage_location ?? null) && (one.storage_position ?? null) === (entry.storage_position ?? null)) ?? {};
+    send: ({ form: wanted }, once) => {
       return takeChange(take(api.POST("/api/v1/collections/{filename}/batch", {
-        params: { path, query: { response: "summary" } },
-        body: { operations: operationsOf(start.library, start.stack, wanted, entry, known), description: `Edit ${cards.name[card]}` }, headers: once,
+        params: { path: { filename: file }, query: { response: "summary" } },
+        body: { operations: [operationOf(start.library, start.stack, wanted, start.entry)], description: `Edit ${cards.name[card]}` }, headers: once,
       })));
     },
     onSaved: (saved, { form: wanted }) => {

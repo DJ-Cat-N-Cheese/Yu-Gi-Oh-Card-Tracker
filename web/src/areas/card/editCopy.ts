@@ -47,32 +47,25 @@ export function equalStack(library: Library, stack: number, form: CopyForm, stac
 type Operation = Schemas["BatchRequest"]["operations"][number];
 type Entry = Schemas["CollectionEntry"];
 
-/** What an exact copy of the stack needs besides its form. */
-export type Known = Partial<Pick<Entry, "purchase_price" | "priced_quantity" | "market_value" | "purchase_date">>;
-
-/**
- * The steps that make the change, as one change on the server. All copies and the same printing: the stack is edited.
- * Otherwise they are taken out and added as they are now, with what is known about their price.
- */
-export function operationsOf(library: Library, stack: number, form: CopyForm, entry: Schemas["EntryRefModel"], known: Known): Operation[] {
+/** The change as one step on the server: cost, dates and scans stay with the copies, also if their printing was wrong. */
+export function operationOf(library: Library, stack: number, form: CopyForm, entry: Schemas["EntryRefModel"]): Operation {
   const { stacks, cards, printings, rarities } = library;
   const before = formOf(library, stack);
   const code = codeOf(library, stack, form);
-  const position = form.position.trim() || null;
-  const storage = form.storage || null;
-  if (code === stacks.code[stack] && form.printing === before.printing && form.quantity === before.quantity) {
-    return [{ op: "edit", entry, changes: { language: form.language, condition: form.condition as NonNullable<Entry["condition"]>, first_edition: form.firstEdition, storage_location: storage, storage_position: position } }];
-  }
-  const card = printings.card[form.printing]!;
-  // Of a stack with a price for only some of its copies nobody knows which ones go.
-  const priced = known.purchase_price !== null && known.purchase_price !== undefined && (known.priced_quantity ?? before.quantity) >= before.quantity;
-  return [
-    { op: "remove", entry, quantity: form.quantity },
-    {
-      op: "add", card_id: cards.id[card]!, set_code: code, rarity: rarities[printings.rarity[form.printing]!]!.label, image_id: printings.image[form.printing] ?? cards.images[card]![0] ?? null,
-      quantity: form.quantity, language: form.language, condition: form.condition, first_edition: form.firstEdition, storage_location: storage, storage_position: position,
-      ...(priced && { purchase_price: known.purchase_price!, ...(known.purchase_date && { purchase_date: known.purchase_date }) }),
-      ...(typeof known.market_value === "number" && { market_value: known.market_value }),
+  const reprinted = code !== stacks.code[stack] || form.printing !== before.printing;
+  return {
+    op: "edit",
+    entry,
+    changes: {
+      language: form.language, condition: form.condition as NonNullable<Entry["condition"]>, first_edition: form.firstEdition,
+      storage_location: form.storage || null, storage_position: form.position.trim() || null,
     },
-  ];
+    ...(form.quantity < before.quantity && { copies: form.quantity }),
+    ...(reprinted && {
+      printing: {
+        set_code: code, rarity: rarities[printings.rarity[form.printing]!]!.label,
+        image_id: printings.image[form.printing] ?? cards.images[printings.card[form.printing]!]![0] ?? null,
+      },
+    }),
+  };
 }
