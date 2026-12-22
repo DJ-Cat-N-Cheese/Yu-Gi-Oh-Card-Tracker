@@ -146,7 +146,7 @@ def test_a_whole_evening(evening):
     evening.play(story)
     left = sum(lot.remaining for lot in evening.ledger.book().lots.values() if lot.item.key == "1001/v1001-0")
     assert left == 3  # two bought, one pulled; four were there before without a purchase
-    assert len(evening.changes) >= 14
+    assert len(evening.changes) >= 13  # the save that was sent twice counts once
     for name, answer in evening.changes:
         entries = audit.query(correlation_id=answer["correlation_id"], limit=50)["items"]
         if answer.get("replayed") or name == "opening_change":  # a repeated call and the scan target change no data
