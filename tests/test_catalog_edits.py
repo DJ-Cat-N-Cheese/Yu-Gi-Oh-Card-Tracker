@@ -158,7 +158,7 @@ def test_the_own_changes_are_listed(hand):
     own = run(hand.edits.own("en"))
     lines = {line["name"]: line for line in own["cards"]}
     assert (lines["First Dragon"]["fields"], lines["First Dragon"]["added"]) == (["atk", "desc"], 1)
-    assert lines["Own Card"]["is_own"] and lines["Card 2"]["deleted"] and own["sets"][0]["renamed_to"] == "ALX"
+    assert lines["Own Card"]["is_own"] and lines["Second Mage"]["deleted"] and own["sets"][0]["renamed_to"] == "ALX"
 
 
 def test_the_edits_file_stays_small(hand, monkeypatch):
@@ -221,7 +221,7 @@ def test_the_form_of_a_card_knows_what_was_changed(api, hand):
     _ok(api.delete("/api/v1/db/cards/2"))
     assert _ok(api.get("/api/v1/db/cards/2/entry"))["card"] is None  # deleted by hand, but not unknown
     assert api.get("/api/v1/db/cards/99/entry").status_code == 404
-    assert [line["card_id"] for line in _ok(api.get("/api/v1/db/edits"))["cards"]] == [2, 1]
+    assert [line["card_id"] for line in _ok(api.get("/api/v1/db/edits"))["cards"]] == [1, 2]
 
 
 def test_removing_the_own_changes_of_a_card_can_be_undone_too(api, hand):
