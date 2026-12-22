@@ -48,7 +48,7 @@ function exactPrinting(library: Library, printing: number | undefined, stack: nu
 /** Until the server has answered: what the catalog in the browser knows. */
 function fromCatalog(library: Library, card: number): CardPictures {
   const { id, images } = library.cards;
-  return { card_id: id[card]!, catalog: images[card]!.map((picture_id) => ({ picture_id })), real: [], confirmed: [], scans: [], open_scans: 0, deleted_scans: [] };
+  return { card_id: id[card]!, catalog: images[card]!.map((picture_id) => ({ picture_id, photo: false })), real: [], confirmed: [], scans: [], open_scans: 0, deleted_scans: [] };
 }
 
 function Pictures({ library, card, file, chosen, onPrinting }: GalleryProps & { chosen: ExactPrinting | undefined }) {
@@ -116,7 +116,7 @@ function Pictures({ library, card, file, chosen, onPrinting }: GalleryProps & { 
 
 function catalogPicture(pictures: CardPictures, id: number): Picture {
   const known = pictures.catalog.find((one) => one.picture_id === id);
-  return { kind: "catalog", picture: id, source: known?.source ?? null, page: known?.page ?? null, credit: known?.credit ?? null };
+  return { kind: "catalog", picture: id, source: known?.source ?? null, page: known?.page ?? null, credit: known?.credit ?? null, photo: known?.photo ?? false, shows: known?.shows ?? null };
 }
 
 /** A printing with this artwork, one that is owned first. */
@@ -139,7 +139,8 @@ function PictureCaption({ picture, library }: { picture: Picture; library: Libra
   const credit = [picture.source, picture.credit].filter(Boolean).join(", ");
   return (
     <>
-      <b>Catalog picture</b>
+      <b>{picture.photo ? "Photo of a printed card" : "Catalog picture"}</b>
+      {picture.photo && <small>{picture.shows ? <PrintingWords library={library} printing={picture.shows} /> : "Printing not known"}</small>}
       {credit && <small>{picture.page ? <a href={picture.page} target="_blank" rel="noreferrer">{credit}</a> : credit}</small>}
     </>
   );

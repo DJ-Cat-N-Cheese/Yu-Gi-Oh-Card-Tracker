@@ -48,7 +48,7 @@ type Operation = Schemas["BatchRequest"]["operations"][number];
 type Entry = Schemas["CollectionEntry"];
 
 /** What an exact copy of the stack needs besides its form. */
-export type Known = Pick<Entry, "purchase_price" | "priced_quantity" | "market_value" | "purchase_date">;
+export type Known = Partial<Pick<Entry, "purchase_price" | "priced_quantity" | "market_value" | "purchase_date">>;
 
 /**
  * The steps that make the change, as one change on the server. All copies and the same printing: the stack is edited.
