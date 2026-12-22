@@ -1,6 +1,6 @@
 # Scan session and Review (web app)
 
-Server side of the new scan and review pages. The older pages are described in `CardScanning.md`.
+Server side of the pages Scan and Review. How to use them is in `CardScanning.md`, how the scanner decides in `ScannerCore.md`.
 
 **The rule:** a wrong card is never saved silently, and a scanned one is never lost or counted twice. A question is better.
 

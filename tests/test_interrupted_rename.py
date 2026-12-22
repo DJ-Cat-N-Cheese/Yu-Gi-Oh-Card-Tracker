@@ -1,6 +1,7 @@
 """The server is stopped while a collection gets the same name in capitals: at the next start it is there again."""
 
 import os
+import threading
 
 import pytest
 
@@ -62,6 +63,20 @@ def test_a_name_that_is_taken_is_left_alone_and_nothing_is_lost_or_comes_back(st
     store.delete_collection(taken)
     store.finish_renames()
     assert store.list_collections() == []
+
+
+def test_a_rename_that_is_under_way_is_not_taken_for_an_interrupted_one(store):
+    path = os.path.join(store.data_dir, "Main.json")
+    other = threading.Thread(target=store.finish_renames, daemon=True)
+    with module.exclusive_files(path):  # as rename_collection holds it
+        leftover(store)
+        other.start()
+        other.join(0.5)
+        assert other.is_alive() and os.listdir(store.data_dir).count("Main.json.renaming") == 1, "it waits"
+        os.rename(path + ".renaming", os.path.join(store.data_dir, "MAIN.json"))
+    other.join(10)
+    assert not other.is_alive() and store.list_collections() == ["MAIN.json"]
+    assert not [name for name in os.listdir(store.data_dir) if ".before-" in name]
 
 
 def test_one_that_cannot_be_moved_does_not_stop_the_others(store, monkeypatch):
