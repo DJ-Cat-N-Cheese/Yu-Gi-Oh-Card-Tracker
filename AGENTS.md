@@ -78,7 +78,9 @@ The Transaction Manager.
 ### 4.1.2. Automatic Updates (`src/services/updates.py`)
 *   `UpdateScheduler` runs jobs one at a time inside the app's event loop; see `docs/Updates.md`. It must also work in a plain FastAPI process: these modules do not import NiceGUI and use `src.services.offload.io_bound`.
 *   Outside requests go through `SourceClient` (`src/services/sources.py`), which knows the allowed hosts, the pauses, the off switches and the User-Agent. Never imitate a browser.
-*   `data/prices/raw/` cannot be fetched again. Never rewrite or thin it. Cardmarket data never goes into the repository, tests included.
+*   Long work of a job runs in `stoppable` (`src/services/offload.py`) and calls its `check` between steps, never between a write and its history entry. Note a job as done last.
+*   `data/prices/raw/` cannot be fetched again. Never rewrite it. Only `PriceSeries.thin` may remove files, after it read their prices back from `data/prices/series/`; for those days (`thinned.json`) the series is the original, so never delete it. Cardmarket data never goes into the repository, tests included.
+*   What something is worth comes from `price_book` (`src/services/market_values.py`) and nowhere else; see `docs/Prices.md`. Change `RULE` in `price_rule.py` with every change that can alter a value.
 
 ### 4.2. Scanner Architecture (`src/services/scanner/`)
 An Event-Driven State Machine.

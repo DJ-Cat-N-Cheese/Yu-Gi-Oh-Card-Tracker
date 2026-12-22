@@ -15,6 +15,8 @@ test("value, what came in, what there is; the lines lead to their cards", async 
   await ownCollection(page, "Home", [DRAGON, RARE, KNIGHT]);
   await openSignedIn(page, "/");
   await expect(page.locator(".home-value")).toContainText("€");
+  await expect(page.locator(".home-fan img")).toHaveCount(2); // the large picture is not there: the small one is
+  await expect.poll(() => page.locator(".home-fan img").evaluateAll((all) => all.every((one) => (one as HTMLImageElement).naturalWidth > 0))).toBe(true);
   await expect(part(page, "Collection")).toContainText("4 copies");
   await expect(part(page, "Added this week").getByRole("listitem")).toHaveCount(3);
   await expect(part(page, "Added this week").getByRole("link", { name: "All 4 copies" })).toBeVisible();
@@ -23,9 +25,9 @@ test("value, what came in, what there is; the lines lead to their cards", async 
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   const own = part(page, "What you own");
-  await own.getByText("Language", { exact: true }).click();
+  await own.getByRole("radio", { name: "Language" }).check();
   await expect(own.getByRole("group", { name: "Language" })).toContainText("German");
-  await own.getByText("Rarity", { exact: true }).click();
+  await own.getByRole("radio", { name: "Rarity" }).check();
   await own.getByRole("link", { name: /^Rare/ }).click();
   await expect(page).toHaveURL(/\/cards\?owned=owned&rarities=Rare/);
   await expect(page.locator(".tile")).toHaveCount(1);

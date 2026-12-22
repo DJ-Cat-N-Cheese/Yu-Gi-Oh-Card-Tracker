@@ -17,7 +17,11 @@ ADJUST_OUT = frozenset({"missing", "not_sent", "cancelled", "lost", "damaged", "
 NEVER_ARRIVED = frozenset({"missing", "not_sent", "cancelled"})  # these take ordered copies on their way first
 ADJUST_MONEY = frozenset({"refund"})
 ADJUST_REASONS = ADJUST_IN | ADJUST_OUT | ADJUST_MONEY
+ESTIMATE = "estimate"  # ``Line.link`` key: the amount was shared out, not recorded for this item
 EXTRA_KINDS = ("shipping", "fee", "discount", "other")
+
+
+DEFAULT_GAME = "yugioh"
 
 
 class _Record(BaseModel):
@@ -33,10 +37,15 @@ class ItemRef(_Record):
 
     kind: str = Field(min_length=1, max_length=40, pattern=r"^[a-z][a-z0-9_-]*$")
     key: str = Field(min_length=1, max_length=200)
-    game: str = Field("", max_length=40)
+    game: str = Field(DEFAULT_GAME, max_length=40)
     label: str = Field("", max_length=300)
     facets: Dict[str, str] = Field(default_factory=dict)
     info: Dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("game")
+    @classmethod
+    def _game(cls, value: str) -> str:
+        return value or DEFAULT_GAME  # entries saved without a game mean the only one there was
 
     def same_item(self, other: "ItemRef") -> bool:
         return (self.kind, self.game, self.key) == (other.kind, other.game, other.key)
@@ -145,6 +154,19 @@ class Transaction(_Record):
             return date_type.fromisoformat(value).isoformat()
         except ValueError:
             raise ValueError("date must be YYYY-MM-DD") from None
+
+
+class Hold(_Record):
+    """A scanned card nobody has identified yet. It keeps its place in the pack, so that the next cards go to
+    the right one. It is no copy and has no cost; for the money it is a card that is not recorded."""
+
+    id: str
+    seq: int = 0
+    opening_id: str
+    unit: int = Field(ge=0)
+    source_ref: str = Field(min_length=1, max_length=200)
+    reason: str = Field("", max_length=300)
+    created_at: str = ""
 
 
 class Pull(_Record):

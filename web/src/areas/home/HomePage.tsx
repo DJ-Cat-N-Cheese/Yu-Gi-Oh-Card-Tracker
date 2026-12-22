@@ -1,7 +1,7 @@
 import "./home.css";
 
 import { type UseQueryResult, useQueries, useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
@@ -99,9 +99,16 @@ function Fan({ library, top }: { library: Library; top: Result }) {
   const pictures = cards.flatMap((card) => library.cards.images[card]!.slice(0, 1));
   return (
     <div className="home-fan" aria-hidden="true">
-      {pictures.map((image, place) => <img key={image} className={`home-fan-${place}`} src={cardPicture(image, place === 0 ? "large" : "normal")} alt="" decoding="async" onError={({ currentTarget }) => { currentTarget.hidden = true; }} />)}
+      {pictures.map((image, place) => <FanPicture key={image} image={image} place={place} />)}
     </div>
   );
+}
+
+/** The large one is only fetched when it is asked for, so without internet there may be no more than the small one. */
+function FanPicture({ image, place }: { image: number; place: number }) {
+  const [sizes, setSizes] = useState<("large" | "normal")[]>(place === 0 ? ["large", "normal"] : ["normal"]);
+  const [size] = sizes;
+  return size && <img className={`home-fan-${place}`} src={cardPicture(image, size)} alt="" decoding="async" onError={() => setSizes(sizes.slice(1))} />;
 }
 
 function Value({ totals: { value, copies }, open, pricesFailed, spent }: { totals: Pick<Totals, "value" | "copies">; open: OpenCollection; pricesFailed: boolean; spent: Status["money"] | undefined }) {

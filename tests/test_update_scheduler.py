@@ -275,7 +275,28 @@ def test_a_wrong_clock_or_a_damaged_state_file_does_not_block(make, tmp_path):
 
 def test_the_new_modules_do_not_need_nicegui():
     code = ("import sys; import src.services.update_scheduler, src.services.sources, src.services.updates, "
-            "src.services.price_collection, src.services.update_lock; sys.exit('nicegui' in sys.modules)")
+            "src.services.price_collection, src.services.update_lock, src.services.yugipedia_sets, src.services.catalog_updates; sys.exit('nicegui' in sys.modules)")
     done = subprocess.run([sys.executable, "-c", code], check=False, capture_output=True, text=True,
                           cwd=Path(__file__).parent.parent)
     assert done.returncode == 0, done.stderr
+
+
+def test_the_collector_waits_during_heavy_work_and_is_back_afterwards():
+    import gc
+
+    from src.services.offload import heavy, without_collector
+
+    async def work():
+        with pytest.raises(ZeroDivisionError):
+            await heavy(lambda: 1 / 0)
+        return await asyncio.gather(heavy(gc.isenabled), heavy(gc.isenabled))
+
+    assert asyncio.run(work()) == [False, False] and gc.isenabled()
+    gc.disable()
+    try:
+        with without_collector():
+            pass
+        assert not gc.isenabled()  # as it was
+    finally:
+        gc.enable()
+        gc.unfreeze()

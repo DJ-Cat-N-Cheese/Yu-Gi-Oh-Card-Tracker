@@ -262,6 +262,9 @@ class OverlayStore:
     def __init__(self, path_provider):
         # ``path_provider`` returns the current file path (tests patch ``ygo_api.DB_DIR``).
         self._path_provider = path_provider
+        # Per language: the overlay the card database file was last saved against. Lets the next save
+        # record in the history what the change did to the cards (#643).
+        self.unsaved: Dict[str, Dict[str, Any]] = {}
 
     @property
     def path(self) -> str:
@@ -304,16 +307,22 @@ class OverlayStore:
         return self.load()["languages"].get(language) or empty_language()
 
     def save(self, doc: Dict[str, Any], *, summary: Optional[str] = None,
-             action: Optional[str] = None) -> None:
-        """Write ``doc`` atomically and record what changed (caller holds :meth:`lock`)."""
+             action: Optional[str] = None, updated_at: Optional[str] = None) -> None:
+        """Write ``doc`` atomically and record what changed (caller holds :meth:`lock`). ``updated_at``: for a change
+        that every device with this folder makes in the same way, so that they write the same file."""
         from src.core import audit_snapshots
 
         path = self.path
         before = audit_snapshots.read_json_document(path)
         doc["schema_version"] = SCHEMA_VERSION
-        doc["updated_at"] = utc_now()
+        doc["updated_at"] = updated_at or utc_now()
         validate_overlay(doc)  # never write a document that cannot be loaded again
         _atomic_write_json(path, doc)
+        old_languages = (before.get("languages") or {}) if isinstance(before, Mapping) else {}
+        for lang in set(old_languages) | set(doc["languages"]):
+            old = old_languages.get(lang)
+            if old != doc["languages"].get(lang):
+                self.unsaved.setdefault(lang, old or empty_language())
         try:
             _atomic_write_json(self.last_good_path, doc)
         except OSError as exc:
@@ -734,8 +743,6 @@ def apply_overlay(
             for variant in targets:
                 changed = False
                 for key, value in data.items():
-                    if key == "set_code":
-                        value = rules.code(value) or value
                     if getattr(variant, _MODEL_ATTR.get(key, key)) != value:
                         _set_field(variant, key, value)
                         changed = True
@@ -751,12 +758,9 @@ def apply_overlay(
                 continue
             data = dict(op.get("data") or {})
             data["variant_id"] = vid
-            variant = ApiCardSet(**data)
-            mapped = rules.code(variant.set_code)
-            if mapped is None:
-                continue
-            variant.set_code = mapped
-            sets.append(variant)
+            # The set code stands as recorded: a rename or set deletion rewrites the additions and edits that
+            # exist at that moment (record_prefix_*), so a rule never reaches one that was made after it.
+            sets.append(ApiCardSet(**data))
             present.add(vid)
             stats["variants_added"] += 1
         card.card_sets = sets

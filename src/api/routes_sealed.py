@@ -12,8 +12,9 @@ from src.api.ledger_common import IdempotencyKey, answer, call, change_fields, l
 from src.api.ledger_views import (
     ChangeOut, FixedCardProposal, OpeningChangeOut, ProductChange, ProductList, ProductOut, RemovedOut, opening_out,
 )
+from src.api.routes_undo import guarded
 from src.services.ledger.service import Amount, NotFoundError, Outcome
-from src.services.sealed import openings, products
+from src.services.sealed import old_storages, openings, products
 from src.services.sealed.products import FixedCard, ProductInput
 from src.services.sealed.yugioh import CardInput, set_prefix
 
@@ -84,6 +85,24 @@ class StockInput(BaseModel):
 class StockChange(ChangeOut):
     transaction_id: str
     product: ProductOut
+
+
+class OldStorageList(BaseModel):
+    storages: List[old_storages.OldStorage]
+
+
+@router.get("/sealed/old-storages", response_model=OldStorageList)
+async def list_old_storages() -> OldStorageList:
+    """Storages of the old type "Sealed Product", with a product each could become. Changes nothing."""
+    return OldStorageList(storages=await guarded(old_storages.find))
+
+
+@router.post("/sealed/old-storages/convert", response_model=StockChange, status_code=201)
+async def convert_old_storage(data: old_storages.Conversion, key: Optional[str] = IdempotencyKey) -> StockChange:
+    """Turn one such storage into sealed stock: product, copies and storage in one operation with one undo."""
+    outcome = await guarded(old_storages.convert, data, request_id=key)
+    return StockChange(**change_fields(outcome), transaction_id=outcome.result["transaction_id"],
+                       product=await _answer(outcome, outcome.result["product_id"]))
 
 
 @router.post("/sealed/products/{product_id}/stock", response_model=StockChange, status_code=201)

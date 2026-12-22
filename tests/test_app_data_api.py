@@ -287,7 +287,8 @@ def test_last_choices_merge_and_can_be_forgotten(app):
                                               "near_mint": True, "scans": None, "prices": None},
         "decks": {"banlist": "TCG", "storage": "Box"}, "sets": {"size": "small", "sort": "-cards"},
         "recent_storages": ["Box", "Binder"],
-        "new_copies": {"language": None, "condition": None, "first_edition": None, "storage": None}}
+        "new_copies": {"language": None, "condition": None, "first_edition": None, "storage": None},
+        "guest": None}
     assert _patch(app, {"collection": None, "cards": {"owned": None}})["cards"]["owned"] is None
 
 

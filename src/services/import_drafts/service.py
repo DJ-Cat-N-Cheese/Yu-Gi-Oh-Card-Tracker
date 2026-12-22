@@ -173,11 +173,12 @@ class ImportDraftService:
     def __init__(self, directory: str = IMPORTS_DIR, *, ledger: LedgerService = ledger_service,
                  store: PersistenceManager = persistence, catalog: Any = ygo_service,
                  duplicate_order: Optional[Callable[[str, str], Optional[str]]] = None,
-                 operations: Operations = shared_operations, products: ProductService = product_service) -> None:
+                 operations: Operations = shared_operations, products: ProductService = product_service,
+                 doubts: Optional[Callable[[], Dict[str, Dict[str, Any]]]] = None) -> None:
         self.directory = directory
         self.ledger, self.store, self.products, self.operations = ledger, store, products, operations
-        operations.add_store("import_draft", self._mark)
-        self.resolver = VariantResolver(catalog)
+        operations.add_store("import_draft", self._mark, self._writing)
+        self.resolver = VariantResolver(catalog, doubts=doubts or _known_doubts)
         self._duplicate_order = duplicate_order or _older_order
         self._plans: Dict[str, Tuple[Any, Plan]] = {}
         self._collection: Optional[Tuple[Any, Collection]] = None  # last one compared with, only read
@@ -708,11 +709,17 @@ def _nothing_saved(draft: Draft) -> None:
         raise ConflictError("a part of these rows is saved already; undo that first", saved)
 
 
+def _known_doubts() -> Dict[str, Dict[str, Any]]:
+    from src.services import updates
+
+    return updates.catalog_updates.store.doubts()
+
+
 def _older_order(platform: str, reference: str) -> Optional[str]:
-    """Orders recorded before the ledger existed."""
+    """Orders that are no purchase of the ledger: not moved yet, or only notes."""
     from src.services.purchases_service import purchases_service
 
-    found = purchases_service.find_duplicate(platform, reference)
+    found = purchases_service.find_outside_ledger(platform, reference)
     return found.id if found else None
 
 

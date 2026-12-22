@@ -1,7 +1,7 @@
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard
 from src.core import stack_origin
 from src.core.stack_cost import UNKNOWN, add_copies, cost_from, merge_stack, set_cost, set_price, take_copies
-from src.core.utils import generate_variant_id
+from src.core.utils import generate_variant_id, printing_variant_id
 import re
 from typing import Any, Dict, List, Optional
 
@@ -20,6 +20,13 @@ def remove_entry(variant: CollectionVariant, entry: CollectionEntry) -> None:
 
 class EditError(ValueError):
     """The edit is not possible as asked; the message is for the user, nothing was changed."""
+
+
+def _variant_id(collection: Collection, api_card: ApiCard, set_code: str, rarity: str, image_id: Optional[int]) -> str:
+    """The id for a printing given by its details. Owned printings keep the id they have."""
+    plain = generate_variant_id(api_card.id, set_code, rarity, image_id)
+    owned = {v.variant_id for card in collection.cards if card.card_id == api_card.id for v in card.variants}
+    return plain if plain in owned else printing_variant_id(api_card, set_code, rarity, image_id)
 
 
 class CollectionEditor:
@@ -187,7 +194,7 @@ class CollectionEditor:
         # 2. Determine Variant ID
         target_variant_id = variant_id
         if not target_variant_id:
-             target_variant_id = generate_variant_id(api_card.id, set_code, rarity, image_id)
+             target_variant_id = _variant_id(collection, api_card, set_code, rarity, image_id)
 
         # 3. Find or Create CollectionVariant
         target_variant = None
@@ -331,7 +338,7 @@ class CollectionEditor:
 
         if quantity <= 0:
             return False
-        target_variant_id = variant_id or generate_variant_id(api_card.id, set_code, rarity, image_id)
+        target_variant_id = variant_id or _variant_id(collection, api_card, set_code, rarity, image_id)
         card = next(c for c in collection.cards if c.card_id == api_card.id)
         variant = next(v for v in card.variants if v.variant_id == target_variant_id)
         source = CollectionEditor._find_entry(variant, condition, language, first_edition, from_storage, norm_from_pos)
@@ -374,6 +381,33 @@ class CollectionEditor:
             return entry
         merge_stack(twin, entry)
         return twin
+
+    @staticmethod
+    def correct_printing(collection: Collection, card_id: int, variant_id: str, new_id: str, set_code: str,
+                         rarity: str, *, join: str = "equal") -> bool:
+        """Give a printing its right set code and rarity. Every stack stays as it is, with its number, cost, dates,
+        storage and position. If the collection already has the right printing, the stacks go there. ``join`` says when
+        two in the same place become one: ``never``, ``equal`` (only their number differs) or ``always``. Returns
+        False, with nothing changed, if that forbids it."""
+        card = next(c for c in collection.cards if c.card_id == card_id)
+        variant = next(v for v in card.variants if v.variant_id == variant_id)
+        target = next((v for v in card.variants if v.variant_id == new_id and v is not variant), None)
+        if target is None:
+            variant.variant_id, variant.set_code, variant.rarity = new_id, set_code, rarity
+            return True
+
+        def details(entry: CollectionEntry) -> tuple:
+            return entry.purchase_price or 0, entry.priced_quantity, entry.purchase_date, entry.market_value or 0, entry.scanned_at
+
+        for entry in variant.entries:
+            twin = CollectionEditor._find_entry(target, entry.condition, entry.language, entry.first_edition,
+                                                entry.storage_location, entry.storage_position)
+            if twin and join != "always" and (join == "never" or details(twin) != details(entry) or entry.priced_quantity is not None):
+                return False
+        for entry in list(variant.entries):
+            CollectionEditor.place_entry(target, entry)
+        card.variants.remove(variant)
+        return True
 
     @staticmethod
     def update_stack(
@@ -504,7 +538,7 @@ class CollectionEditor:
         """
         if mode not in ('ADD', 'SET'):
             raise EditError(f"Unknown change {mode}.")
-        variant_id = variant_id or generate_variant_id(api_card.id, set_code, rarity, image_id)
+        variant_id = variant_id or _variant_id(collection, api_card, set_code, rarity, image_id)
         stacks = CollectionEditor.stacks_in(collection, api_card.id, variant_id, language, condition, first_edition)
         owned: dict = {}
         for entry in stacks:

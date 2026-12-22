@@ -229,10 +229,10 @@ def test_card_level_price_is_only_a_fallback_and_never_written_onto_printings(tm
     card = SimpleNamespace(
         id=14558127, card_images=[SimpleNamespace(id=14558127)],
         card_prices=[SimpleNamespace(cardmarket_price="0.20", tcgplayer_price=None)],
-        card_sets=[SimpleNamespace(set_code="RA01-EN008", set_rarity="Secret Rare", image_id=None, variant_id=None,
-                                   set_price="0"),
-                   SimpleNamespace(set_code="MACR-EN036", set_rarity="Common", image_id=None, variant_id=None,
-                                   set_price="0")],
+        card_sets=[SimpleNamespace(set_name="Test Set", set_code="RA01-EN008", set_rarity="Secret Rare", image_id=None,
+                                   variant_id=None, set_price="0"),
+                   SimpleNamespace(set_name="Test Set", set_code="MACR-EN036", set_rarity="Common", image_id=None,
+                                   variant_id=None, set_price="0")],
     )
     svc.refresh_prices_from_ygoprodeck(SimpleNamespace(load_card_database_sync=lambda *a, **k: [card],
                                                        get_all_cards=lambda *a, **k: [card],

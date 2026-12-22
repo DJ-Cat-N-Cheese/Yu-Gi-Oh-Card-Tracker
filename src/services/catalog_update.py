@@ -34,6 +34,7 @@ import tempfile
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from src.core import rarities
 from src.core.file_locks import lock_for
 
 logger = logging.getLogger(__name__)
@@ -141,6 +142,7 @@ def yugipedia_record(title: str, printouts: Mapping[str, Any]) -> Optional[Dict[
             "def_unknown": _first(printouts.get("DEF string")) == "?",
             "scale": _first(printouts.get("Pendulum Scale")),
             "race": types.split("/")[0].strip() or None,
+            "types": [t.strip() for t in types.split("/") if t.strip()],
             "link": bool(link),
         })
     elif card_type in ("Spell Card", "Trap Card"):
@@ -227,26 +229,10 @@ PATTERNS_PER_QUERY = 2  # Yugipedia refuses larger wildcard disjunctions (query 
 NAMES_PER_QUERY = 10
 
 
-# Real rarities the app's lists lack (#640 review): Pharaoh's Rare (25th Anniversary), Grand Master Rare.
-EXTRA_RARITIES = ("Pharaoh's Rare", "Grand Master Rare")
-
-
-def known_rarities() -> Dict[str, str]:
-    """lower-case name -> canonical name of every rarity the app knows."""
-    from src.core.constants import RARITY_ABBREVIATIONS, RARITY_RANKING
-    from src.services.image_sync import RARITY_ABBR
-
-    names = {n.lower(): n for n in list(RARITY_ABBREVIATIONS) + list(RARITY_RANKING)}
-    for name in RARITY_ABBR:
-        names.setdefault(name, name.title().replace("'S", "'s"))
-    for name in EXTRA_RARITIES:
-        names.setdefault(name.lower(), name)
-    return names
-
-
 def normalize_rarity(rarity: Optional[str]) -> Optional[str]:
     """Canonical rarity name, or None for an unknown one ("2", "New", ...)."""
-    return known_rarities().get((rarity or "").strip().lower())
+    known = rarities.find(rarity)
+    return known.name if known else None
 
 
 def code_pattern(code: str) -> Optional[str]:
@@ -445,7 +431,7 @@ def prepare_cards(cards: List[Any]) -> List[Any]:
         for s in card.card_sets:
             if s.image_id is None:
                 s.image_id = default_image
-            s.variant_id = generate_variant_id(card.id, s.set_code, s.set_rarity, s.image_id)
+            s.variant_id = generate_variant_id(card.id, s.set_code, s.set_rarity, s.image_id, s.set_name)
         kept.append(card)
     return kept
 

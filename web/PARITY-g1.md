@@ -133,24 +133,25 @@ Compared line by line with `src/ui/bulk_add.py` and `structure_deck_dialog.py`. 
 
 | Old function | New place | Status |
 |---|---|---|
-| Search; sort by day, name, number of cards; ranges of days and cards | Sets, filters | base: `query.test.ts` (sets) |
-| Tile: picture, code, number of cards, name, day | Tile | open |
-| Set: name, code, number, day, how complete, owned of all; which cards count as owned | Set page | base: `query.test.ts` (sets) |
-| Sort, owned only, by card or printing, filters | Set page | base: `query.test.ts` |
-| Add a card, with the choice of the collection | Set page | open |
-| Resting the mouse shows the card large | Same | open |
+| Search; sort by day, name, number of cards; ranges of days and cards | Sets, filters | done, `e2e/sets/sets.spec.ts` "search, order and limits" |
+| Tile: picture, code, number of cards, name, day | Tile | done, "the newest set is first" |
+| Set: name, code, number, day, how complete, owned of all; which cards count as owned | Set page | done, "a set shows what is there", "without a collection", "all collections count together" |
+| Sort, owned only, by card or printing, filters | Set page | done, "a set shows what is there", "by card" |
+| Add a card, with the choice of the collection | The plus opens "Add copy"; "Add cards" opens Add by hand with this set | done, "the plus on a missing card", "all cards of a set" |
+| Resting the mouse shows the card large | Same | by eye |
 | Import a set by link with a preview | Updates (another builder) | not mine |
 
 ## Hand-back 3: home (`/`)
 
 | Old function | New place | Status |
 |---|---|---|
-| Collection | Header | open |
-| Cards and printings owned, of how many, in percent; copies; value | Figures | base: `query.test.ts` |
-| Purchases: spent, orders, this month | Money | open |
+| Collection | Header; on a phone it is chosen on Cards, Storage, Sets, and Home names it. New: all collections together | done, `e2e/home/home.spec.ts` "without cards" |
+| Cards and printings owned, of how many, in percent; copies; value | Figures | done, "value, what came in" |
+| Purchases: spent, orders, this month, per currency | Money | done, "what waits and what was spent", `tests/test_home_api.py` |
 | Ways to all pages, documentation, GitHub | Menu, System | not mine |
-| Rarity, condition, language as charts | Breakdown | open |
-| After 60 minutes without input the scan page goes home | Short note on Home that says why | open |
+| Rarity, condition, language as charts, small parts folded | "What you own": the first five, the others under "N more", nothing is lumped into "Other" | done, "value, what came in" |
+| New: what came in this week, what waits, value | Home | done, "copies from another device", "on a slow line" |
+| After 60 minutes without input the scan page goes home | Short note on Home, at `/?scan=closed` | Home: done, "what waits"; the scan page has to lead there (G2) |
 
 ## Faults of the old pages that must not come back
 
@@ -160,5 +161,5 @@ Compared line by line with `src/ui/bulk_add.py` and `structure_deck_dialog.py`. 
 | Filters were lost on reload | `query.test.ts` "survives a reload" |
 | Cards above €1,000, skill cards and tokens were hidden without a word | `query.test.ts` "limits" |
 | Set and rarity were tested on any printing, not on the owned one | `query.test.ts` "copies" |
-| Removing from a storage needed a right click | open |
-| Without a collection every set was 100 % complete | open |
+| Removing from a storage needed a right click | `e2e/storage/storage.spec.ts` "a box: sections, ... and taking out" |
+| Without a collection every set was 100 % complete | `e2e/sets/sets.spec.ts` "without a collection nothing counts as owned" |
