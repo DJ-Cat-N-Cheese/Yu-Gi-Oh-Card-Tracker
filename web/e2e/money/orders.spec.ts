@@ -5,7 +5,8 @@ import { makeImport, ownFile } from "../import/draft";
 import { test } from "../quiet";
 import { entriesOf, entryOf, line, list, message, ownName, record, row, send } from "./helpers";
 
-/** The layout of a downloaded purchase. Names, numbers and days are invented. */
+/** The layout of a downloaded purchase. Names, numbers and days are invented. No other test may scan these two cards: a
+ * scanned card that is still on its way in an order is asked about, and all tests share one server. */
 const purchase = (reference: string, seller: string, state: "sent" | "arrived" | "paid") => `Purchase #${reference}
 ${{ paid: "Paid 04.11.2026 09:15", sent: "Sent 06.11.2026 17:30", arrived: "Arrived 09.11.2026 12:10" }[state]}
 Seller - ${seller}
@@ -19,8 +20,8 @@ Article Value 6,20 EUR
 Shipping 1,45 EUR
 Total 7,65 EUR
 ${state === "paid" ? "" : "Tracking Code LX000000000DE\n"}Yugioh Singles:
-2 Crimson Dragon 3 003 EN NM DS13 UR First Edition 3,00 EUR
-2 Hollow Dragon 4 004 EN EX DS14 SCR 0,10 EUR
+2 Crimson Serpent 171 171 EN NM DS21 UR First Edition 3,00 EUR
+2 Hollow Serpent 172 172 EN EX DS22 SCR 0,10 EUR
 `;
 let orders = 0;
 const numbered = () => `${1_900_000_000 + (Date.now() % 90_000_000) + orders++}`;
@@ -147,12 +148,12 @@ test("sellers: from Purchases, joined only when asked, and back to their orders"
 test("one answer counts for equal lines", async ({ page }) => {
   await openSignedIn(page, "/import");
   const file = await ownFile(page, "Equal");
-  const id = await makeImport(page, file, "Paid on: 03.11.2026\nYugioh Singles:\n1 Hollow Dragon 4 004 EN NM DS14 C 3,00 EUR\n1 Hollow Dragon 4 004 EN EX DS14 C 2,00 EUR\n");
+  const id = await makeImport(page, file, "Paid on: 03.11.2026\nYugioh Singles:\n1 Hollow Serpent 172 172 EN NM DS22 C 3,00 EUR\n1 Hollow Serpent 172 172 EN EX DS22 C 2,00 EUR\n");
   await page.goto(`/import/${id}`);
   const equal = page.getByRole("checkbox", { name: "Also for the equal line" }).or(page.getByRole("button", { name: "Also for the equal line" }));
   await expect(equal).toHaveCount(2);
   await equal.first().click();
-  await page.getByRole("main").getByRole("button", { name: /DS14.*Secret Rare/ }).first().click();
+  await page.getByRole("main").getByRole("button", { name: /DS22.*Secret Rare/ }).first().click();
   await expect(equal).toHaveCount(0);
   await expectAccessible(page);
 });
