@@ -243,17 +243,19 @@ def overlay_migration_problems(data_dir: str, service: Any = None) -> List[str]:
 # --------------------------------------------------------------------------- export
 
 # One change can touch several of these, so a backup takes them all at one moment.
-TOGETHER = ("collections", "changelogs", "ledger", "imports", "operations", "review_queue.json")
+TOGETHER = ("collections", "changelogs", "ledger", "imports", "operations", "review_queue.json", "decks")
 
 
 def _belongs_together(rel: str) -> bool:
+    if rel.startswith("decks/") and not rel.lower().endswith((".ydk", ".json")):
+        return False  # a file somebody put into a deck folder
     return rel.split("/", 1)[0] in TOGETHER and not rel.startswith("collections/storage/")  # pictures of storages
 
 
 @contextmanager
 def _nothing_saves(data_dir: str) -> Iterator[None]:
-    """Hold back every change of collections and purchases, also by other processes, as far as the drive allows it:
-    a backup is made wherever the files can be read."""
+    """Hold back every change of collections and purchases, also by other processes, as far as the drive allows it,
+    and in this process those of deck names, folders and notes. A backup is made wherever the files can be read."""
     def at(*parts: str) -> str:
         return os.path.join(data_dir, *parts)
 
@@ -268,6 +270,7 @@ def _nothing_saves(data_dir: str) -> Iterator[None]:
         if os.path.isdir(at("ledger")):
             held.enter_context(lock_for(at("ledger", "journal.jsonl")))
             held.enter_context(lock_if_possible(at("ledger", "journal.jsonl.lock")))
+        held.enter_context(lock_for(at("decks")))
         yield
 
 
@@ -279,7 +282,11 @@ def _copy_together(data_dir: str, folder: str) -> List[Tuple[str, str]]:
                 if _belongs_together(rel):
                     copy = os.path.join(folder, *rel.split("/"))
                     os.makedirs(os.path.dirname(copy), exist_ok=True)
-                    shutil.copy2(path, copy)
+                    try:
+                        shutil.copy2(path, copy)
+                    except FileNotFoundError:
+                        logger.warning("%s is gone and not in the backup", rel)
+                        continue
                     copied.append((rel, copy))
     except LockTimeout as exc:
         raise BackupError(f"OpenYuGi is saving something right now, so no backup was made; try again in a moment ({exc})") from None
@@ -317,11 +324,16 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
             for rel, path in chain(together, rest):
                 compress = zipfile.ZIP_STORED if rel.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gz", ".zip", ".pt", ".onnx")) \
                     else zipfile.ZIP_DEFLATED
-                info = zipfile.ZipInfo.from_file(path, DATA_PREFIX + rel)
+                try:
+                    info = zipfile.ZipInfo.from_file(path, DATA_PREFIX + rel)
+                    opened = open(path, "rb")
+                except FileNotFoundError:
+                    logger.warning("%s is gone and not in the backup", rel)
+                    continue
                 info.compress_type = compress
                 digest = hashlib.sha256()
                 size = 0
-                with open(path, "rb") as source, bundle.open(info, "w", force_zip64=True) as target:
+                with opened as source, bundle.open(info, "w", force_zip64=True) as target:
                     for chunk in iter(lambda: source.read(CHUNK), b""):
                         digest.update(chunk)
                         size += len(chunk)
