@@ -75,6 +75,9 @@ def _deck_names_locked_if_new(method: Callable[..., Any]) -> Callable[..., Any]:
     return locked
 
 
+_RENAMING = ".renaming"  # after the file name: a collection on its way to another name
+
+
 def same_name(name: str) -> str:
     """Two names are the same if they differ only in case or in how accents are stored, as for the file systems of
     macOS and Windows: ``Straße`` and ``STRASSE`` are one file there."""
@@ -204,7 +207,7 @@ def _rename_in_place(old: str, new: str) -> None:
     if os.path.basename(new) in os.listdir(os.path.dirname(new) or "."):
         return
     # A folder of macOS or Windows inside a Linux container: both names are one file, so nothing was done.
-    between = old + ".renaming"
+    between = old + _RENAMING
     os.rename(old, between)
     try:
         os.rename(between, new)
@@ -249,6 +252,30 @@ class CollectionBusyError(LockTimeout):
 
 
 _held: Dict[str, Tuple[int, int]] = {}  # lock file: (thread, how often it entered)
+_afterwards = threading.local()  # what waits until this thread holds no collection file any more
+
+
+def _once_free(work: Callable[[], None]) -> None:
+    _afterwards.work = [*getattr(_afterwards, "work", ()), work]
+
+
+def _is_free() -> None:
+    """Whoever follows a change may need a lock that comes before those of collections, see ``file_locks.py``."""
+    if any(thread == threading.get_ident() for thread, _ in list(_held.values())):
+        return
+    work, _afterwards.work = getattr(_afterwards, "work", ()), []
+    for one in work:
+        one()
+
+
+def storages_renamed(before: Iterable[str], after: Iterable[str]) -> Dict[str, Optional[str]]:
+    """What became of the storages in one change: old name -> new name, or None if it was deleted. A renamed one keeps its
+    place among the others, also with Undo."""
+    old, new = list(before), list(after)
+    gone, made = [name for name in old if name not in new], [name for name in new if name not in old]
+    if len(gone) == len(made) == 1 and old.index(gone[0]) == new.index(made[0]):
+        return {gone[0]: made[0]}
+    return dict.fromkeys(gone)
 
 
 locks_before_moving: List[Callable[[], ContextManager[Any]]] = []  # of what has to follow a new name or a merge at once
@@ -273,10 +300,13 @@ def exclusive_files(*filepaths: str) -> Iterator[None]:
     deadline = time.monotonic() + BUSY_SECONDS  # one time for all: who queued behind a waiting thread does not start anew
     lock_files = {os.path.join(os.path.dirname(os.path.abspath(p)), ".locks", same_name(os.path.basename(p)) + ".lock"): p
                   for p in filepaths}
-    with locks_for(filepaths), ExitStack() as held:
-        for lock_file in sorted(lock_files):
-            held.enter_context(_process_lock(lock_file, os.path.basename(lock_files[lock_file]), deadline))
-        yield
+    try:
+        with locks_for(filepaths), ExitStack() as held:
+            for lock_file in sorted(lock_files):
+                held.enter_context(_process_lock(lock_file, os.path.basename(lock_files[lock_file]), deadline))
+            yield
+    finally:
+        _is_free()
 
 
 @contextmanager
@@ -356,7 +386,8 @@ class PersistenceManager:
         self._collection_snapshots: dict = {}
         self.rename_listeners: list = []  # called with (old, new) file name
         self.delete_listeners: list = []  # called with the file name and the history group of the deletion
-        self.merge_listeners: list = []  # called with (merged file, the files it was made of, whether that was undone)
+        self.storage_listeners: list = []  # called with (file name, {old name of a storage: new name, or None if deleted}), once no file is held
+        self.merge_listeners: list = []  # called with (merged file, {file it was made of: {storage: its name in the merged one}}, whether that was undone)
         self.back_listeners: list = []  # a deleted one was brought back: (its name then, its name now, history group of the deletion)
 
     @staticmethod
@@ -568,7 +599,13 @@ class PersistenceManager:
             stack_origin.remember(collection)
             if saved.revision != previous_revision:
                 live.publish(f"collection:{filename}", "changed", collection_change.summary(filename, saved))
+            if renamed := storages_renamed((before or {}).get("storage", ()), after["storage"]):
+                self.tell_storages(filename, renamed)
             return saved
+
+    def tell_storages(self, filename: str, renamed: Dict[str, Optional[str]]) -> None:
+        with exclusive_files(os.path.join(self.data_dir, filename)):
+            _once_free(lambda: self._tell(self.storage_listeners, filename, renamed))
 
     def set_base(self, collection: Collection, filename: str, snapshot: Dict[str, Any]) -> None:
         """Declare which state of ``filename`` ``collection`` was derived from.
@@ -803,6 +840,28 @@ class PersistenceManager:
                              self.collection_revision(new_filename))
             live.publish(f"collection:{old_filename}", "renamed", {"file": new_filename})
         return collection
+
+    def finish_renames(self) -> None:
+        """A rename that only changes capitals went via ``<old name>.renaming``. If the server was stopped just then, the
+        collection is there under no name: it gets its old one back. Call it once at the start."""
+        for left in (os.listdir(self.data_dir) if os.path.isdir(self.data_dir) else ()):
+            name = left.removesuffix(_RENAMING)
+            if name == left or not name.endswith((".json", ".yaml", ".yml")):
+                continue
+            path = os.path.join(self.data_dir, name)
+            try:
+                with exclusive_files(path):
+                    if not os.path.exists(path + _RENAMING):  # another process was only renaming it
+                        continue
+                    if _names_like(self.data_dir, name):  # the new one was written: this is the state before it
+                        kept = f"{path}.before-{time.strftime('%Y%m%d%H%M%S')}"
+                        move_to_new(path + _RENAMING, kept)  # it must not come back once the collection is deleted
+                        logger.warning("The rename of %s was interrupted. The state before it is kept in %s", name, kept)
+                    else:
+                        move_to_new(path + _RENAMING, path)
+                        logger.warning("The rename of %s was interrupted. It has its old name again", name)
+            except Exception:  # one of them must not keep the others from their turn
+                logger.exception("The interrupted rename of %s could not be taken back", name)
 
     def _tell_scans(self, what: str, *change: Any) -> None:
         """Note which copies moved, for the scans linked to them. The collection is written

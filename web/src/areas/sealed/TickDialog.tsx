@@ -5,6 +5,7 @@ import { messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
 import { collectionQuery } from "../../data/catalog";
 import { BEST_KNOWN } from "../../data/copies";
+import { useChosenStorage } from "../../data/chosenStorage";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { collectionName, useOpenCollection } from "../../data/openCollection";
 import type { OpeningDetail } from "../../data/openings";
@@ -48,10 +49,10 @@ function Fields({ opening, start, onChoose }: TickProps) {
   const [place, setPlace] = useState((start ? start.storage : last?.storage) ?? "");
   const { data, error, isPending } = useQuery({ ...collectionQuery(collection), enabled: collection !== "" });
   const storages = data?.storages ?? [];
-  const storage = storages.some(({ name }) => name === place) ? place : "";
+  const { storage, gone } = useChosenStorage(collection, data?.storages, place || null);
   const submit = () => {
     if (collection === "" || isPending) return;
-    onChoose({ collection, storage: storage || null, language, condition: condition as Into["condition"], first_edition: first });
+    onChoose({ collection, storage, language, condition: condition as Into["condition"], first_edition: first });
   };
   return (
     <form id={FORM} className="sealed-form" noValidate onSubmit={(event) => { event.preventDefault(); submit(); }}>
@@ -60,7 +61,7 @@ function Fields({ opening, start, onChoose }: TickProps) {
         {collection === "" && <option value="" disabled>Choose</option>}
         {files.map((name) => <option key={name} value={name}>{collectionName(name)}</option>)}
       </Select>
-      <Select label="Storage" value={storage} error={error ? `The storages could not be loaded. ${messageOf(error)}` : undefined} onChange={({ target }) => setPlace(target.value)}>
+      <Select label="Storage" value={storage ?? ""} hint={gone && `'${gone}' was deleted`} error={error ? `The storages could not be loaded. ${messageOf(error)}` : undefined} onChange={({ target }) => setPlace(target.value)}>
         <option value="">No storage</option>
         {storages.map(({ name }) => <option key={name} value={name}>{name}</option>)}
       </Select>

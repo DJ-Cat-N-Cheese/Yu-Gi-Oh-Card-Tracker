@@ -45,10 +45,12 @@ export function DeleteCollection({ file, was, onClose }: Props) {
       else {
         let isOpen = false;
         const restore = async (once: Once) => {
+          const chosen = () => client.getQueryData(preferencesQuery.queryKey);
+          const stayed = chosen()?.replaced_collection === filename; // the server forgets it when the collection is back
           await take(api.POST("/api/v1/collections/deleted/{deleted_id}/restore", { params: { path: { deleted_id: gone.deleted_id } }, headers: once }));
           setCollections(client, (files) => (files.includes(filename) ? files : [...files, filename]));
           // Open again, unless somebody has chosen another one since.
-          isOpen = next !== undefined && client.getQueryData(preferencesQuery.queryKey)?.replaced_collection === filename;
+          isOpen = next !== undefined && stayed && (chosen()?.replaced_collection === filename || chosen()?.collection === filename);
           if (isOpen) rememberChoice(client, { collection: filename });
         };
         sayWithUndo(client, said, OF_A_COLLECTION, restore, undefined, () => `'${collectionName(filename)}' is back.${isOpen ? ` You are now in '${collectionName(filename)}'.` : ""}`);

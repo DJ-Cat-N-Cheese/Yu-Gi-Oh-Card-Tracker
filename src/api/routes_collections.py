@@ -230,12 +230,13 @@ async def merge_collections(request: MergeRequest) -> MergedCollection:
                 if name not in known:
                     raise ApiError(404, f"There is no collection {display_name_for(name)} any more", "not_found", field=field)
             moved: Tuple[Dict[str, str], Dict[str, str]] = ({}, {})
+            storages: Dict[str, str] = {}
             merged = CollectionMerger.merge(
-                manager.load_collection(first), manager.load_collection(second), name=display_name_for(filename), moved=moved,
+                manager.load_collection(first), manager.load_collection(second), name=display_name_for(filename), moved=moved, renamed_storages=storages,
                 storage_conflict_policy=SAME_STORAGE[request.same_storage], purchase_price_policy=SAME_COPIES[request.same_copies])
             with audit.batch(f"Merge {display_name_for(first)} and {display_name_for(second)}"):
                 manager.create_collection(merged, filename)
-            merge_id = CollectionMerges(manager).add(filename, {first: moved[0], second: moved[1]})
+            merge_id = CollectionMerges(manager).add(filename, {first: moved[0], second: moved[1]}, {second: storages})
             common.send_revision(filename)
         return MergedCollection(file=filename, merge_id=merge_id, copies=sum(
             entry.quantity for card in merged.cards for variant in card.variants for entry in variant.entries))

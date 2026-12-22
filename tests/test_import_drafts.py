@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.api import common, routes_imports
-from src.core import live
+from src.core import live, persistence
 from src.core.models import ApiCard, ApiCardSet, Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
 from src.services.import_drafts import pdf, pdf_child, reader
 from src.services.import_drafts import service as drafts
@@ -842,3 +842,19 @@ def test_the_only_collection_is_taken_unless_the_page_wants_to_ask(imports):
     assert read(imports, text).draft.options.collection == "main.json"
     asked = read(imports, text + "\n", collection=None)
     assert asked.draft.options.collection is None and asked.plan.block_reason == "Choose the collection."
+
+
+def test_an_import_that_is_not_saved_goes_to_its_collection_under_the_new_name(imports, monkeypatch):
+    store = imports.world.store
+    store.rename_listeners.append(imports.renamed)
+    monkeypatch.setattr(persistence, "locks_before_moving", [imports.follows_names])
+    store.save_collection(Collection(name="Other"), "other.json")
+    text = "Name,Set Code,Rarity,Quantity\nTest Dragon,TDE-EN001,Ultra Rare,1\n"
+    mine, other, saved = (read(imports, text, f"{n}.csv", collection=name) for n, name in enumerate(("main.json", "other.json", "main.json")))
+    imports.commit(saved.draft.id, revision=saved.draft.revision, base=saved.plan.base)
+    store.rename_collection("main.json", "new.json")
+    now = imports.get(mine.draft.id)
+    assert now.draft.options.collection == "new.json" and now.draft.revision == mine.draft.revision + 1
+    assert imports.get(other.draft.id).draft == other.draft
+    imports.commit(now.draft.id, revision=now.draft.revision, base=now.plan.base)
+    assert store.list_collections() == ["new.json", "other.json"]

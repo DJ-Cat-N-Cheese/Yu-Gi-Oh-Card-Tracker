@@ -7,6 +7,7 @@ in a process of its own, at low priority and on one core. One at a time; the las
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import multiprocessing
 import os
@@ -49,7 +50,8 @@ def start(folder: str, image_ids: Sequence[int]) -> JobRun:
 def _read(pipe, folder: str, image_ids: List[int]) -> None:
     """In the other process. Sends after every few pictures how many are read and which of them are unusable."""
     if hasattr(os, "nice"):
-        os.nice(15)
+        with contextlib.suppress(OSError):  # macOS refuses it if the app has the lowest priority already
+            os.nice(15)
     import cv2
 
     from src.services.scanner.core.align import comparable

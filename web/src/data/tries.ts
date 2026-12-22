@@ -31,7 +31,8 @@ export const NOT_SENT: NotSaved = { ...NO_CONNECTION, text: "No connection. This
 function changedText({ code, current, message, field }: ApiError): string {
   if (code !== "stack_changed" || field?.startsWith("operations.")) return `Not saved. ${message}`;
   const copies = (current as { quantity?: number } | undefined)?.quantity ?? 0;
-  return `This changed on another device. ${copies === 0 ? "It is gone" : `Now ${copies.toLocaleString("en-US")} ${copies === 1 ? "copy" : "copies"}`}.`;
+  // None is like it any more: taken out, or only in another condition or place.
+  return `This changed on another device. ${copies === 0 ? "Look at the copies there are now" : `Now ${copies.toLocaleString("en-US")} ${copies === 1 ? "copy" : "copies"}`}.`;
 }
 
 const CONFLICTS = new Set(["stack_changed", "revision_changed", "session_changed", "item_changed", "state_changed"]);

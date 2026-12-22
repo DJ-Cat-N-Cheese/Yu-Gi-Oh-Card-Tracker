@@ -543,7 +543,7 @@ class CardScans:
             try:
                 for name, data in pictures.items():
                     self._write_bytes(name, data)
-                return self._store(None, record, "create", "Kept a scan")
+                return self._store(None, record, "create", "Kept a scan", by_itself=not strict)
             except OSError as error:
                 for name in pictures:
                     if os.path.exists(name):
@@ -694,7 +694,7 @@ class CardScans:
         def change() -> List[Record]:
             records = [self._load().get(scan_id) for scan_id in dict.fromkeys(scan_ids)]
             with audit.batch():
-                return [self._store(old, {**old, "hidden": True}, "hide", "Hid a scan whose saving was undone")
+                return [self._store(old, {**old, "hidden": True}, "hide", "Hid a scan whose saving was undone", by_itself=True)
                         for old in records if old and not old["hidden"] and old["deleted_at"] is None]
 
         return self._do(change)
@@ -964,8 +964,10 @@ class CardScans:
         printing = record["printing"]
         return f"Scan shows {printing['set_code']} ({printing['rarity']})" if printing else "Printing of a scan is open"
 
-    def _store(self, old: Optional[Record], record: Record, action: Optional[str], summary: str, trail: bool = True) -> Record:
-        """Write one record and, with an ``action``, its line in the history. Call it with the lock held."""
+    def _store(self, old: Optional[Record], record: Record, action: Optional[str], summary: str, trail: bool = True,
+               by_itself: bool = False) -> Record:
+        """Write one record and, with an ``action``, its line in the history. Call it with the lock held. ``by_itself``: it
+        follows from a save or its undo, which the history tells already."""
         with audit.batch() as change:
             if trail:
                 step = {"change": change, "before": {name: old[name] for name in _STATE} if old else None}
@@ -986,7 +988,8 @@ class CardScans:
             if action:
                 audit.record("card_scan", record["scan_id"], action,
                              before={name: old[name] for name in _IN_HISTORY} if old else None,
-                             after={name: record[name] for name in _IN_HISTORY}, summary=summary)
+                             after={name: record[name] for name in _IN_HISTORY}, summary=summary,
+                             metadata={"by_itself": True} if by_itself else None)
         return copy.deepcopy(record)
 
     @staticmethod

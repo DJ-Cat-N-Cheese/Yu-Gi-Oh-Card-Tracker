@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { type Preferences, preferencesQuery, rememberChoice } from "./preferences";
+import { collectionIsSaved, type Preferences, preferencesQuery, rememberChoice } from "./preferences";
 
 /** A server that keeps choices. `answer` holds back or breaks its answers. */
 let stored: Preferences;
@@ -68,4 +68,14 @@ test("of several choices the last one is saved last", async () => {
   rememberChoice(client, { collection: "C.json" });
   await vi.waitFor(() => expect(stored.collection).toBe("C.json"));
   expect(open()).toBe("C.json");
+});
+
+test("a scan waits until the collection chosen here is saved", async () => {
+  await collectionIsSaved(); // nothing was chosen
+  answer = (method) => (method === "PATCH" ? Promise.reject(new TypeError("lost")) : Promise.resolve());
+  rememberChoice(client, { collection: "B.json" });
+  await expect(collectionIsSaved()).rejects.toThrow();
+  answer = () => Promise.resolve();
+  await collectionIsSaved();
+  expect(stored.collection).toBe("B.json");
 });

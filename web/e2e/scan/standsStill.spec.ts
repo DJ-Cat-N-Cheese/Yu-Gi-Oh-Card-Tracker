@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test";
 
+import { ownPreferences } from "../app/helpers";
 import { whatMoves } from "../app/standsStill";
 import { noSealed, opened, product } from "../sealed/helpers";
 import { emptySession, scanned, test } from "./session";
@@ -17,5 +18,8 @@ test("what comes late moves no button of the scan page, its list or Review", asy
     expect(seen, address).toBeGreaterThan(5);
     expect.soft(found, address).toEqual([]);
   }
+  await ownPreferences(page, { choices: { "scan.look": "list" } });
+  const { found } = await whatMoves(page, "/scan/session", undefined, (kind) => kind.includes("prices") || kind.endsWith("/preferences"));
+  expect.soft(found, "the list, chosen last, with its prices").toEqual([]);
   await noSealed(page);
 });

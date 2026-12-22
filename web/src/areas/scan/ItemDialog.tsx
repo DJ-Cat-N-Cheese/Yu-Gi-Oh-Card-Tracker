@@ -4,10 +4,9 @@ import { type FormEvent, useId, useMemo, useState } from "react";
 import { api, take } from "../../api/client";
 import { ApiError } from "../../api/errors";
 import type { components } from "../../api/schema";
-import { useChange } from "../../data/change";
 import { useChoice } from "../../data/choice";
 import type { Library } from "../../data/library";
-import { cardsOf, type Item, mine, sayStep, sessionQuery } from "../../data/scan";
+import { cardsOf, type Item, mine, sayStep, sessionQuery, useStep } from "../../data/scan";
 import { codeOnCard, knownCodes, onCard } from "../../data/setCodes";
 import { Button, ButtonLink } from "../../ui/Button";
 import { cardPicture } from "../../data/addresses";
@@ -91,7 +90,7 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
   const [storage, setStorage] = useState(item.storage ?? "");
   const [position, setPosition] = useState(item.position ?? "");
   const [more, setMore] = useState(0);
-  const change = useChange({
+  const change = useStep({
     send: (body: Schemas["ScanItemChange"], once) => take(api.PATCH("/api/v1/scan/items/{item_id}", { params: { path: { item_id: item.id } }, body, headers: mine(once) })),
     refreshes: ["scan", "review"],
     onSaved: (saved) => {

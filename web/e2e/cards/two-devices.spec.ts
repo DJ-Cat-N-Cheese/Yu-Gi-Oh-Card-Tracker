@@ -188,6 +188,21 @@ test("all copies are changed in the collection the form counts", async ({ page }
   expect((await entriesIn(page, there)).map(({ condition }) => condition)).toEqual(["Near Mint"]);
 });
 
+test("the number typed for a change of all copies stays when the collection is renamed elsewhere", async ({ page }) => {
+  const { here } = await two(page);
+  await openSignedIn(page, "/add/collection");
+  const form = page.getByRole("form", { name: "Change all 3" });
+  await form.getByLabel("Condition").selectOption("Good");
+  await form.getByLabel(/^Type /).fill("3");
+  const name = `${nameOf(here)} now`;
+  await change(page, "POST", `/collections/${encodeURIComponent(here)}/rename`, { new_name: name });
+  await expect(open(page)).toHaveText(name);
+  await page.waitForTimeout(500);
+  await expect(form.getByLabel(/^Type /)).toHaveValue("3");
+  await form.getByRole("button", { name: /^Change 3 copies/ }).click();
+  await expect.poll(async () => (await entriesIn(page, `${name}.json`)).map(({ condition }) => condition)).toEqual(["Good"]);
+});
+
 test("a scan is moved to the copy of the collection it was chosen from", async ({ page }) => {
   const { here, there } = await two(page);
   await openSignedIn(page, "/");
@@ -219,6 +234,7 @@ for (const way of ["a tap on the card", "the button on the page of the card"]) {
       await expect(where).toBeVisible();
       await page.getByRole("button", { name: `2 in ${nameOf(other)}` }).click();
     }
+    await page.getByRole("tab", { name: /^My copies/ }).click(); // slow WebKit may stay on "Printings"
     // The other tests may have this card in more collections, so the first one shown need not be `other`.
     await expect(where).toBeVisible();
     const shown = ((await where.locator("b").textContent()) ?? "").trim();

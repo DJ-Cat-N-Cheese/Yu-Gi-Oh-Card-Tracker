@@ -180,14 +180,21 @@ test("a press on the logo before the Cardmadillo is loaded is remembered for a m
     });
   };
   const loaded = (name: RegExp) => page.waitForResponse(name);
-  // The part that listens to the logo is late, then the Cardmadillo itself.
+  // The part that listens to the logo is late, then the Cardmadillo itself: it comes only after the press. The press waits
+  // until the page has asked for it, because a slow computer asks late and the press counts for 3 s.
   for (const file of [/AfterStart[^/]*\.js/, /cardmadillo[^/]*\.js/]) {
-    await slow(file, 1200);
-    const listens = loaded(/AfterStart[^/]*\.js/);
+    let isPressed = false;
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.route(file, async (route) => {
+      await expect.poll(() => isPressed, { intervals: [20], timeout: 20_000 }).toBe(true);
+      await route.fallback();
+    });
+    const asked = page.waitForRequest(file);
     await openSignedIn(page, "/");
-    if (!file.test("AfterStart.js")) await listens;
+    await asked;
     await logoOf(page).click();
     await expect(runner(page)).toHaveCount(0);
+    isPressed = true;
     await expect(runner(page)).toHaveCount(1, { timeout: 2800 });
   }
   // Too late: nobody remembers the press.
