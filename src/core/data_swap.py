@@ -16,6 +16,7 @@ import re
 import shutil
 import sys
 import uuid
+from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 INNER = ".restore"  # in a data folder that is a volume of its own
@@ -102,9 +103,16 @@ def kept(data_dir: str) -> List[Tuple[str, str]]:
     for name in names:
         time = KEPT.fullmatch(name[len(prefix):]) if name.startswith(prefix) else None
         path = os.path.join(folder, name)
-        if time and os.path.isdir(path) and not os.path.islink(path):
+        if time and _is_time(time[1]) and os.path.isdir(path) and not os.path.islink(path):
             found.append((path, time[1]))
     return sorted(found, reverse=True)
+
+
+def _is_time(text: str) -> bool:
+    try:
+        return bool(datetime.strptime(text, "%Y%m%d-%H%M%S"))
+    except ValueError:
+        return False  # somebody else has named this folder
 
 
 def shown(data_dir: str, folder: str) -> str:

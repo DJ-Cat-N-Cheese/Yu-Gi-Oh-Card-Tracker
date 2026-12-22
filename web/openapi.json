@@ -1368,13 +1368,70 @@
         ]
       }
     },
+    "/api/v1/db/overlay/last-good/keep-file": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Keep Smaller File",
+        "description": "Uses ``overlay.json`` although it lacks changes that the last good copy has. That copy stays among the former ones.\n409: there is nothing to decide, or something else is missing now.",
+        "operationId": "keep_smaller_file_api_v1_db_overlay_last_good_keep_file_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeepSmaller"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoodCopyUsed"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/db/overlay/last-good/undo": {
       "post": {
         "tags": [
           "catalog"
         ],
         "summary": "Undo Last Good Copy",
-        "description": "Puts the damaged file back. 409 if own changes were made since.",
+        "description": "Takes back which file was used. 409 if own changes were made since.",
         "operationId": "undo_last_good_copy_api_v1_db_overlay_last_good_undo_post",
         "requestBody": {
           "content": {
@@ -33079,6 +33136,18 @@
             "type": "integer",
             "title": "Cards",
             "description": "Cards with own changes"
+          },
+          "lost": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lost",
+            "description": "Changes in it that the file lacks, although the file can be read. A person decides. Null: the file cannot be read"
           }
         },
         "additionalProperties": true,
@@ -33096,7 +33165,7 @@
           "kept": {
             "type": "string",
             "title": "Kept",
-            "description": "The damaged file, in data/db/"
+            "description": "The file that is not used any more, in data/db/"
           },
           "used_at": {
             "type": "string",
@@ -34343,6 +34412,20 @@
         ],
         "title": "JobOut",
         "description": "The last run of one kind of job. The topic `jobs` of the live channel sends the same."
+      },
+      "KeepSmaller": {
+        "properties": {
+          "lost": {
+            "type": "integer",
+            "title": "Lost",
+            "description": "`lost` of the good copy, as the person has seen it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lost"
+        ],
+        "title": "KeepSmaller"
       },
       "KeptCard": {
         "properties": {

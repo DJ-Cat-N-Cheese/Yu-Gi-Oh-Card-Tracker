@@ -25,7 +25,7 @@ from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.core.persistence import CollectionBusyError
-from src.services.catalog_overlay import OverlayDamaged
+from src.services.catalog_overlay import OverlayDamaged, OverlayLost
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +185,8 @@ async def _own_changes_damaged(_request: Request, exc: OverlayDamaged) -> Respon
 
 def own_changes_damaged(exc: Exception) -> str:
     """As the note on the pages Updates and Card catalog says it, which also has the way out."""
+    if isinstance(exc, OverlayLost):
+        return f"{exc} in data/db/overlay.json. Go to Updates to decide."
     return f"The file with your own catalog changes is damaged. Go to Updates to repair it. (data/db/overlay.json: {exc})"
 
 

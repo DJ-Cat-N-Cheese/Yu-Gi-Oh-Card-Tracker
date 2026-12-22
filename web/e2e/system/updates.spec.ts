@@ -237,3 +237,37 @@ test("the last good copy takes the place of a damaged file, with Undo", async ({
   await expect(page.getByText("Cards are not updated until it is repaired.")).toBeVisible();
   expect(undone).toEqual(used);
 });
+
+test("a file that lacks own changes is a question: use the copy, or keep the file, with Undo", async ({ page }) => {
+  await withUpdates(page);
+  let open = true;
+  await page.route("**/api/v1/db/overlay/migration", (route) => route.fulfill({ json: { language: "en", status: "done", migrated_at: null, has_database: true, report_available: false, overlay_error: open ? "3 of your own changes are missing" : null, ...(open && { good_copy: { at: "2026-12-20T10:00:00.000Z", missing: 0, cards: 14, lost: 3 } }) } }));
+  const used = { kept: "overlay.last-good-20261222-100000-000000.json", used_at: "2026-12-22T10:00:00.000Z" };
+  let sent: unknown;
+  await page.route("**/api/v1/db/overlay/last-good/keep-file", (route) => {
+    sent = route.request().postDataJSON();
+    open = false;
+    return route.fulfill({ json: used });
+  });
+  let undone: unknown;
+  await page.route("**/api/v1/db/overlay/last-good/undo", (route) => {
+    undone = route.request().postDataJSON();
+    open = true;
+    return route.fulfill({ json: used });
+  });
+  await openSignedIn(page, "/updates");
+  const question = page.getByText(/3 of your catalog changes are missing\./);
+  await expect(question).toBeVisible();
+  await expect(page.getByText("until it is repaired")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Use the last good copy" })).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "changes-missing");
+  await page.getByRole("button", { name: "Keep it as it is" }).click();
+  await expect(page.locator(".toast-text").first()).toHaveText("File kept as it is");
+  await expect(question).toBeHidden();
+  expect(sent).toEqual({ lost: 3 });
+  await page.getByRole("button", { name: "Undo", exact: true }).first().click();
+  await expect(question).toBeVisible();
+  expect(undone).toEqual(used);
+});

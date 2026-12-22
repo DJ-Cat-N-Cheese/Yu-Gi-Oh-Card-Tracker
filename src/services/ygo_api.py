@@ -226,6 +226,8 @@ class YugiohService:
         so a refresh never silently drops local edits."""
         try:
             return self.overlay.load()
+        except catalog_overlay.OverlayLost as exc:
+            raise catalog_overlay.OverlayError(f"{exc} in data/db/overlay.json. Decide on the page Updates first.") from exc
         except Exception as exc:
             raise catalog_overlay.OverlayError(
                 f"The catalog overlay (data/db/overlay.json) cannot be read: {exc}. "
@@ -245,7 +247,8 @@ class YugiohService:
             missing = self.overlay.missing_in_good(doc)
         except (OSError, ValueError):
             missing = 0
-        return {"at": doc["updated_at"], "missing": missing, "cards": sum(len(one["cards"]) for one in doc["languages"].values())}
+        smaller = self.overlay.smaller()
+        return {"at": doc["updated_at"], "missing": missing, "lost": smaller and smaller.lost, "cards": sum(len(one["cards"]) for one in doc["languages"].values())}
 
     async def use_good_overlay(self) -> Dict[str, str]:
         """The last good copy takes the place of a damaged ``overlay.json``. ``LookupError``: it is not damaged, or there
@@ -257,14 +260,29 @@ class YugiohService:
         await self.import_overlay(doc, lambda: done.update(self.overlay.put_good_back()))
         return done
 
+    async def keep_smaller_overlay(self, lost: int) -> Dict[str, str]:
+        """What is missing in ``overlay.json`` is meant; ``lost`` is the number that the person has seen. ``LookupError``:
+        there is nothing to decide, or something else. The answer is for :meth:`undo_good_overlay`."""
+        found = await self._run_off_loop(self.overlay.smaller)
+        if found is None:
+            raise LookupError("There is nothing to decide")
+        if found.lost != lost:
+            raise LookupError("The file was changed meanwhile")
+        done: Dict[str, str] = {}
+        await self.import_overlay(found.doc, lambda: done.update(self.overlay.keep_smaller(found.doc)))
+        return done
+
     async def undo_good_overlay(self, kept: str, used_at: str) -> None:
-        """The damaged file again. What is shown stays the same: it comes from the same copy."""
+        """The damaged file again, or the question about what is missing. The good copy is shown."""
         async with contextlib.AsyncExitStack() as stack:
             for lang in sorted(self._cards_cache):
                 await stack.enter_async_context(self._catalog_write(lang))
             await self._run_off_loop(self.overlay.put_damaged_back, kept, used_at)
+            await self._run_off_loop(lambda: audit.record("catalog", "overlay", "undo", summary="Undo: decision about the file with the own card changes"))
+            for lang in sorted(self._cards_cache) if self.overlay.unsaved else ():
+                if os.path.exists(self._get_db_file(lang)):
+                    await self.save_card_database(await self._reload_view(lang), lang)  # records the change
             self.overlay_error = await self._run_off_loop(self.overlay.damage)
-            await self._run_off_loop(lambda: audit.record("catalog", "overlay", "undo", summary="Undo: last good copy of the own card changes used"))
 
     async def import_overlay(self, doc: Dict[str, Any], write: Optional[Callable[[], None]] = None) -> Dict[str, Any]:
         """Replace the overlay (e.g. from a backup) and apply it to every loaded language.

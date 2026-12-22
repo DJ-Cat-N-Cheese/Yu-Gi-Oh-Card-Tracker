@@ -388,6 +388,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/db/overlay/last-good/keep-file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep Smaller File
+         * @description Uses ``overlay.json`` although it lacks changes that the last good copy has. That copy stays among the former ones.
+         *     409: there is nothing to decide, or something else is missing now.
+         */
+        post: operations["keep_smaller_file_api_v1_db_overlay_last_good_keep_file_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/db/overlay/last-good/undo": {
         parameters: {
             query?: never;
@@ -399,7 +420,7 @@ export interface paths {
         put?: never;
         /**
          * Undo Last Good Copy
-         * @description Puts the damaged file back. 409 if own changes were made since.
+         * @description Takes back which file was used. 409 if own changes were made since.
          */
         post: operations["undo_last_good_copy_api_v1_db_overlay_last_good_undo_post"];
         delete?: never;
@@ -8598,6 +8619,11 @@ export interface components {
              * @description Cards with own changes
              */
             cards: number;
+            /**
+             * Lost
+             * @description Changes in it that the file lacks, although the file can be read. A person decides. Null: the file cannot be read
+             */
+            lost?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -8605,7 +8631,7 @@ export interface components {
         GoodCopyUsed: {
             /**
              * Kept
-             * @description The damaged file, in data/db/
+             * @description The file that is not used any more, in data/db/
              */
             kept: string;
             /** Used At */
@@ -9096,6 +9122,14 @@ export interface components {
             started_at?: string | null;
             /** Ended At */
             ended_at?: string | null;
+        };
+        /** KeepSmaller */
+        KeepSmaller: {
+            /**
+             * Lost
+             * @description `lost` of the good copy, as the person has seen it
+             */
+            lost: number;
         };
         /** KeptCard */
         KeptCard: {
@@ -15788,6 +15822,48 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoodCopyUsed"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    keep_smaller_file_api_v1_db_overlay_last_good_keep_file_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeepSmaller"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
