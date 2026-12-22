@@ -139,7 +139,7 @@ test("linked Cardmarket pages are loaded with progress, and a refusal is said", 
   let job: object | undefined;
   await signIn(page);
   await page.route(`${IMPORTS}/pages`, (route) => {
-    if (route.request().method() === "GET") return route.fulfill({ json: { pages: 12, failed: job ? [{ name: "Ashen Guardian 7", set_code: "DS18-EN007", rarity: "Common", reason: "The website answered with an error (404)." }] : [] } });
+    if (route.request().method() === "GET") return route.fulfill({ json: { pages: 12, failed: { count: job ? 1 : 0, pages: job ? [{ name: "Ashen Guardian 7", set_code: "DS18-EN007", rarity: "Common", reason: "The website answered with an error (404)." }] : [] }, loaded: { count: job ? 1 : 0, pages: job ? [{ name: "Azure Wizard 1", set_code: "DS18-EN001", rarity: "Common", reason: "2 new prices" }] : [] }, fresh: { count: 0, pages: [] } } });
     job = { id: "pages-1", kind: "price_pages", title: "Cardmarket pages", state: "failed", step: null, done: 1, total: 12, counts: { loaded: 1 }, can_cancel: true, error: "This site refuses programs.", started_at: null, ended_at: "2026-01-02T10:00:00+00:00" };
     return route.fulfill({ status: 202, json: job });
   });
@@ -148,7 +148,9 @@ test("linked Cardmarket pages are loaded with progress, and a refusal is said", 
   await byHand(page);
   await page.getByRole("button", { name: "Load 12 Cardmarket pages" }).click();
   await expect(page.getByText(/This site refuses programs/)).toBeVisible();
-  await page.getByText("Pages that could not be used").click();
+  await page.getByText(/^Each page/).click();
+  await expect(page.getByRole("region", { name: "Loaded" })).toContainText("Azure Wizard 1");
+  await expect(page.getByRole("region", { name: "Still fresh" })).toHaveCount(0);
   await expect(page.getByRole("listitem").filter({ hasText: "Ashen Guardian 7" })).toContainText("DS18-EN007, Common, The website answered with an error (404).");
 });
 

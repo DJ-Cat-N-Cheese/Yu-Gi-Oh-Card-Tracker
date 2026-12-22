@@ -363,6 +363,10 @@ def test_the_linked_pages_are_loaded_one_by_one_unless_their_price_is_fresh(pric
     assert dict(run_pages(monkeypatch, fetch).counts) == {"loaded": 2}
     assert asked == [LINK + "/1", LINK + "/2"]
     assert dict(run_pages(monkeypatch, fetch).counts) == {"fresh": 2} and len(asked) == 2
+    said = prices.client.get(f"{URL}/pages").json()  # of the last run only
+    assert said["loaded"] == {"count": 0, "pages": []} == said["failed"]
+    assert said["fresh"]["count"] == 2 and said["fresh"]["pages"][0] == {
+        "name": "Demo Dragon", "set_code": "DEM-EN001", "rarity": "Ultra Rare", "reason": f"Last price {date.today().isoformat()}"}
 
 
 def test_a_site_that_refuses_is_not_asked_for_the_next_page(prices, monkeypatch):
@@ -378,6 +382,8 @@ def test_a_site_that_refuses_is_not_asked_for_the_next_page(prices, monkeypatch)
     with pytest.raises(RuntimeError):
         run_pages(monkeypatch, fetch)
     assert asked == [LINK + "/1", LINK + "/2"]  # the next run goes on after the last page tried
+    failed = prices.client.get(f"{URL}/pages").json()["failed"]
+    assert failed["count"] == 1 and failed["pages"][0]["reason"] == "This site refuses programs."
 
 
 def test_dead_links_never_end_the_run_and_are_named(prices, monkeypatch):
@@ -391,8 +397,10 @@ def test_dead_links_never_end_the_run_and_are_named(prices, monkeypatch):
 
     assert dict(run_pages(monkeypatch, fetch).counts) == {"failed": 2}
     assert dict(run_pages(monkeypatch, fetch).counts) == {"failed": 1, "loaded": 1} and len(asked) == 4
-    assert prices.client.get(f"{URL}/pages").json()["failed"] == [
-        {"name": "Demo Dragon", "set_code": "DEM-EN001", "rarity": "Ultra Rare", "reason": "The website answered with an error (404)."}]
+    said = prices.client.get(f"{URL}/pages").json()
+    assert said["failed"] == {"count": 1, "pages": [
+        {"name": "Demo Dragon", "set_code": "DEM-EN001", "rarity": "Ultra Rare", "reason": "The website answered with an error (404)."}]}
+    assert said["loaded"]["count"] == 1 and "new price" in said["loaded"]["pages"][0]["reason"]
 
 
 def test_more_dead_links_than_one_would_think(prices, monkeypatch):
@@ -408,7 +416,7 @@ def test_more_dead_links_than_one_would_think(prices, monkeypatch):
 
 
 def test_loading_pages_needs_a_link_and_the_right_to_write(prices):
-    assert prices.client.get(f"{URL}/pages").json() == {"pages": 0, "failed": []}
+    assert prices.client.get(f"{URL}/pages").json() == {"pages": 0, **{result: {"count": 0, "pages": []} for result in ("failed", "loaded", "fresh")}}
     assert prices.client.post(f"{URL}/pages").json()["code"] == "nothing_to_do"
     assert prices.server.browser(signed_in=False).post(f"{URL}/pages", headers=prices.server.bearer("read")).status_code == 403
 

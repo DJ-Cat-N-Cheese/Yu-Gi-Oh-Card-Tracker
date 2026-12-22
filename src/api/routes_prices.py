@@ -278,22 +278,30 @@ async def import_prices_from_address(body: PriceAddress) -> PriceImportResult:
                                 daily=body.daily, offers=body.offers, currency=body.currency, origin=public_file.site_of(found.url), address=found.url)
 
 
-class FailedPage(BaseModel):
+class LinkedPage(BaseModel):
     name: str
     set_code: str
     rarity: str
     reason: str
 
 
+class PagesOfRun(BaseModel):
+    count: int
+    pages: List[LinkedPage] = Field(description="The first 200")
+
+
 class LinkedPages(BaseModel):
     pages: int = Field(description="Printings with a link to their page at Cardmarket")
-    failed: List[FailedPage] = Field(description="Of the last run: pages that could not be used, the first 200")
+    failed: PagesOfRun = Field(description="Of the last run: pages that could not be used, and why")
+    loaded: PagesOfRun
+    fresh: PagesOfRun = Field(description="Not asked for, because the last price is at most 5 days old")
 
 
 @router.get("/prices/imports/pages", response_model=LinkedPages)
 async def linked_price_pages() -> LinkedPages:
     cards = await ygo_service.load_card_database("en")
-    return LinkedPages(pages=len(await io_bound(price_pages.linked, cards)), failed=(await io_bound(price_pages.report))["failed"])
+    run = await io_bound(price_pages.report)
+    return LinkedPages(pages=len(await io_bound(price_pages.linked, cards)), **{result: run[result] for result in price_pages.RESULTS})
 
 
 @router.post("/prices/imports/pages", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)

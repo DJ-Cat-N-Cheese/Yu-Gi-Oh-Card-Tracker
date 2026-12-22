@@ -39653,34 +39653,6 @@
         ],
         "title": "ExtraOut"
       },
-      "FailedPage": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "set_code": {
-            "type": "string",
-            "title": "Set Code"
-          },
-          "rarity": {
-            "type": "string",
-            "title": "Rarity"
-          },
-          "reason": {
-            "type": "string",
-            "title": "Reason"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name",
-          "set_code",
-          "rarity",
-          "reason"
-        ],
-        "title": "FailedPage"
-      },
       "Features": {
         "properties": {
           "scanner": {
@@ -44108,6 +44080,34 @@
         ],
         "title": "LinkPrinting"
       },
+      "LinkedPage": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "set_code",
+          "rarity",
+          "reason"
+        ],
+        "title": "LinkedPage"
+      },
       "LinkedPages": {
         "properties": {
           "pages": {
@@ -44116,18 +44116,23 @@
             "description": "Printings with a link to their page at Cardmarket"
           },
           "failed": {
-            "items": {
-              "$ref": "#/components/schemas/FailedPage"
-            },
-            "type": "array",
-            "title": "Failed",
-            "description": "Of the last run: pages that could not be used, the first 200"
+            "$ref": "#/components/schemas/PagesOfRun",
+            "description": "Of the last run: pages that could not be used, and why"
+          },
+          "loaded": {
+            "$ref": "#/components/schemas/PagesOfRun"
+          },
+          "fresh": {
+            "$ref": "#/components/schemas/PagesOfRun",
+            "description": "Not asked for, because the last price is at most 5 days old"
           }
         },
         "type": "object",
         "required": [
           "pages",
-          "failed"
+          "failed",
+          "loaded",
+          "fresh"
         ],
         "title": "LinkedPages"
       },
@@ -47672,6 +47677,28 @@
           "started"
         ],
         "title": "PacksOut"
+      },
+      "PagesOfRun": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/LinkedPage"
+            },
+            "type": "array",
+            "title": "Pages",
+            "description": "The first 200"
+          }
+        },
+        "type": "object",
+        "required": [
+          "count",
+          "pages"
+        ],
+        "title": "PagesOfRun"
       },
       "Part": {
         "properties": {
