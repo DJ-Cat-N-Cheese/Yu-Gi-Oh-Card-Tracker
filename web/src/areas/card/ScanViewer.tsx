@@ -107,7 +107,7 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
       )}
       <div className="card-viewer-strip">
         <span className="small" aria-live="polite">{place + 1} / {shown.length}</span>
-        <Strip library={library} card={card} pictures={shown} scans={pictures.scans} active={pictureId(active)} named={false} onPick={onPick} />
+        <Strip library={library} pictures={shown} scans={pictures.scans} active={pictureId(active)} named={false} onPick={onPick} />
       </div>
     </div>
   );

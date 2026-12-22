@@ -28,12 +28,13 @@ import { RarityStamp } from "../../ui/Rarity";
 import { Tabs } from "../../ui/Tabs";
 import { useAddressTab } from "../../ui/useAddressTab";
 import { useArrived } from "../../ui/useArrived";
+import { useMedia } from "../../ui/useMedia";
 import { CardTextTab } from "./CardTextTab";
 import { reloadPage } from "../../ui/reloadPage";
 import { CopyRow } from "./CopyRow";
 import { priceChartQuery } from "./data";
 import { Gallery } from "./Gallery";
-import { cardPicturesQuery, scansOfStack, stackWithKey } from "./pictures";
+import { scansOfStack, stackWithKey, useCardPictures } from "./pictures";
 import { PricesToday, WhatYouPaid } from "./PaidAndPrices";
 import { PrintingsTab } from "./PrintingsTab";
 
@@ -98,7 +99,8 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
   const id = printing < 0 ? "" : idOfPrinting(library, printing);
   // A list of cards names a printing for the price only (`by=card`): nobody chose it.
   const chosen = wanted !== undefined && params.get("by") !== "card" && id === printingId(wanted) ? printing : undefined;
-  const pictures = useQuery(cardPicturesQuery(cards.id[card]!)).data;
+  const { data: pictures, arrived: hasPictures } = useCardPictures(cards.id[card]!);
+  const isWide = useMedia("(min-width: 700px)"); // on a phone everything stands below the pictures
   const undo = useUndoEntry();
   const [copy, setCopy] = useState<string>();
   const go = (to: string, byCard = false) =>
@@ -182,69 +184,73 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
       beside={<Gallery library={library} card={card} file={file} printing={chosen} stack={shownStack} onPrinting={(one) => show(one)} beside={price && <div className="card-gallery-price">{price}</div>} />}
       intro={<Facts library={library} card={card} />}
     >
-      {price && <p className="card-price">{price}</p>}
-      {problem}
-      <div className="card-actions">
-        {file && <Button look="main" onClick={() => setOpen({ is: "add", printing: chosen === undefined ? undefined : id })}><Icon name="plus" />Add copy</Button>}
-        <Button onClick={() => setOpen({ is: "deck" })}><Icon name="decks" />Add to deck</Button>
-        <MenuButton label="More" entries={more} />
-      </div>
-      <Tabs
-        label="About the card"
-        value={tab}
-        onChange={setTab}
-        tabs={[
-          {
-            value: "copies",
-            label: `My copies ${copies.toLocaleString("en-US")}`,
-            content: (
-              <div className="card-copies">
-                {file && files.length > 1 && (
-                  <p className="card-where">In <b>{collectionName(file)}</b></p>
-                )}
-                {!arrived ? <Loading lines={3} label="Loading your copies" /> : copyRows.length === 0 || !file ? <p>You have no copy of this card{file && files.length > 1 && " here"}.</p> : (
-                <KeptList
-                  label="My copies"
-                  count={copyRows.length}
-                  keyAt={(index) => copyRows[index]!.row.key}
-                  render={(index) => {
-                    const { row, gone } = copyRows[index]!;
-                    return <CopyRow
-                      key={row.key}
-                      library={row.library}
-                      stack={row.stack}
-                      file={file}
-                      gone={gone}
-                      onUse={(inUse) => stay(row, inUse)}
-                      scans={pictures && scansOfStack(row.library, file, pictures.scans, row.stack)}
-                      onOpen={() => !gone && show(library.stacks.printing[row.stack]!, row.stack)}
-                      onEdit={() => library.collection && !gone && setOpen({ is: "edit", copy: keyOf(library.collection, row.stack) })}
-                    />;
-                  }}
-                />
-                )}
-                {/* Below the copies: it is known later than they are, and nothing may move under the finger. */}
-                {file && elsewhere && elsewhere.length > 0 && (
-                  <p className="card-where">
-                    <span>Also</span>
-                    {elsewhere.map((other) => <Button key={other.file} small look="quiet" onClick={() => openHere(other.file)}>{other.copies.toLocaleString("en-US")} in {collectionName(other.file)}</Button>)}
-                  </p>
-                )}
-              </div>
-            ),
-          },
-          {
-            value: "printings",
-            label: `Printings ${all.length.toLocaleString("en-US")}`,
-            content: <PrintingsTab library={library} card={card} onOpen={(one) => show(one)} onAdd={file ? (one) => setOpen({ is: "add", printing: idOfPrinting(library, one) }) : undefined} />,
-          },
-          { value: "text", label: "Card text", content: <CardTextTab library={library} card={card} /> },
-        ]}
-      />
-      {printing >= 0 && <Prices key={id} library={library} card={card} printing={printing} />}
-      {printing >= 0 && <PricesToday library={library} card={card} printing={printing} />}
-      <WhatYouPaid library={library} card={card} printing={printing} file={file} />
-      <Windows library={library} card={card} file={file} printing={printing} deleted={pictures?.deleted_scans ?? []} image={library.printings.image[printing] ?? cards.images[card]![0] ?? cards.id[card]!} open={open} onClose={close} />
+      {!isWide && !hasPictures ? <Loading lines={6} label="Loading the card" /> : (
+        <>
+          {price && <p className="card-price">{price}</p>}
+          {problem}
+          <div className="card-actions">
+            {file && <Button look="main" onClick={() => setOpen({ is: "add", printing: chosen === undefined ? undefined : id })}><Icon name="plus" />Add copy</Button>}
+            <Button onClick={() => setOpen({ is: "deck" })}><Icon name="decks" />Add to deck</Button>
+            <MenuButton label="More" entries={more} />
+          </div>
+          <Tabs
+            label="About the card"
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              {
+                value: "copies",
+                label: `My copies ${copies.toLocaleString("en-US")}`,
+                content: (
+                  <div className="card-copies">
+                    {file && files.length > 1 && (
+                      <p className="card-where">In <b>{collectionName(file)}</b></p>
+                    )}
+                    {!arrived ? <Loading lines={3} label="Loading your copies" /> : copyRows.length === 0 || !file ? <p>You have no copy of this card{file && files.length > 1 && " here"}.</p> : (
+                    <KeptList
+                      label="My copies"
+                      count={copyRows.length}
+                      keyAt={(index) => copyRows[index]!.row.key}
+                      render={(index) => {
+                        const { row, gone } = copyRows[index]!;
+                        return <CopyRow
+                          key={row.key}
+                          library={row.library}
+                          stack={row.stack}
+                          file={file}
+                          gone={gone}
+                          onUse={(inUse) => stay(row, inUse)}
+                          scans={pictures && scansOfStack(row.library, file, pictures.scans, row.stack)}
+                          onOpen={() => !gone && show(library.stacks.printing[row.stack]!, row.stack)}
+                          onEdit={() => library.collection && !gone && setOpen({ is: "edit", copy: keyOf(library.collection, row.stack) })}
+                        />;
+                      }}
+                    />
+                    )}
+                    {/* Below the copies: it is known later than they are, and nothing may move under the finger. */}
+                    {file && elsewhere && elsewhere.length > 0 && (
+                      <p className="card-where">
+                        <span>Also</span>
+                        {elsewhere.map((other) => <Button key={other.file} small look="quiet" onClick={() => openHere(other.file)}>{other.copies.toLocaleString("en-US")} in {collectionName(other.file)}</Button>)}
+                      </p>
+                    )}
+                  </div>
+                ),
+              },
+              {
+                value: "printings",
+                label: `Printings ${all.length.toLocaleString("en-US")}`,
+                content: <PrintingsTab library={library} card={card} onOpen={(one) => show(one)} onAdd={file ? (one) => setOpen({ is: "add", printing: idOfPrinting(library, one) }) : undefined} />,
+              },
+              { value: "text", label: "Card text", content: <CardTextTab library={library} card={card} /> },
+            ]}
+          />
+          {printing >= 0 && <Prices key={id} library={library} card={card} printing={printing} />}
+          {printing >= 0 && <PricesToday library={library} card={card} printing={printing} />}
+          <WhatYouPaid library={library} card={card} printing={printing} file={file} />
+          <Windows library={library} card={card} file={file} printing={printing} deleted={pictures?.deleted_scans ?? []} image={library.printings.image[printing] ?? cards.images[card]![0] ?? cards.id[card]!} open={open} onClose={close} />
+        </>
+      )}
     </Page>
   );
 }

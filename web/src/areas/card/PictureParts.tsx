@@ -1,12 +1,10 @@
 import { type ReactNode, useState } from "react";
 
 import { cardPicture } from "../../data/addresses";
-import { stacksOfCard } from "../../data/copies";
 import type { Library } from "../../data/library";
 import type { CardScan, ExactPrinting, Picture } from "../../data/query/pictures";
 import { Flag } from "../../ui/Flag";
 import { Icon } from "../../ui/Icon";
-import { Link } from "../../ui/Link";
 import { RarityStamp } from "../../ui/Rarity";
 import { departed, departedOn, pictureId, POOR, scanDate, scanDay, scanPicture } from "./pictures";
 
@@ -45,7 +43,6 @@ export function PrintingWords({ library, printing }: { library: Library; printin
 
 interface StripProps {
   library: Library;
-  card: number;
   pictures: readonly Picture[];
   scans: readonly CardScan[];
   active: string | undefined;
@@ -54,13 +51,11 @@ interface StripProps {
   onPick: (picture: Picture) => void;
 }
 
-/** The small pictures, more than fit slide sideways. The last place leads to the scanner. */
-export function Strip({ library, card, pictures, scans, active, named, onPick }: StripProps) {
-  const name = library.cards.name[card]!;
-  // Room for the scans of an owned card before they are known: otherwise the buttons below move while somebody presses.
-  const isOwned = stacksOfCard(library, card).length > 0;
+/** The small pictures, more than fit slide sideways. A single one is there already, large. */
+export function Strip({ library, pictures, scans, active, named, onPick }: StripProps) {
+  if (pictures.length < 2) return null;
   return (
-    <div className={named ? `card-gallery-strip card-gallery-strip--named${isOwned ? " card-gallery-strip--room" : ""}` : "card-gallery-strip"} role="group" aria-label={named ? "Pictures of this card" : "Pictures of this printing"}>
+    <div className={named ? "card-gallery-strip card-gallery-strip--named" : "card-gallery-strip"} role="group" aria-label={named ? "Pictures of this card" : "Pictures of this printing"}>
       {pictures.map((picture) => {
         const id = pictureId(picture);
         const scan = picture.kind === "scan" ? scans.find(({ scan_id: one }) => one === picture.scan) : undefined;
@@ -75,10 +70,6 @@ export function Strip({ library, card, pictures, scans, active, named, onPick }:
           </button>
         );
       })}
-      <Link to="/scan" aria-label={`Scan ${name}`}>
-        <span className="card-gallery-small card-gallery-scan"><Icon name="camera" /></span>
-        <small>Scan</small>
-      </Link>
     </div>
   );
 }
