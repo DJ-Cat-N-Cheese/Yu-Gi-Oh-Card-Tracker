@@ -15,7 +15,7 @@ from src.api.ledger_views import (
 from src.api.routes_undo import guarded
 from src.services.ledger.service import Amount, NotFoundError, Outcome
 from src.services.sealed import old_storages, openings, products
-from src.services.sealed.products import FixedCard, ProductInput
+from src.services.sealed.products import FixedCard, ProductInput, ProductPatch
 from src.services.sealed.yugioh import CardInput, set_prefix
 
 router = ledger_router("sealed")
@@ -60,6 +60,13 @@ async def get_product(product_id: str) -> ProductOut:
 async def update_product(product_id: str, data: ProductInput, key: Optional[str] = IdempotencyKey) -> ProductChange:
     """Replace a product's details. Openings keep the contents they were started with."""
     outcome = await call(products.product_service.update, product_id, data, request_id=key)
+    return ProductChange(**change_fields(outcome), product=await _answer(outcome, product_id))
+
+
+@router.patch("/sealed/products/{product_id}", response_model=ProductChange)
+async def change_product(product_id: str, data: ProductPatch, key: Optional[str] = IdempotencyKey) -> ProductChange:  # type: ignore[valid-type]
+    """Change only the given fields; null empties one. Openings keep the contents they were started with."""
+    outcome = await call(products.product_service.patch, product_id, data, request_id=key)
     return ProductChange(**change_fields(outcome), product=await _answer(outcome, product_id))
 
 

@@ -135,7 +135,7 @@ test("a folder is made, changed and deleted; its decks stay unless that is chose
   await dialog.getByRole("button", { name: "Delete folder" }).click();
   await expect(page.getByText(`${folder} and 1 deck deleted`, { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(page.getByText(/^Undone: /).last()).toBeVisible();
+  await expect(page.getByText("Undone", { exact: true }).last()).toBeVisible();
   await expect(page.getByRole("button", { name: `${folder} 1` })).toBeVisible();
 });
 

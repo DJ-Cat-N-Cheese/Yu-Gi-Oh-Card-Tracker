@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, List, Literal, Optional, TypeVar, Union
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
@@ -99,11 +100,15 @@ def note_saved(filename: str, saved: SavedChange) -> None:
         revision.response.headers["ETag"] = f'"{saved.revision}"'
 
 
-def note_undo(filename: str, change_id: Optional[int]) -> None:
-    """Add to the summary what ``POST /undo`` needs to take this change back."""
+def note_undo(filename: str, change_id: Union[int, str, None]) -> None:
+    """Add to the summary what ``POST /undo`` needs to take this change back. ``change_id``: the number of the change of
+    this collection, or the id of an operation."""
     revision = _revision.get()
-    if revision and revision.change is not None and change_id is not None:
-        revision.change["undo_id"] = f"{filename}#{change_id}"
+    if revision and change_id is not None:
+        undo_id = change_id if isinstance(change_id, str) else f"{filename}#{change_id}"
+        revision.response.headers["X-OpenYuGi-Undo-Id"] = quote(undo_id)  # also for whoever gets the whole collection
+        if revision.change is not None:
+            revision.change["undo_id"] = undo_id
 
 
 def saved_summary() -> Optional[CollectionChange]:
@@ -132,6 +137,24 @@ def revision_changed(exc: RevisionError) -> HTTPException:
 async def _io_bound(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     """Run blocking work off the event loop, keeping the request's actor."""
     return await io_bound(func, *args, **kwargs)
+
+
+_operations: dict = {}
+
+
+def operations_service() -> Any:
+    """The operations bound to the current persistence manager, as :func:`deck_library`."""
+    from src.services import operations
+
+    current, app = persistence_manager(), operations.operations
+    if app.store is current:
+        return app
+    found = _operations.get(id(current))
+    if found is None or found.store is not current:
+        found = _operations[id(current)] = operations.Operations(
+            os.path.join(os.path.dirname(os.path.abspath(current.data_dir)), "operations"), ledger=app.ledger, store=current,
+            changelog=changelog_manager)
+    return found
 
 
 def bad_request(detail: str) -> HTTPException:

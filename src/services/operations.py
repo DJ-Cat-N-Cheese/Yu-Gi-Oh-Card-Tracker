@@ -501,10 +501,10 @@ class Operations:
             self._apply(record, part)
         if record["collection"] or more:
             _fsync_directory(self.store.data_dir)
-        if record["stacks"]:
+        if _listed(record):
             self._to_changelog(record, recovering)
         for part in more:
-            if part["stacks"]:
+            if _listed(part):
                 self._to_changelog({**record, **part}, recovering)
         for step in record["follow"]:
             said: List[str] = []
@@ -675,7 +675,7 @@ class Operations:
                 self._discard(record)
                 return
             self._applied.add(record["id"])
-            self._finish({**record, "stacks": [], "more": []}, recovering=True)
+            self._finish({**record, "stacks": [], "gone_storages": [], "changed_storages": [], "more": []}, recovering=True)
 
     def _take_back(self, record: Record) -> None:
         """Put back what still is as the operation left it. Safe to repeat."""
@@ -841,6 +841,11 @@ def _difference(file: Optional[str], now: Optional[Collection], before: Record) 
             "new_storages": [s.model_dump(mode="json") for s in now.storage_definitions if s.name not in storages],
             "gone_storages": sorted(set(storages) - {s.name for s in now.storage_definitions}),
             "changed_storages": _changed_storages(storages, now.storage_definitions)}
+
+
+def _listed(record: Record) -> bool:
+    """Whether the undo list of the collection names it: also a deleted storage that was empty."""
+    return any(record.get(name) for name in ("stacks", "gone_storages", "changed_storages"))
 
 
 def _touches_collection(record: Record) -> bool:

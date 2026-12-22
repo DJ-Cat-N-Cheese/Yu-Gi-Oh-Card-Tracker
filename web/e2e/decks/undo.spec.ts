@@ -94,7 +94,7 @@ test("a folder that was deleted without its decks comes back with them", async (
   await page.getByRole("menuitem", { name: "Delete folder" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete folder" }).click();
   await undoOf(page, `${folder} deleted`).click();
-  await expect(page.getByText(/^Undone: /)).toBeVisible();
+  await expect(page.locator(".toast-text", { hasText: /^Undone: / })).toBeVisible();
   expect((await savedDeck(page, folder, "Lantern")).main).toEqual([1002]);
   await expect(page.getByRole("button", { name: new RegExp(`^${folder} 1`) })).toBeVisible();
 });
@@ -117,7 +117,7 @@ test("Ctrl+Z brings back a deck that was deleted from its editor", async ({ page
   await menu(page, "Delete");
   await expect(page).toHaveURL(/\/decks$/);
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(page.getByText(/^Undone: /)).toBeVisible();
+  await expect(page.getByText("Undone", { exact: true })).toBeVisible();
   expect((await savedDeck(page, folder, "Lantern")).main).toEqual([1002]);
 });
 

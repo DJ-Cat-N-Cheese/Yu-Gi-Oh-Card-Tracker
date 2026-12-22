@@ -207,7 +207,9 @@ class AuthenticationMiddleware:
 
             async def send_with_correlation(message: Message) -> None:
                 if message['type'] == 'http.response.start':
-                    MutableHeaders(scope=message)['X-OpenYuGi-Correlation-Id'] = correlation_id
+                    headers = MutableHeaders(scope=message)
+                    if headers.get('idempotency-replayed') != 'true':  # else it names the entries of the first try
+                        headers['X-OpenYuGi-Correlation-Id'] = correlation_id
                 await send(message)
 
             await self._call_as(key_principal(record), actor, scope, receive, send_with_correlation)

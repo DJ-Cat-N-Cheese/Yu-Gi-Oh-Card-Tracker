@@ -211,6 +211,7 @@ def test_commit_is_idempotent_per_scan(fake_api):
     first = c.post(f"/api/v1/scan/{scan_id}/commit", json=body)
     assert first.status_code == 201 and first.json()["already_committed"] is False
     assert quantity(fake_api.pm) == 2
+    assert first.headers["X-OpenYuGi-Undo-Id"].startswith("main.json%23")  # what POST /undo takes
     again = c.post(f"/api/v1/scan/{scan_id}/commit", json=body)
     assert again.status_code == 201 and again.json()["already_committed"] is True
     assert again.json()["modified"] is False and again.json()["collection"] == first.json()["collection"]

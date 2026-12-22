@@ -57,6 +57,7 @@ LEDGER_SCOPE_TABLE = {
     ("POST", "/api/v1/sealed/products"): "write",
     ("GET", "/api/v1/sealed/products/{product_id}"): "read",
     ("PUT", "/api/v1/sealed/products/{product_id}"): "write",
+    ("PATCH", "/api/v1/sealed/products/{product_id}"): "write",
     ("DELETE", "/api/v1/sealed/products/{product_id}"): "write",
     ("POST", "/api/v1/sealed/products/{product_id}/stock"): "write",
     ("POST", "/api/v1/sealed/products/{product_id}/unpack"): "write",
