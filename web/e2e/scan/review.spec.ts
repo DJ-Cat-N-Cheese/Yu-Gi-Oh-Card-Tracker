@@ -242,7 +242,7 @@ test("Undo in Review takes back the answer, not the card another device scanned 
   await page.locator(".review-words").getByRole("button", { name: /^Unlimited/ }).click();
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
   const frame = await pictureFile(page, 70);
-  await page.request.post("/api/v1/scan/captures", { headers: { "X-OpenYuGi-Client": "web" }, multipart: { frame, meta: JSON.stringify({ capture_id: `phone-${Date.now()}`, device_id: "phone", placement: "p.1", trigger: "file" }) } });
+  await page.request.post("/api/v1/scan/captures", { headers: { "X-OpenYuGi-Client": "web" }, multipart: { frame, meta: JSON.stringify({ capture_id: `phone-${Date.now()}`, device_id: "phone", placement: `p${Date.now()}.1`, trigger: "file" }) } });
   await expect.poll(async () => (await items(page)).length).toBe(3);
   await page.locator(".review-top").getByRole("button", { name: /^Undo/ }).click();
   await expect(waiting(page)).toHaveCount(2);
