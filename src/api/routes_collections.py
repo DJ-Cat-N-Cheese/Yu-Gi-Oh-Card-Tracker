@@ -44,6 +44,7 @@ from src.api.models import (
     MutationResponse,
     StorageCreateRequest,
 )
+from src.api.routes_undo import guarded
 from src.api.models_merge import CollectionDeleted, KeptCollection, KeptCollections, MergedCollection, MergeRequest, MergeStep, OpenMerges, RestoreRequest
 from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
@@ -51,7 +52,8 @@ from src.core.models import ApiCard, Collection, CollectionCard
 from src.core.persistence import RevisionError, check_new_collection_name, exclusive_files
 from src.core.utils import generate_variant_id
 from src.services import collection_operations as ops
-from src.services import preferences
+from src.services import operations as combined
+from src.services import preferences, printing_correction
 from src.services import storage as storage_module
 from src.services.sample_generator import generate_sample_collection
 from src.services.collection_merges import CollectionMerges
@@ -375,11 +377,10 @@ def make_storage(collection: Collection, new: StorageCreateRequest) -> bool:
         dividers=new.dividers if new.layout_type == "box" else [])
 
 
-def _locked_apply(
-    filename: str,
-    mutate: Callable[[Collection], ops.OperationResult],
-    description: Optional[str] = None,
-) -> Collection:
+Mutate = Callable[[Collection], ops.OperationResult]
+
+
+def _locked_apply(filename: str, mutate: Mutate, description: Optional[str] = None) -> Collection:
     """Load, change, save and log a collection under its file lock (all or nothing).
 
     ``mutate`` raises :class:`OperationError` (mapped to its HTTP status) and
@@ -396,24 +397,54 @@ def _locked_apply(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from None
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-        try:
-            pm.check_revision(safe_name, common.expected_revision())
-        except RevisionError as exc:
-            raise common.revision_changed(exc) from exc
         storages = [one.model_copy(deep=True) for one in collection.storage_definitions]
-        try:
-            result = mutate(collection)
-        except ops.StackChangedError as exc:
-            raise ApiError(exc.status, str(exc), "stack_changed", field=exc.field, current=exc.current) from exc
-        except ops.OperationError as exc:
-            raise ApiError(exc.status, str(exc), STATUS_CODES[exc.status], field=exc.field) from exc
-        if not result.changed:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection was not changed")
-        with audit.batch():  # the history finds the entry to undo by their common id
-            common.note_saved(safe_name, pm.save_collection(collection, safe_name))
-            common.note_undo(safe_name, log_records(changelog_manager, safe_name, result.records, description or "API change",
-                                                      storage_changes(storages, collection.storage_definitions)))
+        result = _mutated(collection, safe_name, mutate)
+        common.note_saved(safe_name, pm.save_collection(collection, safe_name))
+        common.note_undo(safe_name, log_records(changelog_manager, safe_name, result.records, description or "API change",
+                                                  storage_changes(storages, collection.storage_definitions)))
         return collection
+
+
+def _mutated(collection: Collection, safe_name: str, mutate: Mutate) -> ops.OperationResult:
+    """The change in memory, or the answer that says why not. Under the lock of the file."""
+    try:
+        common.persistence_manager().check_revision(safe_name, common.expected_revision())
+    except RevisionError as exc:
+        raise common.revision_changed(exc) from exc
+    try:
+        result = mutate(collection)
+    except ops.StackChangedError as exc:
+        raise ApiError(exc.status, str(exc), "stack_changed", field=exc.field, current=exc.current) from exc
+    except ops.OperationError as exc:
+        raise ApiError(exc.status, str(exc), STATUS_CODES[exc.status], field=exc.field) from exc
+    if not result.changed:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection was not changed")
+    return result
+
+
+async def _apply_edits(filename: str, mutate: Mutate, description: str, reprints: bool) -> Collection:
+    """``reprints``: copies get another code or rarity. What was paid for them is in the ledger and goes along, so both
+    change as one operation."""
+    if reprints and combined.operations.store is common.persistence_manager():
+        return await guarded(_apply_correction, _safe_filename(filename), mutate, description)
+    return await _io_bound(_locked_apply, filename, mutate, description)
+
+
+def _apply_correction(safe_name: str, mutate: Mutate, description: str) -> Collection:
+    service, changed = combined.operations, []
+    if safe_name not in service.store.list_collections():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found")
+
+    def prepare(collection: Collection) -> combined.Parts:
+        result = _mutated(collection, safe_name, mutate)
+        changed.append(collection)
+        return combined.Parts(summary=description, ledger=printing_correction.follow(service.ledger, service.store, safe_name, result.corrections))
+
+    done = service.run(printing_correction.NAME, prepare, collection=safe_name)
+    if done.saved is not None:
+        common.note_saved(safe_name, done.saved)
+        common.note_undo(safe_name, done.operation_id)
+    return changed[0]
 
 
 def _entry_ref(model: EntryRefModel) -> ops.EntryRef:
@@ -526,7 +557,7 @@ async def edit_collection_entry(filename: str, request: EntryEditRequest) -> Any
 
     An entry whose new identity matches another entry is merged into it.
     """
-    collection = await _io_bound(_locked_apply, filename, lambda col: _edit(col, request), "API entry edit")
+    collection = await _apply_edits(filename, lambda col: _edit(col, request), "API entry edit", request.printing is not None)
     return common.saved_summary() or collection
 
 
@@ -563,7 +594,11 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> A
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                                 detail=f"Cards not found in database: {', '.join(map(str, missing))}")
 
+    reprints = any(op.op == "edit" and op.printing for op in request.operations)
+
     def mutate(collection: Collection) -> ops.OperationResult:
+        if reprints and any(op.op in ("set", "remove") or op.op == "edit" and op.changes.quantity is not None for op in request.operations):
+            raise ops.OperationError("Correct a printing in a step of its own, not together with copies that go")
         # What the caller saw is the collection before the batch, not between two of its steps.
         for index, op in enumerate(request.operations):
             with _naming(index, op, collection, api_cards):
@@ -574,10 +609,11 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> A
                 result = _apply_batch_op(collection, _without_expectation(op), api_cards)
             total.changed = total.changed or result.changed
             total.records.extend(result.records)
+            total.corrections.extend(result.corrections)
         return total
 
     description = request.description or f"API batch ({len(request.operations)} operations)"
-    collection = await _io_bound(_locked_apply, filename, mutate, description)
+    collection = await _apply_edits(filename, mutate, description, reprints)
     return common.saved_summary() or BatchResponse(applied=len(request.operations), collection=collection)
 
 

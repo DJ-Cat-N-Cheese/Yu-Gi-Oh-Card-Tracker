@@ -340,3 +340,20 @@ def _stop_after(patch, number):
             return real(*args, **more)
         patch.setattr(place, name, note)
     return done
+
+
+def test_several_deleted_in_one_second_stand_in_their_order(env):  # noqa: F811
+    from src.core.models import Collection
+    deleted = DeletedCollections(env.pm)
+    names = [f"Fast {number}.json" for number in range(8)]
+    for name in names:
+        env.pm.save_collection(Collection(name=name[:-5], cards=[]), name)
+    ids = [deleted.delete(name).id for name in names]
+    assert [one.file for one in deleted.list()][:8] == names[::-1]
+    old = f"{ids[0][:14]}-{'f' * 32}"  # as an earlier version wrote it: before those of the same second
+    with open(deleted._path(ids[0]), encoding="utf-8") as file:
+        text = file.read()
+    with open(deleted._path(old), "w", encoding="utf-8") as file:
+        file.write(text.replace(ids[0], old).replace("Fast 0.json", "Old.json"))
+    assert [one.file for one in deleted.list()][7:9] == ["Fast 0.json", "Old.json"]
+    assert deleted.restore(old) == "Old.json"

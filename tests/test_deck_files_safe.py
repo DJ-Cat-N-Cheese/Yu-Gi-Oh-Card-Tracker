@@ -470,3 +470,25 @@ def test_a_details_file_that_cannot_be_read_is_never_replaced(client, env):  # n
     assert sidecar(env).read_bytes() == saved
     assert notes_after_restart(env) == {"main/A.ydk": "mine"}
     assert DeckLibraryService(env.pm).details_problem() is None
+
+
+# --------------------------------------------------------------------------- names that another computer refuses
+
+
+@pytest.mark.parametrize("name", ["CON", "a\nb", "What?", "Tide.", "com1"])
+def test_a_deck_gets_no_name_that_windows_refuses(client, env, name):  # noqa: F811
+    make(client, "Good")
+    assert client.post(f"{API}/decks", json={"name": name, "main": [1]}).status_code == 400
+    assert client.post(f"{API}/decks/Good/rename", json={"new_name": name}).status_code == 400
+    assert client.post(f"{API}/decks/Good/duplicate", json={"new_name": name}).status_code == 400
+    assert decks_on_disk(env) == ["Good.ydk"]
+
+
+def test_a_deck_that_has_such_a_name_keeps_working(client, env):  # noqa: F811
+    make(client, "Good", notes="mine")
+    (env.tmp / "decks" / "What?.ydk").write_text("#main\n1\n")
+    deck = client.get(f"{API}/decks/What%3F").json()
+    assert client.put(f"{API}/decks/What%3F", json={"main": [1, 2], "extra": [], "side": [], "revision": deck["revision"]}).status_code == 200
+    assert client.post(f"{API}/decks/What%3F/duplicate", json={}).status_code in (200, 201)
+    assert client.post(f"{API}/decks/What%3F/rename", json={"new_name": "What"}).status_code == 200
+    assert decks_on_disk(env) == ["Good.ydk", "What.ydk", "What? (Copy).ydk"]

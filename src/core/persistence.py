@@ -154,9 +154,9 @@ _DEVICES = re.compile(r'(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9\u00b9\u0
 MAX_COLLECTION_NAME_BYTES = 200
 
 
-def check_new_collection_name(filename: str) -> None:
-    """A new name has to work on every system, or a backup could not be unpacked on another computer. For names that
-    are given now; a file that is there already keeps its name. ``ValueError`` says what is wrong."""
+def check_new_name(filename: str) -> None:
+    """A new name of a collection or deck has to work on every system, or a backup could not be unpacked on another
+    computer. For names that are given now; a file that is there already keeps its name. ``ValueError`` says what is wrong."""
     stem = os.path.splitext(filename)[0]
     if stem != stem.strip() or stem.startswith('.') or stem.endswith('.'):
         raise ValueError("The name cannot begin or end with a dot or a space")
@@ -164,6 +164,12 @@ def check_new_collection_name(filename: str) -> None:
         raise ValueError('The name cannot have any of < > : " | ? * or a line break')
     if _DEVICES.fullmatch(stem):
         raise ValueError(f"Windows keeps the name {stem} for itself")
+
+
+def check_new_collection_name(filename: str) -> None:
+    """:func:`check_new_name`, and not too long."""
+    check_new_name(filename)
+    stem = os.path.splitext(filename)[0]
     try:
         too_long = len(stem.encode("utf-8")) > MAX_COLLECTION_NAME_BYTES
     except UnicodeEncodeError:
@@ -799,6 +805,8 @@ class PersistenceManager:
         clean_group = self.normalize_deck_group(group)
         known = self._deck_in(clean_group, str(filename or ''))
         clean_filename = known or self._sanitize_deck_filename(filename)
+        if known is None and create_dir:
+            check_new_name(clean_filename)
         return clean_group, clean_filename, self._deck_file_path(clean_group, clean_filename, create_dir=create_dir)
 
     def _deck_file_path(self, clean_group: str, name: str, *, create_dir: bool = False) -> str:
@@ -847,7 +855,9 @@ class PersistenceManager:
     def new_deck_filename(self, name: str) -> str:
         """The file name for a new deck or a new name, as it was typed; ``ValueError`` if it cannot be one."""
         raw = str(name or '').strip()
-        return self._sanitize_deck_filename(raw if raw.lower().endswith('.ydk') else f"{raw}.ydk")
+        clean = self._sanitize_deck_filename(raw if raw.lower().endswith('.ydk') else f"{raw}.ydk")
+        check_new_name(clean)
+        return clean
 
     def list_deck_groups(self) -> List[str]:
         """Returns a sorted list of available deck groups across nested folders. 'main' is always included."""
@@ -1453,7 +1463,7 @@ class PersistenceManager:
                 counter += 1
             clean_dest = candidate
         else:
-            clean_dest = self._sanitize_deck_filename(new_filename)
+            clean_dest = self.new_deck_filename(new_filename)
             if _names_like(dest_dir, clean_dest):
                 raise FileExistsError(f"Deck file {clean_dest} already exists in group {clean_target_group}")
 

@@ -1,10 +1,11 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { ConnectionError } from "../api/errors";
 import { closeMessage, messageStore } from "../ui/say";
 import type { CollectionChange } from "./collectionChange";
 import { forgetUndo, savingEnded, savingStarted, setLastUndo, undoLast } from "./lastUndo";
-import { fileRenamed, rememberDone, type SameKind, sayDone } from "./undo";
+import { fileRenamed, rememberDone, type SameKind, sayDone, sayWithUndo } from "./undo";
 
 /** What the server was asked to undo, and what it refuses. */
 let undone: string[] = [];
@@ -147,4 +148,17 @@ test("the Undo of a deck says what it took back, and can be undone", async () =>
   await vi.waitFor(() => expect(texts().at(-1)).toBe("Tide renamed"));
   undoLast();
   await vi.waitFor(() => expect(undone).toEqual(["deck-1", "undo of deck-1", "deck-1"]));
+});
+
+test("a lost answer to an Undo is not called a refusal, and trying again sends the same key", async () => {
+  const keys: string[] = [];
+  sayWithUndo(client, "Deleted Beta", ["collections"], async (once) => {
+    keys.push(once["Idempotency-Key"]);
+    if (keys.length === 1) throw new ConnectionError();
+  });
+  undoLast();
+  await vi.waitFor(() => expect(texts().at(-1)).toBe("The connection broke off before the answer came. Trying again is safe: nothing is done twice."));
+  messageStore.get().findLast(({ action }) => action?.label === "Try again")!.action!.run();
+  await vi.waitFor(() => expect(texts().at(-1)).toBe("Undone: Deleted Beta"));
+  expect(keys[1]).toBe(keys[0]);
 });

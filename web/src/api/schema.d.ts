@@ -7930,6 +7930,11 @@ export interface components {
             order_date: string | null;
             /** Currency */
             currency: string;
+            /**
+             * Here
+             * @description With `collection`: how many of these copies lie in it now
+             */
+            here?: number | null;
         };
         /** CardPurchases */
         CardPurchases: {
@@ -7942,6 +7947,12 @@ export interface components {
             cost_basis: {
                 [key: string]: components["schemas"]["CostBasis"];
             };
+            /**
+             * Assumed
+             * @description With `collection`: copies in it for which another purchase would fit just as well, because it is not recorded which collection its copies went to
+             * @default 0
+             */
+            assumed: number;
         };
         /** CardScan */
         CardScan: {
@@ -31863,6 +31874,8 @@ export interface operations {
         parameters: {
             query?: {
                 variant_id?: string | null;
+                /** @description A collection file: say of each purchase how many of its copies lie there, by the rule of the results */
+                collection?: string | null;
             };
             header?: never;
             path: {

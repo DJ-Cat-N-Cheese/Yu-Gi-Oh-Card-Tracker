@@ -512,25 +512,30 @@ test("an added artwork can be taken back", async ({ page }) => {
 test("prices of today name their source and age, and what was paid leads to its order", async ({ page }) => {
   const { first, second } = await start(page);
   const bought = { kind: "card", card_id: CARD, card_name: "Card", language: "EN", currency: "USD", order_date: "2026-11-03", seller: "Fictional Shop" };
-  await page.route(`**/api/v1/purchases/cards/${CARD}`, (route) => route.fulfill({ json: {
+  await page.route(`**/api/v1/purchases/cards/${CARD}?collection=*`, (route) => route.fulfill({ json: {
     purchases: [
-      { ...bought, set_code: second.set_code, rarity: second.rarity, quantity: 1, unit_price: 90, order_id: "o2", condition: "Played", first_edition: true },
-      { ...bought, set_code: first.set_code, rarity: first.rarity, quantity: 2, unit_price: 3.5, order_id: "o1", condition: null, first_edition: null },
-      { ...bought, set_code: first.set_code, rarity: first.rarity, quantity: 1, unit_price: 6.5, order_id: "o3", condition: "Near Mint", first_edition: false },
+      { ...bought, set_code: second.set_code, rarity: second.rarity, quantity: 1, here: 1, unit_price: 90, order_id: "o2", condition: "Played", first_edition: true },
+      { ...bought, set_code: first.set_code, rarity: first.rarity, quantity: 3, here: 2, unit_price: 3.5, order_id: "o1", condition: null, first_edition: null },
+      { ...bought, set_code: first.set_code, rarity: first.rarity, quantity: 1, here: 1, unit_price: 6.5, order_id: "o3", condition: "Near Mint", first_edition: false },
+      { ...bought, set_code: first.set_code, rarity: first.rarity, quantity: 2, here: 0, unit_price: 1000, order_id: "o4", condition: "Near Mint", first_edition: false },
     ],
-    cost_basis: { USD: { quantity: 4, cost: 103.5, average: 25.875 } },
+    cost_basis: { USD: { quantity: 7, cost: 2107, average: 301 } },
+    assumed: 2,
   } }));
   await page.route("**/api/v1/prices/latest*", (route) => route.fulfill({ json: [
     { key: "a", subject: { kind: "card", card_id: CARD }, source: "cardmarket", currency: "EUR", price_type: "trend", point: { t: "2020-01-02", p: 4.25 } },
   ] }));
   await page.goto(at(first));
   const paid = page.getByRole("region", { name: "What you paid" });
-  // Each printing for itself, the open one first, so a dear one does not colour the price of a cheap one.
-  await expect(paid.getByRole("heading", { level: 3 })).toHaveText([new RegExp(`${first.set_code}.*3 bought, \\$4\\.50 each`), new RegExp(`${second.set_code}.*1 bought, \\$90\\.00 each`)]);
+  // Each printing for itself, the open one first, and only the copies of this collection.
+  await expect(paid.getByRole("heading", { level: 3 })).toHaveText([new RegExp(`${first.set_code}.*3 copies, \\$4\\.50 each`), new RegExp(`${second.set_code}.*1 copy, \\$90\\.00 each`)]);
   await expect(paid.getByRole("listitem").nth(1)).toContainText("Fictional Shop, Near Mint, Unlimited");
-  await expect(paid.getByRole("listitem").nth(2)).toContainText("Fictional Shop, Played, 1st edition");
+  await expect(paid.getByRole("listitem").nth(3)).toContainText("Fictional Shop, Played, 1st edition");
   await expect(paid.getByRole("listitem").filter({ hasText: "3 November 2026" }).filter({ hasText: "Condition not known, Edition not known" }).getByRole("link")).toHaveAttribute("href", /\/money\/purchases\/o1$/);
-  await expect(paid).toContainText("$7.00");
+  await expect(paid.getByRole("listitem").first()).toContainText("2 of 3 still here");
+  await expect(paid.getByRole("list", { name: /, not in .* now$/ }).getByRole("link")).toHaveAttribute("href", /\/money\/purchases\/o4$/);
+  await expect(paid).toContainText("Which purchase 2 copies came from is assumed.");
+  await expect(paid).toContainText("$10.50");
   await expect(paid).toContainText("$3.50 each");
   const prices = page.getByRole("region", { name: "Prices today" });
   await expect(prices).toContainText("Combined");

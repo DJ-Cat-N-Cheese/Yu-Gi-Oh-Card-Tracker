@@ -19504,6 +19504,24 @@
               ],
               "title": "Variant Id"
             }
+          },
+          {
+            "name": "collection",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A collection file: say of each purchase how many of its copies lie there, by the rule of the results",
+              "title": "Collection"
+            },
+            "description": "A collection file: say of each purchase how many of its copies lie there, by the rule of the results"
           }
         ],
         "responses": {
@@ -34547,6 +34565,18 @@
           "currency": {
             "type": "string",
             "title": "Currency"
+          },
+          "here": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Here",
+            "description": "With `collection`: how many of these copies lie in it now"
           }
         },
         "type": "object",
@@ -34576,6 +34606,12 @@
             "type": "object",
             "title": "Cost Basis",
             "description": "By currency; shipping is not in it"
+          },
+          "assumed": {
+            "type": "integer",
+            "title": "Assumed",
+            "description": "With `collection`: copies in it for which another purchase would fit just as well, because it is not recorded which collection its copies went to",
+            "default": 0
           }
         },
         "type": "object",

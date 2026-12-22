@@ -39,6 +39,7 @@ import yaml
 
 from src.core.actor_context import get_current_actor
 from src.core.audit import _fsync_directory, audit
+from src.core.collection_change import SavedChange
 from src.core.audit_snapshots import collection_snapshot, record_collection_change
 from src.core.changelog_manager import ChangelogManager, changelog_manager
 from src.core.file_locks import lock_for
@@ -105,6 +106,7 @@ class Done:
     result: Dict[str, Any]
     operation_id: str
     replayed: bool = False
+    saved: Optional[SavedChange] = None  # of the collection that was handed in, if it changed
 
     @property
     def warnings(self) -> List[str]:
@@ -356,7 +358,7 @@ class Operations:
             "actor": get_current_actor().name, "sender": get_current_actor().sender, "request_id": request_id, "fingerprint": mark, "subject": subject,
             **(changed[filename] if filename else _difference(None, None, {})), "more": others, "ledger": parts.ledger is not None, "undoes": parts.undoes, "result": parts.result, "follow": parts.follow,
             "undo_follow": parts.undo_follow, "history": list(parts.history), "staged": None}
-        noted = False
+        noted, saved = False, None
 
         def decide(staged: Optional[str] = None) -> None:
             nonlocal noted
@@ -381,7 +383,7 @@ class Operations:
             try:
                 if _touches_collection(record):
                     with self._undoing(record):
-                        self.store.save_collection(loaded, filename, before_replace=decide)
+                        saved = self.store.save_collection(loaded, filename, before_replace=decide)
                     self._applied.add(record["id"])
                 else:
                     decide()
@@ -391,7 +393,7 @@ class Operations:
                 self._settle(record, exc)
             else:
                 self._finish_or_retry(record)
-        return Done(dict(record["result"]), record["id"])
+        return Done(dict(record["result"]), record["id"], saved=saved)
 
     def _settle(self, record: Record, exc: BaseException) -> None:
         """Something failed after the note was begun. Returns if the operation counts, raises if it does not."""

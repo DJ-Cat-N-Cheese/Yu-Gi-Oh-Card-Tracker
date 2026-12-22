@@ -73,7 +73,7 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
   const all = [...groupOf(library.printingsOfCard, card)];
   const chosen = useField(printing ?? (all.length === 0 ? OTHER : ""), (one) => (one === OTHER || (one && printingWithId(library, card, one) !== undefined) ? undefined : "Choose the printing you have"));
   const other = chosen.value === OTHER;
-  const byHand = useOtherPrinting(other);
+  const byHand = useOtherPrinting(library, other);
   const [language, setLanguage] = useState(last?.language ?? "EN");
   const [condition, setCondition] = useState(last?.condition ?? BEST_KNOWN);
   const [first, setFirst] = useState(false); // never preselected: it is worth money and easily overlooked
