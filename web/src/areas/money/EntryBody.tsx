@@ -1,0 +1,166 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+
+import { messageOf } from "../../api/errors";
+import { longDate, money } from "../../data/money";
+import { collectionName } from "../../data/openCollection";
+import { Button } from "../../ui/Button";
+import { Flag } from "../../ui/Flag";
+import { Fold } from "../../ui/Fold";
+import { Loading } from "../../ui/Loading";
+import { Link } from "../../ui/Link";
+import { MenuButton, type MenuEntry } from "../../ui/Menu";
+import { Note } from "../../ui/Note";
+import { NotSavedNote } from "../../ui/NotSavedNote";
+import { List, Row, Thumb } from "../../ui/Row";
+import { documentAddress, type EntryDetail, type EntryLine, entryQuery, useRemove } from "./data";
+import { EntryForm } from "./EntryForm";
+import { Arrived, Remove, Report } from "./Questions";
+import { useEntryPicture } from "./useEntryPicture";
+import { amount, copies, isZero, lineWords, lookOf, number, REASONS, signed, some } from "./words";
+
+const FIRST = 4;
+
+/** Everything about one entry: in the list, and on its own page. */
+export function EntryBody({ id, onGone }: { id: string; onGone: () => void }) {
+  const { data, error, refetch } = useQuery(entryQuery(id));
+  if (data) return <Shown entry={data} onGone={onGone} />;
+  if (error) return <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>This entry could not be loaded. {messageOf(error)}</Note>;
+  return <Loading lines={3} label="Loading the entry" />;
+}
+
+function Shown({ entry, onGone }: { entry: EntryDetail; onGone: () => void }) {
+  const [all, setAll] = useState(false);
+  const [asks, setAsks] = useState<"edit" | "remove" | "arrived" | "report">();
+  const remove = useRemove(entry, onGone);
+  const close = () => setAsks(undefined);
+  const lines = entry.line_list;
+  const shown = all || lines.length <= FIRST + 1 ? lines : lines.slice(0, FIRST);
+  const isBuy = entry.type === "buy";
+  const isUndone = entry.state === "undone";
+  const more: MenuEntry[] = [
+    ...(entry.documents.length > 1 ? entry.documents.map((name, at): MenuEntry => ({ label: name, icon: "download", onSelect: () => download(entry.id, at) })) : []),
+    ...(isBuy && entry.state === "counted" && lines.length > 0 ? [{ label: "Something went wrong", hint: "Not sent, lost, damaged, money back", icon: "warning", onSelect: () => setAsks("report") } satisfies MenuEntry] : []),
+  ];
+  return (
+    <div className="money-entry">
+      {isUndone && <p className="small">The import of this order was undone. It stays in the list and is marked, but counts nowhere. Its cards are not in your collection.</p>}
+      {entry.state === "no_date" && <p className="small">{entry.date === null ? "Without a date" : "Without its items"} this order counts nowhere. Edit adds what is missing.</p>}
+      {entry.state !== "undone" && entry.no_rate && <p className="small">Without an exchange rate it is not in Profit and loss. Edit adds it.</p>}
+      {lines.length > 0 && <div className="money-lines"><List label="Items">{shown.map((line) => <LineRow key={line.id} line={line} entry={entry} />)}</List></div>}
+      {shown.length < lines.length && <div><Button look="quiet" small onClick={() => setAll(true)}>{some(lines.length - shown.length, "more line")}</Button></div>}
+      <div className="money-foot">
+        <Facts entry={entry} />
+        <div className="money-buttons">
+          {entry.on_the_way > 0 && <Button small onClick={() => setAsks("arrived")}>Arrived</Button>}
+          {!isUndone && <Button small onClick={() => setAsks("edit")}>Edit</Button>}
+          {entry.documents.length === 1 && <Button small aria-label={`PDF: ${entry.documents[0]}`} onClick={() => download(entry.id, 0)}>PDF</Button>}
+          {more.length > 0 && <MenuButton label="More for this entry" entries={more} />}
+          <Button small look="danger" busy={remove.busy} onClick={() => (isBuy ? setAsks("remove") : remove.run({ cards: false }))}>Delete</Button>
+        </div>
+      </div>
+      {!isBuy && <NotSavedNote change={remove} />}
+      {entry.note && <p className="money-note">{entry.note}</p>}
+      {entry.used_by.length > 0 && (
+        <Fold title={`Where these cards went (${number(entry.used_by.length)})`}>
+          <List>
+            {entry.used_by.map((use) => (
+              <Row
+                key={use.id}
+                title={`${use.type === "sell" ? "Sold" : use.type === "open" ? "Opened" : (REASONS[use.reason ?? ""] ?? "Correction")}: ${use.label || copies(use.copies)}`}
+                detail={`${longDate(use.date)}, ${copies(use.copies)}`}
+                to={use.type === "open" ? "/sealed" : `/money/purchases/${use.id}`}
+              />
+            ))}
+          </List>
+        </Fold>
+      )}
+      <EntryForm open={asks === "edit"} entry={entry} onClose={close} />
+      {isBuy && <Remove open={asks === "remove"} entry={entry} change={remove} onClose={close} />}
+      <Arrived open={asks === "arrived"} entry={entry} onClose={close} />
+      <Report open={asks === "report"} entry={entry} onClose={close} />
+    </div>
+  );
+}
+
+/** The server sends it as a download; nothing in it runs on this page. */
+function download(id: string, at: number): void {
+  const link = document.createElement("a");
+  link.href = documentAddress(id, at);
+  link.download = "";
+  link.click();
+}
+
+function LineRow({ line, entry }: { line: EntryLine; entry: EntryDetail }) {
+  const { currency, type } = entry;
+  const { name, code, rarity, language } = lineWords(line);
+  const { picture, icon } = useEntryPicture(line.item, line.image_id);
+  const extras = line.share_of_extras;
+  const places = new Set(entry.line_list.map(({ collection }) => collection)).size > 1;
+  const look = [
+    line.expected > 0 && `${number(line.expected)} on the way`,
+    line.never_came > 0 && `${number(line.never_came)} not received`,
+  ].filter(Boolean).join(", ");
+  const facts = [
+    type === "adjust" && line.reason !== null && REASONS[line.reason],
+    type === "buy" && extras !== null && !isZero(extras) && `${Number(extras) > 0 ? "postage and fees" : "discount"} ${money(Math.abs(Number(extras)))}`,
+    places && (line.collection ? `in ${collectionName(line.collection)}` : "in no collection"),
+  ].filter(Boolean);
+  const paid = line.amount === null && type !== "adjust" ? "not known" : line.amount === null || (type === "adjust" && isZero(line.amount)) ? "" : amount(line.amount, currency);
+  const isCard = line.item?.kind === "card";
+  return (
+    <Row
+      before={<Thumb picture={picture} icon={icon} />}
+      title={<>{name}{line.quantity > 1 && <span className="money-times"> ×{number(line.quantity)}</span>}</>}
+      {...(isCard && { to: `/cards/${line.item!.key.split("/")[0]}` })}
+      detail={
+        <span className="money-detail">
+          {language && <><Flag language={language} /> </>}{[code, rarity, ...facts].filter(Boolean).join(", ")}{look && <>{(code || facts.length > 0) && ", "}<span className="money-look">{look}</span></>}
+          {(type === "sell" || type === "adjust") && <Origins line={line} />}
+        </span>
+      }
+      figure={paid && <span className={line.amount === null ? "money-unknown" : undefined}>{paid}{line.quantity > 1 && line.unit_amount !== null && <small>{amount(line.unit_amount, currency)} each</small>}</span>}
+    />
+  );
+}
+
+const ORIGIN = { buy: "bought", open: "opened", adjust: "taken over" } as const;
+/** Which purchase the copies of a sale came from, and what they had cost. */
+function Origins({ line }: { line: EntryLine }) {
+  const known = line.sources.filter(({ lot_id: lot }) => lot !== null);
+  if (known.length === 0) return line.quantity > 0 ? <span className="money-origin">cost not known</span> : null;
+  return known.map((source) => (
+    <span key={source.lot_id} className="money-origin">
+      {source.quantity > 1 && `${number(source.quantity)} `}{ORIGIN[source.origin ?? "buy"]} {source.date ? longDate(source.date) : ""}{source.quantity > 0 && `, cost ${amount(source.cost)}`}
+    </span>
+  ));
+}
+
+const show = (label: string, value: string | null | undefined, look?: string) => (value ? { label, value, look } : undefined);
+
+function Facts({ entry }: { entry: EntryDetail }) {
+  const { currency, type } = entry;
+  const part = (label: string, value: string) => (isZero(value) ? undefined : show(label, amount(value, currency)));
+  const isSale = type === "sell";
+  const origin = isSale || type === "adjust" ? entry.line_list.flatMap(({ sources }) => sources.map(({ entry_id: from }) => from)).find(Boolean) : undefined;
+  const facts = [
+    (!isZero(entry.postage) || !isZero(entry.fees) || !isZero(entry.discounts) || !isZero(entry.other_costs) || !isZero(entry.postage_received)) && show(isSale ? "Received" : "Items", amount(entry.items, currency)),
+    part("Postage from the buyer", entry.postage_received),
+    part("Postage", entry.postage), part("Fees", entry.fees), part("Other costs", entry.other_costs), part("Discount", entry.discounts),
+    entry.stated_total !== null && show("Total you entered", `${amount(entry.stated_total, currency)}, ${signed(entry.stated_difference, currency)} beside the items`),
+    currency !== "EUR" && show("Paid in", currency),
+    currency !== "EUR" && entry.fx_rate !== null && show(`Euro for 1 ${currency}`, entry.fx_rate),
+    currency !== "EUR" && entry.fx_rate !== null && show("In euro", amount(entry.total_eur)),
+    (isSale || (type === "adjust" && entry.cost !== null && !isZero(entry.cost))) && show("Cost of the cards", amount(entry.cost)),
+    (isSale || (type === "adjust" && entry.cost !== null && !isZero(entry.cost))) && show("Result", signed(entry.result), lookOf(entry.result)),
+    entry.received_on !== null && show("Received", longDate(entry.received_on)),
+    show("Order", entry.reference),
+    type === "buy" && entry.collections.length > 0 && show("Into", entry.collections.map(collectionName).join(", ")),
+  ].filter((one) => one !== undefined && one !== false && one !== null);
+  return (
+    <dl className="money-facts">
+      {facts.map(({ label, value, look }) => <div key={label}><dt>{label}</dt><dd className={look}>{value}</dd></div>)}
+      {origin && <div><dt className="sr">Purchase</dt><dd><Link to={`/money/purchases/${origin}`}>The purchase</Link></dd></div>}
+    </dl>
+  );
+}
