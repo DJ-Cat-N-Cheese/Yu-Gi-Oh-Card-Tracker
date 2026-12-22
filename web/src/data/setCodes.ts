@@ -89,3 +89,23 @@ export function setCodeIn(typed: string, { all, alike, withoutRegion: bare }: Kn
   }
   return { is: "wrong", why: `No printing ${text.toUpperCase()}${inSet > 0 ? `. ${prefix} has ${inSet.toLocaleString("en-US")} printings` : ""}` };
 }
+
+const PRINTED = /^[A-Z0-9]{2,6}-(?=[A-Z0-9]*\d)[A-Z]{0,4}\d{1,4}[A-Z]?$/;
+const JOINED = /^(?:([A-Z0-9]*?[A-Z][A-Z0-9]*?)((?:AE|DE|EN|ES|FR|IT|JP|KR|PT|SC|SP|TC)\d{3,4}[A-Z]?)|([A-Z]{2,3})(\d{3}[A-Z]?))$/;
+
+/** A code the catalog does not have, written as on a card: `ds99 en007` is DS99-EN007. As `printed_code` on the server. */
+export function printedCode(typed: string): string | undefined {
+  let code = typed.trim().toUpperCase().replaceAll(/[\s\u2010-\u2015\u2212_-]+/g, "-").replace(/^([A-Z0-9]+-[A-Z]{1,2})-(?=\d)/, "$1");
+  const parts = code.includes("-") ? null : JOINED.exec(code);
+  if (parts) code = `${parts[1] ?? parts[3]}-${parts[2] ?? parts[4]}`;
+  return PRINTED.test(code) ? code : undefined;
+}
+
+/** As `setCodeIn`, for a printing the catalog may lack. Somebody who writes the whole code is not asked for another one. */
+export function anySetCodeIn(typed: string, codes: KnownCodes): Reading<string> {
+  const code = printedCode(typed);
+  if (code !== undefined && code === typed.trim().toUpperCase()) return read(code);
+  const found = setCodeIn(typed, codes);
+  if (found.is === "read" || found.is === "empty" || found.is === "ask") return found;
+  return code === undefined ? { is: "wrong", why: "Enter the set code as it is printed, for example LOB-EN001" } : read(code);
+}

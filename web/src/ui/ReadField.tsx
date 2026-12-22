@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { longDate } from "../data/money";
 import { amountIn, dateIn, type Reading } from "../data/reading";
-import { type KnownCodes, setCodeIn } from "../data/setCodes";
+import { anySetCodeIn, type KnownCodes, setCodeIn } from "../data/setCodes";
 import { Button, IconButton } from "./Button";
 import { Field, type InputProps } from "./FieldFrame";
 
@@ -170,7 +170,7 @@ function openCalendar(native: HTMLInputElement): void {
   }
 }
 
-/** A set code as printed or typed in a hurry; the catalog decides. `known` comes from `knownCodes`. */
-export function SetCodeField({ known, ...input }: InputProps & { known: KnownCodes }) {
-  return <ReadField autoCapitalize="characters" {...input} read={(text) => setCodeIn(text, known)} wrong="Enter a set code, for example LOB-EN001" />;
+/** A set code as printed or typed in a hurry; the catalog decides. `known` comes from `knownCodes`. `mayLack`: also a printing the catalog does not have. */
+export function SetCodeField({ known, mayLack = false, ...input }: InputProps & { known: KnownCodes; mayLack?: boolean }) {
+  return <ReadField autoCapitalize="characters" {...input} read={(text) => (mayLack ? anySetCodeIn : setCodeIn)(text, known)} wrong="Enter a set code, for example LOB-EN001" />;
 }
