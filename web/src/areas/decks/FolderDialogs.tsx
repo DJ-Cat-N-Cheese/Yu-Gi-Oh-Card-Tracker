@@ -3,6 +3,8 @@ import { useState } from "react";
 
 import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
+import { useFormStart } from "../../data/formStart";
+import { ChangedMeanwhile } from "../../ui/ChangedMeanwhile";
 import { RadioList, TextField } from "../../ui/Field";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { sayDone } from "../../data/undo";
@@ -18,6 +20,8 @@ const COLORS = [
 /** The server takes only these in a new name. */
 const NAME = /^[\p{L}\p{N} _-]+$/u;
 
+type Look = { color?: string; description?: string };
+
 /** A new folder, or one that is changed. `parent`: where a new one lies. */
 export function FolderDialog({ folder, parent = NO_FOLDER, onClose, onSaved }: { folder?: FolderNode | undefined; parent?: string; onClose: () => void; onSaved: (path: string) => void }) {
   const client = useQueryClient();
@@ -27,10 +31,10 @@ export function FolderDialog({ folder, parent = NO_FOLDER, onClose, onSaved }: {
   const [description, setDescription] = useState(folder?.description ?? "");
   const [error, setError] = useState<string>();
   const save = useChange({
-    send: async (to: { path: string; color: string; description: string }, once) => {
-      if (!folder) return take(api.POST("/api/v1/deck-folders", { body: { ...to, icon: "folder" }, headers: once }));
+    send: async (to: { path: string } & Look & { expected?: Look }, once) => {
+      if (!folder) return take(api.POST("/api/v1/deck-folders", { body: { path: to.path, color: to.color ?? "", description: to.description ?? "", icon: "folder" }, headers: once }));
       if (to.path === folder.path) return take(api.PATCH("/api/v1/deck-folders", { body: to, headers: once }));
-      return take(api.POST("/api/v1/deck-folders/rename", { body: { path: folder.path, new_path: to.path, color: to.color, description: to.description }, headers: once }));
+      return take(api.POST("/api/v1/deck-folders/rename", { body: { ...to, path: folder.path, new_path: to.path }, headers: once }));
     },
     refreshes: ["decks"],
     onSaved: (saved, to) => {
@@ -42,11 +46,25 @@ export function FolderDialog({ folder, parent = NO_FOLDER, onClose, onSaved }: {
       onSaved(path);
     },
   });
+  const look = { color: folderColor(folder?.color) ?? "", description: folder?.description ?? "" };
+  const form = useFormStart(look, { color, description }, (put) => {
+    if (put.color !== undefined) setColor(put.color);
+    if (put.description !== undefined) setDescription(put.description);
+  });
   const submit = () => {
+    if (save.problem?.saved === "unknown") return save.again(); // first it has to be known
+    if (!form.isClear()) return;
     const next = name.trim();
     if (!next) setError("Give the folder a name.");
     else if (next !== folder?.name && !NAME.test(next)) setError("Only letters, digits, spaces, - and _ are possible.");
-    else save.run({ path: folderPath(next, above), color, description: description.trim() });
+    else {
+      const path = folderPath(next, above);
+      const now = { color, description: description.trim() };
+      const only = (all: Look): Look => Object.fromEntries(form.changed.map((key) => [key, all[key] ?? ""]));
+      if (!folder) save.run({ path, ...now });
+      else if (path === folder.path && form.changed.length === 0) onClose();
+      else save.run({ path, ...only(now), ...(form.changed.length > 0 && { expected: only(folder) }) });
+    }
   };
   return (
     <FormDialog open title={folder ? "Change folder" : "New folder"} onClose={onClose} onSubmit={submit} submit={folder ? "Save" : "Create"} busy={save.busy}>
@@ -71,6 +89,7 @@ export function FolderDialog({ folder, parent = NO_FOLDER, onClose, onSaved }: {
         ))}
       </fieldset>
       <TextField label="Description" value={description} maxLength={300} onChange={(event) => setDescription(event.target.value)} />
+      <ChangedMeanwhile form={form} fields={{ color: ["Colour", (value) => COLORS.find((one) => one.value === value)?.name ?? value], description: ["Description"] }} />
       <NotSavedNote change={save} />
     </FormDialog>
   );

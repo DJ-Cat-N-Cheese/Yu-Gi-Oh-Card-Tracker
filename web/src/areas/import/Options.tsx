@@ -2,9 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
 import { checkRate, rateOf, signOf } from "../../data/currency";
+import { useFormStart } from "../../data/formStart";
 import type { Library } from "../../data/library";
+import { longDate } from "../../data/money";
 import { collectionName, collectionsQuery } from "../../data/openCollection";
+import { plain } from "../../data/reading";
 import { Button } from "../../ui/Button";
+import { ChangedMeanwhile } from "../../ui/ChangedMeanwhile";
 import { CurrencySelect, RateField } from "../../ui/CurrencyField";
 import { Dialog } from "../../ui/Dialog";
 import { AmountField, DateField, Select, Switch, TextField } from "../../ui/Field";
@@ -14,7 +18,7 @@ import { Note } from "../../ui/Note";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
 import { type Draft, type DraftChange, useDraftChange, useNewCollection } from "./data";
-import { amountOf, centsOf, isOrder, some } from "./words";
+import { amountOf, centsOf, isOrder, some, typedAmount } from "./words";
 
 type Props = { draft: Draft; library: Library | undefined };
 type Mode = Draft["options"]["mode"];
@@ -199,7 +203,7 @@ export function SaveTo({ draft, library }: Props) {
       {options.record_purchase && options.mode === "add" && <Switch label="The parcel has arrived" checked={options.arrived} onChange={({ target }) => set({ arrived: target.checked })} />}
       <NotSavedNote change={change} />
       {draft.csv && options.mode !== "subtract" && !options.record_purchase && !draft.order.unclear.includes("currency") && <CurrencyChoice draft={draft} />}
-      {options.record_purchase && !isOrder(draft) && <OrderDetails key={orderKey(draft)} draft={draft} />}
+      {options.record_purchase && !isOrder(draft) && <OrderDetails draft={draft} />}
       <Storages draft={draft} library={library} names={named} open={mapping} onClose={() => setMapping(false)} />
     </div>
   );
@@ -218,13 +222,22 @@ function Storages({ draft, library, names, open, onClose }: Props & { names: rea
   );
 }
 
-function StoragesForm({ id, draft, library, names, change }: Props & { id: string; names: readonly string[]; change: ReturnType<typeof useDraftChange> }) {
+const targetWords = (name: string, target: string) => (target === NONE ? "No storage" : target === name ? "Create it" : `Use ${target}`);
+
+function StoragesForm({ id, draft, library, names: known, change }: Props & { id: string; names: readonly string[]; change: ReturnType<typeof useDraftChange> }) {
+  const [first] = useState(known);
+  const names = [...new Set([...first, ...known])]; // one that another device left out of its choice stays to be chosen here
   const map = draft.options.storage_map ?? {};
-  const [chosen, setChosen] = useState<Record<string, string>>(() => Object.fromEntries(names.map((name) => [name, name in map ? (map[name] ?? NONE) : name])));
+  const now: Record<string, string> = Object.fromEntries(names.map((name) => [name, name in map ? (map[name] ?? NONE) : name]));
+  const [chosen, setChosen] = useState(now);
+  const form = useFormStart(now, chosen, (put) => setChosen((all) => ({ ...all, ...(put as Record<string, string>) })));
+  // The map is kept as a whole. It starts from the one of this revision, so it holds what another device chose.
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const storage_map = Object.fromEntries(Object.entries(chosen).map(([name, target]) => [name, target === NONE ? null : target]));
-    change.run({ draft: { options: { missing_storages: "map", storage_map } } });
+    if (change.problem?.saved === "unknown") return change.again(); // first it has to be known
+    if (!form.isClear()) return;
+    const storage_map = Object.fromEntries(names.map((name) => [name, chosen[name] === NONE ? null : chosen[name]!]));
+    change.run({ draft: { options: { missing_storages: "map", storage_map } }, revision: draft.revision });
   };
   return (
     <form id={id} className="import-form" onSubmit={submit}>
@@ -235,15 +248,13 @@ function StoragesForm({ id, draft, library, names, change }: Props & { id: strin
           <option value={NONE}>No storage</option>
         </Select>
       ))}
+      <ChangedMeanwhile form={form} fields={Object.fromEntries(names.map((name) => [name, [name, (target: string) => targetWords(name, target)] as const]))} />
       <NotSavedNote change={change} />
     </form>
   );
 }
 
-/** What is typed stays while rows are corrected; it starts anew when the details themselves changed. */
-export const orderKey = ({ order }: Draft): string => JSON.stringify([order.seller, order.reference, order.date, order.currency, order.fx_rate, order.shipping, order.fees, order.unclear]);
-
-/** Belongs to the purchase, not to the cards. */
+/** Belongs to the purchase, not to the cards. What is typed stays, whatever changes meanwhile. */
 export function OrderDetails({ draft }: { draft: Draft }) {
   const { order } = draft;
   // What the document does not say for certain has to be entered. It starts empty, with no figure to be waved through.
@@ -258,13 +269,29 @@ export function OrderDetails({ draft }: { draft: Draft }) {
   const fees = useAmount({ currency: sign, ...amountStart("fees") });
   const rate = useField(order.fx_rate ?? "", (text) => (text.trim() === "" ? undefined : checkRate(text)));
   const change = useDraftChange(draft.id);
+  const cost = (name: "shipping" | "fees") => (unclear(name) ? "" : plain(centsOf(order[name])!));
+  const form = useFormStart(
+    { seller: order.seller, reference: order.reference ?? "", currency: order.currency, date: order.date ?? "", shipping: cost("shipping"), fees: cost("fees"), rate: order.fx_rate ?? "" },
+    { seller: seller.trim(), reference: reference.trim(), currency, date: date.value ?? date.text.trim(), shipping: typedAmount(shipping), fees: typedAmount(fees), rate: rateOf(rate.value) ?? "" },
+    (put) => {
+      if (put.seller !== undefined) setSeller(put.seller);
+      if (put.reference !== undefined) setReference(put.reference);
+      if (put.currency !== undefined) setCurrency(put.currency);
+      if (put.date !== undefined) date.set(put.date && longDate(put.date));
+      if (put.shipping !== undefined) shipping.set(put.shipping);
+      if (put.fees !== undefined) fees.set(put.fees);
+      if (put.rate !== undefined) rate.set(put.rate);
+    },
+  );
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (change.problem?.saved === "unknown") return change.again(); // first it has to be known
+    if (!form.isClear()) return;
     if (!fieldsReady(event.currentTarget, [date, shipping, fees, rate])) return;
     change.run({ draft: { order: {
       seller: seller.trim(), reference: reference.trim() || null, date: date.value, currency, shipping: amountOf(shipping.value) ?? "0", fees: amountOf(fees.value) ?? "0",
       ...(currency !== "EUR" && { fx_rate: rateOf(rate.value) }),
-    } } });
+    } }, revision: draft.revision });
   };
   return (
     <form className="import-form" onSubmit={submit} noValidate>
@@ -281,6 +308,13 @@ export function OrderDetails({ draft }: { draft: Draft }) {
         <CurrencySelect value={currency} onChange={setCurrency} />
         {currency !== "EUR" && <RateField currency={currency} {...rate.props} />}
       </div>
+      <ChangedMeanwhile
+        form={form}
+        fields={{
+          seller: ["Seller"], reference: ["Order number"], currency: ["Currency"], date: ["Date", (value) => (/^\d{4}-/.test(value) ? longDate(value) : value)],
+          shipping: ["Postage"], fees: ["Fees"], rate: ["Rate"],
+        }}
+      />
       <NotSavedNote change={change} />
       <div><Button type="submit" busy={change.busy}>Keep these details</Button></div>
     </form>

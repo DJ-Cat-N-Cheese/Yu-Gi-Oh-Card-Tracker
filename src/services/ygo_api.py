@@ -27,6 +27,7 @@ from src.core.audit import audit, audited
 from src.core.actor_context import Actor, acting_as
 from src.core import audit_snapshots
 from src.core.file_locks import lock_for
+from src.core.seen import check_seen
 from src.core.utils import (
     generate_variant_id,
     normalize_set_code_format_safe,
@@ -1405,10 +1406,12 @@ class YugiohService:
 
     @audited("Edit card")
     @_catalog_mutation
-    async def update_card_fields(self, card_id: int, fields: Dict[str, Any], language: str = "en") -> ApiCard:
+    async def update_card_fields(self, card_id: int, fields: Dict[str, Any], language: str = "en",
+                                 expected: Optional[Dict[str, Any]] = None) -> ApiCard:
         """Edit card fields (name, text, stats, ...). Kept in the overlay, so the edit
         survives refreshes. Raises ``KeyError`` for an unknown card and ``ValueError``
-        for fields that cannot be edited or values that do not validate."""
+        for fields that cannot be edited or values that do not validate, and
+        ``ChangedMeanwhile`` if the card no longer has the ``expected`` values."""
         unknown = sorted(set(fields) - set(catalog_overlay.EDITABLE_CARD_FIELDS))
         if unknown:
             raise ValueError(f"Fields cannot be edited: {', '.join(unknown)}")
@@ -1417,6 +1420,7 @@ class YugiohService:
         if card is None:
             raise KeyError(card_id)
         current = card.model_dump(mode="json", by_alias=True)
+        check_seen(expected, current)
         try:
             validated = ApiCard(**{**current, **fields})
         except Exception as exc:

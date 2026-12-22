@@ -5,10 +5,12 @@ import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import { cardPicture } from "../../data/addresses";
 import { useChange } from "../../data/change";
+import { useFormStart } from "../../data/formStart";
 import { useOpenCollection, collectionName } from "../../data/openCollection";
 import type { Library } from "../../data/library";
 import { sayDone } from "../../data/undo";
 import { Button } from "../../ui/Button";
+import { ChangedMeanwhile } from "../../ui/ChangedMeanwhile";
 import { RadioList, Select, TextField } from "../../ui/Field";
 import { Loading } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
@@ -78,43 +80,58 @@ export function SaveListDialog({ list, cards, look, library, onSaved, onClose }:
   const { data, error: failed } = useQuery(banListQuery(list));
   const { data: lists } = useQuery(banListsQuery);
   const [name, setName] = useState("");
-  const [replace, setReplace] = useState<string>();
+  /** The list that is replaced, as it was when that was asked. */
+  const [replace, setReplace] = useState<{ name: string; revision: string | null }>();
   const [error, setError] = useState<string>();
   const [changes, setChanges] = useState<Readonly<Record<string, string>>>({});
   const points = data?.type === "genesys";
   const save = useChange({
-    send: ({ to, body }: { to: string; body: { cards: Record<string, string>; type: "genesys" | "classical"; max_points: number } }, once) =>
+    send: ({ to, body }: { to: string; body: { cards: Record<string, string>; type: "genesys" | "classical"; max_points: number; revision: string | null } }, once) =>
       take(api.PUT("/api/v1/banlists/{name}", { params: { path: { name: to } }, body, headers: once })),
     refreshes: ["decks"],
     onSaved: (_, { to }) => {
       onClose();
       onSaved(to);
     },
+    onNotSaved: ({ conflict }) => conflict && setReplace(undefined),
   });
   /** Whichever artwork the list names. */
   const keysOf = (id: number) => {
     const card = library.cardOf.get(id);
     return [id, ...(card === undefined ? [] : library.cards.images[card]!)].map(String);
   };
-  const entry = (id: number) => (`${id}` in changes ? changes[id]! : (keysOf(id).map((key) => data?.cards[key]).find((value) => value !== undefined) ?? ""));
+  const entryIn = (all: Readonly<Record<string, string>> | undefined, id: number) => keysOf(id).map((key) => all?.[key]).find((value) => value !== undefined) ?? "";
+  const entry = (id: number) => changes[id] ?? entryIn(data?.cards, id);
   const ids = [...new Set([...cards.main, ...cards.extra, ...cards.side].map((passcode) => look(passcode)?.id ?? passcode))];
-  const submit = () => {
-    if (!data) return;
+  const live = data ? Object.fromEntries(ids.map((id) => [`${id}`, entryIn(data.cards, id)])) : {};
+  const form = useFormStart(live, { ...live, ...changes }, (put) => setChanges((all) => ({ ...all, ...(put as Record<string, string>) })));
+  const submit = async () => {
+    if (save.problem?.saved === "unknown") return save.again(); // first it has to be known
+    if (!data || !form.isClear()) return;
     const wanted = name.trim();
     if (!wanted) return setError("Give the list a name.");
-    if (lists?.some((one) => one.own && one.name.toLowerCase() === wanted.toLowerCase()) && replace !== wanted) {
-      setReplace(wanted);
-      return setError("You have a list with this name. Save again to replace it.");
+    const old = lists?.find((one) => one.own && one.name.toLowerCase() === wanted.toLowerCase())?.name;
+    if (old !== undefined && replace?.name !== old) {
+      try {
+        const { revision = null } = await take(api.GET("/api/v1/banlists/{name}", { params: { path: { name: old } } }));
+        setReplace({ name: old, revision });
+        setError("You have a list with this name. Save again to replace it.");
+      } catch (problem) {
+        setError(messageOf(problem));
+      }
+      return;
     }
+    // The list that is open here is shown as it is now; any other one has to be as it was when that was asked.
+    const revision = old === undefined ? null : old === list ? (data.revision ?? null) : replace!.revision;
     const next = { ...data.cards };
     for (const [id, value] of Object.entries(changes)) {
       for (const key of keysOf(Number(id))) delete next[key];
       if (value !== "" && value !== "0") next[id] = value;
     }
-    save.run({ to: wanted, body: { cards: next, type: points ? "genesys" : "classical", max_points: data.max_points ?? 100 } });
+    save.run({ to: old ?? wanted, body: { cards: next, type: points ? "genesys" : "classical", max_points: data.max_points ?? 100, revision } });
   };
   return (
-    <FormDialog open title="Save ban list as" onClose={onClose} onSubmit={submit} submit="Save list" busy={save.busy}>
+    <FormDialog open title="Save ban list as" onClose={onClose} onSubmit={() => void submit()} submit="Save list" busy={save.busy}>
       <TextField
         label="Name"
         value={name}
@@ -150,6 +167,7 @@ export function SaveListDialog({ list, cards, look, library, onSaved, onClose }:
           })}
         </List>
       )}
+      <ChangedMeanwhile form={form} fields={Object.fromEntries(ids.map((id) => [`${id}`, [look(id)?.name ?? `Card ${id}`, (value: string) => value || (points ? "0" : "3 copies")] as const]))} />
       <NotSavedNote change={save} />
     </FormDialog>
   );

@@ -16,7 +16,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { countQuery, type Draft, saveOpenLines, useDiscard, useDraftChange, useSaveImport, useUndoImport } from "./data";
-import { OrderDetails, OrderKind, orderKey, SaveTo, Target } from "./Options";
+import { OrderDetails, OrderKind, SaveTo, Target } from "./Options";
 import { Rows } from "./Rows";
 import { SaveButton, SaveNotes } from "./SaveImport";
 import { WithDraft } from "./useDraft";
@@ -119,7 +119,7 @@ function OrderPage({ draft, library }: Props) {
             <div className="import-form"><Target draft={draft} library={library} /><SaveTo draft={draft} library={library} /></div>
           </Fold>
           <Fold title={<>Order details<small>Seller, date, postage</small></>} open={order.unclear.length > 0 || order.date === null}>
-            <OrderDetails key={orderKey(draft)} draft={draft} />
+            <OrderDetails draft={draft} />
           </Fold>
           <Remarks draft={draft} />
         </section>

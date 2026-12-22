@@ -9,7 +9,7 @@ export type Entry = Schemas["CardEntry"];
 export type Card = Schemas["ApiCard"];
 export type Printing = Schemas["ApiCardSet"];
 export type OwnCard = Schemas["OwnCard"];
-export type CardChanges = Schemas["CardFieldsUpdate"];
+export type CardChanges = Schemas["CardFieldsChange"];
 
 /** More than anybody changes by hand. */
 const ALL = 5000;
@@ -81,6 +81,10 @@ export function fieldText(card: Card, name: FieldName): string {
   if (isList(name)) return (card[name] ?? []).join(", ");
   return card[name] ?? "";
 }
+
+/** All fields as the form shows them. */
+export const textsOf = (card: Card): Record<FieldName, string> =>
+  Object.fromEntries([...TEXTS, ...NUMBERS, ...LISTS].map((name) => [name, fieldText(card, name)])) as Record<FieldName, string>;
 
 const NEEDED: Partial<Record<FieldName, string>> = { name: "Enter the name.", type: "Choose the card type.", frameType: "Choose the frame." };
 

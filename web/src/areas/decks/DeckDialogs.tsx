@@ -6,7 +6,9 @@ import { api, take } from "../../api/client";
 import type { components } from "../../api/schema";
 import { cardPicture } from "../../data/addresses";
 import { type Once, useChange } from "../../data/change";
+import { useFormStart } from "../../data/formStart";
 import { Button } from "../../ui/Button";
+import { ChangedMeanwhile } from "../../ui/ChangedMeanwhile";
 import { Dialog } from "../../ui/Dialog";
 import { Select, TextArea, TextField } from "../../ui/Field";
 import { FileDrop } from "../../ui/FileDrop";
@@ -301,6 +303,14 @@ export interface Details {
   notes: string;
 }
 const FIRST_COVERS = 8;
+/** The details as the server names them. */
+interface Seen {
+  cover_card_id: number | null;
+  tags: string[];
+  format_label: string;
+  notes: string;
+}
+const seen = ({ cover, tags, format, notes }: Omit<Details, "covers">): Seen => ({ cover_card_id: cover, tags: [...tags], format_label: format, notes });
 
 export function DetailsDialog({ deck, details, known, onClose }: { deck: Place; details: Details; known: readonly string[]; onClose: () => void }) {
   const [{ cover, tags, format, notes }, set] = useState(details);
@@ -308,8 +318,10 @@ export function DetailsDialog({ deck, details, known, onClose }: { deck: Place; 
   const [tag, setTag] = useState("");
   const listId = useId();
   const client = useQueryClient();
+  const form = useFormStart(seen(details), seen({ cover, tags, format, notes }), ({ cover_card_id: other, tags: joined, format_label: label, notes: text }) =>
+    set((before) => ({ ...before, ...(other !== undefined && { cover: other }), ...(joined && { tags: joined }), ...(label !== undefined && { format: label }), ...(text !== undefined && { notes: text }) })));
   const save = useChange({
-    send: (body: { cover_card_id: number | null; tags: string[]; format_label: string; notes: string }, once) =>
+    send: (body: Partial<Seen> & { expected: Partial<Seen> }, once) =>
       take(api.PATCH("/api/v1/decks/{filename}/metadata", { params: at(deck), body, headers: once })),
     refreshes: ["decks"],
     onSaved: (saved) => {
@@ -319,12 +331,21 @@ export function DetailsDialog({ deck, details, known, onClose }: { deck: Place; 
   });
   const has = (one: string) => tags.some((other) => other.toLowerCase() === one.toLowerCase());
   const withTag = () => (tag.trim() && !has(tag.trim()) ? [...tags, tag.trim()] : [...tags]);
+  const submit = () => {
+    if (save.problem?.saved === "unknown") return save.again(); // first it has to be known
+    if (!form.isClear()) return;
+    const now: Seen = { cover_card_id: cover, tags: withTag(), format_label: format.trim(), notes };
+    const changed = form.changed.concat(tag.trim() && !form.changed.includes("tags") ? "tags" : []);
+    const only = (values: Seen): Partial<Seen> => Object.fromEntries(changed.map((key) => [key, values[key]]));
+    if (changed.length === 0) onClose();
+    else save.run({ ...only(now), expected: only(form.live) });
+  };
   const addTag = () => {
     set((before) => ({ ...before, tags: withTag() }));
     setTag("");
   };
   return (
-    <FormDialog open title="Tags, cover, notes" onClose={onClose} onSubmit={() => save.run({ cover_card_id: cover, tags: withTag(), format_label: format.trim(), notes })} submit="Save" busy={save.busy}>
+    <FormDialog open title="Tags, cover, notes" onClose={onClose} onSubmit={submit} submit="Save" busy={save.busy}>
       <fieldset className="decks-covers">
         <legend>Cover</legend>
         <button type="button" className="decks-cover decks-cover--auto" aria-pressed={cover === null} onClick={() => set((before) => ({ ...before, cover: null }))}>Automatic</button>
@@ -361,6 +382,10 @@ export function DetailsDialog({ deck, details, known, onClose }: { deck: Place; 
       </div>
       <TextField label="Format, your own label" value={format} maxLength={100} hint="For example TCG, OCG, Edison or Genesys. Only a label, it does not change the ban list." onChange={(event) => set((before) => ({ ...before, format: event.target.value }))} />
       <TextArea label="Notes" rows={3} value={notes} maxLength={20000} onChange={(event) => set((before) => ({ ...before, notes: event.target.value }))} />
+      <ChangedMeanwhile
+        form={form}
+        fields={{ cover_card_id: ["Cover", (image) => (image === null ? "Automatic" : (details.covers.find((one) => one.image === image)?.name ?? `Card ${image}`))], tags: ["Tags"], format_label: ["Format"], notes: ["Notes"] }}
+      />
       <NotSavedNote change={save} />
     </FormDialog>
   );

@@ -29,7 +29,7 @@ from src.core.models import ApiCard, ApiCardImage, ApiCardSet
 from src.services.catalog_duplicates import DuplicatePasscodeError
 from src.services import catalog_overlay, deck_rules
 from src.services.catalog_base import CatalogGuardError
-from src.services.banlist_service import banlist_service
+from src.services.banlist_service import banlist_service, revision_of
 from src.services.catalog_edits import AlreadyUndone, EditRefused, edited_parts
 from src.services.sources import Unreadable, reason
 from src.services import card_pictures, catalog_migration, updates
@@ -70,6 +70,11 @@ class CardFieldsUpdate(BaseModel):
     linkmarkers: Optional[List[str]] = None
     attribute: Optional[str] = None
     archetype: Optional[str] = None
+
+
+class CardFieldsChange(CardFieldsUpdate):
+    expected: Optional[CardFieldsUpdate] = Field(None, description=(
+        "The values you saw, best of the fields you change. If the card has others by now, nothing is changed: 409"))
 
 
 class CustomCardCreate(CardFieldsUpdate):
@@ -163,6 +168,9 @@ class BanlistSave(BaseModel):
     date: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     type: Optional[Literal["classical", "genesys"]] = None
     max_points: int = Field(100, ge=0)
+    revision: Optional[str] = Field(None, description=(
+        "`revision` of the list you replace; null: there is none with this name. If that is no longer so: 409. "
+        "Leave it out to replace whatever is there"))
 
 
 # --------------------------------------------------------------------------- helpers
@@ -569,15 +577,16 @@ async def undo_card_edit(card_id: int, request: CardEditUndo, language: str = De
 
 
 @router.patch("/db/cards/{card_id}", response_model=EditedCard, dependencies=ADMIN)
-async def update_card_fields(card_id: int, request: CardFieldsUpdate,
+async def update_card_fields(card_id: int, request: CardFieldsChange,
                              language: str = Depends(_language)) -> Any:
     fields = request.model_dump(exclude_unset=True, by_alias=True, mode="json")
+    expected = fields.pop("expected", None)
     if not fields:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No fields to change")
     before = (await _card(card_id, language)).model_dump(mode="json", by_alias=True)
     corrected = await ygo_service.corrected_fields(card_id, language)
     try:
-        card, undo_id = await _saved(language, "Card corrected", lambda: ygo_service.update_card_fields(card_id, fields, language))
+        card, undo_id = await _saved(language, "Card corrected", lambda: ygo_service.update_card_fields(card_id, fields, language, expected))
     except KeyError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card not found in database") from None
     except ValueError as exc:
@@ -881,7 +890,8 @@ async def _banlist(name: str) -> BanListContent:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail="The file of this ban list has another form than the app knows")
     cards = {str(card): str(value) for card, value in content["cards"].items()}
-    return BanListContent(**{key: content[key] for key in BanListContent.model_fields if key in content} | {"cards": cards})
+    return BanListContent(**{key: content[key] for key in BanListContent.model_fields if key in content}
+                          | {"cards": cards, "revision": revision_of(content)})
 
 
 @router.get("/banlists/{name}", response_model=BanListContent, response_model_exclude_unset=True)
@@ -908,7 +918,8 @@ async def save_banlist(name: str, request: BanlistSave) -> BanListContent:
             + ("Points are whole numbers" if by_points else "Use Forbidden, Limited, Semi-Limited or Unlimited")))
     cards = {card: value.strip() if by_points else deck_rules.usual_word(value) for card, value in request.cards.items()}
     await banlist_service.save_banlist(name, cards, date=request.date,
-                                       banlist_type=request.type, max_points=request.max_points)
+                                       banlist_type=request.type, max_points=request.max_points,
+                                       **({"expected": request.revision} if "revision" in request.model_fields_set else {}))
     return await _banlist(f"{name}_{request.date}" if request.date else name)
 
 

@@ -285,9 +285,9 @@ export function Component() {
       <NewDeckDialog from={open?.what === "new" ? open.from : undefined} folder={here} onClose={close} />
       {open?.what === "rename" && <RenameDeckDialog deck={open.deck} onClose={close} />}
       {open?.what === "move" && <MoveDecksDialog decks={open.decks} onClose={close} onMoved={() => setChosen(undefined)} />}
-      {open?.what === "details" && <DetailsDialog deck={open.deck} known={allTags(decks)} details={detailsOf(open.deck, library)} onClose={close} />}
+      {open?.what === "details" && <DetailsDialog deck={open.deck} known={allTags(decks)} details={detailsOf(decks?.find(({ folder, filename }) => folder === open.deck.folder && filename === open.deck.filename) ?? open.deck, library)} onClose={close} />}
       {open?.what === "export" && <ExportDialog deck={open.deck} total={open.deck.total_count} missing={open.deck.summary?.owned?.missing} count={from} onClose={close} />}
-      {open?.what === "folder" && <FolderDialog folder={open.folder} parent={open.parent ?? NO_FOLDER} onClose={close} onSaved={(path) => show({ folder: path })} />}
+      {open?.what === "folder" && <FolderDialog folder={open.folder && (flatFolders(tree ?? []).find(({ path }) => path === open.folder!.path) ?? open.folder)} parent={open.parent ?? NO_FOLDER} onClose={close} onSaved={(path) => show({ folder: path })} />}
       {open?.what === "delete-folder" && <DeleteFolderDialog folder={open.folder} onClose={close} onDeleted={() => show("all")} />}
     </Page>
   );

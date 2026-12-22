@@ -7,7 +7,7 @@ from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.models import (DeckContent, DeckDetail, DeckImportRequest, DeckMetadataRequest, DeckSummaryModel,
-                            FolderDeleteResponse, FolderNodeModel, FolderRenameRequest)
+                            FolderDeleteResponse, FolderNodeModel, FolderRenameRequest, FolderStyleRequest)
 from src.api.models_app import PriceState
 from src.services.deck_proposals import MAX_NAME as MAX_PROPOSED_NAME
 from src.services.deck_suggestions import MAX_AT_ONCE, MAX_CHANGES, MAX_TEXT, DeckChange
@@ -190,6 +190,8 @@ class DeckPage(DeckDetail):
 class DeckDetailsRequest(DeckMetadataRequest):
     banlist: Optional[str] = Field(None, max_length=100, description=(
         "A list, or a family such as `TCG` for its newest list; empty: no list; null: back to never chosen"))
+    expected: Optional[DeckMetadataRequest] = Field(None, description=(
+        "The details you saw, best those you change. If the deck has others by now, nothing is changed: 409"))
 
 
 class DeckSummaryRequest(DeckContent):
@@ -259,10 +261,24 @@ class DeckFolderDeleted(FolderDeleteResponse):
     undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone")
 
 
+class FolderLook(BaseModel):
+    color: Optional[str] = None
+    icon: Optional[str] = None
+    description: Optional[str] = None
+
+
+_LOOK_SEEN = "The look you saw, best of what you change. If the folder has another one by now, nothing is changed: 409"
+
+
+class DeckFolderStyle(FolderStyleRequest):
+    expected: Optional[FolderLook] = Field(None, description=_LOOK_SEEN)
+
+
 class DeckFolderRename(FolderRenameRequest):
     color: Optional[str] = None
     icon: Optional[str] = None
     description: Optional[str] = None
+    expected: Optional[FolderLook] = Field(None, description=_LOOK_SEEN)
 
 
 class DeckFolderChanged(FolderNodeModel):
@@ -439,4 +455,5 @@ class BanListContent(BaseModel):
     type: Optional[str] = Field(None, description="`classical` or `genesys` (points)")
     date: Optional[str] = None
     max_points: Optional[int] = None
+    revision: Optional[str] = Field(None, description="Of exactly this content. Send it when you replace the list")
     cards: Dict[str, str] = Field(..., description="Card id -> Forbidden, Limited, Semi-Limited, or points")

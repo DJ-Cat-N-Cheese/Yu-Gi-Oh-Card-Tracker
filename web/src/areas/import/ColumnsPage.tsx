@@ -4,7 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 
+import { useFormStart } from "../../data/formStart";
 import { Button, ButtonLink } from "../../ui/Button";
+import { ChangedMeanwhile } from "../../ui/ChangedMeanwhile";
 import { Select } from "../../ui/Field";
 import { Fold } from "../../ui/Fold";
 import { Note } from "../../ui/Note";
@@ -18,27 +20,37 @@ import { FIELDS, number, PRESETS, SEPARATORS, titleOf } from "./words";
 export function Component() {
   return (
     <WithDraft title="Columns">
-      {(draft) => draft.csv && draft.state !== "committed" ? <Columns key={JSON.stringify(draft.csv)} draft={draft} csv={draft.csv} /> : (
+      {(draft) => draft.csv && draft.state !== "committed" ? <Columns draft={draft} csv={draft.csv} /> : (
         <Page title="Columns"><Empty icon="file" title={draft.csv ? "This import is saved" : "This file has no columns"} action={<ButtonLink look="main" to={`/import/${draft.id}`}>Back to the import</ButtonLink>} /></Page>
       )}
     </WithDraft>
   );
 }
 
+/** An empty choice says that the file does not have this field; leaving it out would let the server guess again. */
+const mapOf = (csv: Draft["csv"]): Record<string, string> => Object.fromEntries(FIELDS.map(({ id }) => [id, csv?.column_map?.[id] ?? ""]));
+const COLUMNS = Object.fromEntries(FIELDS.map(({ id, label }) => [id, [label, (header: string) => header || "Not in the file"] as const]));
+
 function Columns({ draft, csv }: { draft: Draft; csv: NonNullable<Draft["csv"]> }) {
   const navigate = useNavigate();
   const headers = csv.headers ?? [];
-  const [chosen, setChosen] = useState<Record<string, string>>(csv.column_map ?? {});
+  const live = mapOf(csv);
+  const [typed, setTyped] = useState(live);
+  // What is chosen stays when the file is read another way elsewhere, as long as it still has that column.
+  const chosen = Object.fromEntries(Object.entries(typed).map(([id, header]) => [id, header === "" || headers.includes(header) ? header : live[id]!]));
+  const form = useFormStart(live, chosen, (put) => setTyped({ ...chosen, ...(put as Record<string, string>) }));
   const { data: edited = 0 } = useQuery(countQuery(draft.id, "edited"));
-  const again = useDraftChange(draft.id);
+  const again = useDraftChange(draft.id, (saved) => {
+    if (!saved) return;
+    setTyped(mapOf(saved.csv)); // read another way, all columns are new
+    form.startAnew(mapOf(saved.csv));
+  });
   const read = useDraftChange(draft.id, () => void navigate(`/import/${draft.id}`));
   const discard = edited > 0 && { discard_corrections: true };
   const total = csv.total_rows ?? 0;
-  // An empty choice says that the file does not have this field; leaving it out would let the server guess again.
-  const map = Object.fromEntries(FIELDS.map(({ id }) => [id, chosen[id] ?? ""]));
   const enough = ["name", "set_code", "card_id", "passcode"].some((id) => chosen[id]) || (chosen["set_prefix"] && chosen["card_number"]);
   const select = ({ id, label }: (typeof FIELDS)[number]) => (
-    <Select key={id} label={label} value={chosen[id] ?? ""} onChange={({ target }) => setChosen({ ...chosen, [id]: target.value })}>
+    <Select key={id} label={label} value={chosen[id] ?? ""} onChange={({ target }) => setTyped({ ...chosen, [id]: target.value })}>
       <option value="">Not in the file</option>
       {headers.map((header) => <option key={header} value={header}>{header}</option>)}
     </Select>
@@ -71,9 +83,13 @@ function Columns({ draft, csv }: { draft: Draft; csv: NonNullable<Draft["csv"]> 
         </div>
         {edited > 0 && <Note kind="warn">You corrected {edited === 1 ? "1 row" : `${number(edited)} rows`}. Reading the file again takes that back.</Note>}
         {!enough && <Note kind="warn">Say which column holds the name or the set code.</Note>}
+        <ChangedMeanwhile form={form} fields={COLUMNS} />
         <NotSavedNote change={read} />
         <div className="import-buttons">
-          {enough && <Button look="main" busy={read.busy} onClick={() => read.run({ draft: { csv: { preset: csv.preset ?? "custom", separator, column_map: map, discard_corrections: false, ...discard } } })}>Read all {number(total)} rows</Button>}
+          {enough && <Button look="main" busy={read.busy} onClick={() => {
+            if (read.problem?.saved === "unknown") read.again(); // first it has to be known
+            else if (form.isClear()) read.run({ draft: { csv: { preset: csv.preset ?? "custom", separator, column_map: chosen, discard_corrections: false, ...discard } }, revision: draft.revision });
+          }}>Read all {number(total)} rows</Button>}
           <ButtonLink to={`/import/${draft.id}`}>Back</ButtonLink>
         </div>
       </div>

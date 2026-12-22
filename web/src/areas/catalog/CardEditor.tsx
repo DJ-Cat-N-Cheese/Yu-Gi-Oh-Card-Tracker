@@ -7,10 +7,12 @@ import { ApiError, messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
 import { useChange } from "../../data/change";
 import type { Library } from "../../data/library";
+import { useFormStart } from "../../data/formStart";
 import { filterOptions, LINK_ARROWS } from "../../data/query/filter";
 import { refresh } from "../../data/refresh";
 import { sayDone } from "../../data/undo";
 import { Button, ButtonLink } from "../../ui/Button";
+import { ChangedMeanwhile } from "../../ui/ChangedMeanwhile";
 import { Dialog } from "../../ui/Dialog";
 import { CheckBox, Select, TextArea, TextField } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
@@ -23,7 +25,7 @@ import { RarityStamp, rarityName } from "../../ui/Rarity";
 import { List, Row, Thumb } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { AddPicture } from "./AddPicture";
-import { type Card, type CardChanges, changesOf, type Entry, entryQuery, type FieldName, fieldText, findPrinting, imageOf, imagesOf, mainImage, nameOf, NUMBERS, type Printing, TEXTS, wrongField } from "./data";
+import { type Card, type CardChanges, changesOf, type Entry, entryQuery, type FieldName, fieldText, findPrinting, imageOf, imagesOf, mainImage, nameOf, NUMBERS, type Printing, TEXTS, textsOf, wrongField } from "./data";
 
 const LANGUAGES = new Intl.DisplayNames("en", { type: "language" });
 const FRAMES = ["normal", "effect", "ritual", "fusion", "synchro", "xyz", "link", "normal_pendulum", "effect_pendulum", "ritual_pendulum", "fusion_pendulum", "synchro_pendulum", "xyz_pendulum", "spell", "trap", "token", "skill"];
@@ -150,6 +152,7 @@ function PrintingForm({ library, entry, id, language, to, card, printing }: Abou
   const now: PrintingValues = { set_code: printing.set_code, set_rarity: printing.set_rarity, image_id: imageOf(card, printing), cardmarket_url: printing.cardmarket_url ?? "" };
   const values = { ...now, ...typed };
   const path = { card_id: id, variant_id: printing.variant_id! };
+  const form = useFormStart({ cardmarket_url: now.cardmarket_url }, { cardmarket_url: values.cardmarket_url.trim() }, (put) => setTyped((all) => ({ ...all, ...put })));
   const code = values.set_code.trim();
   const link = values.cardmarket_url.trim();
   const wrong = { code: code === "" ? "Enter the set code." : undefined, link: link !== "" && !/^https:\/\/\S+$/i.test(link) ? "Enter a link that starts with https://" : undefined };
@@ -200,7 +203,7 @@ function PrintingForm({ library, entry, id, language, to, card, printing }: Abou
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (isGood() && isChanged) save.run(changes);
+    if (isGood() && isChanged && form.isClear()) save.run(changes);
   };
   const set = (part: Partial<PrintingValues>) => setTyped({ ...typed, ...part });
   return (
@@ -211,6 +214,7 @@ function PrintingForm({ library, entry, id, language, to, card, printing }: Abou
         <TextField label="Cardmarket link" type="url" inputMode="url" placeholder="Not set" value={values.cardmarket_url} error={checked ? wrong.link : undefined} onChange={({ target }) => set({ cardmarket_url: target.value })} />
       </div>
       <Artworks card={card} extra={added} value={values.image_id} onChange={(image) => set({ image_id: image })} onAdd={() => setAdding(true)} />
+      <ChangedMeanwhile form={form} fields={{ cardmarket_url: ["Cardmarket link"] }} />
       <NotSavedNote change={save} />
       <NotSavedNote change={add} />
       <div className="catalog-actions">
@@ -242,6 +246,11 @@ function PrintingForm({ library, entry, id, language, to, card, printing }: Abou
   );
 }
 
+const LABELS: Record<FieldName, [string]> = {
+  name: ["Name"], type: ["Card type"], frameType: ["Frame"], desc: ["Card text"], typeline: ["Type line"], race: ["Type"], atk: ["ATK"], def: ["DEF"], level: ["Level or rank"],
+  scale: ["Pendulum scale"], linkval: ["Link number"], linkmarkers: ["Link arrows"], attribute: ["Attribute"], archetype: ["Archetype"],
+};
+
 function FieldsForm({ library, id, language, card }: About & { card: Card }) {
   const client = useQueryClient();
   const [typed, setTyped] = useState<Partial<Record<FieldName, string>>>({});
@@ -260,6 +269,7 @@ function FieldsForm({ library, id, language, card }: About & { card: Card }) {
   });
   const valueOf = (name: FieldName) => typed[name] ?? fieldText(card, name);
   const set = (name: FieldName) => (value: string) => setTyped({ ...typed, [name]: value });
+  const form = useFormStart(textsOf(card), { ...textsOf(card), ...typed }, (put) => setTyped((all) => ({ ...all, ...put })));
   const names: FieldName[] = [...TEXTS, ...NUMBERS];
   const changes = changesOf(card, typed);
   const isChanged = Object.keys(changes).length > 0;
@@ -267,9 +277,9 @@ function FieldsForm({ library, id, language, card }: About & { card: Card }) {
     event.preventDefault();
     setChecked(true);
     if (names.some((name) => wrongField(name, valueOf(name)))) {
-      const form = event.currentTarget;
-      requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
-    } else if (isChanged) save.run(changes);
+      const { currentTarget } = event;
+      requestAnimationFrame(() => currentTarget.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+    } else if (isChanged && form.isClear()) save.run({ ...changes, expected: Object.fromEntries(Object.keys(changes).map((name) => [name, card[name as FieldName] ?? null])) });
   };
   const isMonster = /monster|token/i.test(valueOf("type"));
   const isLink = /link/i.test(valueOf("type"));
@@ -314,6 +324,7 @@ function FieldsForm({ library, id, language, card }: About & { card: Card }) {
         </fieldset>
       )}
       <TextArea label="Card text" rows={6} value={valueOf("desc")} onChange={({ target }) => set("desc")(target.value)} />
+      <ChangedMeanwhile form={form} fields={LABELS} />
       <NotSavedNote change={save} />
       <div className="catalog-actions"><Button look="main" type="submit" busy={save.busy} disabled={!isChanged}>Save card</Button></div>
     </form>

@@ -322,6 +322,11 @@ class RemovalList(BaseModel):
     stacks: List[RemovalOut]
 
 
+class RowSeen(BaseModel):
+    revision: int = Field(description="Of the import. Send it with a change that is made from these values")
+    row: RowOut
+
+
 class RowChanged(BaseModel):
     draft: ImportOut
     row: RowOut
@@ -499,6 +504,16 @@ async def open_rows(import_id: str) -> OpenRows:
     Corrected, it can be imported again."""
     name, text = await _do(drafts.import_draft_service.open_rows, import_id)
     return OpenRows(filename=name, text=text)
+
+
+@router.get("/imports/{import_id}/rows/{row_id}", response_model=RowSeen)
+async def get_row(import_id: str, row_id: int) -> RowSeen:
+    """One row, whatever became of it, together with the revision it belongs to."""
+    view = await _do(drafts.import_draft_service.get, import_id)
+    row = next((plan for plan in view.plan.rows if plan.row.id == row_id), None)
+    if row is None:
+        raise _error(404, "not_found", f"row {row_id} is not in this import any more")
+    return RowSeen(revision=view.draft.revision, row=RowOut.of(row, view.draft.order.currency))
 
 
 @router.patch("/imports/{import_id}/rows/{row_id}", response_model=RowChanged)

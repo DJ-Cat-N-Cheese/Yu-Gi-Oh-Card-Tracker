@@ -2236,7 +2236,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Row
+         * @description One row, whatever became of it, together with the revision it belongs to.
+         */
+        get: operations["get_row_api_v1_imports__import_id__rows__row_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6353,6 +6357,11 @@ export interface components {
             /** Max Points */
             max_points?: number | null;
             /**
+             * Revision
+             * @description Of exactly this content. Send it when you replace the list
+             */
+            revision?: string | null;
+            /**
              * Cards
              * @description Card id -> Forbidden, Limited, Semi-Limited, or points
              */
@@ -6414,6 +6423,11 @@ export interface components {
              * @default 100
              */
             max_points: number;
+            /**
+             * Revision
+             * @description `revision` of the list you replace; null: there is none with this name. If that is no longer so: 409. Leave it out to replace whatever is there
+             */
+            revision?: string | null;
         };
         /** BatchAdd */
         BatchAdd: {
@@ -6941,6 +6955,39 @@ export interface components {
              * @description Its printings of which a collection has copies; null: a collection could not be read
              */
             in_collections: string[] | null;
+        };
+        /** CardFieldsChange */
+        CardFieldsChange: {
+            /** Name */
+            name?: string | null;
+            /** Type */
+            type?: string | null;
+            /** Frametype */
+            frameType?: string | null;
+            /** Desc */
+            desc?: string | null;
+            /** Typeline */
+            typeline?: string[] | null;
+            /** Race */
+            race?: string | null;
+            /** Atk */
+            atk?: number | null;
+            /** Def */
+            def?: number | null;
+            /** Level */
+            level?: number | null;
+            /** Scale */
+            scale?: number | null;
+            /** Linkval */
+            linkval?: number | null;
+            /** Linkmarkers */
+            linkmarkers?: string[] | null;
+            /** Attribute */
+            attribute?: string | null;
+            /** Archetype */
+            archetype?: string | null;
+            /** @description The values you saw, best of the fields you change. If the card has others by now, nothing is changed: 409 */
+            expected?: components["schemas"]["CardFieldsUpdate"] | null;
         };
         /**
          * CardFieldsUpdate
@@ -8881,6 +8928,8 @@ export interface components {
              * @description A list, or a family such as `TCG` for its newest list; empty: no list; null: back to never chosen
              */
             banlist?: string | null;
+            /** @description The details you saw, best those you change. If the deck has others by now, nothing is changed: 409 */
+            expected?: components["schemas"]["DeckMetadataRequest"] | null;
         };
         /** DeckDuplicateRequest */
         DeckDuplicateRequest: {
@@ -8980,6 +9029,21 @@ export interface components {
             icon?: string | null;
             /** Description */
             description?: string | null;
+            /** @description The look you saw, best of what you change. If the folder has another one by now, nothing is changed: 409 */
+            expected?: components["schemas"]["FolderLook"] | null;
+        };
+        /** DeckFolderStyle */
+        DeckFolderStyle: {
+            /** Path */
+            path: string;
+            /** Color */
+            color?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Description */
+            description?: string | null;
+            /** @description The look you saw, best of what you change. If the folder has another one by now, nothing is changed: 409 */
+            expected?: components["schemas"]["FolderLook"] | null;
         };
         /** DeckImportOptions */
         DeckImportOptions: {
@@ -9306,6 +9370,22 @@ export interface components {
              * @description Why the file of this deck cannot be read
              */
             unreadable?: string | null;
+        };
+        /** DeckMetadataRequest */
+        DeckMetadataRequest: {
+            /** Favorite */
+            favorite?: boolean | null;
+            /** Tags */
+            tags?: string[] | null;
+            /** Notes */
+            notes?: string | null;
+            /** Format Label */
+            format_label?: string | null;
+            /**
+             * Cover Card Id
+             * @description null resets to the default cover
+             */
+            cover_card_id?: number | null;
         };
         /** DeckMoney */
         DeckMoney: {
@@ -10404,6 +10484,15 @@ export interface components {
              */
             description: string;
         };
+        /** FolderLook */
+        FolderLook: {
+            /** Color */
+            color?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Description */
+            description?: string | null;
+        };
         /** FolderNodeModel */
         FolderNodeModel: {
             /** Path */
@@ -10438,17 +10527,6 @@ export interface components {
             problem?: string | null;
             /** Children */
             children?: components["schemas"]["FolderNodeModel"][];
-        };
-        /** FolderStyleRequest */
-        FolderStyleRequest: {
-            /** Path */
-            path: string;
-            /** Color */
-            color?: string | null;
-            /** Icon */
-            icon?: string | null;
-            /** Description */
-            description?: string | null;
         };
         /** GenesysPoints */
         GenesysPoints: {
@@ -15979,6 +16057,15 @@ export interface components {
             /** Saved By */
             saved_by: string | null;
         };
+        /** RowSeen */
+        RowSeen: {
+            /**
+             * Revision
+             * @description Of the import. Send it with a change that is made from these values
+             */
+            revision: number;
+            row: components["schemas"]["RowOut"];
+        };
         /** RunUpdatesIn */
         RunUpdatesIn: {
             /**
@@ -20320,7 +20407,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CardFieldsUpdate"];
+                "application/json": components["schemas"]["CardFieldsChange"];
             };
         };
         responses: {
@@ -23817,7 +23904,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["FolderStyleRequest"];
+                "application/json": components["schemas"]["DeckFolderStyle"];
             };
         };
         responses: {
@@ -24903,6 +24990,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpenRows"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_row_api_v1_imports__import_id__rows__row_id__get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+                row_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RowSeen"];
                 };
             };
             /** @description The request was refused */

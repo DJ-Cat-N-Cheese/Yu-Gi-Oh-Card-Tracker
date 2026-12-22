@@ -1,6 +1,7 @@
 import type { components } from "../../api/schema";
 import { money } from "../../data/money";
 import { collectionName } from "../../data/openCollection";
+import { plain } from "../../data/reading";
 
 type Schemas = components["schemas"];
 type Draft = Schemas["ImportOut"];
@@ -117,4 +118,6 @@ export const SEPARATORS: Record<string, string> = { ",": "Comma", ";": "Semicolo
 
 /** An amount of the server, as text in the main unit, in cents and back. Not known stays not known. */
 export const centsOf = (text: string | null): number | undefined => (text === null ? undefined : Math.round(Number(text) * 100));
+/** An amount as it is kept, however it was typed; what cannot be read stays as it is. */
+export const typedAmount = ({ value, text }: { value: number | null; text: string }): string => (value === null ? text.trim() : plain(value));
 export const amountOf = (cents: number | null): string | null => (cents === null ? null : (cents / 100).toFixed(2));

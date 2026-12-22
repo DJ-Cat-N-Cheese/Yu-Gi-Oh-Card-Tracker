@@ -30,7 +30,6 @@ from src.api.models import (
     DeckRenameRequest,
     FolderCreateRequest,
     FolderNodeModel,
-    FolderStyleRequest,
     MessageResponse,
     OwnershipResponse,
 )
@@ -42,6 +41,7 @@ from src.api.models_decks import (
     DeckFolderChanged,
     DeckFolderDeleted,
     DeckFolderRename,
+    DeckFolderStyle,
     DeckDetailsRequest,
     DeckImportOptions,
     DeckImportPreview,
@@ -53,6 +53,7 @@ from src.api.models_decks import (
     DeckRestoreRequest,
     CardCopies,
     CardCopiesPage,
+    FolderLook,
     DeckProposal,
     DeckProposalDone,
     DeckProposalInput,
@@ -563,6 +564,7 @@ async def update_deck_metadata(filename: str, request: DeckDetailsRequest, folde
     if not await _io_bound(_deck_exists, folder, filename):
         raise not_found("Deck not found")
     given = request.model_dump(exclude_unset=True)
+    expected = given.pop("expected", None)
     if not given:
         raise bad_request("No changes given")
     if given.get("banlist"):
@@ -573,7 +575,7 @@ async def update_deck_metadata(filename: str, request: DeckDetailsRequest, folde
     changes = {name: value for name, value in given.items() if value is not None or name in ("cover_card_id", "banlist")}
     if "format_label" in changes:
         changes["format_label"] = changes["format_label"].strip()
-    _, undo_id = await _change(common.deck_library().update_details, filename, folder, changes)
+    _, undo_id = await _change(common.deck_library().update_details, filename, folder, changes, expected)
     return DeckInfoChanged(**dict(_summary(await _entry(folder, filename))), undo_id=undo_id)
 
 
@@ -891,15 +893,19 @@ async def create_deck_folder(request: FolderCreateRequest) -> DeckFolderChanged:
     return _changed_node(await _io_bound(library.get_folder_tree), created, undo_id)
 
 
+def _look_seen(expected: Optional[FolderLook]) -> Optional[Dict[str, Any]]:
+    return expected.model_dump(exclude_unset=True) if expected else None
+
+
 @router.patch("/deck-folders", response_model=DeckFolderChanged)
-async def update_deck_folder_style(request: FolderStyleRequest) -> DeckFolderChanged:
+async def update_deck_folder_style(request: DeckFolderStyle) -> DeckFolderChanged:
     """Color, icon and description of a folder."""
     path = _folder(request.path)
     library = common.deck_library()
     existing = await _io_bound(common.persistence_manager().list_deck_groups)
     if path not in existing:
         raise not_found("Folder not found")
-    _, undo_id = await _change(library.set_folder_style, path, request.color, request.icon, request.description)
+    _, undo_id = await _change(library.set_folder_style, path, request.color, request.icon, request.description, _look_seen(request.expected))
     return _changed_node(await _io_bound(library.get_folder_tree), path, undo_id)
 
 
@@ -911,7 +917,7 @@ async def rename_deck_folder(request: DeckFolderRename) -> DeckFolderChanged:
     look = {"color": request.color, "icon": request.icon, "description": request.description}
 
     def rename() -> str:
-        path = library.rename_folder(old, request.new_path)
+        path = library.rename_folder(old, request.new_path, _look_seen(request.expected))
         if any(value is not None for value in look.values()):
             library.set_folder_style(path, **look)
         return path
