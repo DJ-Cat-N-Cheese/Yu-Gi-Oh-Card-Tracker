@@ -153,6 +153,13 @@ def test_a_stack_that_is_gone_says_so(app):
     assert error["code"] == "stack_changed" and "current" not in error
 
 
+def test_a_stack_that_is_only_different_now_is_not_called_gone(app):
+    _change(app, "PATCH", "/entries", {"entry": ENTRY, "changes": {"condition": "Played"}})
+    seen = {"entry": {**ENTRY, "expected_quantity": 2}, "to_storage": "Box"}
+    error = _send(app, "POST", "/entries/move", seen, status=409).json()
+    assert error["code"] == "stack_changed" and "gone" not in error["detail"] and "changed, moved or removed" in error["detail"]
+
+
 def test_what_was_seen_and_is_still_so_is_changed(app):
     seen = {**ENTRY, "expected_quantity": 2}
     assert _change(app, "PATCH", "/entries", {"entry": seen, "changes": {"quantity": 1}})["changed"][0]["quantity"] == 1

@@ -113,6 +113,27 @@ def collection_deleted(gone: str, _change: Any = None) -> None:
             _store({**stored, "collection": now, "former_collections": [name for name in _former(stored) if name != now], "replaced_collection": gone})
 
 
+def storages_renamed(file: str, renamed: Dict[str, Optional[str]]) -> None:
+    """The last choices keep a storage under its new name. Decks do not go on counting only a deleted one, which would be
+    none; the page for new copies says itself that the one chosen for them is gone."""
+    with lock_for(preferences_path()):
+        stored = load_preferences()
+        if open_collection(stored, _files()) != file:
+            return
+        now = dict(stored)
+        for part in ("decks", "new_copies"):
+            chosen = stored.get(part)
+            name = chosen.get("storage") if isinstance(chosen, dict) else None
+            if name in renamed and (renamed[name] or part == "decks"):
+                now[part] = {**chosen, "storage": renamed[name]}
+        recent = stored.get("recent_storages")
+        if isinstance(recent, list):
+            now["recent_storages"] = list(dict.fromkeys(name for one in recent if (name := renamed.get(one, one))))
+        if now != stored:
+            _store(now)
+            live.publish("changes", "changed", {"areas": ["preferences"]})
+
+
 def add_older(found: Dict[str, Any]) -> bool:
     """Take over the choices of the older pages, once. What was chosen here stays, also a choice that was forgotten.
 
@@ -162,3 +183,4 @@ def _store(stored: Dict[str, Any]) -> None:
 persistence.rename_listeners.append(collection_renamed)
 persistence.delete_listeners.append(collection_deleted)
 persistence.merge_listeners.append(merge_undone)
+persistence.storage_listeners.append(storages_renamed)

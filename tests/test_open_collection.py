@@ -5,6 +5,7 @@ import pytest
 from src.api import common
 from src.core import persistence as persistence_module
 from src.core.persistence import PersistenceManager
+from src.services import operations as combined
 from src.services import preferences, scanning
 from tests.scan_helpers import Scanner
 from tests.web_helpers import WEB, server  # noqa: F401
@@ -19,6 +20,7 @@ def web(server, tmp_path, monkeypatch):  # noqa: F811
     files.merge_listeners.append(preferences.merge_undone)
     scan = Scanner(tmp_path / "scan").session
     monkeypatch.setattr(scanning, "scan_session", scan)
+    files.storage_listeners += [preferences.storages_renamed, scanning._storages_renamed]
     scan.open_collection = lambda: preferences.where_cards_go().collection
     files.rename_listeners.append(scanning._collection_renamed)
     files.merge_listeners.append(scanning._merged)
@@ -227,3 +229,63 @@ def test_a_change_for_a_collection_that_is_gone_is_refused(web, method, path, bo
     detail = web(method, f"/collections/beta.json{path}", body, 404)["detail"]
     assert "The collection 'beta' was deleted or renamed." in str(detail)
     assert before == {name: web("GET", f"/collections/{name}.json") for name in ("Alpha", "Gamma")}
+
+
+# --------------------------------------------------------------------------- the storage chosen for new cards
+@pytest.fixture
+def boxes(web, monkeypatch):
+    """The open collection with two storages. "Old" is chosen everywhere, and a scanned card waits to go there."""
+    monkeypatch.setattr(combined.operations, "store", common.persistence)
+    choose(web, "beta")
+    for name in ("Old", "Other"):
+        web("POST", "/collections/beta.json/storage", {"name": name, "type": "Box"}, 201)
+    web("POST", "/collections/Alpha.json/storage", {"name": "Old", "type": "Box"}, 201)
+    web("PATCH", "/preferences", {"decks": {"storage": "Old", "banlist": "TCG"}, "new_copies": {"storage": "Old"}, "recent_storages": ["Other", "Old"]})
+    web("PATCH", "/scan/session", {"defaults": {"storage": "Old"}})
+    scan = scanning.scan_session
+    with scan.change() as draft:
+        for name, state in (("ready", "ready"), ("asked", "needs_review"), ("elsewhere", "ready")):
+            draft.add(name, state=state, storage="Other" if name == "elsewhere" else "Old")
+    return web
+
+
+def places(web):
+    now, scan = web("GET", "/preferences"), scanning.scan_session
+    return {"decks": now["decks"].get("storage"), "new": now["new_copies"]["storage"], "recent": now["recent_storages"], "scans": scan.state.settings.defaults.storage,
+            "cards": [scan.item(name).storage for name in ("ready", "asked", "elsewhere")]}
+
+
+OLD = {"decks": "Old", "new": "Old", "recent": ["Other", "Old"], "scans": "Old", "cards": ["Old", "Old", "Other"]}
+NEW = {"decks": "New", "new": "New", "recent": ["Other", "New"], "scans": "New", "cards": ["New", "New", "Other"]}
+
+
+def test_everything_that_goes_to_a_storage_follows_its_new_name_and_undo(boxes):
+    assert places(boxes) == OLD
+    done = boxes("PATCH", "/collections/beta.json/storage/Old?response=summary", {"name": "New"})
+    assert places(boxes) == NEW and boxes("GET", "/preferences")["decks"]["banlist"] == "TCG"
+    boxes("POST", "/undo", {"operation_id": done["undo_id"]})
+    assert places(boxes) == OLD
+
+
+def test_the_storage_of_another_collection_is_another_one(boxes):
+    boxes("PATCH", "/collections/Alpha.json/storage/Old", {"name": "New"})
+    assert places(boxes) == OLD
+
+
+def test_cards_for_a_deleted_storage_keep_its_name_so_that_the_page_asks(boxes):
+    boxes("DELETE", "/collections/beta.json/storage/Old")
+    assert places(boxes) == {**OLD, "decks": None, "recent": ["Other"]}
+
+
+def test_waiting_cards_go_where_those_of_a_deleted_storage_went(boxes):
+    boxes("DELETE", "/collections/beta.json/storage/Old?remap_to=Other")
+    now = places(boxes)
+    assert now["scans"] == "Other" and now["cards"] == ["Other"] * 3
+
+
+def test_undo_of_an_edit_brings_a_card_back_into_the_renamed_storage(boxes):
+    scan = scanning.scan_session
+    scan.edit(["ready"], {"storage": "Other"})
+    boxes("PATCH", "/collections/beta.json/storage/Old", {"name": "New"})
+    scan.undo()
+    assert scan.item("ready").storage == "New"
