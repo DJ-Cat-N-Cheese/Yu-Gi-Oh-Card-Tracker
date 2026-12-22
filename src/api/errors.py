@@ -1,10 +1,12 @@
-"""One shape for every API error: ``{detail, code, field?, current?}``.
+"""One shape for every API error: ``{detail, code, field?, fields?, problems?, current?}``.
 
 ``code`` is stable and meant for programs; ``detail`` is text for people (a
 list of problems for a request that fails validation, as before). ``field``
 names the input that caused the error and ``current`` carries the present state
 after a conflict. Routes raise :class:`ApiError` for a specific code; a plain
-``HTTPException`` gets the general code of its status.
+``HTTPException`` gets the general code of its status. Routes that answer with
+an object as ``detail`` keep it, for agents that read it; its ``code``,
+``field``, ``fields``, ``problems`` and ``current`` are repeated at the top.
 """
 
 from __future__ import annotations
@@ -41,6 +43,10 @@ STATUS_CODES = {
 SECRET_INPUT_PREFIX = "/api/v1/session"
 
 
+# Copied from an object in ``detail`` to the top of the answer.
+LIFTED = ("code", "field", "fields", "problems", "current")
+
+
 class ValidationIssue(BaseModel):
     """One problem in a request that failed validation."""
 
@@ -53,6 +59,8 @@ class ErrorResponse(BaseModel):
     detail: Union[str, List[ValidationIssue], Dict[str, Any]] = Field(..., description="Text for people")
     code: str = Field(..., description="Stable identifier for programs")
     field: Optional[str] = Field(None, description="The input that caused the error")
+    fields: Optional[List[str]] = Field(None, description="The inputs that caused the error, if several")
+    problems: Optional[List[str]] = Field(None, description="Each reason as a sentence for people")
     current: Optional[Any] = Field(None, description="The present state, after a conflict")
 
 
@@ -75,7 +83,11 @@ class ApiError(HTTPException):
 
 def error_body(status_code: int, detail: Any, code: Optional[str] = None, *, field: Optional[str] = None,
                current: Any = None) -> Dict[str, Any]:
-    body: Dict[str, Any] = {"detail": detail, "code": code or STATUS_CODES.get(status_code, f"http_{status_code}")}
+    body: Dict[str, Any] = {"detail": detail, "code": STATUS_CODES.get(status_code, f"http_{status_code}")}
+    if isinstance(detail, dict):
+        body.update({key: detail[key] for key in LIFTED if detail.get(key) is not None})
+    if code is not None:
+        body["code"] = code
     if field is not None:
         body["field"] = field
     if current is not None:

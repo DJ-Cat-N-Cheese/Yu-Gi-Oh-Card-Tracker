@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional
 from fastapi import HTTPException, Query, status
 
 from src.api.common import _io_bound, make_router
+from src.api.models_history import HistoryStatus
 from src.core.audit import audit
 
 router = make_router("history")
@@ -52,8 +53,8 @@ async def list_history(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid filter: {exc}") from exc
 
 
-@router.get("/history/status", response_model=Dict[str, Any])
-async def history_status() -> Dict[str, Any]:
+@router.get("/history/status", response_model=HistoryStatus)
+async def history_status() -> Any:
     """Health of the audit log: entries waiting to be written and recent failures."""
     return await _io_bound(audit.status)
 

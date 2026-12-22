@@ -15,7 +15,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 DIST_DIR = Path(__file__).resolve().parent / "dist"
 IMMUTABLE = "public, max-age=31536000, immutable"  # assets/: the name changes with the content
 REVALIDATE = "no-cache"
-# A missing file is an error; anything else that is not a file is a page of the app.
+# A missing file at the top is an error. Below that, names in page addresses may end like a file:
+# /storage/Holos.jpg is the storage "Holos.jpg".
 FILE_SUFFIXES = {".js", ".css", ".map", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff2", ".webmanifest",
                  ".txt", ".xml", ".php"}
 NOT_BUILT = """<!doctype html><html lang="en"><meta charset="utf-8"><title>OpenYuGi</title>
@@ -50,7 +51,8 @@ def app_page(path: str) -> Response:
     built = _built_file(path) if path else None
     if built is not None and built.name != "index.html":
         return FileResponse(built, headers={"Cache-Control": IMMUTABLE if path.startswith("assets/") else REVALIDATE})
-    if path.startswith((".well-known/", "assets/")) or os.path.splitext(path)[1].lower() in FILE_SUFFIXES:
+    missing_file = "/" not in path and os.path.splitext(path)[1].lower() in FILE_SUFFIXES
+    if missing_file or path.startswith((".well-known/", "assets/", "images/")):
         raise HTTPException(404)
     index = _built_file("index.html")
     if index is None:

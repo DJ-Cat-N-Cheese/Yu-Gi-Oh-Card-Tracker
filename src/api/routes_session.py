@@ -9,50 +9,23 @@ scope, can neither end sessions nor change the password.
 from __future__ import annotations
 
 import asyncio
-from typing import List, Optional
+from typing import List
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from pydantic import BaseModel, Field
 
 from src.api.auth import PRINCIPAL_STATE_ATTR, Principal, public_route, require_scope
 from src.api.common import _io_bound
 from src.api.errors import ApiError
-from src.services.auth_service import MAX_PASSWORD_LENGTH, MAX_USERNAME_LENGTH, auth_service
+from src.api.models_session import (
+    AccountChangeRequest, DeviceSession, SessionsEnded, SessionState, SignInRequest,
+)
+from src.services.auth_service import auth_service
 from src.web import sessions
 from src.web.session_cookie import clear_session_cookie, set_session_cookie
 
 FAILED_SIGN_IN_DELAY_SECONDS = 1.0  # makes guessing slower without blocking other requests
 
 public_router = APIRouter(prefix="/api/v1", tags=["session"], dependencies=[Depends(public_route)])
-
-
-class SignInRequest(BaseModel):
-    username: str = Field(..., max_length=4 * MAX_USERNAME_LENGTH)
-    password: str = Field(..., max_length=8 * MAX_PASSWORD_LENGTH)
-
-
-class SessionState(BaseModel):
-    signed_in: bool
-    username: Optional[str] = None
-
-
-class DeviceSession(BaseModel):
-    id: str
-    device: str = Field(..., description="Browser and system, e.g. `Safari on iPhone`")
-    created_at: str
-    last_used_at: str
-    current: bool = Field(..., description="The session of this request")
-
-
-class SessionsEnded(BaseModel):
-    ended: int
-
-
-class AccountChangeRequest(BaseModel):
-    current_password: str = Field(..., max_length=8 * MAX_PASSWORD_LENGTH)
-    username: str = Field(..., max_length=4 * MAX_USERNAME_LENGTH)
-    new_password: Optional[str] = Field(None, max_length=8 * MAX_PASSWORD_LENGTH,
-                                        description="Leave out to keep the password")
 
 
 def _client(request: Request) -> str:

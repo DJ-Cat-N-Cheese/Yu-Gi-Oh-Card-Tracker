@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+from src.api.errors import error_body
 from src.services import storage
 from src.services.image_manager import image_manager
 from src.services.ygo_api import ygo_service
@@ -145,6 +146,12 @@ def test_missing_files_are_not_answered_with_the_app(server, dist):
     client = server.browser(signed_in=False)
     for path in ("/assets/old-version.js", "/assets/x", "/images/1.jpg", "/favicon.ico", "/.well-known/x", "/a.map"):
         assert client.get(path).status_code == 404, path
+
+
+def test_a_page_address_may_end_like_a_file(server, dist):
+    client = server.browser(signed_in=False)
+    for path in ("/storage/Holos.jpg", "/decks/Locals/version.txt"):
+        assert client.get(path).headers["content-type"].startswith("text/html"), path
 
 
 @pytest.mark.parametrize("path", ["/%2e%2e/secret.txt", "/..%2fsecret.txt", "/assets/..%2f..%2fsecret.txt",
@@ -304,3 +311,12 @@ def test_an_unexpected_error_does_not_reveal_anything(server, monkeypatch):
     response = TestClient(server.app, raise_server_exceptions=False).get("/api/v1/keys", headers=admin)
     assert response.status_code == 500
     assert response.json() == {"detail": "Internal server error", "code": "internal_error"}
+
+
+def test_an_object_as_detail_keeps_its_form_and_lifts_the_code():
+    detail = {"code": "missing_values", "message": "Two prices are missing", "fields": ["price"],
+              "problems": ["Pack 1 has no price"], "packs": 2}
+    assert error_body(422, detail) == {"detail": detail, "code": "missing_values", "fields": ["price"],
+                                       "problems": ["Pack 1 has no price"]}
+    assert error_body(409, {"message": "x"})["code"] == "conflict"
+    assert error_body(409, {"code": "inner"}, "own")["code"] == "own"
