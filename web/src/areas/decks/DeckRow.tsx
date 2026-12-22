@@ -5,7 +5,7 @@ import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
 import { MenuButton, type MenuEntry } from "../../ui/Menu";
 import { ButtonLink } from "../../ui/Button";
-import { changedDay, deckAddress, folderName, type Summary } from "./data";
+import { changedDay, deckAddress, folderName, playAddress, type Summary } from "./data";
 import type { DeckItem } from "./deckList";
 import { verdict } from "./rules";
 
@@ -46,7 +46,7 @@ export function DeckRow({ deck, tiles, select, entries, onFavorite, onTag }: Dec
       )}
       {!select && (
         <div className="decks-deck-do">
-          <ButtonLink small to={`/playtest?deck=${encodeURIComponent(deck.folder === "main" ? deck.filename : `${deck.folder}/${deck.filename}`)}`} aria-label={`Play ${name}`}><Icon name="play" />Play</ButtonLink>
+          <ButtonLink small to={playAddress(deck)} aria-label={`Play ${name}`}><Icon name="play" />Play</ButtonLink>
           <MenuButton label={`More for ${name}`} entries={entries} />
         </div>
       )}
@@ -107,12 +107,12 @@ function About({ deck, summary, tiles }: { deck: DeckItem; summary: Summary; til
 
 const KINDS = [["monsters", "monsters"], ["spells", "spells"], ["traps", "traps"]] as const;
 
-/** Monsters, spells and traps of the Main Deck, as a bar and as numbers. */
-export function Kinds({ counts }: { counts: Summary["counts"] }) {
+/** Monsters, spells and traps of the Main Deck, as numbers and, unless there is a bar already, as a bar. */
+export function Kinds({ counts, bar = true }: { counts: Summary["counts"]; bar?: boolean }) {
   const all = KINDS.map(([key, word]) => ({ key, word, number: counts[key] }));
   return (
     <span className="decks-deck-kinds">
-      <span className="decks-deck-bar" aria-hidden="true">{all.map(({ key, number }) => number > 0 && <span key={key} className={`decks-deck-kind--${key}`} style={{ flexGrow: number }} />)}</span>
+      {bar && <span className="decks-deck-bar" aria-hidden="true">{all.map(({ key, number }) => number > 0 && <span key={key} className={`decks-deck-kind--${key}`} style={{ flexGrow: number }} />)}</span>}
       {all.map(({ key, word, number }) => <span key={key} data-tip={word} className="decks-deck-kind"><i className={`decks-deck-kind--${key}`} aria-hidden="true" />{number}<span className="sr"> {word}</span></span>)}
     </span>
   );

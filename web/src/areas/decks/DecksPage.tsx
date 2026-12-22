@@ -22,11 +22,11 @@ import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { useDeckChoices } from "./choices";
-import { deckAddress, deckName, decksCounted, decksQuery, folderName, foldersQuery, type Place, sayDeleted } from "./data";
+import { deckAddress, playAddress, deckName, decksCounted, decksQuery, folderName, foldersQuery, type Place, sayDeleted } from "./data";
 import { DetailsDialog, ExportDialog, failedText, MoveDecksDialog, NewDeckDialog, RenameDeckDialog } from "./DeckDialogs";
 import { DeckRow, STAR } from "./DeckRow";
 import { allTags, type DeckFilter, type DeckItem, flatFolders, folderColor, type FolderNode, NO_FOLDER, selectDecks, type Sort, SORTS } from "./deckList";
-import { DeleteFolderDialog, FolderDialog } from "./FolderDialogs";
+import { DeleteFolderDialog, FolderDialog, useDeleteFolder } from "./FolderDialogs";
 
 type Open =
   | { what: "new"; from: "empty" | "file" | "link" }
@@ -83,7 +83,7 @@ function useDeckFilter() {
   return {
     filter,
     typed,
-    tiles: look ? look === "tiles" : window.matchMedia("(max-width: 699px)").matches,
+    tiles: look === "tiles",
     setLook: (next: "tiles" | "list") => put((address) => address.set("look", next)),
     search: setTyped,
     showAll: () => {
@@ -140,6 +140,8 @@ export function Component() {
     },
   });
 
+  const emptyFolder = useDeleteFolder(() => show("all"));
+
   const shown = useMemo(() => {
     const nameOf = (id: number) => {
       const card = library?.cardOf.get(id);
@@ -174,6 +176,7 @@ export function Component() {
 
   const entries = (deck: DeckItem): MenuEntry[] => [
     { label: "Open", icon: "edit", to: deckAddress(deck) },
+    { label: "Playtest", icon: "play", to: playAddress(deck) },
     { label: "Tags, cover, notes", icon: "tag", onSelect: () => setOpen({ what: "details", deck }) },
     { label: "Rename", icon: "edit", onSelect: () => setOpen({ what: "rename", deck }) },
     { label: "Duplicate", icon: "copies", onSelect: () => duplicate.run(deck) },
@@ -182,7 +185,7 @@ export function Component() {
     "line",
     { label: "Delete", icon: "trash", danger: true, onSelect: () => remove.run([deck]) },
   ];
-  const removeFolder = (folder: FolderNode) => setOpen({ what: "delete-folder", folder });
+  const removeFolder = (folder: FolderNode) => (folder.total_count === 0 ? emptyFolder.remove.run({ folder, mode: "move_to_main" }) : setOpen({ what: "delete-folder", folder }));
   const filtered = filter.text !== "" || filter.view !== "all" || filter.tags.length > 0;
 
   return (
@@ -202,6 +205,8 @@ export function Component() {
         <NotSavedNote change={favorite} />
         <NotSavedNote change={duplicate} />
         <NotSavedNote change={remove} />
+        <NotSavedNote change={emptyFolder.remove} />
+        <NotSavedNote change={emptyFolder.bringBack} />
       </div>
       <div className="decks-top">
         <SearchInput label="Search decks" value={typed} onChange={search} />
@@ -254,6 +259,7 @@ export function Component() {
         </Chips>
       )}
       <span className="sr" role="status">{filtered && `${decksCounted(shown.length)} shown`}</span>
+      {shown.length > 0 && !tiles && <div className="decks-head" aria-hidden="true"><span>Deck</span><span>What is in it</span><span>Key cards</span><span>Rules</span><span>Yours</span></div>}
       {shown.length > 0 ? (
         <ul className={tiles ? "decks decks--tiles" : "decks"} aria-label="Decks">
           {shown.map((deck) => (

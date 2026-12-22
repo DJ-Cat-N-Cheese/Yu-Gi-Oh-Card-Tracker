@@ -24,13 +24,14 @@ test("shows the deck and passes the checks", async ({ page }) => {
 
 test("cards are added, counted, moved and saved; Undo takes a step back", async ({ page }) => {
   const folder = await openDeck(page, "Lantern", [1002, 1003, 1004]);
-  if (isPhone(page)) await page.getByRole("button", { name: "Add cards" }).click();
+  const inWindow = page.viewportSize()!.width < 1100;
+  if (inWindow) await page.getByRole("button", { name: "Add cards" }).click();
   await page.getByRole("searchbox", { name: "Find a card" }).or(page.getByLabel("Find a card")).first().fill("Knight 13");
   await page.getByRole("button", { name: "Look in all cards" }).click();
   await page.getByRole("button", { name: /^Add .*Knight 13$/ }).click();
   await shot(page, "editor-add");
   await page.getByLabel("Find a card").press("Enter");
-  if (isPhone(page)) await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  if (inWindow) await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
   await expect(card(page, 13)).toHaveAccessibleName(/2 copies/);
   await saved(page);
   expect((await savedDeck(page, folder, "Lantern")).main).toEqual([1002, 1003, 1004, 1013, 1013]);
@@ -103,6 +104,19 @@ test("not saved: the page goes back to what the server has and says why", async 
   await page.keyboard.press("+");
   await expect(page.getByText(/The disk is full/)).toBeVisible();
   await expect(card(page, 3)).toHaveAccessibleName(/1 copy/);
+});
+
+test("the deck stays on the page when loading it again fails", async ({ page }) => {
+  await openDeck(page, "Lantern", [1002, 1003]);
+  let failed = 0;
+  await page.route("**/api/v1/decks/Lantern.ydk?**", (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    failed++;
+    return route.fulfill({ status: 500, json: { detail: "broken" } });
+  });
+  await change(page, "PATCH", "/decks/Lantern.ydk/metadata?folder=" + encodeURIComponent(decodeURIComponent(page.url().split("/").at(-2)!)), { notes: "from elsewhere" });
+  await expect.poll(() => failed, { timeout: 20_000 }).toBeGreaterThan(0);
+  await expect(card(page, 3)).toBeVisible();
 });
 
 test("a ban list is chosen for the deck and kept", async ({ page }) => {

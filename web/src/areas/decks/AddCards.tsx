@@ -106,8 +106,8 @@ export function AddCards({ library, cards, look, limits, locked, search, onSearc
             </>
           );
           return drag
-            ? <BoardCard key={card} id={`add:${image}`} name={name} picture={<img className="decks-lifted" src={cardPicture(image)} alt="" />}>{inside}</BoardCard>
-            : <li key={card}>{inside({})}</li>;
+            ? <BoardCard key={image} id={`add:${image}`} name={name} picture={<img className="decks-lifted" src={cardPicture(image)} alt="" />}>{inside}</BoardCard>
+            : <li key={image}>{inside({})}</li>;
         })}
       </ul>
       {shown < total && <Button wide onClick={() => setMore({ for: filter, count: shown + FIRST })}>Show more, {(total - shown).toLocaleString("en-US")} left</Button>}

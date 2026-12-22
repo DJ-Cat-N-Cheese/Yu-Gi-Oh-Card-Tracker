@@ -2,7 +2,7 @@ import "./decks.css";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 
 import { api, take } from "../../api/client";
 import { ApiError, messageOf } from "../../api/errors";
@@ -22,10 +22,11 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { isOpen, say, sayInstead } from "../../ui/say";
 import { Tabs } from "../../ui/Tabs";
+import { useAddressTab } from "../../ui/useAddressTab";
 import { AddCards, type AddSearch, FIRST_SEARCH } from "./AddCards";
 import { CardWindow, type OpenCard } from "./CardWindow";
 import { useDeckChoices } from "./choices";
-import { banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, NO_STORAGE, type Place, placeOf, sayDeleted, type Summary, summaryQuery } from "./data";
+import { banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, NO_STORAGE, type Place, placeOf, playAddress, sayDeleted, type Summary, summaryQuery } from "./data";
 import { add, type Changed, lookIn, missingPerStack, move, reorder, type Section, setCopies, sorted, stacks } from "./deck";
 import { DeckBoard, type Moving, readStack, SECTION_NAMES } from "./DeckBoard";
 import { DetailsDialog, ExportDialog, MoveDecksDialog, RenameDeckDialog } from "./DeckDialogs";
@@ -46,8 +47,9 @@ export function Component() {
   if (error instanceof ApiError && error.status === 404) {
     return <Page title={name}><Empty icon="decks" title="There is no such deck" action={<ButtonLink look="main" to="/decks">All decks</ButtonLink>}>It was deleted, moved or renamed.</Empty></Page>;
   }
-  const failed = deck ? noLibrary : (error ?? noLibrary);
-  if (failed) {
+  const failed = error ?? noLibrary;
+  // What is there stays: it may have changes that are not saved yet.
+  if (failed && !(deck && library)) {
     const again = () => {
       retry();
       void refetch();
@@ -68,15 +70,13 @@ const watchWide = (listener: () => void) => {
 };
 
 const TABS = ["deck", "hand", "pull", "stats"] as const;
-type Tab = (typeof TABS)[number];
 type Open = "adding" | "rename" | "move" | "details" | "export" | "list" | "save-list" | "count";
 
 function Editor({ place, deck, library }: { place: Place; deck: Deck; library: Library }) {
   const client = useQueryClient();
   const go = useNavigate();
   const wide = useSyncExternalStore(watchWide, () => media().matches);
-  const [params, setParams] = useSearchParams();
-  const tab = TABS.find((one) => one === params.get("tab")) ?? "deck";
+  const [tab, setTab] = useAddressTab(TABS, "deck");
   const choices = useDeckChoices();
   const { from } = choices;
   const { collection, storage } = from;
@@ -176,14 +176,9 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
   const rules = summary && verdict(summary.legality);
   const listChosen = summary?.legality.banlist ?? undefined;
   const close = () => setOpen(undefined);
-  const setTab = (next: Tab) =>
-    setParams((before) => {
-      const address = new URLSearchParams(before);
-      if (next === "deck") address.delete("tab");
-      else address.set("tab", next);
-      return address;
-    }, { replace: true, preventScrollReset: true });
   const panel = <AddCards library={library} cards={cards} look={look} limits={limits} locked={locked} search={search} onSearch={setSearch} onAdd={(passcode, section) => addCard(passcode, section)} drag={wide} />;
+  /** Beside the deck there is room to look for cards; the other tabs use the whole width. */
+  const beside = wide && tab === "deck";
   const total = cards.main.length + cards.extra.length + cards.side.length;
 
   return (
@@ -200,7 +195,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
         <>
           <IconButton icon="undo" label="Undo" disabled={!state.undo || locked} onClick={() => state.undo?.()} />
           {!wide && <Button look="main" onClick={() => setOpen("adding")}><Icon name="plus" />Add cards</Button>}
-          <ButtonLink to={`/playtest?deck=${encodeURIComponent(place.folder === "main" ? place.filename : `${place.folder}/${place.filename}`)}`}><Icon name="play" />Playtest</ButtonLink>
+          <ButtonLink to={playAddress(place)}><Icon name="play" />Playtest</ButtonLink>
           <MenuButton
             label="More"
             entries={[
@@ -239,8 +234,8 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
         {notCounted && !summary && <Note kind="warn">The deck could not be counted. {messageOf(notCounted)}</Note>}
       </div>
       <Board onDrop={onDrop} areaName={(area) => SECTION_NAMES[area as Section] ?? area}>
-        <div className={wide ? "decks-editor" : undefined}>
-          {wide && <section className="decks-side" aria-label="Add cards"><h2>Add cards</h2>{panel}</section>}
+        <div className={beside ? "decks-editor" : undefined}>
+          {beside && <section className="decks-side" aria-label="Add cards"><h2>Add cards</h2>{panel}</section>}
           <div className="decks-main">
             <Tabs
               label="About the deck"
@@ -259,6 +254,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
                       )}
                       <DeckBoard
                         cards={cards}
+                        kinds={summary && <Kinds counts={summary.counts} bar={false} />}
                         look={look}
                         limits={limits}
                         missing={missing}

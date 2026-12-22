@@ -17,11 +17,12 @@ test("says what is in a deck, and passes the checks", async ({ page }) => {
   await expect(row(page, "Lantern")).toContainText("2 / 41");
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
-  await shot(page, "decks");
-  if (isPhone(page)) await page.getByRole("radio", { name: "List" }).click({ force: true });
   await expect(row(page, "Lantern")).toContainText("Try a third Oracle.");
+  await shot(page, "decks");
+  await page.getByRole("radio", { name: "Tiles" }).click({ force: true });
+  await expect(row(page, "Lantern")).not.toContainText("Try a third Oracle.");
   await expectNoSidewaysScroll(page);
-  await shot(page, "decks-list");
+  await shot(page, "decks-tiles");
 });
 
 test("a new deck opens; a name that is taken is refused with the reason", async ({ page }) => {
@@ -111,6 +112,19 @@ test("a folder is made, changed and deleted; its decks stay unless that is chose
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByText("Undone", { exact: true }).last()).toBeVisible();
   await expect(page.getByRole("button", { name: `${folder} 1` })).toBeVisible();
+});
+
+test("an empty folder is deleted without a question and comes back with Undo", async ({ page }) => {
+  const folder = await ownDecks(page, []);
+  await open(page, folder);
+  await page.getByRole("button", { name: `Folder ${folder}` }).click();
+  await page.getByRole("menuitem", { name: "Delete folder" }).click();
+  await expect(page.getByText(`${folder} deleted`, { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: /Delete the folder/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: `${folder} 0` })).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.getByRole("button", { name: `${folder} 0` }).click();
+  await expect(page.getByText("For the store")).toBeVisible();
 });
 
 test("a list that cannot be loaded says so and can be tried again", async ({ page }) => {

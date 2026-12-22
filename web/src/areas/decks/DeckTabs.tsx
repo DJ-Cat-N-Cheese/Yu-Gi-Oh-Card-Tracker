@@ -16,7 +16,7 @@ import { CardPicture } from "./DeckBoard";
 import { Kinds } from "./DeckRow";
 import { drawOne, inHand, leftInDeck, mulligan, newHand, type TestHand } from "./testHand";
 
-const percent = (chance: number | null | undefined) => (chance === null || chance === undefined ? "-" : `${Math.round(chance * 100)} %`);
+const percent = (chance: number | null | undefined) => (chance === null || chance === undefined ? "-" : `${(chance * 100).toFixed(1)} %`);
 
 export function TestHandTab({ main, hand, onHand, look, summary }: { main: readonly number[]; hand: TestHand | undefined; onHand: (hand: TestHand) => void; look: Look; summary: Summary | undefined }) {
   if (main.length === 0) return <Empty icon="cards" title="No cards to draw">Put cards into the Main Deck first.</Empty>;
@@ -48,11 +48,14 @@ export function TestHandTab({ main, hand, onHand, look, summary }: { main: reado
         </>
       ) : <p className="small">Five cards from the Main Deck, shuffled anew each time.</p>}
       {chances && (
-        <dl className="decks-facts" aria-label="Chances">
-          <dt>At least one monster in the first {chances.cards}</dt><dd>{percent(chances.monster)}</dd>
-          <dt>At least one spell or trap</dt><dd>{percent(chances.spell_or_trap)}</dd>
-          <dt>At least one hand trap</dt><dd>{percent(chances.hand_trap)}</dd>
-        </dl>
+        <section aria-label="Chances">
+          <h2>In the first {chances.cards} cards</h2>
+          <dl className="decks-chances">
+            <div><dt>At least 1 monster</dt><dd>{percent(chances.monster)}</dd></div>
+            <div><dt>At least 1 spell or trap</dt><dd>{percent(chances.spell_or_trap)}</dd></div>
+            <div><dt>At least 1 hand trap</dt><dd>{percent(chances.hand_trap)}</dd></div>
+          </dl>
+        </section>
       )}
     </div>
   );

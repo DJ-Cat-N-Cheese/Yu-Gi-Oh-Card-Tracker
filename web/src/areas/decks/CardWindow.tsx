@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { cardAddress } from "../../data/addresses";
 import { manifestQuery, textsQuery } from "../../data/catalog";
 import { copyWords, stacksOfCard } from "../../data/copies";
-import { type Library, traitsOf } from "../../data/library";
+import { entryOf, type Library, traitsOf } from "../../data/library";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Icon } from "../../ui/Icon";
@@ -67,7 +67,7 @@ function Inside({ card: { section, passcode }, name, count, library, look, limit
         </div>
         {text && <p className="decks-text">{text}</p>}
         <h3>{owned > 0 ? `You own ${owned}` : "You have no copy of this card"}</h3>
-        <ul className="decks-owned">{own.map((stack) => <li key={stack}><b>{stacks.quantity[stack]}×</b> {stacks.code[stack]}, {copyWords(traitsOf(library, stack))}</li>)}</ul>
+        <ul className="decks-owned">{own.map((stack) => <li key={JSON.stringify(entryOf(library, stack))}><b>{stacks.quantity[stack]}×</b> {stacks.code[stack]}, {copyWords(traitsOf(library, stack))}</li>)}</ul>
       </div>
     </div>
   );

@@ -8,7 +8,12 @@
 .decks { margin: 0; padding: 0; list-style: none; }
 .decks-deck {
   position: relative; display: grid; align-items: center; gap: 6px 18px; padding: 18px 0; border-top: 1px solid var(--line);
-  grid-template-columns: 46px minmax(130px, 1fr) minmax(180px, 1.5fr) 230px minmax(110px, .8fr) 124px auto;
+  grid-template-columns: 46px minmax(130px, 1fr) minmax(180px, 1.5fr) 230px minmax(110px, .8fr) 124px 132px;
+}
+.decks-head { display: none; color: var(--mute); font-size: var(--t-small); }
+@media (min-width: 1241px) {
+  .decks-head { display: grid; gap: 18px; padding-bottom: 8px; border-bottom: 1px solid var(--line); grid-template-columns: 46px minmax(130px, 1fr) minmax(180px, 1.5fr) 230px minmax(110px, .8fr) 124px 132px; }
+  .decks-head > :first-child { grid-column: 1 / 3; }
 }
 .decks-deck:first-child { border-top: 0; }
 .decks-deck p, .decks-deck small { margin: 0; color: var(--mute); font-size: var(--t-small); }
@@ -75,7 +80,10 @@
   .decks--tiles { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .decks-deck--tile .decks-deck-rules:not(:has(.decks-deck-verdict--warn)), .decks-deck--tile .decks-deck-share { display: none; }
   .decks-deck:not(.decks-deck--tile) { grid-template-columns: 46px minmax(0, 1fr) auto; }
-  .decks-deck:not(.decks-deck--tile) :is(.decks-deck-in, .decks-deck-rules, .decks-deck-own, .decks-deck-broken) { grid-area: auto / 2 / auto / 4; }
+  .decks-deck:not(.decks-deck--tile) :is(.decks-deck-in, .decks-deck-keys, .decks-deck-rules, .decks-deck-own, .decks-deck-broken) { grid-area: auto / 1 / auto / 4; }
+  .decks-deck:not(.decks-deck--tile) .decks-deck-keys { display: flex; }
+  .decks-deck:not(.decks-deck--tile) .decks-deck-rules { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
+  .decks-deck:not(.decks-deck--tile) .decks-deck-do > :first-child { display: none; }
   .decks-deck:not(.decks-deck--tile) .decks-deck-do { grid-area: 1 / 3; }
   .decks-deck:not(.decks-deck--tile) > :is(.decks-deck-cover, .decks-deck-what) { grid-row: 1; }
 }
@@ -138,6 +146,8 @@
 .decks-board { display: grid; grid-template-columns: 3fr 2fr; gap: 26px 28px; }
 .decks-area { min-width: 0; }
 .decks-area--main { grid-column: 1 / -1; }
+.decks-area h2 .decks-deck-kinds { margin: 0; font-weight: 400; }
+.decks-area h2 .decks-deck-kind { color: var(--soft); }
 .decks-area h2 { display: flex; align-items: center; gap: 8px; min-height: var(--h-s); }
 .decks-stacks { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 12px 10px; min-height: 60px; margin: 0; padding: 0; list-style: none; }
 .decks-stack { position: relative; }
@@ -171,7 +181,9 @@
 .decks-points { min-height: var(--h); padding: 0 10px; border: 1px solid var(--field); border-radius: var(--r); background: var(--bg); color: var(--ink); font: inherit; }
 
 .decks-hand { display: grid; gap: var(--s5); }
-.decks-hand .decks-facts { max-width: 460px; }
+.decks-chances { display: flex; flex-wrap: wrap; gap: var(--s4) var(--s8); margin: 0; }
+.decks-chances dt { color: var(--mute); font-size: var(--t-small); }
+.decks-chances dd { margin: 0; font-size: var(--t-figure); font-weight: var(--w-strong); font-variant-numeric: tabular-nums; }
 .decks-hand-do { display: flex; flex-wrap: wrap; gap: 8px; }
 .decks-hand-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; max-width: 740px; margin: 0; padding: 0; list-style: none; }
 .decks-hand-cards a { display: block; }

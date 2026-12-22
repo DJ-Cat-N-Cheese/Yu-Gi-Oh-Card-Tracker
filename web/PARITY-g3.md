@@ -1,9 +1,9 @@
 # Nothing lost: decks (screen group G3)
 
-Function of the old page, where it is now, and its test. "Server" and "logic" are built and tested; "screen" says which screen will hold it.
-State: only the server part and the logic exist; no screen has been built yet, so no line is finished.
+Function of the old page, where it is now, and its test. "Server" and "logic" are built and tested; "screen" says which screen holds it.
+State: deck list, editor, test hand, pull list and stats are built. "Screen" without a test means it was only looked at.
 
-Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`, D = `deck.test.ts`, L = `deckList.test.ts`, H = `testHand.test.ts` (in `web/src/areas/decks`).
+Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`, D = `deck.test.ts`, L = `deckList.test.ts`, H = `testHand.test.ts` (in `web/src/areas/decks`); in the browser: `web/e2e/decks/list.spec.ts` and `editor.spec.ts`.
 
 ## Deck library (`src/ui/components/deck_library_view.py`)
 | Old function | Screen | Server or logic, test |
@@ -13,7 +13,7 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 | Include subfolders | Find decks | `inside` L |
 | New folder: name, parent, description, colour; new subfolder | Folder dialog | `POST /deck-folders` C; `folderPath` L |
 | Rename a folder, change its colour | Folder menu | `POST /deck-folders/rename`, `PATCH /deck-folders` C; `renamedPath`, `folderColor` L |
-| Delete a folder, keep the decks or delete them | Folder dialog; a folder with other files stays and the message says so | `DELETE /deck-folders?mode=` C, `test_a_folder_with_other_files_stays_and_says_so` |
+| Delete a folder, keep the decks or delete them | Folder dialog; a folder with other files stays and the message says so. An empty one goes at once, with Undo | `DELETE /deck-folders?mode=` C, `test_a_folder_with_other_files_stays_and_says_so` |
 | Search in name, folder, notes, format, tags | Decks, search | `selectDecks` L; new: also card names |
 | Filter by tag, clear it | Find decks, tag on the deck | L |
 | Sort: favourites and recent, name, changed, most owned, Main Deck size | Decks, sort | `SORTS` L |
@@ -49,9 +49,9 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 | Wrong area: Extra Deck card in the Main Deck and the other way round | Note with undo | `sectionFor` D; rule S |
 | More than 3 copies, or more than the list allows; full areas | Note, mark | D, S |
 | Sort Main, Extra or Side Deck | Menu | `sorted` D |
-| -1, info, +1 on a card; card window with printings, places and quantity | Bar of the chosen card, card page | D; screen |
+| -1, info, +1 on a card; card window with printings, places and quantity | + and − on the stack (mouse, keyboard) and in the card window; card page | D; screen |
 | Which copies are missing, per copy | Mark on the stack | `missingPerStack` D |
-| Large card on hover: text, values, prices, storage | Editor | screen |
+| Large card on hover: text, values, prices, storage | Card window (tap or click); prices on the card page | screen |
 | Totals, ratio, types, hand traps, curve, top archetype | Stats | S |
 | Test hand: new, draw one more, mulligan, what each card is, three chances with their counts, number of the shuffle, mulligans | Test hand | H; S |
 | Pull list: by storage and place, tick off, open the storage or the place, missing with need and own | Pull list | `GET /decks/{name}/pull-list` S |
@@ -65,6 +65,14 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 - A new deck never replaces one of the same name, also not one that differs only in case or in how accents are stored.
 - A card dropped in the wrong area goes to the right one with a note and undo. The old page put it back.
 - The archetype count leaves out the Side Deck, as in the approved design; the old page counted it.
+
+- Dragging inside an area moves the whole stack; to another area it moves one copy.
+- In "Add cards" a filter takes one value, not several.
+
+## Drawn but not built
+- "Suggestions" and "Build with your assistant": marked as proposals in the design.
+- The deck as a list with swiping to the left: a card is taken out by −, by dragging it out or in its window.
+- The bar of the chosen card under the Main Deck: a tap opens the card window, which has the same buttons.
 
 ## The 21 concepts for behaviour, decks
 What applies on the deck screens. Shared behaviour (undo note, placeholders, saving, field checks, haptics, transitions) comes from the foundation. "Ready" means the logic or server part exists; every line is still to be checked on the screen.

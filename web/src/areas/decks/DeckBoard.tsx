@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type MouseEvent, useRef } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef } from "react";
 
 import { cardPicture } from "../../data/addresses";
 import { Button } from "../../ui/Button";
@@ -24,6 +24,8 @@ export interface Moving {
 
 interface DeckBoardProps {
   cards: Cards;
+  /** Beside the heading of the Main Deck. */
+  kinds: ReactNode;
   look: Look;
   limits: Limits;
   missing: Record<Section, number[]> | undefined;
@@ -35,7 +37,7 @@ interface DeckBoardProps {
   onPlace: (section: Section) => void;
 }
 
-export function DeckBoard({ cards, look, limits, missing, locked, moving, onOpen, onCount, onPlace }: DeckBoardProps) {
+export function DeckBoard({ cards, kinds, look, limits, missing, locked, moving, onOpen, onCount, onPlace }: DeckBoardProps) {
   return (
     <div className="decks-board">
       {SECTIONS.map((section) => {
@@ -45,6 +47,7 @@ export function DeckBoard({ cards, look, limits, missing, locked, moving, onOpen
           <section key={section} className={`decks-area decks-area--${section}`} aria-label={SECTION_NAMES[section]}>
             <h2>
               {SHORT[section]} <span className={over ? "decks-over" : undefined}>{number}</span>
+              {section === "main" && number > 0 && kinds}
               {over && <small className="decks-over">{LIMITS[section]} at most</small>}
               {moving?.picked && <Button small onClick={() => onPlace(section)}>Put it here</Button>}
             </h2>
