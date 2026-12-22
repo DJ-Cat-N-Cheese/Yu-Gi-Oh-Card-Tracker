@@ -1318,6 +1318,396 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Imports
+         * @description Newest first.
+         */
+        get: operations["list_imports_api_v1_imports_get"];
+        put?: never;
+        /**
+         * Create Import
+         * @description Read a file or pasted text into a draft. Nothing else is saved.
+         */
+        post: operations["create_import_api_v1_imports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/{import_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Import
+         * @description The draft without its rows, calculated against the present collection and purchases.
+         */
+        get: operations["get_import_api_v1_imports__import_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Import
+         * @description Throw the draft and its copy of the file away. What was saved from it stays.
+         */
+        delete: operations["delete_import_api_v1_imports__import_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Change Import
+         * @description Change options, purchase details or the columns of a CSV file. Everything is calculated again.
+         */
+        patch: operations["change_import_api_v1_imports__import_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/imports/{import_id}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Commit Import
+         * @description Save what the preview shows into collection and ledger: all of it or nothing. One undo takes all of it back.
+         */
+        post: operations["commit_import_api_v1_imports__import_id__commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/{import_id}/removals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Removals
+         * @description Every stack that will hold fewer copies or be gone after saving, also those that no row names.
+         */
+        get: operations["list_removals_api_v1_imports__import_id__removals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/{import_id}/rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Rows
+         * @description Every line of the source. ``q``: words that must all occur, also in the original text.
+         */
+        get: operations["list_rows_api_v1_imports__import_id__rows_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/{import_id}/rows/{row_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change Row
+         * @description Correct one row: another match, other values, leave out, not received, refund.
+         */
+        patch: operations["change_row_api_v1_imports__import_id__rows__row_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/imports/{import_id}/rows/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Rows
+         * @description The same correction for several rows: all of them or none.
+         */
+        post: operations["change_rows_api_v1_imports__import_id__rows_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/imports/{import_id}/rows/{row_id}/printings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Row Printings
+         * @description Every printing of the card a row is about. A row also accepts any other printing of the catalog.
+         */
+        get: operations["row_printings_api_v1_imports__import_id__rows__row_id__printings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/transactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Transactions
+         * @description Newest first.
+         */
+        get: operations["list_transactions_api_v1_ledger_transactions_get"];
+        put?: never;
+        /**
+         * Record Transaction
+         * @description Record a purchase, sale, expense or adjustment. Openings start at ``POST /openings``.
+         *
+         *     409 if the platform's order number is already recorded, or if copies would not add up.
+         */
+        post: operations["record_transaction_api_v1_ledger_transactions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/transactions/{transaction_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Transaction */
+        get: operations["get_transaction_api_v1_ledger_transactions__transaction_id__get"];
+        /**
+         * Correct Transaction
+         * @description Replace a transaction. Send each kept line with its ``id``, and ``revision`` to notice changes made elsewhere.
+         */
+        put: operations["correct_transaction_api_v1_ledger_transactions__transaction_id__put"];
+        post?: never;
+        /**
+         * Remove Transaction
+         * @description Remove a transaction; refused while sales or openings use its copies.
+         */
+        delete: operations["remove_transaction_api_v1_ledger_transactions__transaction_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/transactions/{transaction_id}/receive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive Order
+         * @description Confirm that ordered copies arrived. Copies that never come are an ``adjust`` (``missing``, ``not_sent``).
+         */
+        post: operations["receive_order_api_v1_ledger_transactions__transaction_id__receive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/lots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Lots
+         * @description Copies from one purchase or opening at one cost, oldest first.
+         */
+        get: operations["list_lots_api_v1_ledger_lots_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ledger Status
+         * @description Whether the ledger can be read completely. ``newer``: the app is older than the data; nothing is wrong with it.
+         */
+        get: operations["ledger_status_api_v1_ledger_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/missing/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Missing
+         * @description The owner wants to be without the missing entries, for example after restoring a backup on purpose.
+         */
+        post: operations["accept_missing_api_v1_ledger_missing_accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/repair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Propose Repair
+         * @description What a repair would bring back from the history. Changes nothing.
+         *
+         *     ``mode=cut`` keeps only the entries before the damaged line. ``include_later`` adds entries that
+         *     the history knows but the file does not have (after restoring a backup they are meant to be gone).
+         */
+        get: operations["propose_repair_api_v1_ledger_repair_get"];
+        put?: never;
+        /**
+         * Save Repair
+         * @description Save the proposal. The damaged file is kept next to the ledger.
+         */
+        post: operations["save_repair_api_v1_ledger_repair_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Balance
+         * @description Check that every known cent of cost is accounted for.
+         */
+        get: operations["balance_api_v1_ledger_balance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Operations
+         * @description What was changed, newest first; each can be undone while nothing later builds on it.
+         */
+        get: operations["list_operations_api_v1_ledger_operations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo
+         * @description Undo one operation, or the latest one. If it also changed the collection, that is undone with it.
+         */
+        post: operations["undo_api_v1_ledger_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/live/poll": {
         parameters: {
             query?: never;
@@ -1332,6 +1722,336 @@ export interface paths {
         get: operations["poll_live_api_v1_live_poll_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/openings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Openings
+         * @description Opened products, the one used last first.
+         */
+        get: operations["list_openings_api_v1_openings_get"];
+        put?: never;
+        /**
+         * Start Opening
+         * @description Open one sealed copy. 422 ``missing_values`` names contents that must be entered once.
+         */
+        post: operations["start_opening_api_v1_openings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/openings/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest
+         * @description Where cards in the scan preview would go. Writes nothing. Earlier cards of the list count as placed.
+         */
+        post: operations["suggest_api_v1_openings_suggest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/openings/scan-target": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Scan Target
+         * @description The product the owner is scanning into, the same on every device. Null: none chosen.
+         */
+        get: operations["get_scan_target_api_v1_openings_scan_target_get"];
+        /**
+         * Set Scan Target
+         * @description Remember "I am scanning into this box" until it is finished, cleared, or unused for 12 hours.
+         */
+        put: operations["set_scan_target_api_v1_openings_scan_target_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/openings/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assign
+         * @description Record cards as coming from opened products. Without ``opening_id`` only a clear fit is recorded.
+         *
+         *     ``order_lot_id`` instead says that the card is a copy that was ordered: it counts as received.
+         */
+        post: operations["assign_api_v1_openings_assign_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/openings/cards/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move Cards
+         * @description Correct where cards came from, single or in bulk. Counts and costs follow.
+         */
+        post: operations["move_cards_api_v1_openings_cards_move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/openings/cards/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Release Cards
+         * @description These cards did not come out of an opened product: ordinary cards again.
+         */
+        post: operations["release_cards_api_v1_openings_cards_release_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/openings/cards/{pull_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Correct Card */
+        patch: operations["correct_card_api_v1_openings_cards__pull_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/openings/events/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Last Opening Event
+         * @description The latest saved event, in the shape the live channel sends as topic ``openings`` (`GET /live`).
+         */
+        get: operations["last_opening_event_api_v1_openings_events_latest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/openings/{opening_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Opening */
+        get: operations["get_opening_api_v1_openings__opening_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel Opening
+         * @description It was not opened after all: the copy is sealed again, its cards become ordinary cards.
+         */
+        delete: operations["cancel_opening_api_v1_openings__opening_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Change Opening
+         * @description Correct name, packs, cards per pack, language, opening day, cost method or the value of unrecorded cards.
+         */
+        patch: operations["change_opening_api_v1_openings__opening_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/openings/{opening_id}/packs/{pack}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Pack
+         * @description Close a pack that has fewer cards than usual, or open it again. Pack 0: fixed contents.
+         */
+        put: operations["set_pack_api_v1_openings__opening_id__packs__pack__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/openings/{opening_id}/packs/take-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take Packs
+         * @description Take unopened packs out as sealed stock with their share of the cost, to keep, sell or open one by one.
+         */
+        post: operations["take_packs_api_v1_openings__opening_id__packs_take_out_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/openings/{opening_id}/packs/put-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Return Packs
+         * @description The packs are still in the box after all. Only packs that were not sold or opened.
+         */
+        post: operations["return_packs_api_v1_openings__opening_id__packs_put_back_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/openings/{opening_id}/prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update Prices
+         * @description Look again for the opening-day price of cards that count with an estimate.
+         */
+        post: operations["update_prices_api_v1_openings__opening_id__prices_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/openings/{opening_id}/contents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Tick Contents
+         * @description Tick cards off the list of fixed contents (structure decks, promos) without scanning them.
+         */
+        post: operations["tick_contents_api_v1_openings__opening_id__contents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/openings/{opening_id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish Opening
+         * @description Settle the cost. 409 ``not_all_recorded`` says how many packs and cards are missing; then send
+         *     ``packs_left`` and ``accept_missing_cards``.
+         */
+        post: operations["finish_opening_api_v1_openings__opening_id__finish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/openings/{opening_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen Opening */
+        post: operations["reopen_opening_api_v1_openings__opening_id__reopen_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1795,6 +2515,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sealed/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Products */
+        get: operations["list_products_api_v1_sealed_products_get"];
+        put?: never;
+        /**
+         * Create Product
+         * @description Add a product. ``missing`` in the answer lists contents still to be entered.
+         */
+        post: operations["create_product_api_v1_sealed_products_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sealed/products/{product_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Product */
+        get: operations["get_product_api_v1_sealed_products__product_id__get"];
+        /**
+         * Update Product
+         * @description Replace a product's details. Openings keep the contents they were started with.
+         */
+        put: operations["update_product_api_v1_sealed_products__product_id__put"];
+        post?: never;
+        /** Delete Product */
+        delete: operations["delete_product_api_v1_sealed_products__product_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sealed/products/{product_id}/stock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Stock
+         * @description Add copies. Purchases with shipping or several items go to ``POST /ledger/transactions``.
+         */
+        post: operations["add_stock_api_v1_sealed_products__product_id__stock_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sealed/products/{product_id}/unpack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unpack Case
+         * @description Turn one case into its sealed boxes, each with an equal share of the cost.
+         */
+        post: operations["unpack_case_api_v1_sealed_products__product_id__unpack_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sealed/products/{product_id}/contents-proposal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Propose Contents
+         * @description The catalog's cards of the product's sets, as a list to check and save as ``fixed_cards``.
+         */
+        get: operations["propose_contents_api_v1_sealed_products__product_id__contents_proposal_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -1911,6 +2734,70 @@ export interface paths {
          *     name is never used as a path); the image it replaces is deleted.
          */
         post: operations["upload_storage_image_api_v1_collections__filename__storage__name__image_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Undo
+         * @description What can be undone, newest first.
+         */
+        get: operations["list_undo_api_v1_undo_get"];
+        put?: never;
+        /**
+         * Undo
+         * @description Take back one action completely: collection, ledger and import together, or nothing (409 with the reason).
+         */
+        post: operations["undo_api_v1_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operations/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pending Operations
+         * @description Actions that were interrupted and are not finished. Normally there are none.
+         */
+        get: operations["pending_operations_api_v1_operations_pending_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operations/{operation_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Operation
+         * @description Decide about an interrupted action whose cards were changed by something else in the meantime.
+         */
+        post: operations["resolve_operation_api_v1_operations__operation_id__resolve_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2180,6 +3067,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AcceptMissingInput */
+        AcceptMissingInput: {
+            /**
+             * Token
+             * @description `missing_token` of the status the owner looked at
+             */
+            token: string;
+        };
         /** AccountChangeRequest */
         AccountChangeRequest: {
             /** Current Password */
@@ -2440,6 +3335,124 @@ export interface components {
             /** Rarity */
             rarity: string;
         };
+        /** AssignInput */
+        AssignInput: {
+            /** Cards */
+            cards: components["schemas"]["Assignment"][];
+            /** Preferred Opening Id */
+            preferred_opening_id?: string | null;
+        };
+        /** AssignOut */
+        AssignOut: {
+            /** Operation Id */
+            operation_id: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+            /** Results */
+            results: components["schemas"]["AssignResultOut"][];
+            /** Openings */
+            openings: components["schemas"]["OpeningOut"][];
+        };
+        /** AssignResultOut */
+        AssignResultOut: {
+            /** Source Ref */
+            source_ref: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "assigned" | "already_assigned" | "from_order" | "needs_choice" | "ordinary";
+            /** Opening Id */
+            opening_id: string | null;
+            /** Pack */
+            pack: number | null;
+            /** Pull Id */
+            pull_id: string | null;
+            /** Warnings */
+            warnings: string[];
+            /** Same In Pack */
+            same_in_pack: string | null;
+            suggestion: components["schemas"]["SuggestionOut"] | null;
+        };
+        /**
+         * Assignment
+         * @description One card to record. Without ``opening_id`` it is assigned only if there is one clear fit.
+         */
+        Assignment: {
+            card: components["schemas"]["CardInput"];
+            /**
+             * Source Ref
+             * @description Unique id of the scan; needed for automatic assignment
+             */
+            source_ref?: string | null;
+            /**
+             * Opening Id
+             * @description The owner's choice; overrides the suggestion
+             */
+            opening_id?: string | null;
+            /**
+             * Order Lot Id
+             * @description Instead of opening_id: it is the copy that was ordered; one copy of that purchase counts as received
+             */
+            order_lot_id?: string | null;
+            /**
+             * Pack
+             * @description 0: fixed contents or promo. Default: the pack in progress
+             */
+            pack?: number | null;
+            /**
+             * Value
+             * @description Value of the card on opening day in EUR, if you know better
+             */
+            value?: string | number | null;
+        };
+        /**
+         * BalanceOut
+         * @description Where every known cent of cost is. ``difference`` is ``"0.00"`` unless there is a bug.
+         */
+        BalanceOut: {
+            /**
+             * Currency
+             * @default EUR
+             */
+            currency: string;
+            /** Acquired */
+            acquired: string;
+            /** Not Spread */
+            not_spread: string;
+            /** Discounts Waiting */
+            discounts_waiting: string;
+            /** Not Shared */
+            not_shared: string;
+            /** Refunded */
+            refunded: string;
+            /** In Stock */
+            in_stock: string;
+            /** On The Way */
+            on_the_way: string;
+            /** Sold */
+            sold: string;
+            /** Lost */
+            lost: string;
+            /** Unopened Packs */
+            unopened_packs: string;
+            /** Unrecorded Cards */
+            unrecorded_cards: string;
+            /** Difference */
+            difference: string;
+            /** Unknown Cost Copies */
+            unknown_cost_copies: number;
+            /** Not Spread Unknown */
+            not_spread_unknown: number;
+        };
         /** BanlistSave */
         BanlistSave: {
             /**
@@ -2518,6 +3531,14 @@ export interface components {
              * @enum {string}
              */
             op: "edit";
+        };
+        /** BatchInput */
+        BatchInput: {
+            /** Rows */
+            rows?: number[] | null;
+            /** @description Instead of ``rows``: every row this filter shows */
+            filter?: components["schemas"]["RowFilter"] | null;
+            change: components["schemas"]["RowChange"];
         };
         /** BatchMove */
         BatchMove: {
@@ -2620,6 +3641,34 @@ export interface components {
             /** Storage Position */
             storage_position?: string | null;
         };
+        /** CandidateEntryOut */
+        CandidateEntryOut: {
+            /** Operation Id */
+            operation_id: string;
+            /** Summary */
+            summary: string;
+            /** At */
+            at: string;
+        };
+        /** CandidateOut */
+        CandidateOut: {
+            /** Opening Id */
+            opening_id: string;
+            /** Name */
+            name: string;
+            /** Pack */
+            pack: number;
+            /** Likelihood */
+            likelihood: number;
+            /** Reasons */
+            reasons: string[];
+            /** Cautions */
+            cautions: string[];
+            /** Packs Unopened */
+            packs_unopened: number | null;
+            /** Cards Left */
+            cards_left: number | null;
+        };
         /** CardAddRequest */
         CardAddRequest: {
             /** Card Id */
@@ -2657,6 +3706,17 @@ export interface components {
              */
             expected_quantity?: number | null;
         };
+        /** CardCountOut */
+        CardCountOut: {
+            /** Recorded */
+            recorded: number;
+            /** Expected */
+            expected: number | null;
+            /** Left */
+            left: number | null;
+            /** Not Recorded */
+            not_recorded: number | null;
+        };
         /**
          * CardFieldsUpdate
          * @description Card fields to change; only the fields sent are changed.
@@ -2690,6 +3750,42 @@ export interface components {
             attribute?: string | null;
             /** Archetype */
             archetype?: string | null;
+        };
+        /**
+         * CardInput
+         * @description One physical card as the scanner or the owner identified it.
+         */
+        CardInput: {
+            /** Card Id */
+            card_id: number;
+            /** Variant Id */
+            variant_id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Set Code
+             * @description Printed code, e.g. AMDE-EN042
+             */
+            set_code: string;
+            /**
+             * Rarity
+             * @default
+             */
+            rarity: string;
+            /** Image Id */
+            image_id?: number | null;
+            /**
+             * Language
+             * @description Printed language; used when the set code names none
+             */
+            language?: string | null;
+            /** Condition */
+            condition?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
         };
         /** CardListChoices */
         CardListChoices: {
@@ -2882,6 +3978,25 @@ export interface components {
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
              */
             expected_quantity?: number | null;
+        };
+        /** CardsChangeOut */
+        CardsChangeOut: {
+            /** Operation Id */
+            operation_id: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+            /** Pull Ids */
+            pull_ids: string[];
+            /** Openings */
+            openings: components["schemas"]["OpeningOut"][];
         };
         /** CardsListResponse */
         CardsListResponse: {
@@ -3129,7 +4244,7 @@ export interface components {
              */
             low: number | null;
             /** High */
-            high?: number | null;
+            high: number | null;
             /**
              * Confidence
              * @enum {string}
@@ -3181,6 +4296,22 @@ export interface components {
              * @description Oldest first
              */
             points: components["schemas"]["ChartPoint"][];
+        };
+        /**
+         * ClosedProductOut
+         * @description Still marked as sealed, but could contain the card. Ask "Did you open it?" once, then start the opening.
+         */
+        ClosedProductOut: {
+            /** Product Id */
+            product_id: string;
+            /** Name */
+            name: string;
+            /** Language */
+            language: string | null;
+            /** Copies */
+            copies: number;
+            /** Lot Id */
+            lot_id: string;
         };
         /** CollectedPrices */
         CollectedPrices: {
@@ -3276,6 +4407,11 @@ export interface components {
              * @description Finds the change in the history
              */
             correlation_id?: string | null;
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`, in the answer to the change
+             */
+            undo_id?: string | null;
         };
         /** CollectionCreateRequest */
         CollectionCreateRequest: {
@@ -3444,6 +4580,36 @@ export interface components {
             entries: components["schemas"]["CollectionEntry"][];
         };
         /**
+         * CommitInput
+         * @description What you looked at. If anything of it changed since, nothing is saved (409).
+         */
+        CommitInput: {
+            /** Revision */
+            revision: number;
+            /** Base */
+            base: string;
+            /**
+             * Unresolved
+             * @description Open rows stop the import, or stay in the draft (keep) and can be saved later. The rows of a purchase and of a list that replaces the collection must all be decided
+             * @default stop
+             * @enum {string}
+             */
+            unresolved: "stop" | "keep";
+        };
+        /** CommitOut */
+        CommitOut: {
+            /** Operation Id */
+            operation_id: string;
+            /** Replayed */
+            replayed: boolean;
+            /** Warnings */
+            warnings: string[];
+            summary: components["schemas"]["SavesOut"];
+            /** Transaction Id */
+            transaction_id: string | null;
+            draft: components["schemas"]["ImportOut"];
+        };
+        /**
          * CompactCollection
          * @description Every stack of equal copies of a collection.
          */
@@ -3545,6 +4711,26 @@ export interface components {
              */
             picture_id: number;
         };
+        /** ContentOut */
+        ContentOut: {
+            /** Slot */
+            slot: string;
+            item: components["schemas"]["ItemRef"];
+            /** Quantity */
+            quantity: number;
+            /** Recorded */
+            recorded: number;
+        };
+        /** ContentsInput */
+        ContentsInput: {
+            /**
+             * Slots
+             * @description Copies per entry of `contents`; default: all that are left
+             */
+            slots?: {
+                [key: string]: number;
+            } | null;
+        };
         /** CopyChoices */
         CopyChoices: {
             /** Language */
@@ -3556,12 +4742,76 @@ export interface components {
             /** Storage */
             storage?: string | null;
         };
+        /** CorrectInput */
+        CorrectInput: {
+            /** @description The right printing, if the scan was read wrong */
+            card?: components["schemas"]["CardInput"] | null;
+            /**
+             * Value
+             * @description Value on opening day in EUR, instead of the market price
+             */
+            value?: string | number | null;
+            /**
+             * Market Value
+             * @description Ask for the market price of the opening day again
+             * @default false
+             */
+            market_value: boolean;
+        };
         /** CountResponse */
         CountResponse: {
             /** Count */
             count: number;
             /** Message */
             message: string;
+        };
+        /** Csv */
+        Csv: {
+            /** Headers */
+            headers?: string[];
+            /**
+             * Separator
+             * @default ,
+             */
+            separator: string;
+            /**
+             * Preset
+             * @default custom
+             */
+            preset: string;
+            /** Column Map */
+            column_map?: {
+                [key: string]: string;
+            };
+            /** Sample Rows */
+            sample_rows?: {
+                [key: string]: string;
+            }[];
+            /**
+             * Total Rows
+             * @default 0
+             */
+            total_rows: number;
+        };
+        /** CsvInput */
+        CsvInput: {
+            /** Preset */
+            preset?: string | null;
+            /** Separator */
+            separator?: string | null;
+            /**
+             * Column Map
+             * @description Our field -> column of the file
+             */
+            column_map?: {
+                [key: string]: string;
+            };
+            /**
+             * Discard Corrections
+             * @description Read the file again although rows were corrected
+             * @default false
+             */
+            discard_corrections: boolean;
         };
         /**
          * CustomCardCreate
@@ -3606,6 +4856,15 @@ export interface components {
              * @default []
              */
             card_images: components["schemas"]["ApiCardImage"][];
+        };
+        /** Decision */
+        Decision: {
+            /**
+             * Choice
+             * @description keep: the collection stays as it is now, the ledger entry too. take_back: the ledger entry is undone, and every stack that still is as the operation left it goes back
+             * @enum {string}
+             */
+            choice: "keep" | "take_back";
         };
         /** DeckContent */
         DeckContent: {
@@ -3789,6 +5048,12 @@ export interface components {
              */
             current: boolean;
         };
+        /** DraftChange */
+        DraftChange: {
+            options?: components["schemas"]["OptionsInput"] | null;
+            order?: components["schemas"]["OrderInput"] | null;
+            csv?: components["schemas"]["CsvInput"] | null;
+        };
         /** DuplicateMergeRequest */
         DuplicateMergeRequest: {
             /**
@@ -3948,6 +5213,21 @@ export interface components {
              */
             current?: unknown | null;
         };
+        /** EventOperation */
+        EventOperation: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Summary */
+            summary: string;
+            /** Undoes */
+            undoes: string | null;
+            /** Actor */
+            actor: string;
+            /** At */
+            at: string;
+        };
         /**
          * ExactPrinting
          * @description Everything two printings can differ in. Pictures are shown for a printing only if all of it is the same.
@@ -3988,6 +5268,33 @@ export interface components {
              */
             source: string;
         };
+        /** ExtraInput */
+        ExtraInput: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "shipping" | "fee" | "discount" | "other";
+            /**
+             * Amount
+             * @description Positive: it cost you money. Negative: it brought in money, such as shipping the buyer paid. A discount always lowers the price and a fee always costs you, whatever sign you send; the answer shows what was stored
+             */
+            amount: string | number;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /** ExtraOut */
+        ExtraOut: {
+            /** Kind */
+            kind: string;
+            /** Amount */
+            amount: string;
+            /** Note */
+            note: string;
+        };
         /** Features */
         Features: {
             /**
@@ -3995,6 +5302,72 @@ export interface components {
              * @description Whether the parts the scanner needs are installed
              */
             scanner: boolean;
+        };
+        /** FinishOpening */
+        FinishOpening: {
+            /**
+             * Packs Left
+             * @description What became of packs that were not recorded; needed if there are any
+             */
+            packs_left?: ("keep_sealed" | "not_scanned" | "sold" | "given_away") | null;
+            /**
+             * Sold For
+             * @description For 'sold': EUR for all of them together, after fees
+             */
+            sold_for?: string | number | null;
+            /**
+             * Pack Product Id
+             * @description The booster pack they are; default: known or created
+             */
+            pack_product_id?: string | null;
+            /**
+             * Missing Cards
+             * @description How many cards of recorded packs were not recorded; asked for when the pack size is not known
+             */
+            missing_cards?: number | null;
+            /**
+             * Accept Missing Cards
+             * @description Finish although cards of recorded packs are missing
+             * @default false
+             */
+            accept_missing_cards: boolean;
+            /**
+             * Cards Per Pack
+             * @description Asked for when nothing else says how to share the cost between the promos and the packs
+             */
+            cards_per_pack?: number | null;
+            /**
+             * Accept Unknown Split
+             * @description Finish without it: only the total stays known, the cost of each card and pack is unknown until `cards_per_pack` is entered
+             * @default false
+             */
+            accept_unknown_split: boolean;
+            /** Date */
+            date?: string | null;
+        };
+        /**
+         * FixedCard
+         * @description A card every copy of the product contains (structure deck list, promo).
+         */
+        FixedCard: {
+            item: components["schemas"]["ItemRef"];
+            /**
+             * Quantity
+             * @default 1
+             */
+            quantity: number;
+        };
+        /**
+         * FixedCardProposal
+         * @description Cards the catalog knows for a deck. A proposal: the catalog has no copy counts.
+         */
+        FixedCardProposal: {
+            /** Cards */
+            cards: components["schemas"]["FixedCard"][];
+            /** Listed */
+            listed: number;
+            /** Note */
+            note: string;
         };
         /** FolderCreateRequest */
         FolderCreateRequest: {
@@ -4143,6 +5516,100 @@ export interface components {
              */
             wait: boolean;
         };
+        /** ImportHead */
+        ImportHead: {
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "needs_columns" | "ready" | "committed";
+            source: components["schemas"]["src__api__routes_imports__SourceOut"];
+            /** Rows */
+            rows: number;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /**
+         * ImportInput
+         * @description Either ``text`` or ``content_base64`` with its ``filename``.
+         */
+        ImportInput: {
+            /**
+             * Text
+             * @description Pasted order, card list, CSV or JSON
+             */
+            text?: string | null;
+            /**
+             * Filename
+             * @description Its ending says what the file is; needed for a file
+             * @default
+             */
+            filename: string;
+            /** Content Base64 */
+            content_base64?: string | null;
+            options?: components["schemas"]["OptionsInput"] | null;
+        };
+        /** ImportList */
+        ImportList: {
+            /** Imports */
+            imports: components["schemas"]["ImportHead"][];
+        };
+        /** ImportOut */
+        ImportOut: {
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "needs_columns" | "ready" | "committed";
+            source: components["schemas"]["src__api__routes_imports__SourceOut"];
+            /** Rows */
+            rows: number;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            /** Base */
+            base: string;
+            options: components["schemas"]["Options"];
+            order: components["schemas"]["OrderOut"];
+            csv: components["schemas"]["Csv"] | null;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Kinds */
+            kinds: {
+                [key: string]: number;
+            };
+            saves: components["schemas"]["SavesOut"];
+            money: components["schemas"]["MoneyOut"];
+            preview: components["schemas"]["PreviewOut"];
+            /** New Storages */
+            new_storages: string[];
+            /** Warnings */
+            warnings: string[];
+            /** Ignored Lines */
+            ignored_lines: string[];
+            /** Block Reason */
+            block_reason: string | null;
+            /** Operation Id */
+            operation_id: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+        };
         /** ImportResponse */
         ImportResponse: {
             /** Success */
@@ -4154,6 +5621,37 @@ export interface components {
         ImportUrlRequest: {
             /** Url */
             url: string;
+        };
+        /**
+         * ItemRef
+         * @description What a line is about. ``kind``, ``game`` and ``key`` identify it; the ledger never looks inside.
+         *
+         *     ``facets`` narrow it (condition, language, ...): two refs are compatible unless both
+         *     name a facet with different values. ``label`` and ``info`` are for people only.
+         */
+        ItemRef: {
+            /** Kind */
+            kind: string;
+            /** Key */
+            key: string;
+            /**
+             * Game
+             * @default
+             */
+            game: string;
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /** Facets */
+            facets?: {
+                [key: string]: string;
+            };
+            /** Info */
+            info?: {
+                [key: string]: unknown;
+            };
         };
         /** LatestPrice */
         LatestPrice: {
@@ -4176,6 +5674,110 @@ export interface components {
             /** First Edition */
             first_edition?: boolean | null;
             point: components["schemas"]["PricePoint"];
+        };
+        /**
+         * LedgerStatus
+         * @description ``missing_entries``: nothing is damaged, but entries that were saved once are not in the file. Bring
+         *     them back with the repair (``include_later``), or accept it: ``POST /ledger/missing/accept``.
+         */
+        LedgerStatus: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ok" | "missing_entries" | "damaged" | "newer";
+            /** Entries */
+            entries: number;
+            /** Line */
+            line?: number | null;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /**
+             * Missing
+             * @default []
+             */
+            missing: components["schemas"]["RepairLineOut"][];
+            /** Missing Token */
+            missing_token?: string | null;
+        };
+        /** LineInput */
+        LineInput: {
+            /**
+             * Id
+             * @description On an update: the existing line this replaces
+             */
+            id?: string | null;
+            item?: components["schemas"]["ItemRef"] | null;
+            /**
+             * Quantity
+             * @default 1
+             */
+            quantity: number;
+            /**
+             * Amount
+             * @description Money for the whole line; leave out if unknown
+             */
+            amount?: string | number | null;
+            /**
+             * Unit Amount
+             * @description Money per copy, instead of amount
+             */
+            unit_amount?: string | number | null;
+            /**
+             * Sources
+             * @description Lots the copies come from; default: oldest first
+             */
+            sources?: components["schemas"]["Source"][] | null;
+            /**
+             * Unknown Quantity
+             * @description Sold copies without a purchase record
+             */
+            unknown_quantity?: number | null;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /** Link */
+            link?: {
+                [key: string]: string;
+            };
+            /**
+             * Expected
+             * @description Bought copies that have not arrived yet; default: none
+             */
+            expected?: number | null;
+        };
+        /** LineOut */
+        LineOut: {
+            /** Id */
+            id: string;
+            item: components["schemas"]["ItemRef"] | null;
+            /** Quantity */
+            quantity: number;
+            /** Amount */
+            amount: string | null;
+            /** Lot Id */
+            lot_id: string | null;
+            /** Sources */
+            sources: components["schemas"]["src__api__ledger_views__SourceOut"][];
+            /** Unknown Quantity */
+            unknown_quantity: number;
+            /** Reason */
+            reason: string | null;
+            /** Label */
+            label: string;
+            /** Link */
+            link: {
+                [key: string]: string;
+            };
+            /** Expected */
+            expected: number;
         };
         /** LiveEvent */
         LiveEvent: {
@@ -4224,6 +5826,50 @@ export interface components {
             /** Seq */
             seq: number;
         };
+        /** LotList */
+        LotList: {
+            /** Lots */
+            lots: components["schemas"]["LotOut"][];
+        };
+        /** LotOut */
+        LotOut: {
+            /** Id */
+            id: string;
+            item: components["schemas"]["ItemRef"];
+            /** Date */
+            date: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "buy" | "open" | "adjust";
+            /** Transaction Id */
+            transaction_id: string;
+            /** Quantity */
+            quantity: number;
+            /** Remaining */
+            remaining: number;
+            /** Cost */
+            cost: string | null;
+            /** Remaining Cost */
+            remaining_cost: string | null;
+            /**
+             * Currency
+             * @default EUR
+             */
+            currency: string;
+            /**
+             * Cost Status
+             * @enum {string}
+             */
+            cost_status: "known" | "provisional" | "unknown";
+            /** Estimated */
+            estimated: boolean;
+            /** Expected */
+            expected: number;
+            /** Unknown Reason */
+            unknown_reason: string | null;
+        };
         /** Manifest */
         Manifest: {
             /**
@@ -4245,11 +5891,460 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** MoneyOut */
+        MoneyOut: {
+            /** Currency */
+            currency: string;
+            /** Articles */
+            articles: string;
+            /** Extras */
+            extras: string;
+            /** Total */
+            total: string;
+            /** Left Out */
+            left_out: string;
+            /** Not Received */
+            not_received: string;
+            /** Refunded */
+            refunded: string;
+            /** Rows Without Price */
+            rows_without_price: number;
+        };
+        /** MoveInput */
+        MoveInput: {
+            /**
+             * Cards
+             * @description Pull ids or scan source_refs
+             */
+            cards: string[];
+            /** Opening Id */
+            opening_id: string;
+            /** Pack */
+            pack?: number | null;
+        };
         /** MutationResponse */
         MutationResponse: {
             /** Modified */
             modified: boolean;
             collection: components["schemas"]["Collection"];
+        };
+        /** NotReceivedOut */
+        NotReceivedOut: {
+            /** Missing */
+            missing: number;
+            /** Not Sent */
+            not_sent: number;
+            /** Cancelled */
+            cancelled: number;
+            /** Suggested Refund */
+            suggested_refund: string | null;
+            /** Refunded */
+            refunded: string | null;
+        };
+        /**
+         * OpeningChange
+         * @description Correct what is known about an opening; fields left out stay as they are.
+         */
+        OpeningChange: {
+            /** Packs */
+            packs?: number | null;
+            /** Cards Per Pack */
+            cards_per_pack?: number | null;
+            /** Language */
+            language?: string | null;
+            /** Date */
+            date?: string | null;
+            /** Method */
+            method?: ("value" | "equal") | null;
+            /** Unrecorded Cards */
+            unrecorded_cards?: number | null;
+            /**
+             * Unrecorded Value
+             * @description Value of one card that was not recorded, in EUR
+             */
+            unrecorded_value?: string | number | null;
+            /**
+             * Contents From Product
+             * @description Use the list of fixed contents the product has now
+             * @default false
+             */
+            contents_from_product: boolean;
+            /**
+             * Pack Value
+             * @description What one loose pack was worth on opening day, in EUR
+             */
+            pack_value?: string | number | null;
+            /**
+             * Name
+             * @description To tell two boxes of one product apart
+             */
+            name?: string | null;
+        };
+        /** OpeningChangeOut */
+        OpeningChangeOut: {
+            /** Operation Id */
+            operation_id: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+            opening: components["schemas"]["OpeningDetail"];
+        };
+        /**
+         * OpeningCostOut
+         * @description ``total`` = ``recorded_cards`` + ``unopened_packs`` + ``not_recorded_cards`` + ``taken_packs``, or
+         *     ``not_shared`` while ``split_rule`` is ``unknown`` (then the others are null).
+         */
+        OpeningCostOut: {
+            /**
+             * Currency
+             * @default EUR
+             */
+            currency: string;
+            /** Total */
+            total: string | null;
+            /** Recorded Cards */
+            recorded_cards: string | null;
+            /** Fixed Contents */
+            fixed_contents: string | null;
+            pack_value: components["schemas"]["PriceOut"] | null;
+            /** Unopened Packs */
+            unopened_packs: string | null;
+            /** Not Recorded Cards */
+            not_recorded_cards: string | null;
+            /** Taken Packs */
+            taken_packs: string | null;
+            /** Not Shared */
+            not_shared: string | null;
+            /**
+             * Split Rule
+             * @description What shared the cost between the fixed contents and the packs. none: there is only one of the two; value: opening-day values of the fixed cards and of a loose pack; cards: number of cards; fullest_pack: number of cards; every pack counts like the fullest one recorded, because the size is unknown; unknown: not shared: the cards per pack are unknown and no pack is recorded
+             * @enum {string}
+             */
+            split_rule: "none" | "value" | "cards" | "fullest_pack" | "unknown";
+            /** Provisional */
+            provisional: boolean;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "value" | "equal";
+            /**
+             * Shared By
+             * @enum {string}
+             */
+            shared_by: "value" | "equal";
+            /** Cards Without Price */
+            cards_without_price: number;
+            /** Estimated Value */
+            estimated_value: string | null;
+            /** Cards With Low Confidence */
+            cards_with_low_confidence: number;
+        };
+        /** OpeningDetail */
+        OpeningDetail: {
+            /** Id */
+            id: string;
+            /** Product Id */
+            product_id: string | null;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string | null;
+            /** Language */
+            language: string | null;
+            /** Set Codes */
+            set_codes: string[];
+            /** Opened On */
+            opened_on: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "complete" | "finished";
+            /** Finished On */
+            finished_on: string | null;
+            packs: components["schemas"]["PacksOut"];
+            cards: components["schemas"]["CardCountOut"];
+            fixed: components["schemas"]["PackOut"] | null;
+            cost: components["schemas"]["OpeningCostOut"];
+            result: components["schemas"]["OpeningResultOut"];
+            /** Contents */
+            contents: components["schemas"]["ContentOut"][];
+            /** Pulls */
+            pulls: components["schemas"]["PullOut"][];
+            /** Taken Packs */
+            taken_packs: components["schemas"]["PullOut"][];
+        };
+        /** OpeningEventOut */
+        OpeningEventOut: {
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "hello" | "opening.changed" | "cards.unassigned" | "scan_target.changed" | "resync";
+            /** Seq */
+            seq?: number | null;
+            operation?: components["schemas"]["EventOperation"] | null;
+            /**
+             * Openings
+             * @default []
+             */
+            openings: components["schemas"]["OpeningOut"][];
+            /**
+             * Removed Opening Ids
+             * @default []
+             */
+            removed_opening_ids: string[];
+            /**
+             * Assigned
+             * @default []
+             */
+            assigned: components["schemas"]["PullOut"][];
+            /**
+             * Changed
+             * @default []
+             */
+            changed: components["schemas"]["PullOut"][];
+            /**
+             * Released
+             * @default []
+             */
+            released: components["schemas"]["PullOut"][];
+            /**
+             * Unassigned
+             * @default []
+             */
+            unassigned: components["schemas"]["AssignResultOut"][];
+            /** Scanning Into */
+            scanning_into?: string | null;
+        };
+        /** OpeningList */
+        OpeningList: {
+            /** Openings */
+            openings: components["schemas"]["OpeningOut"][];
+        };
+        /** OpeningOut */
+        OpeningOut: {
+            /** Id */
+            id: string;
+            /** Product Id */
+            product_id: string | null;
+            /** Name */
+            name: string;
+            /** Type */
+            type: string | null;
+            /** Language */
+            language: string | null;
+            /** Set Codes */
+            set_codes: string[];
+            /** Opened On */
+            opened_on: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "complete" | "finished";
+            /** Finished On */
+            finished_on: string | null;
+            packs: components["schemas"]["PacksOut"];
+            cards: components["schemas"]["CardCountOut"];
+            fixed: components["schemas"]["PackOut"] | null;
+            cost: components["schemas"]["OpeningCostOut"];
+            result: components["schemas"]["OpeningResultOut"];
+        };
+        /**
+         * OpeningResultOut
+         * @description Is it worth it so far? Opening-day values against the cost of the packs opened.
+         */
+        OpeningResultOut: {
+            /**
+             * Currency
+             * @default EUR
+             */
+            currency: string;
+            /** Pulled Value */
+            pulled_value: string;
+            /** Opened Packs Cost */
+            opened_packs_cost: string | null;
+            /** Difference */
+            difference: string | null;
+            /** To Cover */
+            to_cover: string | null;
+            /** Uncertain Cards */
+            uncertain_cards: number;
+        };
+        /** OperationList */
+        OperationList: {
+            /** Operations */
+            operations: components["schemas"]["OperationOut"][];
+        };
+        /** OperationOut */
+        OperationOut: {
+            /** Id */
+            id: string;
+            /** At */
+            at: string;
+            /** Name */
+            name: string;
+            /** Summary */
+            summary: string;
+            /** Actor */
+            actor: string;
+            /** Undone */
+            undone: boolean;
+            /** Undoes */
+            undoes: string | null;
+            /** Records Changed */
+            records_changed: number;
+        };
+        /** Options */
+        Options: {
+            /**
+             * Mode
+             * @default add
+             * @enum {string}
+             */
+            mode: "add" | "replace" | "subtract" | "prices_only";
+            /** Collection */
+            collection?: string | null;
+            /** Default Storage */
+            default_storage?: string | null;
+            /**
+             * Missing Storages
+             * @default create
+             * @enum {string}
+             */
+            missing_storages: "create" | "map" | "unassigned" | "stop";
+            /** Storage Map */
+            storage_map?: {
+                [key: string]: string | null;
+            };
+            /**
+             * Overwrite Prices
+             * @default false
+             */
+            overwrite_prices: boolean;
+            /**
+             * Record Purchase
+             * @default false
+             */
+            record_purchase: boolean;
+            /**
+             * Arrived
+             * @default true
+             */
+            arrived: boolean;
+        };
+        /** OptionsInput */
+        OptionsInput: {
+            /** Mode */
+            mode?: ("add" | "replace" | "subtract" | "prices_only") | null;
+            /**
+             * Collection
+             * @description File name of the collection
+             */
+            collection?: string | null;
+            /**
+             * Default Storage
+             * @description For rows that name no storage
+             */
+            default_storage?: string | null;
+            /** Missing Storages */
+            missing_storages?: ("create" | "map" | "unassigned" | "stop") | null;
+            /** Storage Map */
+            storage_map?: {
+                [key: string]: string | null;
+            } | null;
+            /** Overwrite Prices */
+            overwrite_prices?: boolean | null;
+            /**
+             * Record Purchase
+             * @description Also record a purchase in the ledger
+             */
+            record_purchase?: boolean | null;
+            /**
+             * Arrived
+             * @description False: still on its way; copies count as expected until confirmed
+             */
+            arrived?: boolean | null;
+        };
+        /**
+         * OrderInput
+         * @description Details of the purchase; fields left out stay as they are.
+         */
+        OrderInput: {
+            /** Platform */
+            platform?: string | null;
+            /** Reference */
+            reference?: string | null;
+            /** Seller */
+            seller?: string | null;
+            /** Date */
+            date?: string | null;
+            /** Currency */
+            currency?: string | null;
+            /**
+             * Fx Rate
+             * @description EUR for one unit of the currency on that day
+             */
+            fx_rate?: string | number | null;
+            /** Shipping */
+            shipping?: string | number | null;
+            /** Fees */
+            fees?: string | number | null;
+        };
+        /** OrderOut */
+        OrderOut: {
+            /** Platform */
+            platform: string;
+            /** Reference */
+            reference: string | null;
+            /** Seller */
+            seller: string;
+            /** Date */
+            date: string | null;
+            /** Currency */
+            currency: string;
+            /** Fx Rate */
+            fx_rate: string | null;
+            /** Shipping */
+            shipping: string;
+            /** Fees */
+            fees: string;
+            /** Stated Articles */
+            stated_articles: string | null;
+            /** Stated Total */
+            stated_total: string | null;
+            /** Adds Up */
+            adds_up: boolean | null;
+            /** Difference */
+            difference: string | null;
+            /** Unclear */
+            unclear: string[];
+            /** Duplicate Of */
+            duplicate_of: string | null;
+        };
+        /** OrderedCopyOut */
+        OrderedCopyOut: {
+            /** Lot Id */
+            lot_id: string;
+            /** Transaction Id */
+            transaction_id: string;
+            /** Name */
+            name: string;
+            /** Date */
+            date: string;
+            /** Copies */
+            copies: number;
+            /** Likelihood */
+            likelihood: number;
         };
         /** OwnershipLineModel */
         OwnershipLineModel: {
@@ -4284,6 +6379,73 @@ export interface components {
             complete: boolean;
             /** Cards */
             cards: components["schemas"]["OwnershipLineModel"][];
+        };
+        /** PackInput */
+        PackInput: {
+            /**
+             * Closed
+             * @default true
+             */
+            closed: boolean;
+            /**
+             * Actual Cards
+             * @description The pack really held this many; otherwise the rest counts as not recorded
+             */
+            actual_cards?: number | null;
+        };
+        /** PackOut */
+        PackOut: {
+            /** Pack */
+            pack: number;
+            /** Recorded */
+            recorded: number;
+            /** Size */
+            size: number | null;
+            /** Missing */
+            missing: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "in_progress" | "full" | "closed";
+        };
+        /** PacksOut */
+        PacksOut: {
+            /** Total */
+            total: number | null;
+            /** Taken Out */
+            taken_out: number;
+            /** Done */
+            done: number;
+            /** Unopened */
+            unopened: number | null;
+            /** Current */
+            current: number | null;
+            /** Cards Per Pack */
+            cards_per_pack: number | null;
+            /** Started */
+            started: components["schemas"]["PackOut"][];
+        };
+        /** PendingList */
+        PendingList: {
+            /** Operations */
+            operations: components["schemas"]["PendingOperation"][];
+        };
+        /** PendingOperation */
+        PendingOperation: {
+            /** Id */
+            id: string;
+            /** At */
+            at: string;
+            /** Summary */
+            summary: string;
+            /** Collection */
+            collection: string | null;
+            /**
+             * Problem
+             * @description Why it waits for you; null: it is finished as soon as possible
+             */
+            problem: string | null;
         };
         /**
          * PictureOverview
@@ -4345,6 +6507,13 @@ export interface components {
             /** New Prefix */
             new_prefix: string;
         };
+        /** PreviewOut */
+        PreviewOut: {
+            /** Before */
+            before: number;
+            /** After */
+            after: number;
+        };
         /** PriceBatchIn */
         PriceBatchIn: {
             /** Points */
@@ -4367,6 +6536,43 @@ export interface components {
             collected: components["schemas"]["CollectedPrices"][];
             /** @description Newest exchange rate */
             rate: components["schemas"]["ExchangeRate"] | null;
+        };
+        /**
+         * PriceOut
+         * @description A market value with everything it rests on.
+         */
+        PriceOut: {
+            /** Amount */
+            amount: string | null;
+            /**
+             * Currency
+             * @default EUR
+             */
+            currency: string;
+            /** As Of */
+            as_of: string;
+            /** Price Date */
+            price_date: string | null;
+            /** Low */
+            low: string | null;
+            /** High */
+            high: string | null;
+            /** Sources */
+            sources: components["schemas"]["PriceSourceOut"][];
+            /**
+             * Confidence
+             * @enum {string}
+             */
+            confidence: "high" | "medium" | "low" | "none";
+            /** Rule */
+            rule: string;
+            /**
+             * Set By
+             * @enum {string}
+             */
+            set_by: "market" | "owner";
+            /** Notes */
+            notes: string[];
         };
         /** PricePoint */
         PricePoint: {
@@ -4435,6 +6641,17 @@ export interface components {
             extra?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** PriceSourceOut */
+        PriceSourceOut: {
+            /** Source */
+            source: string;
+            /** Price Type */
+            price_type?: string | null;
+            /** Date */
+            date?: string | null;
+            /** Amount */
+            amount?: string | null;
         };
         /** PriceSubject */
         PriceSubject: {
@@ -4513,6 +6730,164 @@ export interface components {
              * @description Indexes of accepted points flagged as outliers (5x off the last value)
              */
             outliers: number[];
+        };
+        /** PricesInput */
+        PricesInput: {
+            /**
+             * Resettle
+             * @description Needed for a finished opening: its costs change
+             * @default false
+             */
+            resettle: boolean;
+        };
+        /**
+         * Printing
+         * @description One printing of the catalog (or, for a backup, of the file) that a row can stand for.
+         */
+        Printing: {
+            /** Card Id */
+            card_id: number;
+            /** Variant Id */
+            variant_id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /** Set Code */
+            set_code: string;
+            /**
+             * Set Name
+             * @default
+             */
+            set_name: string;
+            /**
+             * Rarity
+             * @default
+             */
+            rarity: string;
+            /** Image Id */
+            image_id?: number | null;
+        };
+        /** PrintingChoice */
+        PrintingChoice: {
+            /** Card Id */
+            card_id: number;
+            /** Variant Id */
+            variant_id: string;
+        };
+        /** PrintingList */
+        PrintingList: {
+            /** Printings */
+            printings: components["schemas"]["Printing"][];
+        };
+        /** ProductChange */
+        ProductChange: {
+            /** Operation Id */
+            operation_id: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+            product: components["schemas"]["ProductOut"];
+        };
+        /** ProductInput */
+        ProductInput: {
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "booster_box" | "booster_pack" | "case" | "structure_deck" | "starter_deck" | "tin" | "special_edition" | "bundle" | "other";
+            /**
+             * Set Codes
+             * @description Prefixes such as AMDE
+             */
+            set_codes?: string[];
+            /**
+             * Packs Per Box
+             * @description Packs in one product
+             */
+            packs_per_box?: number | null;
+            /** Cards Per Pack */
+            cards_per_pack?: number | null;
+            /** Boxes Per Case */
+            boxes_per_case?: number | null;
+            /**
+             * Contains Product Id
+             * @description For a case: the product inside
+             */
+            contains_product_id?: string | null;
+            /**
+             * Fixed Count
+             * @description Cards every copy contains besides packs
+             */
+            fixed_count?: number | null;
+            /** Fixed Cards */
+            fixed_cards?: components["schemas"]["FixedCard"][];
+            /** External Ids */
+            external_ids?: {
+                [key: string]: string;
+            };
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /** ProductList */
+        ProductList: {
+            /** Products */
+            products: components["schemas"]["ProductOut"][];
+        };
+        /** ProductOut */
+        ProductOut: {
+            product: components["schemas"]["SealedProduct"];
+            /** Missing */
+            missing: string[];
+            stock: components["schemas"]["StockOut"];
+            price: components["schemas"]["PriceOut"] | null;
+        };
+        /** PullOut */
+        PullOut: {
+            /** Id */
+            id: string;
+            /** Opening Id */
+            opening_id: string;
+            item: components["schemas"]["ItemRef"];
+            /** Pack */
+            pack: number;
+            /** Source Ref */
+            source_ref: string | null;
+            /**
+             * Assigned By
+             * @enum {string}
+             */
+            assigned_by: "auto" | "owner" | "agent" | "checklist";
+            /** Reasons */
+            reasons: string[];
+            value: components["schemas"]["PriceOut"] | null;
+            /**
+             * Estimated
+             * @default false
+             */
+            estimated: boolean;
+            /** Cost */
+            cost?: string | null;
+            /**
+             * Sold
+             * @default false
+             */
+            sold: boolean;
+            /** Created At */
+            created_at: string;
         };
         /** PurchaseItem */
         PurchaseItem: {
@@ -4611,6 +6986,11 @@ export interface components {
              */
             notes: string;
         };
+        /** PutBackInput */
+        PutBackInput: {
+            /** Packs */
+            packs: number;
+        };
         /** RarityAdd */
         RarityAdd: {
             /** Rarity */
@@ -4671,6 +7051,16 @@ export interface components {
             /** Picture Id */
             picture_id: number;
         };
+        /** ReceiveInput */
+        ReceiveInput: {
+            /**
+             * Lines
+             * @description Line id -> copies that arrived; default: everything
+             */
+            lines?: {
+                [key: string]: number;
+            } | null;
+        };
         /** RefreshRequest */
         RefreshRequest: {
             /**
@@ -4688,6 +7078,369 @@ export interface components {
             /** Variants */
             variants: number;
         };
+        /** RejectionOut */
+        RejectionOut: {
+            /** Opening Id */
+            opening_id: string;
+            /** Name */
+            name: string;
+            /** Reason */
+            reason: string;
+        };
+        /** ReleaseInput */
+        ReleaseInput: {
+            /**
+             * Cards
+             * @description Pull ids or scan source_refs
+             */
+            cards: string[];
+            /**
+             * Order Lot Id
+             * @description They are the copies ordered in this purchase, now received
+             */
+            order_lot_id?: string | null;
+        };
+        /** RemovalList */
+        RemovalList: {
+            /** Revision */
+            revision: number;
+            /** Base */
+            base: string;
+            /** Total */
+            total: number;
+            /** Copies */
+            copies: number;
+            /** Stacks */
+            stacks: components["schemas"]["RemovalOut"][];
+        };
+        /** RemovalOut */
+        RemovalOut: {
+            /** Card Id */
+            card_id: number;
+            /** Variant Id */
+            variant_id: string;
+            /** Name */
+            name: string;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Condition */
+            condition: string;
+            /** Language */
+            language: string;
+            /** First Edition */
+            first_edition: boolean;
+            /** Storage */
+            storage: string | null;
+            /** Before */
+            before: number;
+            /** After */
+            after: number;
+        };
+        /** RemovedOut */
+        RemovedOut: {
+            /** Operation Id */
+            operation_id: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+            /** Id */
+            id: string;
+        };
+        /** RepairInput */
+        RepairInput: {
+            /**
+             * Token
+             * @description From the proposal the owner looked at; exactly that is saved
+             */
+            token: string;
+            /**
+             * Mode
+             * @default restore
+             * @enum {string}
+             */
+            mode: "restore" | "cut";
+            /**
+             * Include Later
+             * @default false
+             */
+            include_later: boolean;
+            /**
+             * Choose
+             * @description As in the proposal
+             */
+            choose?: string[];
+            /**
+             * Accept Lost
+             * @description Entries that are lost, removed or cannot be proven are accepted
+             * @default false
+             */
+            accept_lost: boolean;
+        };
+        /** RepairLineOut */
+        RepairLineOut: {
+            /** Seq */
+            seq: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "restored" | "lost" | "unproven" | "removed" | "missing";
+            /** Summary */
+            summary: string;
+            /** At */
+            at: string;
+            /** Note */
+            note: string;
+            /** Operation Id */
+            operation_id: string;
+            /** Candidates */
+            candidates: components["schemas"]["CandidateEntryOut"][];
+        };
+        /** RepairOut */
+        RepairOut: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ok" | "damaged" | "newer";
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "restore" | "cut";
+            /** Line */
+            line: number | null;
+            /** Reason */
+            reason: string;
+            /** Token */
+            token: string;
+            /** Can Save */
+            can_save: boolean;
+            /** Needs Acceptance */
+            needs_acceptance: boolean;
+            /** Entries Kept */
+            entries_kept: number;
+            /** Changed */
+            changed: components["schemas"]["RepairLineOut"][];
+            /** Missing */
+            missing: components["schemas"]["RepairLineOut"][];
+            /** Problems */
+            problems: string[];
+            /** Balance */
+            balance: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * RowChange
+         * @description Correct a row. Fields left out stay as they are.
+         */
+        RowChange: {
+            /** @description Any printing of the catalog */
+            printing?: components["schemas"]["PrintingChoice"] | null;
+            /**
+             * Product Id
+             * @description An existing sealed product
+             */
+            product_id?: string | null;
+            /** @description Create this product when the draft is saved */
+            new_product?: components["schemas"]["ProductInput"] | null;
+            /**
+             * Kind
+             * @description What an unread line is
+             */
+            kind?: ("card" | "sealed" | "accessory") | null;
+            /** Name */
+            name?: string | null;
+            /** Quantity */
+            quantity?: number | null;
+            /** Condition */
+            condition?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /** Storage */
+            storage?: string | null;
+            /**
+             * Unit Amount
+             * @description Price per copy in the order's currency; null: unknown
+             */
+            unit_amount?: string | number | null;
+            /**
+             * Market Amount
+             * @description What one copy is worth, in the same currency; null: unknown
+             */
+            market_amount?: string | number | null;
+            /**
+             * Purchase Date
+             * @description Day of this purchase, if it differs from the order
+             */
+            purchase_date?: string | null;
+            /** Exclude */
+            exclude?: boolean | null;
+            /**
+             * Missing
+             * @description Copies that were sent but did not arrive
+             */
+            missing?: number | null;
+            /** Not Sent */
+            not_sent?: number | null;
+            /** Cancelled */
+            cancelled?: number | null;
+            /**
+             * Refunded
+             * @description Money back for this row; null: none
+             */
+            refunded?: string | number | null;
+            /**
+             * Reset
+             * @description Take back every correction of this row first
+             * @default false
+             */
+            reset: boolean;
+        };
+        /** RowChanged */
+        RowChanged: {
+            draft: components["schemas"]["ImportOut"];
+            row: components["schemas"]["RowOut"];
+        };
+        /** RowFilter */
+        RowFilter: {
+            /**
+             * Q
+             * @description Words; each must occur in the row
+             */
+            q?: string | null;
+            /** Status */
+            status?: string[] | null;
+            /** Kind */
+            kind?: ("card" | "sealed" | "accessory" | "storage" | "unread")[] | null;
+            /** Set */
+            set?: string | null;
+            /** Rarity */
+            rarity?: string | null;
+            /** Storage */
+            storage?: string | null;
+            /**
+             * Noted
+             * @description Only rows with (or without) notes about what was assumed
+             */
+            noted?: boolean | null;
+            /**
+             * Edited
+             * @description Only rows you corrected (or did not)
+             */
+            edited?: boolean | null;
+            /**
+             * Left Out
+             * @description Only rows you left out (or did not)
+             */
+            left_out?: boolean | null;
+        };
+        /** RowList */
+        RowList: {
+            /** Revision */
+            revision: number;
+            /** Base */
+            base: string;
+            /** Total */
+            total: number;
+            /** Rows */
+            rows: components["schemas"]["RowOut"][];
+            /** Facets */
+            facets: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+        };
+        /** RowOut */
+        RowOut: {
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "card" | "sealed" | "accessory" | "storage" | "unread";
+            /** Source Text */
+            source_text: string;
+            /** Section */
+            section: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "new" | "adds_to_existing" | "changes" | "skipped" | "needs_decision" | "unread" | "saved";
+            /** Reason */
+            reason: string;
+            /** Notes */
+            notes: string[];
+            /** Edited */
+            edited: string[];
+            /** Name */
+            name: string;
+            item: components["schemas"]["ItemRef"] | null;
+            printing: components["schemas"]["Printing"] | null;
+            /** Version Hint */
+            version_hint: string | null;
+            /** Alternatives */
+            alternatives: components["schemas"]["Printing"][];
+            /** Alternatives Total */
+            alternatives_total: number;
+            product: components["schemas"]["SealedProduct"] | null;
+            new_product: components["schemas"]["ProductInput"] | null;
+            /** Product Alternatives */
+            product_alternatives: components["schemas"]["SealedProduct"][];
+            proposed_product: components["schemas"]["ProductInput"] | null;
+            /** Quantity */
+            quantity: number;
+            /** Arrived */
+            arrived: number;
+            not_received: components["schemas"]["NotReceivedOut"];
+            /** Condition */
+            condition: string | null;
+            /** Language */
+            language: string | null;
+            /** First Edition */
+            first_edition: boolean;
+            /** Storage */
+            storage: string | null;
+            /** Target Storage */
+            target_storage: string | null;
+            /** Unit Amount */
+            unit_amount: string | null;
+            /** Line Amount */
+            line_amount: string | null;
+            /** Extras */
+            extras: string | null;
+            /** Cost */
+            cost: string | null;
+            /** Market Amount */
+            market_amount: string | null;
+            /** Currency */
+            currency: string;
+            /** Purchase Date */
+            purchase_date: string | null;
+            /** Comment */
+            comment: string | null;
+            /** Before Quantity */
+            before_quantity: number | null;
+            /** After Quantity */
+            after_quantity: number | null;
+            /** Saved By */
+            saved_by: string | null;
+        };
         /** RunUpdatesIn */
         RunUpdatesIn: {
             /**
@@ -4700,6 +7453,38 @@ export interface components {
         RunUpdatesResult: {
             /** Queued */
             queued: string[];
+        };
+        /**
+         * SavesOut
+         * @description What saving would do, exactly. ``copies`` is the number for the button.
+         */
+        SavesOut: {
+            /** Copies */
+            copies: number;
+            /** Cards */
+            cards: number;
+            /** Sealed */
+            sealed: number;
+            /** Removed */
+            removed: number;
+            /** Removed Stacks */
+            removed_stacks: number;
+            /** Expected */
+            expected: number;
+            /** Prices */
+            prices: number;
+            /** Accessories */
+            accessories: number;
+            /** New Products */
+            new_products: number;
+            /** New Storages */
+            new_storages: number;
+            /** Purchase */
+            purchase: boolean;
+            /** Open Rows */
+            open_rows: number;
+            /** Left Out */
+            left_out: number;
         };
         /** ScanCommitRequest */
         ScanCommitRequest: {
@@ -4877,10 +7662,26 @@ export interface components {
             /** Owned */
             owned: boolean;
         };
+        /** ScanTargetInput */
+        ScanTargetInput: {
+            /** Opening Id */
+            opening_id: string | null;
+        };
+        /** ScanTargetOut */
+        ScanTargetOut: {
+            /** Opening Id */
+            opening_id: string | null;
+        };
         /** ScanUndoRequest */
         ScanUndoRequest: {
             /** Correlation Id */
             correlation_id: string;
+        };
+        /** ScannedCard */
+        ScannedCard: {
+            card: components["schemas"]["CardInput"];
+            /** Source Ref */
+            source_ref?: string | null;
         };
         /** ScannerSettings */
         ScannerSettings: {
@@ -4939,6 +7740,57 @@ export interface components {
             save_raw_scan?: boolean | null;
             /** Save Warped Scan */
             save_warped_scan?: boolean | null;
+        };
+        /** SealedProduct */
+        SealedProduct: {
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "booster_box" | "booster_pack" | "case" | "structure_deck" | "starter_deck" | "tin" | "special_edition" | "bundle" | "other";
+            /**
+             * Set Codes
+             * @description Prefixes such as AMDE
+             */
+            set_codes?: string[];
+            /**
+             * Packs Per Box
+             * @description Packs in one product
+             */
+            packs_per_box?: number | null;
+            /** Cards Per Pack */
+            cards_per_pack?: number | null;
+            /** Boxes Per Case */
+            boxes_per_case?: number | null;
+            /**
+             * Contains Product Id
+             * @description For a case: the product inside
+             */
+            contains_product_id?: string | null;
+            /**
+             * Fixed Count
+             * @description Cards every copy contains besides packs
+             */
+            fixed_count?: number | null;
+            /** Fixed Cards */
+            fixed_cards?: components["schemas"]["FixedCard"][];
+            /** External Ids */
+            external_ids?: {
+                [key: string]: string;
+            };
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Id */
+            id: string;
+            /** Origin */
+            origin?: {
+                [key: string]: string;
+            };
         };
         /** SessionState */
         SessionState: {
@@ -5012,6 +7864,143 @@ export interface components {
             before: number;
             /** Days */
             days: string[];
+        };
+        /**
+         * Source
+         * @description Copies taken from one lot (``quantity`` 0: only money, for a refund).
+         */
+        Source: {
+            /** Lot */
+            lot: string;
+            /** Quantity */
+            quantity: number;
+        };
+        /** StartOpening */
+        StartOpening: {
+            /** Product Id */
+            product_id: string;
+            /**
+             * Lot Id
+             * @description Which purchase the copy comes from; default: the oldest
+             */
+            lot_id?: string | null;
+            /**
+             * Date
+             * @description Opening day (YYYY-MM-DD); default: today
+             */
+            date?: string | null;
+            /**
+             * Language
+             * @description Language of the product, if the purchase does not say
+             */
+            language?: string | null;
+            /**
+             * Packs
+             * @description Packs in this copy, if the product does not say
+             */
+            packs?: number | null;
+            /** Cards Per Pack */
+            cards_per_pack?: number | null;
+            /** Fixed Count */
+            fixed_count?: number | null;
+            /** Set Codes */
+            set_codes?: string[] | null;
+            /**
+             * Remember
+             * @description Keep the values entered here for the product
+             * @default true
+             */
+            remember: boolean;
+            /**
+             * Allow Unknown
+             * @description Open although the contents are not fully known
+             * @default false
+             */
+            allow_unknown: boolean;
+            /**
+             * Method
+             * @default value
+             * @enum {string}
+             */
+            method: "value" | "equal";
+        };
+        /** StockChange */
+        StockChange: {
+            /** Operation Id */
+            operation_id: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+            /** Transaction Id */
+            transaction_id: string;
+            product: components["schemas"]["ProductOut"];
+        };
+        /** StockInput */
+        StockInput: {
+            /** Quantity */
+            quantity: number;
+            /**
+             * Date
+             * @description When it was bought or first counted, YYYY-MM-DD
+             */
+            date: string;
+            /**
+             * Total
+             * @description Paid for all copies together; leave out if unknown
+             */
+            total?: string | number | null;
+            /**
+             * Currency
+             * @default EUR
+             */
+            currency: string;
+            /** Fx Rate */
+            fx_rate?: string | number | null;
+            /** Language */
+            language?: string | null;
+            /**
+             * Counterparty
+             * @default
+             */
+            counterparty: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /** StockOut */
+        StockOut: {
+            /** Sealed */
+            sealed: number;
+            /** Expected */
+            expected: number;
+            /** Opening */
+            opening: number;
+            /** Opened */
+            opened: number;
+            /** Sold */
+            sold: number;
+            /** Gone */
+            gone: number;
+            /** Known Cost */
+            known_cost: string;
+            /** Unknown Cost Copies */
+            unknown_cost_copies: number;
+            /**
+             * Currency
+             * @default EUR
+             */
+            currency: string;
+            /** Lots */
+            lots: components["schemas"]["LotOut"][];
         };
         /** StorageCreateRequest */
         StorageCreateRequest: {
@@ -5169,6 +8158,63 @@ export interface components {
              */
             points: components["schemas"]["PricePoint"][];
         };
+        /** SuggestInput */
+        SuggestInput: {
+            /** Cards */
+            cards: components["schemas"]["ScannedCard"][];
+            /**
+             * Preferred Opening Id
+             * @description Overrides the remembered product to scan into
+             */
+            preferred_opening_id?: string | null;
+        };
+        /** SuggestionList */
+        SuggestionList: {
+            /** Scanning Into */
+            scanning_into: string | null;
+            /** Suggestions */
+            suggestions: components["schemas"]["SuggestionOut"][];
+        };
+        /** SuggestionOut */
+        SuggestionOut: {
+            /** Source Ref */
+            source_ref: string | null;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "auto" | "choose" | "none" | "assigned" | "from_order";
+            /** Opening Id */
+            opening_id: string | null;
+            /** Pack */
+            pack: number | null;
+            /** Pull Id */
+            pull_id: string | null;
+            /** Reasons */
+            reasons: string[];
+            /** Candidates */
+            candidates: components["schemas"]["CandidateOut"][];
+            /** Rejected */
+            rejected: components["schemas"]["RejectionOut"][];
+            /** Orders */
+            orders: components["schemas"]["OrderedCopyOut"][];
+            /** Preselected */
+            preselected: ("opening" | "order") | null;
+            /** Closed Products */
+            closed_products: components["schemas"]["ClosedProductOut"][];
+            /** Same In Pack */
+            same_in_pack: string | null;
+        };
+        /** TakePacksInput */
+        TakePacksInput: {
+            /** Packs */
+            packs: number;
+            /**
+             * Pack Product Id
+             * @description The booster pack they are; default: known or created
+             */
+            pack_product_id?: string | null;
+        };
         /** Term */
         Term: {
             /**
@@ -5181,6 +8227,206 @@ export interface components {
              * @description The name to show
              */
             label: string;
+        };
+        /** TransactionChange */
+        TransactionChange: {
+            /** Operation Id */
+            operation_id: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+            transaction: components["schemas"]["TransactionOut"];
+        };
+        /** TransactionInput */
+        TransactionInput: {
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "buy" | "sell" | "expense" | "adjust";
+            /**
+             * Date
+             * @description YYYY-MM-DD
+             */
+            date: string;
+            /**
+             * Currency
+             * @default EUR
+             */
+            currency: string;
+            /**
+             * Fx Rate
+             * @description EUR for one unit of the currency on that day
+             */
+            fx_rate?: string | number | null;
+            /** Lines */
+            lines: components["schemas"]["LineInput"][];
+            /** Extras */
+            extras?: components["schemas"]["ExtraInput"][];
+            /**
+             * Platform
+             * @default
+             */
+            platform: string;
+            /**
+             * Reference
+             * @description Order number; recorded once per platform
+             */
+            reference?: string | null;
+            /**
+             * Counterparty
+             * @default
+             */
+            counterparty: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /** TransactionList */
+        TransactionList: {
+            /** Transactions */
+            transactions: components["schemas"]["TransactionOut"][];
+        };
+        /** TransactionOut */
+        TransactionOut: {
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "buy" | "sell" | "open" | "expense" | "adjust";
+            /** Date */
+            date: string;
+            /** Currency */
+            currency: string;
+            /** Fx Rate */
+            fx_rate: string | null;
+            /** Lines */
+            lines: components["schemas"]["LineOut"][];
+            /** Extras */
+            extras: components["schemas"]["ExtraOut"][];
+            /** Total */
+            total: string | null;
+            /** Lines Without Price */
+            lines_without_price: number;
+            /** Extras Not Spread */
+            extras_not_spread: boolean;
+            /** Platform */
+            platform: string;
+            /** Reference */
+            reference: string | null;
+            /** Counterparty */
+            counterparty: string;
+            /** Note */
+            note: string;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /** UndoDone */
+        UndoDone: {
+            /** Undone Operation Id */
+            undone_operation_id: string;
+            /** Operation Id */
+            operation_id: string | null;
+            /** Summary */
+            summary: string;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            /** Warnings */
+            warnings?: string[];
+        };
+        /** UndoEntry */
+        UndoEntry: {
+            /**
+             * Id
+             * @description For ``operation_id``
+             */
+            id: string;
+            /** At */
+            at: string;
+            /** Summary */
+            summary: string;
+            /** Affects */
+            affects: ("collection" | "ledger" | "import")[];
+            /**
+             * Possible
+             * @description Whether it can be tried. Later changes that build on it can still refuse it
+             */
+            possible: boolean;
+            /**
+             * Reason
+             * @description Why not
+             * @default
+             */
+            reason: string;
+        };
+        /** UndoInput */
+        UndoInput: {
+            /** Operation Id */
+            operation_id?: string | null;
+        };
+        /** UndoList */
+        UndoList: {
+            /** Operations */
+            operations: components["schemas"]["UndoEntry"][];
+        };
+        /** UndoOut */
+        UndoOut: {
+            /** Operation Id */
+            operation_id: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+            /** Undone Operation Id */
+            undone_operation_id: string;
+            /** Summary */
+            summary: string;
+        };
+        /**
+         * UndoRequest
+         * @description One of the two: a certain action, or the latest one of a scope.
+         */
+        UndoRequest: {
+            /** Operation Id */
+            operation_id?: string | null;
+            /**
+             * Scope
+             * @description collection:<file> or ledger
+             */
+            scope?: string | null;
+        };
+        /** UnpackInput */
+        UnpackInput: {
+            /** Lot Id */
+            lot_id?: string | null;
+            /** Language */
+            language?: string | null;
+            /** Date */
+            date?: string | null;
         };
         /** UpdateApplyRequest */
         UpdateApplyRequest: {
@@ -5461,6 +8707,25 @@ export interface components {
             key_id?: string | null;
             /** Source */
             source: string;
+        };
+        /** SourceOut */
+        src__api__ledger_views__SourceOut: {
+            /** Lot */
+            lot: string;
+            /** Quantity */
+            quantity: number;
+        };
+        /** SourceOut */
+        src__api__routes_imports__SourceOut: {
+            /**
+             * Kind
+             * @description cardmarket_order, card_list, csv, collection_backup or scan_export
+             */
+            kind: string;
+            /** Filename */
+            filename: string;
+            /** Size */
+            size: number;
         };
     };
     responses: never;
@@ -9380,6 +12645,1169 @@ export interface operations {
             };
         };
     };
+    list_imports_api_v1_imports_get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_import_api_v1_imports_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_import_api_v1_imports__import_id__get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_import_api_v1_imports__import_id__delete: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_import_api_v1_imports__import_id__patch: {
+        parameters: {
+            query?: {
+                /** @description The revision you looked at; 409 if the draft changed since */
+                revision?: number | null;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    commit_import_api_v1_imports__import_id__commit_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommitInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommitOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_removals_api_v1_imports__import_id__removals_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovalList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_rows_api_v1_imports__import_id__rows_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+                status?: ("new" | "adds_to_existing" | "changes" | "skipped" | "needs_decision" | "unread" | "saved")[] | null;
+                kind?: ("card" | "sealed" | "accessory" | "storage" | "unread")[] | null;
+                set?: string | null;
+                rarity?: string | null;
+                storage?: string | null;
+                noted?: boolean | null;
+                edited?: boolean | null;
+                left_out?: boolean | null;
+                sort?: "position" | "name" | "set" | "quantity" | "price" | "status";
+                direction?: "asc" | "desc";
+                limit?: number;
+                offset?: number;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RowList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_row_api_v1_imports__import_id__rows__row_id__patch: {
+        parameters: {
+            query?: {
+                /** @description The revision you looked at; 409 if the draft changed since */
+                revision?: number | null;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                import_id: string;
+                row_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RowChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RowChanged"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_rows_api_v1_imports__import_id__rows_batch_post: {
+        parameters: {
+            query?: {
+                /** @description The revision you looked at; 409 if the draft changed since */
+                revision?: number | null;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    row_printings_api_v1_imports__import_id__rows__row_id__printings_get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                import_id: string;
+                row_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrintingList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_transactions_api_v1_ledger_transactions_get: {
+        parameters: {
+            query?: {
+                type?: ("buy" | "sell" | "open" | "expense" | "adjust") | null;
+                since?: string | null;
+                until?: string | null;
+                q?: string | null;
+                limit?: number;
+                offset?: number;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransactionList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    record_transaction_api_v1_ledger_transactions_post: {
+        parameters: {
+            query?: {
+                allow_duplicate?: boolean;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransactionInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransactionChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_transaction_api_v1_ledger_transactions__transaction_id__get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                transaction_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransactionOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    correct_transaction_api_v1_ledger_transactions__transaction_id__put: {
+        parameters: {
+            query?: {
+                revision?: number | null;
+                allow_duplicate?: boolean;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                transaction_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransactionInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransactionChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    remove_transaction_api_v1_ledger_transactions__transaction_id__delete: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                transaction_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    receive_order_api_v1_ledger_transactions__transaction_id__receive_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                transaction_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReceiveInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransactionChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_lots_api_v1_ledger_lots_get: {
+        parameters: {
+            query?: {
+                kind?: string | null;
+                key?: string | null;
+                only_open?: boolean;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LotList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ledger_status_api_v1_ledger_status_get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerStatus"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    accept_missing_api_v1_ledger_missing_accept_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptMissingInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerStatus"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    propose_repair_api_v1_ledger_repair_get: {
+        parameters: {
+            query?: {
+                mode?: "restore" | "cut";
+                include_later?: boolean;
+                /** @description The owner's pick for a row with candidates: `<seq>:<operation_id>` */
+                choose?: string[];
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepairOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    save_repair_api_v1_ledger_repair_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RepairInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerStatus"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    balance_api_v1_ledger_balance_get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BalanceOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_operations_api_v1_ledger_operations_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_api_v1_ledger_undo_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     poll_live_api_v1_live_poll_get: {
         parameters: {
             query: {
@@ -9401,6 +13829,948 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LiveNews"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_openings_api_v1_openings_get: {
+        parameters: {
+            query?: {
+                status?: "running" | "finished" | "all";
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_opening_api_v1_openings_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartOpening"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningChangeOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    suggest_api_v1_openings_suggest_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_scan_target_api_v1_openings_scan_target_get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanTargetOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_scan_target_api_v1_openings_scan_target_put: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanTargetInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanTargetOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    assign_api_v1_openings_assign_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    move_cards_api_v1_openings_cards_move_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardsChangeOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    release_cards_api_v1_openings_cards_release_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardsChangeOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    correct_card_api_v1_openings_cards__pull_id__patch: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                pull_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningChangeOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    last_opening_event_api_v1_openings_events_latest_get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningEventOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_opening_api_v1_openings__opening_id__get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningDetail"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    cancel_opening_api_v1_openings__opening_id__delete: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_opening_api_v1_openings__opening_id__patch: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpeningChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningChangeOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_pack_api_v1_openings__opening_id__packs__pack__put: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                opening_id: string;
+                pack: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningChangeOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    take_packs_api_v1_openings__opening_id__packs_take_out_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakePacksInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningChangeOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    return_packs_api_v1_openings__opening_id__packs_put_back_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutBackInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningChangeOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_prices_api_v1_openings__opening_id__prices_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PricesInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningChangeOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    tick_contents_api_v1_openings__opening_id__contents_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentsInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningChangeOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    finish_opening_api_v1_openings__opening_id__finish_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinishOpening"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningChangeOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    reopen_opening_api_v1_openings__opening_id__reopen_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                opening_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningChangeOut"];
                 };
             };
             /** @description The request was refused */
@@ -10609,6 +15979,378 @@ export interface operations {
             };
         };
     };
+    list_products_api_v1_sealed_products_get: {
+        parameters: {
+            query?: {
+                prices?: boolean;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_product_api_v1_sealed_products_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_product_api_v1_sealed_products__product_id__get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_product_api_v1_sealed_products__product_id__put: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_product_api_v1_sealed_products__product_id__delete: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    add_stock_api_v1_sealed_products__product_id__stock_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StockInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    unpack_case_api_v1_sealed_products__product_id__unpack_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnpackInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpeningChangeOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    propose_contents_api_v1_sealed_products__product_id__contents_proposal_get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FixedCardProposal"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_settings_api_v1_settings_get: {
         parameters: {
             query?: never;
@@ -11044,6 +16786,184 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StorageWithCount"] | components["schemas"]["CollectionChange"];
                 };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_undo_api_v1_undo_get: {
+        parameters: {
+            query: {
+                /** @description collection:<file> or ledger */
+                scope: string;
+                limit?: number;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_api_v1_undo_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoDone"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pending_operations_api_v1_operations_pending_get: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    resolve_operation_api_v1_operations__operation_id__resolve_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: never;
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Decision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused */
             "4XX": {

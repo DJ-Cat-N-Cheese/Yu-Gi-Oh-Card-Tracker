@@ -150,6 +150,10 @@ key. The whole body counts, whatever its size, but not the boundary of a form. S
 | 409 `already_done` | The change was made, but its answer was too large to keep (over 256 kB) |
 
 `/keys` and `/session` ignore the header, because their answers contain secrets.
+`/ledger`, `/sealed`, `/openings`, `/imports` and `/undo` keep the key themselves, together with what they save, for good and
+for all users: the repeated answer has `"replayed": true` in its body, and the same key for something else gives 409. After
+a 5xx send the same request again; it is finished or answered then, never made twice. Only undoing a plain change of a
+collection (`file#number`) has no record: a second time it says 409 `already_undone`.
 
 | Area | Routes |
 | --- | --- |
@@ -166,6 +170,12 @@ key. The whole body counts, whatever its size, but not the boundary of a form. S
 | Prices | `GET /prices/history`, `GET /prices/latest`, `POST /prices/points`, `POST /prices/points/batch` (see "Prices" below) |
 | Web app data | Whole tables as columns, for clients that keep a copy: `GET /app/manifest` (current versions), `GET /app/catalog/{version}/cards`, `/printings`, `/texts?language=`, `GET /app/prices/{version}`, `GET /app/vocabulary` (names and short forms of rarities, conditions, languages), `GET /collections/{f}/compact` (every stack; send `If-None-Match` to get `304` if nothing changed). An old version answers `404` with code `version_changed`; then ask for the manifest again. `GET /app/search?q=` finds cards in spite of typing errors. `GET/PATCH /preferences`: the last choices of the web app |
 | Purchases | `GET/POST /purchases`, `GET /purchases/summary`, `GET /purchases/cards/{card_id}`, `GET/PUT/DELETE /purchases/{id}` (see "Purchases" below) |
+| Ledger | `GET/POST /ledger/transactions`, `GET/PUT/DELETE /ledger/transactions/{id}`, `POST /ledger/transactions/{id}/receive`, `GET /ledger/lots`, `/ledger/balance`, `/ledger/operations`, `/ledger/status`, `POST /ledger/undo`, admin: `GET/POST /ledger/repair`, `POST /ledger/missing/accept` (see `docs/Ledger.md`) |
+| Import drafts | `GET/POST /imports`, `GET/PATCH/DELETE /imports/{id}`, `GET /imports/{id}/rows`, `PATCH .../rows/{row}`, `POST .../rows/batch`, `GET .../rows/{row}/printings`, `GET /imports/{id}/removals`, `POST /imports/{id}/commit` (see `docs/ImportTools.md`) |
+| Undo | `GET /undo?scope=collection:<file>` or `ledger` (what can be undone, newest first), `POST /undo` with `operation_id` or `scope` (the latest). Takes back everything an action changed, or nothing (409) |
+| Interrupted actions | `GET /operations/pending`, `POST /operations/{id}/resolve` with `keep` or `take_back` (see `docs/Ledger.md`) |
+| Sealed products | `GET/POST /sealed/products`, `GET/PUT/DELETE /sealed/products/{id}`, `POST .../stock`, `POST .../unpack` (case into boxes), `GET .../contents-proposal` |
+| Openings | `GET/POST /openings`, `GET/PATCH/DELETE /openings/{id}`, `POST /openings/suggest`, `/openings/assign`, `/openings/cards/move`, `/openings/cards/release`, `PATCH /openings/cards/{pull_id}`, `GET/PUT /openings/scan-target`, `PUT /openings/{id}/packs/{n}`, `POST /openings/{id}/packs/take-out`, `/packs/put-back`, `/prices`, `/contents`, `/finish`, `/reopen`, latest event `GET /openings/events/latest` |
 | Images | `GET /images/{filename}` (read: one file from `data/images`, name `<digits>[_high].jpg|png` only, else `400`; `404` if missing or not an image; `X-Image-Source` header when the sync knows its source), `GET /images/sync` (**admin**: status and last report), `POST /images/sync` (**admin**: `{dry_run: true, high_res, max_downloads, max_lookups, yugipedia, konami, wait}`; `202` in the background or the report with `wait`; `409` while one runs), `POST /images/sync/cancel` (**admin**). See `docs/Settings.md`, "Card images" |
 | Backup | **admin** only: `GET /backup/export?images=true|false&allow_pending_migration=false|true` (zip download; `409` while the catalog migration is not done, unless allowed), `POST /backup/restore?mode=replace|merge&dry_run=true|false` (the zip as the body; dry run by default). See `docs/Settings.md` |
 
@@ -199,6 +209,7 @@ server was restarted, or you were away for more than 500 events): then load agai
 | --- | --- |
 | `collection:<file>` (`collection` for all) | `changed` with the short answer described above (`previous_revision`, `revision`, `changed`, `removed` ...), `removed`, `renamed` with the new `file` |
 | `changes` | `changed` with `areas`: which parts of the app have new data. Many changes at once are one event |
+| `openings` | an opened product changed: `OpeningEventOut`, see `docs/Ledger.md` |
 | `live` | `ready`, `resync`, `beat` (every 20 seconds while nothing happens); not to be subscribed |
 
 The channel closes with 1008 when the session ends or the key is revoked, 1003 for a message it does not understand,

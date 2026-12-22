@@ -94,14 +94,14 @@ def record_change(collection: Collection, card_ids: Iterable[int], change: Calla
     return result, change_records(before, stack_rows(collection, card_ids))
 
 
-def log_records(log: Any, target: str, records: List[Dict[str, Any]], description: str) -> None:
+def log_records(log: Any, target: str, records: List[Dict[str, Any]], description: str) -> Optional[int]:
     """Write the changes of one user action to a changelog (or pending changelog):
-    one change as itself, several as one batch, so one Undo reverts them all."""
+    one change as itself, several as one batch, so one Undo reverts them all.
+    Returns the id of the entry; ``None`` without changes."""
     if len(records) == 1:
         record = records[0]
-        log.log_change(target, record["action"], record["card_data"], record["quantity"], record["stacks"])
-    elif records:
-        log.log_batch_change(target, description, records)
+        return log.log_change(target, record["action"], record["card_data"], record["quantity"], record["stacks"])
+    return log.log_batch_change(target, description, records) if records else None
 
 
 def _stack_key(data: Mapping[str, Any]) -> Tuple[Any, ...]:
@@ -209,23 +209,65 @@ class UndoService:
         cannot undo the same change twice, and nothing saved meanwhile is lost.
         Returns ``(change, saved collection)``, or ``None`` if there is nothing
         to undo. On an exception neither the file nor the changelog changed.
+
+        A change that is part of an operation (an imported order, for example) is undone
+        with everything else that belongs to it, or not at all.
         """
+        peek = manager.get_last_change(filename)
+        if peek and peek.get('operation_id'):  # before the lock: operations take theirs first
+            if expected_id is not None and peek.get('id') != expected_id:
+                raise UndoError("Something else was changed or undone since; nothing was undone.")
+            return UndoService._undo_operation(persistence, filename, peek)
         with persistence.collection_lock(filename):
             last = manager.get_last_change(filename)
             if not last:
                 return None
+            if last.get('operation_id'):
+                raise UndoError("Something else was changed meanwhile; nothing was undone. Try again.")
             if expected_id is not None and last.get('id') != expected_id:
                 raise UndoError("Something else was changed or undone since; nothing was undone.")
-            collection = persistence.load_collection(filename)
-            original = collection.working_copy()
-            UndoService.apply_inverse(collection, last)
-            with scan_journal.undoing(last.get("correlation_id")):
-                persistence.save_collection(collection, filename)
-            if manager.undo_last_change(filename, expected_id=last.get('id')) is None:
-                original.adopt_base(collection)
-                persistence.save_collection(original, filename)
-                raise UndoError("The undo could not be recorded, so it was not applied.")
-            return last, collection
+            return UndoService._undo(persistence, manager, filename, last)
+
+    @staticmethod
+    def undo_change(persistence: Any, manager: Any, filename: str,
+                    change_id: int) -> Optional[Tuple[Dict[str, Any], Collection]]:
+        """Undo one change, also if others came after it. ``None`` if it does not exist or was undone before.
+
+        Refuses with :class:`UndoError` if a later change took away what this one left; otherwise like
+        :meth:`undo_last`.
+        """
+        def find() -> Optional[Dict[str, Any]]:
+            return next((one for one in manager.load_history(filename) if one.get('id') == change_id), None)
+
+        peek = find()
+        if peek and peek.get('operation_id'):
+            return UndoService._undo_operation(persistence, filename, peek)
+        with persistence.collection_lock(filename):
+            change = find()
+            return UndoService._undo(persistence, manager, filename, change) if change else None
+
+    @staticmethod
+    def _undo_operation(persistence: Any, filename: str, change: Dict[str, Any]) -> Tuple[Dict[str, Any], Collection]:
+        """The change is a part of an operation. Call it without the file's lock."""
+        from src.services import operations as combined
+        try:
+            combined.operations.undo(change['operation_id'], filename=filename)
+        except (ValueError, RuntimeError) as exc:  # one of its parts cannot be undone: nothing was
+            raise UndoError(str(exc)) from exc
+        return change, persistence.load_collection(filename)
+
+    @staticmethod
+    def _undo(persistence: Any, manager: Any, filename: str, change: Dict[str, Any]) -> Tuple[Dict[str, Any], Collection]:
+        collection = persistence.load_collection(filename)
+        original = collection.working_copy()
+        UndoService.apply_inverse(collection, change)
+        with scan_journal.undoing(change.get("correlation_id")):
+            persistence.save_collection(collection, filename)
+        if manager.undo_change(filename, change.get('id')) is None:
+            original.adopt_base(collection)
+            persistence.save_collection(original, filename)
+            raise UndoError("The undo could not be recorded, so it was not applied.")
+        return change, collection
 
 
 def _label(data: Mapping[str, Any]) -> str:

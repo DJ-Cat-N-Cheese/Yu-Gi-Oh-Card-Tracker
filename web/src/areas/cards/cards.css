@@ -1,0 +1,23 @@
+.cards-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 26px; min-width: 0; }
+.cards-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+.cards-bar > .input { flex: 0 1 230px; }
+.cards-bar > .chips { flex: 1 1 300px; }
+.cards-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+.cards-options fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.cards-options small { font-weight: var(--w-text); }
+.cards-top-bone { width: 435px; max-width: 100%; height: calc(var(--h-s) + 6px); border-radius: 23px; }
+.cards-bar-bone { height: var(--h-field); border-radius: 23px; }
+/* There the filters take two lines. */
+@media (min-width: 700px) and (max-width: 1040px), (min-width: 1100px) and (max-width: 1190px) { .cards-bar-bone { height: calc(2 * var(--h-s) + 8px); } }
+@media (max-width: 699px) {
+  .cards-sort { display: none; }
+  .cards-top-bone { height: calc(var(--h-s) + 42px); }
+  .cards-bar-bone { height: calc(var(--h-field) + var(--h-s) + 16px); }
+  .cards-top { width: 100%; }
+  .cards-top .seg { display: flex; width: 100%; }
+  .cards-top .seg label { flex: 1; }
+  .cards-top .seg label > span { flex: 1; justify-content: center; }
+  .cards-bar > .input { flex: 1 1 0; }
+  .cards-bar > .chips { order: 1; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--page-x)); padding: 3px var(--page-x); }
+  .cards-bar > .chips > * { flex: none; }
+}

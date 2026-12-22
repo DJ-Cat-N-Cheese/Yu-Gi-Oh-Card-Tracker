@@ -2,7 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { expect, test } from "vitest";
 
 import type { components } from "../api/schema";
-import { collectionKey } from "./catalog";
+import { collectionKey } from "./keys";
 import { type CollectionChange, patched, takeCollectionChange } from "./collectionChange";
 
 type Schemas = components["schemas"];
@@ -115,4 +115,16 @@ test("a change that was missed makes the collection load again", async () => {
   takeCollectionChange(client, change("8", "9", { changed: [stack(2)] }));
   await new Promise((done) => setTimeout(done));
   expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+});
+
+test("the answer to the own change may come after the news of later ones", async () => {
+  const client = new QueryClient();
+  const key = collectionKey("Test.json");
+  client.setQueryData(key, compact([stack(1)], "5"));
+  const own = change("5", "6", { changed: [stack(2)] });
+  takeCollectionChange(client, own); // as news
+  takeCollectionChange(client, change("6", "7", { changed: [stack(3)] }));
+  takeCollectionChange(client, own); // as the answer
+  await new Promise((done) => setTimeout(done));
+  expect([client.getQueryData<Compact>(key)?.entries.card_id, client.getQueryState(key)?.isInvalidated]).toEqual([[1, 2, 3], false]);
 });

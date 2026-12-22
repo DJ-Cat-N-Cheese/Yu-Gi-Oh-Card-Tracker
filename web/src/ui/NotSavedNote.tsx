@@ -10,7 +10,7 @@ export function NotSavedNote({ change }: { change: Change }) {
         <Note
           kind="bad"
           action={
-            <>
+            change.problem.conflict ? <Button small onClick={change.dismiss}>OK</Button> : <>
               <Button small busy={change.busy} onClick={change.again}>{change.problem.look ? "Do it again" : "Try again"}</Button>
               {change.problem.look && <Button small disabled={change.busy} onClick={change.settle}>It is saved</Button>}
             </>

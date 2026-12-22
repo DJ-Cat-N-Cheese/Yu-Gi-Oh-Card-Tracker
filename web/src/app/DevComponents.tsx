@@ -12,7 +12,7 @@ import { type CopyTraits, groupOf, traitsOf } from "../data/library";
 import { useChange } from "../data/change";
 import { takeChange, useCollectionChange } from "../data/collectionChange";
 import { dayNumber, dayOf, type PriceValue, today } from "../data/money";
-import { useOpenLibrary } from "../data/openCollection";
+import { useOpenLibrary } from "../data/openLibrary";
 import { evaluate, rowPrice, sortBy, type View } from "../data/query/evaluate";
 import { EMPTY_FILTER } from "../data/query/filter";
 import { Button, ButtonLink, IconButton } from "../ui/Button";
@@ -28,7 +28,7 @@ import { AmountField, CheckBox, DateField, PasswordField, RadioList, readAmount,
 import { Figures } from "../ui/Figures";
 import { FileDrop } from "../ui/FileDrop";
 import { Fold } from "../ui/Fold";
-import { Loading } from "../ui/Loading";
+import { Bone, Loading, LoadingRows, LoadingWall } from "../ui/Loading";
 import { MenuAt, MenuButton, type MenuEntry } from "../ui/Menu";
 import { Note } from "../ui/Note";
 import { NotSavedNote } from "../ui/NotSavedNote";
@@ -44,6 +44,7 @@ import { Segmented } from "../ui/Segmented";
 import { SelectionBar } from "../ui/SelectionBar";
 import { Stepper } from "../ui/Stepper";
 import { type Column, type Sort, Table } from "../ui/Table";
+import { fieldsReady, useField } from "../ui/useField";
 import { Tabs } from "../ui/Tabs";
 import { VirtualList, VirtualWall } from "../ui/Virtual";
 
@@ -137,10 +138,16 @@ function Basics() {
       </Section>
       <Section title="Loading, progress and empty">
         <Loading lines={3} />
+        <LoadingWall count={4} />
+        <LoadingRows count={2} />
+        <Bone className="input" />
         <Progress label="Demo Set 10" done={34} total={100} />
         <Progress label="Reading the file" done={0} total={undefined} text="Starting" />
         <Empty title="No cards yet" action={<Button look="main">Add cards</Button>}>Scan them, import a list or add them by hand.</Empty>
         <Fold title="Details">Only shown when wanted.</Fold>
+      </Section>
+      <Section title="A form that is checked">
+        <CheckedForm />
       </Section>
       <Section title={`Long names: ${LONG_NAME}`}>
         <TextField label={LONG_NAME} hint={LONG_NAME} error={LONG_NAME} defaultValue={LONG_NAME} />
@@ -424,4 +431,23 @@ function Charts() {
       <PriceChart history={history} name="Azure Dragon" label={`DS10-EN001 · Ultra Rare · ${title}`} today={SAMPLE_TODAY} why="Only one of the sources lists this printing." onEnterPrice={() => say("Enter a price")} />
     </Section>
   ));
+}
+
+/** Fields are checked when they are left. Save is never grey: it marks what is missing and goes there. */
+function CheckedForm() {
+  const name = useField("", (text) => (text.trim() ? undefined : "Enter a name"));
+  const price = useField("", (text) => (readAmount(text) === null ? "Enter an amount, for example 12.50" : undefined));
+  return (
+    <form
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (fieldsReady(event.currentTarget, [name, price])) say(`${name.value} saved`);
+      }}
+    >
+      <TextField label="Name of the box" {...name.props} />
+      <AmountField label="Paid" {...price.props} />
+      <Button type="submit" look="main">Save the box</Button>
+    </form>
+  );
 }

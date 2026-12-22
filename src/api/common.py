@@ -99,6 +99,13 @@ def note_saved(filename: str, saved: SavedChange) -> None:
         revision.response.headers["ETag"] = f'"{saved.revision}"'
 
 
+def note_undo(filename: str, change_id: Optional[int]) -> None:
+    """Add to the summary what ``POST /undo`` needs to take this change back."""
+    revision = _revision.get()
+    if revision and revision.change is not None and change_id is not None:
+        revision.change["undo_id"] = f"{filename}#{change_id}"
+
+
 def saved_summary() -> Optional[CollectionChange]:
     """What the request changed, if it asked for the summary: ``return common.saved_summary() or whole``."""
     revision = _revision.get()

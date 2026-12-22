@@ -257,6 +257,7 @@ ROUTES = [  # (method, path, minimum scope)
     ("PATCH", "/api/v1/settings/scanner", "admin"),
     ("GET", "/api/v1/prices/history?card_id=1", "read"),
     ("GET", "/api/v1/prices/latest?card_id=1", "read"),
+    ("POST", "/api/v1/undo", "write"),
     ("GET", "/api/v1/prices/chart?card_id=1&set_code=A-EN001&rarity=Rare", "read"),
     ("POST", "/api/v1/prices/points", "write"),
     ("POST", "/api/v1/prices/points/batch", "write"),
@@ -346,6 +347,8 @@ def test_all_new_routes_are_listed_in_the_scope_table():
     assert present, "no area routes found"
     # The catalog area (#591) keeps its own scope table, tested in tests/test_catalog_overlay.py.
     from tests.test_catalog_overlay import CATALOG_SCOPE_TABLE
+    # Ledger, sealed products and openings: tests/test_ledger_api.py.
+    from tests.test_ledger_api import LEDGER_SCOPE_TABLE
 
-    assert present - PRE_571_ROUTES - listed - set(CATALOG_SCOPE_TABLE) == set()
+    assert present - PRE_571_ROUTES - listed - set(CATALOG_SCOPE_TABLE) - set(LEDGER_SCOPE_TABLE) == set()
     assert listed - present == set(), "ROUTES names a route that does not exist"

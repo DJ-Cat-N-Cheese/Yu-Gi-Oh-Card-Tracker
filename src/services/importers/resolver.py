@@ -16,6 +16,7 @@ from src.services.importers.models import (
     ImportRecord,
     ResolvedImportItem,
     VariantCandidate,
+    matching_rarities,
     normalize_condition,
     normalize_language,
     normalize_rarity,
@@ -261,26 +262,8 @@ class VariantResolver:
     ) -> List[Tuple[ApiCard, ApiCardSet]]:
         if not rarity:
             return candidates
-        norm_target = normalize_rarity(rarity).lower()
-        raw_target = rarity.strip().lower()
-
-        exact = [
-            (c, s)
-            for c, s in candidates
-            if s.set_rarity.strip().lower() == norm_target or s.set_rarity.strip().lower() == raw_target
-        ]
-        if exact:
-            return exact
-
-        partial = [
-            (c, s)
-            for c, s in candidates
-            if norm_target in s.set_rarity.strip().lower() or s.set_rarity.strip().lower() in norm_target
-        ]
-        if partial:
-            return partial
-
-        return []
+        meant = matching_rarities(rarity, [s.set_rarity for _, s in candidates])
+        return [(c, s) for c, s in candidates if s.set_rarity in meant]
 
     def _filter_by_image_id(
         self,
@@ -617,13 +600,15 @@ class VariantResolver:
 
         card_id = str(api_card.id)
         scored_variants: List[Tuple[float, ApiCardSet]] = []
-        norm_target_rarity = normalize_rarity(rarity).lower() if rarity else ""
 
         url_slug = ""
         if url and "/" in url:
             parts = url.rstrip("/").split("/")
             if len(parts) >= 2:
                 url_slug = parts[-2].replace("-", " ").lower()
+
+        def is_meant(v: ApiCardSet) -> bool:
+            return v.set_rarity in matching_rarities(rarity, [s.set_rarity for s in api_card.card_sets if s.set_code == v.set_code])
 
         for v in api_card.card_sets:
             score = 0.0
@@ -648,12 +633,8 @@ class VariantResolver:
                 set_name_score = max(set_name_score, _name_similarity(url_slug, v.set_name))
             score += set_name_score * 40.0
 
-            if norm_target_rarity:
-                vr_clean = v.set_rarity.lower().strip()
-                if norm_target_rarity == vr_clean:
-                    score += 30.0
-                elif norm_target_rarity in vr_clean or vr_clean in norm_target_rarity:
-                    score += 15.0
+            if rarity and is_meant(v):
+                score += 30.0
 
             if score > 0:
                 scored_variants.append((score, v))
@@ -665,20 +646,8 @@ class VariantResolver:
         top_score = scored_variants[0][0]
         top_candidates = [v for s, v in scored_variants if s == top_score]
 
-        if len(top_candidates) > 1 and norm_target_rarity:
-            exact_rarity = [v for v in top_candidates if v.set_rarity.lower().strip() == norm_target_rarity]
-            if len(exact_rarity) == 1:
-                v = exact_rarity[0]
-                return card_id, _variant_id_for(api_card, v), exact_rarity
-            if not exact_rarity:
-                partial_rarity = [
-                    v
-                    for v in top_candidates
-                    if norm_target_rarity in v.set_rarity.lower() or v.set_rarity.lower() in norm_target_rarity
-                ]
-                if len(partial_rarity) == 1:
-                    v = partial_rarity[0]
-                    return card_id, _variant_id_for(api_card, v), partial_rarity
+        if rarity and not any(map(is_meant, top_candidates)):
+            return card_id, None, top_candidates  # its price belongs to a printing the catalog does not know
 
         if len(top_candidates) == 1 and top_score >= 40.0:
             v = top_candidates[0]

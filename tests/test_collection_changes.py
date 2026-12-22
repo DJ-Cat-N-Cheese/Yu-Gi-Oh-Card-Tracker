@@ -6,10 +6,12 @@ import pytest
 
 from src.api import common
 from src.core import collection_change, live
+from src.core.changelog_manager import changelog_manager
 from src.core.models import (ApiCard, Collection, CollectionCard, CollectionEntry, CollectionVariant,
                              StorageDefinition)
 from src.core.persistence import PersistenceManager
 from src.core.utils import generate_variant_id
+from src.services.operations import operations
 from tests.web_helpers import server  # noqa: F401
 
 CARDS = {1: "Test Dragon", 2: "Test Trap"}
@@ -202,3 +204,57 @@ def test_a_deleted_deck_does_not_come_back_by_itself(app):
 def test_agents_may_replace_a_deck_without_a_revision(app):
     _deck(app, {"main": [1]})
     assert _deck(app, {"main": [2]}).json()["main"] == [2]
+
+
+# --------------------------------------------------------------------------- undo
+
+
+@pytest.fixture
+def log(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(changelog_manager, "data_dir", str(tmp_path / "changelogs"))
+    monkeypatch.setattr(operations, "store", app.pm)
+
+
+def _undo(app, change, status=200):
+    answer = app.client.post("/api/v1/undo", json={"operation_id": change["undo_id"]})
+    assert answer.status_code == status, answer.text
+    return answer.json()
+
+
+def _stacks(app):
+    collection = app.pm.load_collection("Main.json")
+    return {(card.card_id, entry.storage_location): entry for card in collection.cards
+            for variant in card.variants for entry in variant.entries}
+
+
+def test_a_removed_stack_comes_back_with_everything_it_had(app, log):
+    details = {"purchase_price": 3.5, "market_value": 9.0, "purchase_date": "2026-01-02", "storage_position": "P1"}
+    _change(app, "PATCH", "/entries", {"entry": ENTRY, "changes": details})
+    before = _stacks(app)[(1, None)].model_dump()
+    removed = _change(app, "PATCH", "/entries", {"entry": {**ENTRY, "storage_position": "P1"}, "changes": {"quantity": 0}})
+    assert _stacks(app) == {}
+    assert _undo(app, removed)["undone_operation_id"] == removed["undo_id"]
+    assert _stacks(app)[(1, None)].model_dump() == before
+    assert _undo(app, removed, 409)["code"] == "already_undone"  # once is enough
+    assert _stacks(app)[(1, None)].quantity == 2
+
+
+def test_an_earlier_change_can_be_undone_and_later_ones_stay(app, log):
+    first = _change(app, "PATCH", "/entries", {"entry": ENTRY, "changes": {"quantity": 5}})
+    _change(app, "POST", "/cards", {**ENTRY, "card_id": 2, "quantity": 1})
+    _change(app, "POST", "/cards", {**ENTRY, "quantity": 1})
+    _undo(app, first)
+    assert {key: entry.quantity for key, entry in _stacks(app).items()} == {(1, None): 3, (2, None): 1}
+
+
+def test_an_undo_that_would_lose_cards_is_refused(app, log):
+    added = _change(app, "POST", "/cards", {**ENTRY, "quantity": 3})
+    _change(app, "PATCH", "/entries", {"entry": ENTRY, "changes": {"quantity": 1}})
+    assert _undo(app, added, 409)["code"] == "conflict"
+    assert _stacks(app)[(1, None)].quantity == 1
+
+
+def test_undo_takes_only_ids_that_it_gave(app, log):
+    for wrong in ("Main.json", "Main.json#x", "../Main.json#1", "None.json#1", "Main.json#12345"):
+        answer = app.client.post("/api/v1/undo", json={"operation_id": wrong})
+        assert answer.status_code in (400, 404, 409, 422), wrong

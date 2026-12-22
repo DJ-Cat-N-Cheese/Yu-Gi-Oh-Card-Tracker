@@ -1,9 +1,10 @@
 import "./Chip.css";
 
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import { Icon } from "./Icon";
 import type { IconShape } from "./icons";
+import { MenuAt, type MenuEntry } from "./Menu";
 
 export function Chips({ label, children }: { label: string; children: ReactNode }) {
   return <div className="chips" role="group" aria-label={label}>{children}</div>;
@@ -16,6 +17,20 @@ export function Chip({ on, onChange, icon, disabled, children }: { on: boolean; 
       {icon && <Icon name={icon} />}
       <span>{children}</span>
     </button>
+  );
+}
+
+/** One of a few with a menu, e.g. "Owned", "All cards". `on`: it leaves something out. */
+export function MenuChip({ label, on, entries, children }: { label: string; on: boolean; entries: MenuEntry[]; children: string }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  return (
+    <>
+      <button type="button" className={on ? "chip chip--on" : "chip"} aria-label={`${label}: ${children}`} aria-haspopup="menu" aria-expanded={anchor !== null} onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
+        <span>{children}</span>
+        <Icon name="down" />
+      </button>
+      <MenuAt anchor={anchor} label={label} entries={entries} onClose={() => setAnchor(null)} />
+    </>
   );
 }
 

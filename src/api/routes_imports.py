@@ -1,5 +1,489 @@
-"""Importing files and purchases (``/api/v1``). Empty until its screen is built."""
+"""Import drafts API: ``/api/v1/imports``. Look at everything an import would do, and correct it.
 
-from src.api.common import make_router
+A draft is stored, nothing else is, until ``commit`` saves all of it as one operation.
+"""
 
-router = make_router("imports")
+from __future__ import annotations
+
+import base64
+import binascii
+from typing import Any, Callable, Dict, List, Literal, Optional, TypeVar
+
+from fastapi import Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.api import common
+from src.api.ledger_common import IdempotencyKey, LedgerRoute, _error, call, ledger_router
+from src.api.routes_undo import guarded
+from src.services.import_drafts import service as drafts
+from src.services.import_drafts.model import Csv, Draft, Options, Printing, RowKind
+from src.services.import_drafts.plan import RowPlan, Status, proposed_product
+from src.services.import_drafts.service import DraftChange, DraftView, OptionsInput, RowChange, RowFilter
+from src.services.ledger.model import ItemRef
+from src.services.ledger.money import format_amount
+from src.services.ledger.process_lock import LockTimeout
+from src.services.sealed.products import ProductInput, SealedProduct
+
+T = TypeVar("T")
+MAX_BODY = (drafts.MAX_BYTES + 2) // 3 * 4 + 64 * 1024  # the largest file in base64, plus the other fields
+MAX_DRAIN = 256 * 1024 * 1024
+
+
+def _too_large() -> Exception:
+    return _error(413, "too_large", str(drafts.SourceTooLarge()), limit_bytes=drafts.MAX_BYTES)
+
+
+class ImportRoute(LedgerRoute):
+    """Keeps nothing of a request that is above the size limit, and says so.
+
+    The rest is read and thrown away (up to ``MAX_DRAIN``): most clients only look at the answer
+    once they have sent everything, and would report a broken connection instead.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Any]:
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            length, size = request.headers.get("content-length", ""), 0
+
+            async def next_part() -> Any:
+                nonlocal size
+                message = await request.receive()
+                size += len(message.get("body", b""))
+                return message
+
+            async def refuse(more: bool) -> None:
+                while more and size < MAX_DRAIN:
+                    more = (await next_part()).get("more_body", False)
+                raise _too_large()
+
+            if length.isdigit() and int(length) > MAX_BODY:
+                await refuse(int(length) < MAX_DRAIN)
+
+            async def receive() -> Any:
+                message = await next_part()
+                if size > MAX_BODY:
+                    await refuse(message.get("more_body", False))
+                return message
+
+            return await handler(Request(request.scope, receive))
+
+        return handle
+
+
+router = ledger_router("imports")
+router.route_class = ImportRoute
+
+
+# --------------------------------------------------------------------------- answers
+
+
+class SourceOut(BaseModel):
+    kind: str = Field(description="cardmarket_order, card_list, csv, collection_backup or scan_export")
+    filename: str
+    size: int
+
+
+class OrderOut(BaseModel):
+    platform: str
+    reference: Optional[str]
+    seller: str
+    date: Optional[str]
+    currency: str
+    fx_rate: Optional[str]
+    shipping: str
+    fees: str
+    stated_articles: Optional[str]  # as printed on the document
+    stated_total: Optional[str]
+    adds_up: Optional[bool]  # null: the document states no totals
+    difference: Optional[str]  # stated minus calculated
+    unclear: List[str]  # shipping or fees that are printed but not readable for certain; enter them
+    duplicate_of: Optional[str]  # a purchase with this reference exists already
+
+
+class SavesOut(BaseModel):
+    """What saving would do, exactly. ``copies`` is the number for the button."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    copies: int  # cards + sealed products that are added; without accessories and copies on their way
+    cards: int
+    sealed: int
+    removed: int  # cards that will be gone; GET .../removals names each stack
+    removed_stacks: int
+    expected: int  # recorded as ordered; neither owned nor part of the collection's value
+    prices: int
+    accessories: int  # part of the purchase, never of the collection
+    new_products: int
+    new_storages: int
+    purchase: bool
+    open_rows: int  # rows without a decision; an order cannot be saved before they are matched or left out
+    left_out: int  # rows you left out; show them before saving: GET .../rows?left_out=true
+
+
+class MoneyOut(BaseModel):
+    currency: str
+    articles: str
+    extras: str  # shipping and fees
+    total: str
+    left_out: str  # rows you left out, with their share of the extras
+    not_received: str  # articles that did not arrive: the refund to expect, only a suggestion
+    refunded: str  # what you entered
+    rows_without_price: int
+
+
+class PreviewOut(BaseModel):
+    before: int  # cards in the collection
+    after: int
+
+
+class ImportHead(BaseModel):
+    id: str
+    revision: int
+    state: Literal["needs_columns", "ready", "committed"]
+    source: SourceOut
+    rows: int
+    created_at: str
+    updated_at: str
+
+    @staticmethod
+    def values(draft: Draft) -> Dict[str, Any]:
+        return dict(id=draft.id, revision=draft.revision, state=draft.state, created_at=draft.created_at,
+                    updated_at=draft.updated_at, rows=draft.total_rows or len(draft.rows),
+                    source=SourceOut(kind=draft.kind, filename=draft.filename, size=draft.size))
+
+
+class ImportOut(ImportHead):
+    base: str  # names the result shown here; it changes when collection, products or purchases change it
+    options: Options
+    order: OrderOut
+    csv: Optional[Csv]
+    counts: Dict[Status, int]
+    kinds: Dict[RowKind, int]
+    saves: SavesOut
+    money: MoneyOut
+    preview: PreviewOut
+    new_storages: List[str]
+    warnings: List[str]
+    ignored_lines: List[str]  # lines of the document that are no articles
+    block_reason: Optional[str]  # why it cannot be saved yet
+    operation_id: Optional[str]  # what saved it, or its latest part, for ``POST /undo``
+    replayed: bool = False
+
+    @classmethod
+    def of(cls, view: DraftView, replayed: bool = False) -> "ImportOut":
+        draft, plan = view.draft, view.plan
+        order, money = draft.order, plan.money
+
+        def text(minor: Optional[int]) -> Optional[str]:
+            return format_amount(minor, order.currency)
+
+        return cls(
+            **ImportHead.values(draft), base=plan.base, options=draft.options, csv=draft.csv, counts=plan.counts, kinds=plan.kinds,
+            order=OrderOut(
+                platform=order.platform, reference=order.reference, seller=order.seller, date=order.date, currency=order.currency,
+                fx_rate=order.fx_rate, shipping=text(order.shipping), fees=text(order.fees),
+                stated_articles=text(order.stated_articles), stated_total=text(order.stated_total), adds_up=money.adds_up,
+                difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of),
+            saves=SavesOut.model_validate(plan.saves),
+            money=MoneyOut(currency=order.currency, articles=text(money.articles), extras=text(money.extras), total=text(money.total),
+                           left_out=text(money.left_out), not_received=text(money.not_received), refunded=text(money.refunded),
+                           rows_without_price=money.unknown_price_rows),
+            preview=PreviewOut(before=plan.copies_before, after=plan.copies_after), new_storages=plan.new_storages,
+            warnings=plan.warnings, ignored_lines=draft.ignored_lines, block_reason=plan.block_reason, operation_id=draft.operation_id,
+            replayed=replayed)
+
+
+class NotReceivedOut(BaseModel):
+    missing: int
+    not_sent: int
+    cancelled: int
+    suggested_refund: Optional[str]  # what these copies cost; only shown, never saved by itself
+    refunded: Optional[str]  # what you entered
+
+
+class RowOut(BaseModel):
+    id: int
+    kind: RowKind
+    source_text: str
+    section: str
+    status: Status
+    reason: str
+    notes: List[str]  # what was assumed or could not be read for certain
+    edited: List[str]  # fields you corrected; ``reset`` takes them back
+    name: str
+    item: Optional[ItemRef]
+    printing: Optional[Printing]
+    version_hint: Optional[str]
+    alternatives: List[Printing]  # the first ones; all: GET .../printings
+    alternatives_total: int
+    product: Optional[SealedProduct]
+    new_product: Optional[ProductInput]
+    product_alternatives: List[SealedProduct]
+    proposed_product: Optional[ProductInput]  # to create with one click; send it back as ``new_product``
+    quantity: int
+    arrived: int
+    not_received: NotReceivedOut
+    condition: Optional[str]
+    language: Optional[str]
+    first_edition: bool
+    storage: Optional[str]  # as in the file or corrected
+    target_storage: Optional[str]  # where the copies go after defaults and mapping
+    unit_amount: Optional[str]
+    line_amount: Optional[str]
+    extras: Optional[str]  # share of shipping and fees; null while a price is missing
+    cost: Optional[str]
+    market_amount: Optional[str]
+    currency: str
+    purchase_date: Optional[str]
+    comment: Optional[str]
+    before_quantity: Optional[int]
+    after_quantity: Optional[int]
+    saved_by: Optional[str]  # the operation that saved this row, for ``POST /undo``
+
+    @classmethod
+    def of(cls, plan: RowPlan, currency: str) -> "RowOut":
+        row = plan.row
+
+        def text(minor: Optional[int]) -> Optional[str]:
+            return format_amount(minor, currency)
+
+        create = row.kind == "sealed" and plan.product is None and row.new_product is None
+        return cls(
+            **row.model_dump(include={"id", "kind", "source_text", "section", "notes", "version_hint", "alternatives_total",
+                                      "quantity", "condition", "language", "first_edition", "storage", "purchase_date", "comment"}),
+            status=plan.status, reason=plan.reason, edited=sorted(row.original), name=row.name, item=plan.item, printing=row.printing,
+            alternatives=row.alternatives, product=plan.product, new_product=row.new_product, product_alternatives=plan.products,
+            proposed_product=proposed_product(row) if create else None, arrived=row.arrived,
+            not_received=NotReceivedOut(missing=row.missing, not_sent=row.not_sent, cancelled=row.cancelled,
+                                        suggested_refund=text(plan.refund_share), refunded=text(row.refunded)),
+            target_storage=plan.storage, unit_amount=text(row.unit_amount), line_amount=text(row.line_amount),
+            extras=text(plan.extras), cost=text(plan.cost), market_amount=text(row.market_amount), currency=currency,
+            before_quantity=plan.before, after_quantity=plan.after, saved_by=row.saved)
+
+
+class ImportList(BaseModel):
+    imports: List[ImportHead]
+
+
+class RowList(BaseModel):
+    revision: int
+    base: str
+    total: int  # rows that match, on all pages
+    rows: List[RowOut]
+    facets: Dict[Literal["status", "kind", "set", "rarity", "storage"], Dict[str, int]]
+
+
+class RemovalOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    card_id: int
+    variant_id: str
+    name: str
+    set_code: str
+    rarity: str
+    condition: str
+    language: str
+    first_edition: bool
+    storage: Optional[str]
+    before: int
+    after: int
+
+
+class RemovalList(BaseModel):
+    revision: int
+    base: str
+    total: int  # stacks on all pages
+    copies: int  # that go, in all stacks
+    stacks: List[RemovalOut]
+
+
+class RowChanged(BaseModel):
+    draft: ImportOut
+    row: RowOut
+
+
+class PrintingList(BaseModel):
+    printings: List[Printing]
+
+
+# --------------------------------------------------------------------------- requests
+
+
+class ImportInput(BaseModel):
+    """Either ``text`` or ``content_base64`` with its ``filename``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: Optional[str] = Field(None, description="Pasted order, card list, CSV or JSON")
+    filename: str = Field("", max_length=300, description="Its ending says what the file is; needed for a file")
+    content_base64: Optional[str] = None
+    options: Optional[OptionsInput] = None
+
+    def content(self) -> bytes:
+        if (self.text is None) == (self.content_base64 is None):
+            raise ValueError("send either text or content_base64")
+        if self.text is not None:
+            return self.text.encode("utf-8", "replace")
+        if not self.filename.strip():
+            raise ValueError("send the filename with the file")
+        if len(self.content_base64) > (drafts.MAX_BYTES + 2) // 3 * 4:  # before decoding
+            raise drafts.SourceTooLarge
+        try:
+            return base64.b64decode(self.content_base64, validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError("content_base64 is not valid base64") from None
+
+
+class CommitInput(BaseModel):
+    """What you looked at. If anything of it changed since, nothing is saved (409)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int = Field(ge=1)
+    base: str = Field(max_length=64)
+    unresolved: Literal["stop", "keep"] = Field(
+        "stop", description="Open rows stop the import, or stay in the draft (keep) and can be saved later. The rows of a purchase and "
+                            "of a list that replaces the collection must all be decided")
+
+
+class CommitOut(BaseModel):
+    operation_id: str
+    replayed: bool
+    warnings: List[str]
+    summary: SavesOut  # what was saved
+    transaction_id: Optional[str]  # the purchase in the ledger
+    draft: ImportOut
+
+
+class BatchInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rows: Optional[List[int]] = Field(None, max_length=50_000)
+    filter: Optional[RowFilter] = Field(None, description="Instead of ``rows``: every row this filter shows")
+    change: RowChange
+
+
+async def _do(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    def work() -> T:
+        try:
+            return func(*args, **kwargs)
+        except drafts.SourceTooLarge:
+            raise _too_large() from None
+        except drafts.UnreadableSource as exc:
+            raise _error(422, "unreadable_source", str(exc)) from None
+        except LockTimeout as exc:
+            raise _error(503, "busy", str(exc)) from None
+
+    return await call(work)
+
+
+Revision = Query(None, ge=1, description="The revision you looked at; 409 if the draft changed since")
+
+
+@router.post("/imports", response_model=ImportOut, status_code=201)
+async def create_import(data: ImportInput, key: Optional[str] = IdempotencyKey) -> ImportOut:
+    """Read a file or pasted text into a draft. Nothing else is saved."""
+    await common.card_database()
+
+    def work() -> ImportOut:
+        filename = data.filename.strip().encode("utf-8", "replace").decode("utf-8")
+        view, replayed = drafts.import_draft_service.create(data.content(), filename, options=data.options, request_id=key)
+        return ImportOut.of(view, replayed)
+
+    return await _do(work)
+
+
+@router.get("/imports", response_model=ImportList)
+async def list_imports() -> ImportList:
+    """Newest first."""
+    heads = await _do(drafts.import_draft_service.list)
+    return ImportList(imports=[ImportHead(**ImportHead.values(head)) for head in heads])
+
+
+@router.get("/imports/{import_id}", response_model=ImportOut)
+async def get_import(import_id: str) -> ImportOut:
+    """The draft without its rows, calculated against the present collection and purchases."""
+    return ImportOut.of(await _do(drafts.import_draft_service.get, import_id))
+
+
+@router.patch("/imports/{import_id}", response_model=ImportOut)
+async def change_import(import_id: str, data: DraftChange, revision: Optional[int] = Revision,
+                        key: Optional[str] = IdempotencyKey) -> ImportOut:
+    """Change options, purchase details or the columns of a CSV file. Everything is calculated again."""
+    await common.card_database()
+    return ImportOut.of(await _do(drafts.import_draft_service.change, import_id, data, revision=revision, request_id=key))
+
+
+@router.delete("/imports/{import_id}", status_code=204)
+async def delete_import(import_id: str) -> None:
+    """Throw the draft and its copy of the file away. What was saved from it stays."""
+    await _do(drafts.import_draft_service.delete, import_id)
+
+
+@router.post("/imports/{import_id}/commit", response_model=CommitOut)
+async def commit_import(import_id: str, data: CommitInput, key: Optional[str] = IdempotencyKey) -> CommitOut:
+    """Save what the preview shows into collection and ledger: all of it or nothing. One undo takes all of it back."""
+    await common.card_database()
+
+    def work() -> CommitOut:
+        view, done = drafts.import_draft_service.commit(import_id, revision=data.revision, base=data.base,
+                                                       unresolved=data.unresolved, request_id=key)
+        return CommitOut(operation_id=done.operation_id, replayed=done.replayed, warnings=done.warnings, summary=SavesOut(**done.result["saves"]),
+                         transaction_id=done.result.get("transaction_id"), draft=ImportOut.of(view))
+
+    return await guarded(work)
+
+
+@router.get("/imports/{import_id}/removals", response_model=RemovalList)
+async def list_removals(import_id: str, limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0)) -> RemovalList:
+    """Every stack that will hold fewer copies or be gone after saving, also those that no row names."""
+    view = await _do(drafts.import_draft_service.get, import_id)
+    gone = view.plan.removals
+    return RemovalList(revision=view.draft.revision, base=view.plan.base, total=len(gone), copies=sum(r.before - r.after for r in gone),
+                       stacks=[RemovalOut.model_validate(r) for r in gone[offset:offset + limit]])
+
+
+@router.get("/imports/{import_id}/rows", response_model=RowList)
+async def list_rows(import_id: str, q: Optional[str] = Query(None, max_length=200), status: Optional[List[Status]] = Query(None),
+                    kind: Optional[List[RowKind]] = Query(None), set: Optional[str] = None, rarity: Optional[str] = None,
+                    storage: Optional[str] = None, noted: Optional[bool] = None, edited: Optional[bool] = None, left_out: Optional[bool] = None,
+                    sort: Literal["position", "name", "set", "quantity", "price", "status"] = "position",
+                    direction: Literal["asc", "desc"] = "asc", limit: int = Query(100, ge=1, le=500),
+                    offset: int = Query(0, ge=0)) -> RowList:
+    """Every line of the source. ``q``: words that must all occur, also in the original text."""
+    def work() -> RowList:
+        page = drafts.import_draft_service.rows(
+            import_id, RowFilter(q=q, status=status, kind=kind, set=set, rarity=rarity, storage=storage, noted=noted, edited=edited,
+                                 left_out=left_out),
+            sort=sort, descending=direction == "desc", limit=limit, offset=offset)
+        return RowList(revision=page.revision, base=page.base, total=page.total, facets=page.facets,
+                       rows=[RowOut.of(row, page.currency) for row in page.rows])
+
+    return await _do(work)
+
+
+@router.patch("/imports/{import_id}/rows/{row_id}", response_model=RowChanged)
+async def change_row(import_id: str, row_id: int, data: RowChange, revision: Optional[int] = Revision,
+                     key: Optional[str] = IdempotencyKey) -> RowChanged:
+    """Correct one row: another match, other values, leave out, not received, refund."""
+    await common.card_database()
+    view = await _do(drafts.import_draft_service.change_rows, import_id, data, row_ids=[row_id], revision=revision, request_id=key)
+    row = next(plan for plan in view.plan.rows if plan.row.id == row_id)
+    return RowChanged(draft=ImportOut.of(view), row=RowOut.of(row, view.draft.order.currency))
+
+
+@router.post("/imports/{import_id}/rows/batch", response_model=ImportOut)
+async def change_rows(import_id: str, data: BatchInput, revision: Optional[int] = Revision,
+                      key: Optional[str] = IdempotencyKey) -> ImportOut:
+    """The same correction for several rows: all of them or none."""
+    await common.card_database()
+    return ImportOut.of(await _do(drafts.import_draft_service.change_rows, import_id, data.change, row_ids=data.rows,
+                                  wanted=data.filter, revision=revision, request_id=key))
+
+
+@router.get("/imports/{import_id}/rows/{row_id}/printings", response_model=PrintingList)
+async def row_printings(import_id: str, row_id: int) -> PrintingList:
+    """Every printing of the card a row is about. A row also accepts any other printing of the catalog."""
+    await common.card_database()
+    return PrintingList(printings=await _do(drafts.import_draft_service.printings_of, import_id, row_id))

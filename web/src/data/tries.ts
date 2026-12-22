@@ -5,6 +5,8 @@ export interface NotSaved {
   saved: "no" | "unknown";
   /** Trying again cannot find out more. Somebody has to look, and then to decide. */
   look: boolean;
+  /** What the page showed was no longer true, so the same request can never succeed. The page shows the present state. */
+  conflict?: boolean;
   text: string;
   error: unknown;
 }
@@ -19,6 +21,8 @@ export const LEFT = "It may already be saved. Look before you do it again.";
 export function newKey(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+
+const CONFLICTS = new Set(["stack_changed", "revision_changed"]);
 
 const blobs = new WeakMap<Blob, number>();
 let blobCount = 0;
@@ -95,6 +99,7 @@ export class Tries<Input, Send = undefined> {
     if (error.status >= 500 && !refused) return { saved: "unknown", look: false, text: OPEN, error };
     // Refused on the way, for example because the session had ended: that says nothing about the earlier try.
     if (before && !error.answersKey) return { ...before, text: before.look ? LOOK : OPEN, error };
+    if (CONFLICTS.has(error.code)) return { saved: "no", look: false, conflict: true, text: `Not saved. ${error.message}`, error };
     return { saved: "no", look: false, text: error.status === 401 ? "Not saved, because your session had ended." : `Not saved. ${error.message}`, error };
   }
 }

@@ -6,6 +6,8 @@ import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "
 /** Where a list was, so that going back shows the same place at once. Kept while the page is open. */
 const measured = new Map<string, VirtualItem[]>();
 const PLAIN_UP_TO = 100;
+/** How many tiles fit, so that a wall has its height at once and the place on the page can be found again. */
+let lastFit = { width: 0, columns: 0 };
 
 interface VirtualProps {
   /** Its own for every list of the app, and the same when the list is opened again. */
@@ -22,21 +24,24 @@ export function VirtualList({ rowHeight = 60, ...props }: VirtualProps & { rowHe
 
 /** The same for `CardTile`s. */
 export function VirtualWall(props: VirtualProps) {
-  const [columns, setColumns] = useState(0);
+  const [columns, setColumns] = useState(() => (lastFit.width === window.innerWidth ? lastFit.columns : 0));
   const measure = useCallback((element: HTMLUListElement | null) => {
     if (!element) return;
-    const look = () => setColumns(getComputedStyle(element).gridTemplateColumns.split(" ").length);
+    const look = () => {
+      lastFit = { width: window.innerWidth, columns: getComputedStyle(element).gridTemplateColumns.split(" ").length };
+      setColumns(lastFit.columns);
+    };
     const observer = new ResizeObserver(look);
     look();
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
   return (
-    <>
+    <div className="wall-place">
       {/* An empty wall of the same width says how many tiles fit; so the rule is only in the style sheet. */}
       <ul className="wall wall--measure" ref={measure} aria-hidden="true" />
       {columns > 0 && <Virtual {...props} className="wall" columns={columns} estimate={290} />}
-    </>
+    </div>
   );
 }
 

@@ -1,0 +1,132 @@
+"""What an import draft stores. What it *means* (status, counts, totals) is computed in ``plan.py``."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from src.services.sealed.products import ProductInput
+
+RowKind = Literal["card", "sealed", "accessory", "storage", "unread"]
+Mode = Literal["add", "replace", "subtract", "prices_only"]
+
+
+class _Stored(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Printing(_Stored):
+    """One printing of the catalog (or, for a backup, of the file) that a row can stand for."""
+
+    card_id: int
+    variant_id: str
+    name: str = ""
+    set_code: str
+    set_name: str = ""
+    rarity: str = ""
+    image_id: Optional[int] = None
+
+
+class Row(_Stored):
+    id: int
+    kind: RowKind
+    source_text: str
+    section: str = ""
+    name: str = ""
+    quantity: int = 0
+    language: Optional[str] = None
+    condition: Optional[str] = None
+    first_edition: bool = False
+    storage: Optional[str] = None
+    unit_amount: Optional[int] = None  # in minor units of the order's currency
+    market_amount: Optional[int] = None  # what the file says it is worth, same currency
+    purchase_date: Optional[str] = None
+    comment: Optional[str] = None
+    code: Optional[str] = None  # expansion code as printed on the document
+    version_hint: Optional[str] = None
+    printing: Optional[Printing] = None
+    alternatives: List[Printing] = Field(default_factory=list)  # the first ones; all of them: ``printings_of``
+    alternatives_total: int = 0
+    problem: str = ""  # why no printing was chosen, or why the line could not be read
+    notes: List[str] = Field(default_factory=list)  # what was assumed, converted or left open while reading
+    product_id: Optional[str] = None
+    new_product: Optional[ProductInput] = None
+    excluded: bool = False
+    # Of ``quantity`` copies, those that never arrived. Each copy counts by itself.
+    missing: int = 0
+    not_sent: int = 0
+    cancelled: int = 0
+    refunded: Optional[int] = None  # money back for this row, also for copies that were kept
+    saved: Optional[str] = None  # the operation that saved it
+    original: Dict[str, Any] = Field(default_factory=dict)  # values before the owner changed them
+
+    @property
+    def lost(self) -> int:
+        return self.missing + self.not_sent + self.cancelled
+
+    @property
+    def arrived(self) -> int:
+        return self.quantity - self.lost
+
+    @property
+    def line_amount(self) -> Optional[int]:
+        return None if self.unit_amount is None else self.unit_amount * self.quantity
+
+
+class Order(_Stored):
+    """The purchase the rows belong to. Stated totals come from the document and are never changed."""
+
+    platform: str = ""
+    reference: Optional[str] = None
+    seller: str = ""
+    date: Optional[str] = None
+    currency: str = "EUR"
+    fx_rate: Optional[str] = None
+    shipping: int = 0
+    fees: int = 0
+    unclear: List[Literal["shipping", "fees"]] = Field(default_factory=list)  # printed, but not readable for certain
+    stated_articles: Optional[int] = None
+    stated_total: Optional[int] = None
+
+
+class Options(_Stored):
+    mode: Mode = "add"
+    collection: Optional[str] = None  # file name
+    default_storage: Optional[str] = None
+    missing_storages: Literal["create", "map", "unassigned", "stop"] = "create"
+    storage_map: Dict[str, Optional[str]] = Field(default_factory=dict)
+    overwrite_prices: bool = False
+    record_purchase: bool = False
+    arrived: bool = True  # False: the order is still on its way; nothing goes into the collection yet
+
+
+class Csv(_Stored):
+    headers: List[str] = Field(default_factory=list)
+    separator: str = ","
+    preset: str = "custom"
+    column_map: Dict[str, str] = Field(default_factory=dict)  # our field -> column of the file
+    sample_rows: List[Dict[str, str]] = Field(default_factory=list)
+    total_rows: int = 0
+
+
+class Draft(_Stored):
+    id: str
+    revision: int = 1
+    state: Literal["needs_columns", "ready", "committed"] = "ready"
+    operation_id: Optional[str] = None  # what saved it, or its latest part
+    kind: str  # cardmarket_order, card_list, csv, collection_backup, scan_export
+    filename: str = ""
+    size: int = 0
+    sha256: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+    request_id: Optional[str] = None
+    options: Options = Field(default_factory=Options)
+    order: Order = Field(default_factory=Order)
+    csv: Optional[Csv] = None
+    rows: List[Row] = Field(default_factory=list)
+    total_rows: int = 0
+    requests: Dict[str, str] = Field(default_factory=dict)  # recent Idempotency-Keys -> fingerprint
+    ignored_lines: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)

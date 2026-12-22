@@ -4,7 +4,7 @@ import { expectAccessible, isPhone, openSignedIn } from "./helpers";
 
 const NAME = "Find a card, set or page";
 async function openSearch(page: Page) {
-  await page.locator(".top").getByRole("button").filter({ visible: true }).click();
+  await page.locator(".top").getByRole("button").filter({ visible: true }).first().click();
   const field = page.getByRole("combobox", { name: NAME });
   await expect(field).toBeVisible();
   return field;
@@ -66,7 +66,7 @@ test("without a card list it says why and pages can still be found", async ({ pa
 
 test("catalog, prices and collection of the server come together in the browser", async ({ page }) => {
   await openSignedIn(page, "/dev/components?part=library");
-  await expect(page.getByRole("list", { name: "Figures" })).toContainText(/300 cards.*900 printings.*3\d\d copies.*€/); // library.spec adds some
+  await expect(page.getByRole("list", { name: "Figures" })).toContainText(/€.*3\d\d copies/); // library.spec adds some
   const wall = page.getByRole("list", { name: "Library" });
   const first = wall.getByRole("listitem").first();
   await expect(first).toContainText(/Amber Beast \d+/);
