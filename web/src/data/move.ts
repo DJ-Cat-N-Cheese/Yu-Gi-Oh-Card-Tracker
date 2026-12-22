@@ -41,6 +41,8 @@ export const moveOperations = (library: Library, places: readonly Place[]): Sche
 export interface Target {
   /** Null: out of every storage. */
   to: string | null;
+  /** The section or slot there. */
+  position?: string | null;
   /** The storage does not exist yet. It is made in the same step, and goes with its undo. */
   make?: "Binder" | "Box";
 }

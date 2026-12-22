@@ -4,6 +4,7 @@ import { type FormEvent, useState } from "react";
 
 import type { Library } from "../data/library";
 import { copiesIn, MOST_AT_ONCE, type Target } from "../data/move";
+import { sectionPosition } from "../data/positions";
 import { usePreferences } from "../data/preferences";
 import { fold } from "../data/text";
 import { Button } from "./Button";
@@ -21,12 +22,16 @@ interface MoveProps {
   library: Library;
   /** The copies to move. */
   stacks: readonly number[];
+  /** How many of them, if not all. */
+  copies?: number | undefined;
+  /** The sections of the storage that is open, as places of their own above the storages. */
+  sections?: { storage: string; names: readonly string[] } | undefined;
   onMove: (target: Target) => void;
 }
 
 /** Where to: the three storages used last, then all of them, then a new one. Nothing is chosen in advance. See `useMove`. */
 export function MoveDialog({ open, onClose, ...rest }: MoveProps & { open: boolean; onClose: () => void }) {
-  const now = copiesIn(rest.library, rest.stacks);
+  const now = rest.copies ?? copiesIn(rest.library, rest.stacks);
   const [count, setCount] = useState(now); // stays while the window closes, when nothing is chosen any more
   if (open && now !== count) setCount(now);
   return (
@@ -36,7 +41,7 @@ export function MoveDialog({ open, onClose, ...rest }: MoveProps & { open: boole
   );
 }
 
-function Places({ library: { storages }, stacks, onMove }: MoveProps) {
+function Places({ library: { storages }, stacks, sections, onMove }: MoveProps) {
   const last = usePreferences()?.recent_storages ?? [];
   const [text, setText] = useState("");
   const [creating, setCreating] = useState(storages.length === 0);
@@ -58,6 +63,15 @@ function Places({ library: { storages }, stacks, onMove }: MoveProps) {
   };
   return (
     <div className="move">
+      {sections && !text && (
+        <section aria-label={`In ${sections.storage}`}>
+          <h3>In {sections.storage}</h3>
+          <List label={`In ${sections.storage}`}>
+            {sections.names.map((section) => <Row key={section} title={section} before={<span className="thumb"><Icon name="list" /></span>} onOpen={() => onMove({ to: sections.storage, position: sectionPosition(section) })} />)}
+            <Row title="No section" before={<span className="thumb"><Icon name="close" /></span>} onOpen={() => onMove({ to: sections.storage, position: null })} />
+          </List>
+        </section>
+      )}
       {recent.length > 0 && storages.length > recent.length && !text && <section aria-label="Used last"><h3>Used last</h3><List label="Used last">{recent.map(place)}</List></section>}
       {storages.length > 0 && (
         <section aria-label="All storages">

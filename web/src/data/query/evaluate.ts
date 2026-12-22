@@ -308,6 +308,9 @@ function stackRows({ printings, stacks }: Library): Rows {
   };
 }
 
+/** So little is known about these prices that a sum says how much of it they are. */
+export const isUncertain = (state: string): boolean => state === "low" || state === "offer_only";
+
 function totalsOf({ printings }: Library, copiesOfPrinting: Int32Array, listed: Uint8Array): Pick<Totals, "copies" | "value"> {
   let [copies, cents, uncertain, copiesWithoutPrice] = [0, 0, 0, 0];
   listed.forEach((isListed, printing) => {
@@ -318,7 +321,7 @@ function totalsOf({ printings }: Library, copiesOfPrinting: Int32Array, listed: 
     if (price < 0) copiesWithoutPrice += own;
     else {
       cents += price * own;
-      if (["low", "offer_only"].includes(printings.priceState[printing]!)) uncertain += price * own;
+      if (isUncertain(printings.priceState[printing]!)) uncertain += price * own;
     }
   });
   const value = { amount: cents / 100, currency: "EUR", uncertain: uncertain / 100, copiesWithoutPrice };

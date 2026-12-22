@@ -22,7 +22,7 @@ export function valueNotes({ currency, uncertain, copiesWithoutPrice }: TotalVal
 }
 
 /** Copies and, unless hidden, their value, above a list. `onOpen` leads to what they consist of. The only place that decides how they look. */
-export function Figures({ totals: { copies, value }, showValue = true, onOpen }: { totals: Totals; showValue?: boolean; onOpen?: () => void }) {
+export function Figures({ totals: { copies, value }, showValue = true, onOpen }: { totals: Pick<Totals, "copies" | "value">; showValue?: boolean; onOpen?: () => void }) {
   const notes = valueNotes(value);
   return (
     <ul className="figures" aria-label="Figures">
