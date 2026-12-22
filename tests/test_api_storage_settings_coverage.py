@@ -233,6 +233,7 @@ ROUTES = [  # (method, path, minimum scope)
     ("PATCH", "/api/v1/collections/main.json", "write"),
     ("POST", "/api/v1/collections/main.json/rename", "write"),
     ("POST", "/api/v1/collections/merge", "write"), ("GET", "/api/v1/collections/merges", "read"),
+    ("GET", "/api/v1/collections/deleted", "read"),
     ("POST", "/api/v1/collections/merges/x/delete-sources", "admin"),
     ("POST", "/api/v1/collections/merges/x/restore-sources", "admin"),
     ("POST", "/api/v1/collections/merges/x/undo", "write"),

@@ -28,6 +28,7 @@ from src.core.persistence import persistence
 from src.services import automatic_backup, background, collection_autosave
 from src.services.app_shutdown import save_then_stop
 from src.services.auth_middleware import AuthenticationMiddleware
+from src.services.deleted_collections import DeletedCollections
 from src.services.scan_timestamp_migration import migrate_all
 from src.services.updates import catalog_updates, update_scheduler
 from src.services.ygo_api import ygo_service
@@ -77,6 +78,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # Finish changes of several files that a crash interrupted, before any request sees them.
     # Through the repair, which has registered its own part of an operation then.
     await background.run("interrupted operations", lambda: catalog_updates.repair.operations.start())
+    await background.run("interrupted deletions", lambda: DeletedCollections(persistence).finish())
     await background.run("scanner timestamps", _migrate_scanner_timestamps)
     await background.run("history retry worker", audit.start_retry_worker)
     # Move catalog edits made before the overlay existed into it (retries while offline).

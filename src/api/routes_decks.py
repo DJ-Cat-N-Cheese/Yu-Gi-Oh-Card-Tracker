@@ -54,7 +54,7 @@ from src.api.models_decks import (
 )
 from src.core.audit import audit
 from src.core.models import ApiCard, Deck
-from src.core.persistence import RevisionError
+from src.core.persistence import RevisionError, same_name
 from src.core.ydk import MAX_CARD_ID
 from src.services import deck_export, deck_rules, deck_summary, updates
 from src.services.deck_analytics import UNASSIGNED_STORAGE_SENTINEL, compute_filtered_owned_map
@@ -626,7 +626,7 @@ async def create_deck_folder(request: FolderCreateRequest) -> FolderNodeModel:
         raise bad_request("'main' is the root folder")
     library = common.deck_library()
     existing = await _io_bound(common.persistence_manager().list_deck_groups)
-    if any(g.lower() == path.lower() for g in existing):
+    if any(same_name(g) == same_name(path) for g in existing):
         raise conflict("Folder already exists")
     created = await _call(library.create_folder, path, request.color, request.icon, request.description)
     return _find_node(await _io_bound(library.get_folder_tree), created)

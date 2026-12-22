@@ -47,6 +47,7 @@ export function CollectionChooser({ path }: { path: string }) {
       { label: "Delete", icon: "trash", danger: true, onSelect: () => setTask("delete") },
     );
   }
+  entries.push({ label: "Deleted collections", icon: "undo", onSelect: () => setTask("deleted") });
   if (files.length > 1) entries.push("line", { label: "Merge collections", icon: "copies", to: "/collections/merge" });
   return (
     <div className={path === "/cards" || (files.length > 1 && ON_PHONE.has(path)) ? "chooser chooser--phone" : "chooser"}>

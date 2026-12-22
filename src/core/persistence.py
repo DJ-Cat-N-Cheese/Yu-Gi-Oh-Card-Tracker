@@ -75,8 +75,9 @@ def _deck_names_locked_if_new(method: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def same_name(name: str) -> str:
-    """Two names are the same if they differ only in case or in how accents are stored."""
-    return unicodedata.normalize('NFC', name).casefold()
+    """Two names are the same if they differ only in case or in how accents are stored, as for the file systems of
+    macOS and Windows: ``Straße`` and ``STRASSE`` are one file there."""
+    return unicodedata.normalize('NFC', unicodedata.normalize('NFC', name).casefold())
 
 
 def _names_like(directory: str, name: str) -> List[str]:
@@ -147,6 +148,48 @@ def sanitize_collection_filename(filename: str) -> str:
     return clean_filename
 
 
+_NOT_ON_WINDOWS = re.compile(r'[<>:"|?*\x00-\x1f\x7f]')
+_DEVICES = re.compile(r'(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9\u00b9\u00b2\u00b3])\s*(\..*)?', re.IGNORECASE)
+MAX_COLLECTION_NAME_BYTES = 200
+
+
+def check_new_collection_name(filename: str) -> None:
+    """A new name has to work on every system, or a backup could not be unpacked on another computer. For names that
+    are given now; a file that is there already keeps its name. ``ValueError`` says what is wrong."""
+    stem = os.path.splitext(filename)[0]
+    if stem != stem.strip() or stem.startswith('.') or stem.endswith('.'):
+        raise ValueError("The name cannot begin or end with a dot or a space")
+    if _NOT_ON_WINDOWS.search(stem):
+        raise ValueError('The name cannot have any of < > : " | ? * or a line break')
+    if _DEVICES.fullmatch(stem):
+        raise ValueError(f"Windows keeps the name {stem} for itself")
+    try:
+        too_long = len(stem.encode("utf-8")) > MAX_COLLECTION_NAME_BYTES
+    except UnicodeEncodeError:
+        raise ValueError("The name has characters that cannot be stored") from None
+    if too_long:
+        raise ValueError("The name is too long")
+
+
+def move_to_new(source: str, target: str) -> None:
+    """Put ``source`` where nothing is yet. ``FileExistsError`` if there is something: the file system itself decides
+    whether two names are the same, so no other file is ever replaced."""
+    try:
+        os.link(source, target)
+    except FileExistsError:
+        raise
+    except OSError:  # a file system without hard links: hold the name first
+        with open(target, "x"):
+            pass
+        try:
+            os.replace(source, target)
+        except OSError:
+            os.remove(target)
+            raise
+    else:
+        os.remove(source)
+
+
 def revision_of(content: bytes) -> str:
     """Names the state of a file. Everywhere else it is just text that is equal or not."""
     return hashlib.sha256(content).hexdigest()[:20]
@@ -191,7 +234,7 @@ def exclusive_files(*filepaths: str) -> Iterator[None]:
 
     Files are locked in one global order. A file system without locks only keeps the threads apart, as before."""
     deadline = time.monotonic() + BUSY_SECONDS  # one time for all: who queued behind a waiting thread does not start anew
-    lock_files = {os.path.join(os.path.dirname(os.path.abspath(p)), ".locks", os.path.basename(p).lower() + ".lock"): p
+    lock_files = {os.path.join(os.path.dirname(os.path.abspath(p)), ".locks", same_name(os.path.basename(p)) + ".lock"): p
                   for p in filepaths}
     with locks_for(filepaths), ExitStack() as held:
         for lock_file in sorted(lock_files):
@@ -243,8 +286,8 @@ class PersistenceManager:
         # changed without re-reading the old file.
         self._collection_snapshots: dict = {}
         self.rename_listeners: list = []  # called with (old, new) file name
-        self.delete_listeners: list = []  # called with the file name
-        self.back_listeners: list = []  # the same, when a deleted one was brought back
+        self.delete_listeners: list = []  # called with the file name and the history group of the deletion
+        self.back_listeners: list = []  # a deleted one was brought back: (its name then, its name now, history group of the deletion)
 
     @staticmethod
     def _path_key(path: str) -> str:
@@ -323,8 +366,11 @@ class PersistenceManager:
         return Collection(**data)
 
     def _atomic_write_text(self, filepath: str, writer: Callable[[Any], None],
-                           before_replace: Optional[Callable[[str], None]] = None) -> None:
+                           before_replace: Optional[Callable[[str], None]] = None, *, new: bool = False) -> None:
         """Atomically writes UTF-8 text via a temp file and cleans up on failure.
+
+        ``new``: the file must not be there yet, also not under a name that this file system takes for the same;
+        else ``FileExistsError``.
 
         ``before_replace(temp file)`` runs when the new content is complete on disk but not yet
         in place; if it raises, the old file stays.
@@ -345,7 +391,7 @@ class PersistenceManager:
             max_retries = 3
             for attempt in range(max_retries):
                 try:
-                    os.replace(temp_filepath, abs_path)
+                    (move_to_new if new else os.replace)(temp_filepath, abs_path)
                     break
                 except PermissionError:
                     if attempt < max_retries - 1:
@@ -362,7 +408,7 @@ class PersistenceManager:
 
     def save_collection(self, collection: Collection, filename: str, *, force: bool = False,
                         confirmed: Optional[SaveConflictError] = None, save_as: bool = False,
-                        before_replace: Optional[Callable[[str], None]] = None) -> SavedChange:
+                        before_replace: Optional[Callable[[str], None]] = None, new: bool = False) -> SavedChange:
         """Saves a collection to a file.
 
         A collection belongs to the file it was loaded from or last saved to.
@@ -431,7 +477,7 @@ class PersistenceManager:
                     yaml.safe_dump(data, f)
 
             try:
-                self._atomic_write_text(filepath, _write, *([before_replace] if before_replace else []))
+                self._atomic_write_text(filepath, _write, *([before_replace] if before_replace else []), **({"new": True} if new else {}))
             except Exception as e:
                 logger.error(f"Error saving collection {filename}: {e}")
                 raise
@@ -462,16 +508,14 @@ class PersistenceManager:
         collection._base_snapshot = snapshot
 
     def create_collection(self, collection: Collection, filename: str) -> None:
-        """Write a new collection file; ``FileExistsError`` if the name is taken.
-
-        The name is compared without case, because ``main.json`` and
-        ``Main.json`` are the same file on Windows and macOS.
-        """
+        """Write a new collection file; ``FileExistsError`` if the name is taken, see :func:`same_name`;
+        ``ValueError`` if not every system can have it."""
         filename = sanitize_collection_filename(filename)
+        check_new_collection_name(filename)
         with exclusive_files(os.path.join(self.data_dir, filename)):
-            if any(f.lower() == filename.lower() for f in self.list_collections()):
+            if _names_like(self.data_dir, filename):
                 raise FileExistsError(f"Collection file {filename} already exists.")
-            self.save_collection(collection, filename, save_as=True)
+            self.save_collection(collection, filename, save_as=True, new=True)
 
     @staticmethod
     def _merged_copy(collection: Collection, base: dict, theirs: dict, filename: str,
@@ -563,13 +607,13 @@ class PersistenceManager:
             try:
                 os.remove(filepath)
             except OSError:
-                self._tell_scans("collection_back", filename, self.collection_revision(filename), change, list((before or {}).get("entries", {})))
+                self._tell_scans("collection_back", filename, self.collection_revision(filename), change, list((before or {}).get("entries", {})), filename)
                 raise
             self._remember_collection_snapshot(filepath, None)
             audit_snapshots.record_collection_change(filename, before, None, {"merged_into": into.file} if into else None)
             self._merges("deleted", filename, into, change)
             live.publish(f"collection:{filename}", "removed", {"file": filename})
-            self._tell(self.delete_listeners, filename)
+            self._tell(self.delete_listeners, filename, change)
 
     def holds(self, filename: str, text: str) -> bool:
         """Whether the file is there with exactly this content."""
@@ -579,24 +623,27 @@ class PersistenceManager:
         except (FileNotFoundError, UnicodeDecodeError):
             return False
 
-    def bring_back_collection(self, filename: str, text: str, deleted_by: str) -> None:
-        """Put a deleted collection back as it was. ``deleted_by``: the history group of the deletion.
+    def bring_back_collection(self, filename: str, text: str, deleted_by: str, was: Optional[str] = None,
+                              deleted_at: Optional[str] = None) -> None:
+        """Put a deleted collection back as it was. ``deleted_by``: the history group of the deletion. ``was``: its
+        file name then, if it comes back under another one, and ``deleted_at`` the moment until when it had it.
         If the file is there already with this content, an earlier try was stopped, and the rest of it is done."""
+        was = was or filename
         filename = sanitize_collection_filename(filename)
         filepath = os.path.join(self.data_dir, filename)
         with exclusive_files(filepath):
-            there = [name for name in self.list_collections() if name.lower() == filename.lower()]
+            there = _names_like(self.data_dir, filename)
             if there and (there != [filename] or not self.holds(filename, text)):
                 raise FileExistsError(f"Collection file {filename} already exists.")
             if not there:
-                self._atomic_write_text(filepath, lambda file: file.write(text))
+                self._atomic_write_text(filepath, lambda file: file.write(text), new=True)
             after = self._collection_snapshot_on_disk(filename, filepath)
             self._remember_collection_snapshot(filepath, after)
-            audit_snapshots.record_collection_change(filename, None, after, {"restores": deleted_by})
-            self._tell_scans("collection_back", filename, self.collection_revision(filename), deleted_by, list((after or {}).get("entries", {})))
+            audit_snapshots.record_collection_change(filename, None, after, {"restores": deleted_by, **({"was": was, "until": deleted_at} if was != filename else {})})
+            self._tell_scans("collection_back", filename, self.collection_revision(filename), deleted_by, list((after or {}).get("entries", {})), was)
             live.publish(f"collection:{filename}", "changed", {"file": filename})
-            self._merges("back", filename, deleted_by)
-            self._tell(self.back_listeners, filename)
+            self._merges("back", filename, deleted_by, was)
+            self._tell(self.back_listeners, was, filename, deleted_by)
 
     def _merges(self, what: str, *names: Any) -> Any:
         """What is known about merged collections. The change itself must not fail because of it."""
@@ -608,7 +655,7 @@ class PersistenceManager:
             return None
 
     @staticmethod
-    def _tell(listeners: list, *names: str) -> None:
+    def _tell(listeners: list, *names: Any) -> None:
         for listener in listeners:
             try:
                 listener(*names)
@@ -633,11 +680,11 @@ class PersistenceManager:
             if not os.path.exists(old_path):
                 raise FileNotFoundError(f"Collection file {old_filename} not found.")
             self.check_revision(old_filename, expected)
-            same_file = old_filename.lower() == new_filename.lower()
-            if not same_file and any(f.lower() == new_filename.lower() for f in os.listdir(self.data_dir)):
-                raise FileExistsError(f"Collection file {new_filename} already exists.")
-            if (same_file and old_filename != new_filename and os.path.exists(new_path)
-                    and not os.path.samefile(old_path, new_path)):
+            if old_filename != new_filename:
+                check_new_collection_name(new_filename)
+            same_file = same_name(old_filename) == same_name(new_filename)
+            if any(not os.path.samefile(os.path.join(self.data_dir, name), old_path)
+                   for name in _names_like(self.data_dir, new_filename)):
                 raise FileExistsError(f"Collection file {new_filename} already exists.")
             collection = self._read_collection_file(old_filename, old_path)
             old_name, old_revision = collection.name, self.collection_revision(old_filename)
@@ -658,13 +705,13 @@ class PersistenceManager:
                 tmp_path = old_path + ".renaming"
                 os.replace(old_path, tmp_path)
                 try:
-                    self._atomic_write_text(new_path, _write)
+                    self._atomic_write_text(new_path, _write, new=True)
                 except Exception:
                     os.replace(tmp_path, old_path)
                     raise
                 os.remove(tmp_path)
             else:
-                self._atomic_write_text(new_path, _write)
+                self._atomic_write_text(new_path, _write, **({"new": True} if old_filename != new_filename else {}))
                 if old_filename != new_filename:
                     os.remove(old_path)
             self._remember_collection_snapshot(old_path, None)
@@ -1188,7 +1235,7 @@ class PersistenceManager:
                 deck.main, deck.extra, deck.side = merged["main"], merged["extra"], merged["side"]
                 logger.info(f"Merged changes made elsewhere into deck {filename} before saving")
             try:
-                self._atomic_write_text(filepath, _write)
+                self._atomic_write_text(filepath, _write, **({"new": True} if create else {}))
             except Exception as e:
                 logger.error(f"Error saving deck {filename}: {e}")
                 raise
@@ -1215,7 +1262,7 @@ class PersistenceManager:
         with lock_for(filepath):
             before = audit_snapshots.read_ydk_sections(filepath)
             try:
-                self._atomic_write_text(filepath, lambda f: f.write(content))
+                self._atomic_write_text(filepath, lambda f: f.write(content), **({"new": True} if create else {}))
             except Exception as e:
                 logger.error(f"Error saving deck content {filename}: {e}")
                 raise
@@ -1343,12 +1390,12 @@ class PersistenceManager:
             os.remove(tmp_path)
             os.replace(old_path, tmp_path)
             try:
-                os.replace(tmp_path, new_path)
+                move_to_new(tmp_path, new_path)
             except Exception:
                 os.replace(tmp_path, old_path)
                 raise
         else:
-            os.replace(old_path, new_path)
+            move_to_new(old_path, new_path)
 
         audit.record("deck", audit_snapshots.deck_entity_id(clean_group, clean_old), "rename",
                      before={"deck": audit_snapshots.deck_entity_id(clean_group, clean_old)},
@@ -1394,7 +1441,7 @@ class PersistenceManager:
         return clean_dest
 
     def _write_duplicate_locked(self, dest_path, content, clean_group, clean_src, clean_target_group, clean_dest):
-        self._atomic_write_text(dest_path, lambda f: f.write(content))
+        self._atomic_write_text(dest_path, lambda f: f.write(content), new=True)
         source_id = audit_snapshots.deck_entity_id(clean_group, clean_src)
         dest_id = audit_snapshots.deck_entity_id(clean_target_group, clean_dest)
         audit.record("deck", dest_id, "create", before=None, after=audit_snapshots.read_ydk_sections(dest_path),
@@ -1429,7 +1476,7 @@ class PersistenceManager:
                 raise FileNotFoundError(f"Deck file {filename} not found in group {clean_source}")
             if os.path.exists(destination_path):
                 raise FileExistsError(f"Deck file {filename} already exists in group {clean_dest}")
-            os.replace(source_path, destination_path)
+            move_to_new(source_path, destination_path)
             self._record_deck_move(clean_source, clean_dest, filename)
 
     def _record_deck_move(self, clean_source: str, clean_dest: str, filename: str) -> None:

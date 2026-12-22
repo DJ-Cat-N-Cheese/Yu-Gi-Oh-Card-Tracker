@@ -107,7 +107,8 @@ export function sayWithUndo(client: QueryClient, text: string, refreshes: readon
         () => sayUndone(undone),
         (error: unknown) => {
           const refused = error instanceof ApiError && error.code === "conflict";
-          say(refused ? `Cannot be undone: ${messageOf(error)}` : `Not undone. ${messageOf(error)}`, { bad: true, ...(!refused && { action: { label: "Try again", run: undo } }) });
+          // What stands in the way can be put right, and then the same Undo works.
+          say(refused ? `Cannot be undone: ${messageOf(error)}` : `Not undone. ${messageOf(error)}`, { bad: true, stays: refused, action: { label: "Try again", run: undo } });
         },
       )
       .finally(() => {

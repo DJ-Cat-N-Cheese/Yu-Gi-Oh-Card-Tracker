@@ -82,9 +82,11 @@ def collection_deleted(collections: str, filename: str, change: Optional[str], i
             "moved": into.moved, "unclear": into.unclear, "into": {"file": into.file, "revision": into.revision}} if into else {}))
 
 
-def collection_back(collections: str, filename: str, revision: Optional[str], deleted_by: str, keys: List[str]) -> None:
+def collection_back(collections: str, filename: str, revision: Optional[str], deleted_by: str, keys: List[str],
+                    was: Optional[str] = None) -> None:
+    """``was``: the name it had when it was deleted."""
     if _has_scans(collections):
-        _note(collections, filename, None, revision, audit.current_correlation_id(), undoes=deleted_by, back=keys)
+        _note(collections, filename, None, revision, audit.current_correlation_id(), undoes=deleted_by, back=keys, was=was or filename)
 
 
 def collection_renamed(collections: str, old_name: str, new_name: str, old_revision: Optional[str],

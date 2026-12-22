@@ -83,12 +83,13 @@ function Earlier() {
       <List label="Earlier merges">
         {data.merges.map(({ merge_id: id, file, left, changed }) => {
           const names = left.map(collectionName).join(" and ");
+          const what = left.length === 1 ? "Delete the old one" : "Delete the two old ones";
           return (
             <Row
               key={id}
               title={collectionName(file)}
               detail={changed.length > 0 ? `${changed.map(collectionName).join(" and ")} changed since the merge. Look at it, then delete it from the menu of the collection.` : `${names} ${left.length === 1 ? "is" : "are"} still there`}
-              actions={changed.length === 0 && <Button small aria-label={`Delete ${names}, merged into ${collectionName(file)}`} onClick={() => deleteOld(client, id, names)}>{left.length === 1 ? "Delete the old one" : "Delete the two old ones"}</Button>}
+              actions={changed.length === 0 && <Button small aria-label={`${what}: ${names}, merged into ${collectionName(file)}`} onClick={() => deleteOld(client, id, names)}>{what}</Button>}
             />
           );
         })}

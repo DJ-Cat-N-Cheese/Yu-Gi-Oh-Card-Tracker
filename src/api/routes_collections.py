@@ -43,11 +43,11 @@ from src.api.models import (
     MutationResponse,
     StorageCreateRequest,
 )
-from src.api.models_merge import CollectionDeleted, MergedCollection, MergeRequest, MergeStep, OpenMerges
+from src.api.models_merge import CollectionDeleted, KeptCollection, KeptCollections, MergedCollection, MergeRequest, MergeStep, OpenMerges, RestoreRequest
 from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
-from src.core.persistence import RevisionError, exclusive_files
+from src.core.persistence import RevisionError, check_new_collection_name, exclusive_files
 from src.core.utils import generate_variant_id
 from src.services import collection_operations as ops
 from src.services import preferences
@@ -97,10 +97,26 @@ async def list_collections() -> CollectionListResponse:
     return CollectionListResponse(collections=collections)
 
 
+def _new_filename(name: str) -> str:
+    filename = _filename_for_collection_name(name)
+    try:
+        check_new_collection_name(filename)
+    except ValueError as exc:
+        raise ApiError(422, str(exc), "validation_failed", field="name") from None
+    return filename
+
+
 @router.get("/collections/merges", response_model=OpenMerges)
 async def list_open_merges() -> OpenMerges:
     """Merges whose old collections are still there, so that their copies count twice. The newest first."""
     return OpenMerges(merges=await _io_bound(CollectionMerges(common.persistence_manager()).still_there))
+
+
+@router.get("/collections/deleted", response_model=KeptCollections)
+async def list_deleted_collections() -> KeptCollections:
+    """Collections that were deleted and can come back: the latest 20, the newest first."""
+    kept = await _io_bound(DeletedCollections(common.persistence_manager()).list)
+    return KeptCollections(collections=[KeptCollection(deleted_id=one.id, file=one.file, at=one.at, copies=one.copies, taken=one.taken) for one in kept])
 
 
 @router.get("/collections/{filename}", response_model=Collection)
@@ -110,7 +126,7 @@ async def get_collection(filename: str) -> Collection:
 
 @router.post("/collections", response_model=Collection, status_code=status.HTTP_201_CREATED)
 async def create_collection(request: CollectionCreateRequest) -> Collection:
-    filename = _filename_for_collection_name(request.name)
+    filename = _new_filename(request.name)
     collection = Collection(name=request.name.removesuffix(".json").removesuffix(".yaml").removesuffix(".yml"))
     try:
         await _io_bound(common.persistence_manager().create_collection, collection, filename)
@@ -126,7 +142,7 @@ async def merge_collections(request: MergeRequest) -> MergedCollection:
     first, second = _safe_filename(request.first), _safe_filename(request.second)
     if first == second:
         raise ApiError(422, "Choose two different collections", "validation_failed", field="second")
-    filename = _filename_for_collection_name(request.name)
+    filename = _new_filename(request.name)
 
     def merge() -> MergedCollection:
         manager = common.persistence_manager()
@@ -192,10 +208,13 @@ async def delete_collection(filename: str) -> CollectionDeleted:
 
 
 @router.post("/collections/deleted/{deleted_id}/restore", response_model=MergeStep, dependencies=ADMIN)
-async def restore_collection(deleted_id: str) -> MergeStep:
-    """Take back ``DELETE /collections/{filename}``: the file as it was, with its undo log; scans and purchases find it again."""
+async def restore_collection(deleted_id: str, request: Optional[RestoreRequest] = None) -> MergeStep:
+    """Take back ``DELETE /collections/{filename}``: the file as it was, with its undo log; scans and purchases find it
+    again. With a ``name`` it comes back under this one."""
+    filename = _new_filename(request.name) if request and request.name else None
+
     def restore() -> MergeStep:
-        return MergeStep(files=[DeletedCollections(common.persistence_manager()).restore(deleted_id)])
+        return MergeStep(files=[DeletedCollections(common.persistence_manager()).restore(deleted_id, filename)])
 
     try:
         return await _io_bound(restore)
@@ -203,6 +222,8 @@ async def restore_collection(deleted_id: str) -> MergeStep:
         raise ApiError(404, str(exc), "not_found") from None
     except ConflictError as exc:
         raise ApiError(409, str(exc), "conflict") from None
+    except ValueError as exc:
+        raise ApiError(422, str(exc), "validation_failed", field="name") from None
 
 
 @router.get("/collections/{filename}/cards", response_model=CardsListResponse)

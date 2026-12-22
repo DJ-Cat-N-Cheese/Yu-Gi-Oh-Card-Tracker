@@ -123,13 +123,13 @@ class CollectionMerges:
             if changed:
                 self._write(record)
 
-    def back(self, filename: str, change: str) -> None:
-        """A collection is there again that the history group ``change`` had deleted."""
+    def back(self, filename: str, change: str, was: Optional[str] = None) -> None:
+        """A collection is there again that the history group ``change`` had deleted; ``was``: its name then."""
         for record in self._all():
             changed, before = False, record.get("before")
             for source in record["sources"]:
-                if source["file"] == filename and source["gone"] == change:
-                    source.update(gone=None, content=None)
+                if source["file"] == (was or filename) and source["gone"] == change:
+                    source.update(file=filename, gone=None, content=None)
                     changed = True
             if before and before["change"] == change:
                 record["file"], changed = filename, True
@@ -161,6 +161,8 @@ class CollectionMerges:
         """What a stopped server left half done is completed, by looking at which files are there. So every step can
         simply be repeated. ``deleting``: the history group of the deletion, the same one for every try. The second
         part of the answer: what was brought back by this."""
+        from src.core.persistence import same_name
+
         back: List[str] = []
         there = self.store.list_collections()
         for source in record["sources"]:
@@ -171,14 +173,14 @@ class CollectionMerges:
                 with audit.batch(f"Bring back {shown(name)}"):
                     self.store.bring_back_collection(name, content, source["gone"])
                 back.append(name)
-            elif not source["gone"] and name not in there and record.get("deleting") and not any(one.lower() == name.lower() for one in there):
-                self.store._atomic_write_text(os.path.join(self.store.data_dir, name), lambda file, text=content: file.write(text))
+            elif not source["gone"] and name not in there and record.get("deleting") and not any(same_name(one) == same_name(name) for one in there):
+                self.store._atomic_write_text(os.path.join(self.store.data_dir, name), lambda file, text=content: file.write(text), new=True)
                 with audit.batch(f"Delete {shown(name)}, merged into {shown(record['file'] or '')}", correlation_id=record["deleting"]):
                     self.store.delete_collection(name)
             elif not source["gone"] and record.get("deleting") and not deletes and self.store.holds(name, content):
                 # It was never deleted, but the scans may have been told so already.
                 keys = list(entry_rows(self.store.load_collection(name).cards))
-                self.store._tell_scans("collection_back", name, self.store.collection_revision(name), record["deleting"], keys)
+                self.store._tell_scans("collection_back", name, self.store.collection_revision(name), record["deleting"], keys, name)
         return self._get(record["id"]), back
 
     def _locked(self, record: Record) -> Any:
@@ -220,6 +222,8 @@ class CollectionMerges:
 
     def restore_sources(self, merge_id: str) -> List[str]:
         """Bring back what :meth:`delete_sources` deleted, byte for byte."""
+        from src.core.persistence import same_name
+
         with self._locked(self._get(merge_id)):
             record, finished = self._finish(self._get(merge_id))
             back = [source for source in record["sources"] if source["gone"] and source["content"] is not None]
@@ -227,9 +231,9 @@ class CollectionMerges:
                 if not finished:
                     raise ConflictError("the old collections are there already")
                 return finished
-            there = {name.lower() for name in self.store.list_collections()}
+            there = {same_name(name) for name in self.store.list_collections()}
             for source in back:
-                if source["file"].lower() in there:
+                if same_name(source["file"]) in there:
                     raise ConflictError(f"there is another collection called {shown(source['file'])} now")
             with audit.batch(f"Bring back {' and '.join(shown(source['file']) for source in back)}"):
                 for source in back:

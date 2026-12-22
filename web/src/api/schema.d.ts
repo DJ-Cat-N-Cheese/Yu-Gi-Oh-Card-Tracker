@@ -896,6 +896,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/collections/deleted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deleted Collections
+         * @description Collections that were deleted and can come back: the latest 20, the newest first.
+         */
+        get: operations["list_deleted_collections_api_v1_collections_deleted_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collections/{filename}": {
         parameters: {
             query?: never;
@@ -1009,7 +1029,8 @@ export interface paths {
         put?: never;
         /**
          * Restore Collection
-         * @description Take back ``DELETE /collections/{filename}``: the file as it was, with its undo log; scans and purchases find it again.
+         * @description Take back ``DELETE /collections/{filename}``: the file as it was, with its undo log; scans and purchases find it
+         *     again. With a ``name`` it comes back under this one.
          */
         post: operations["restore_collection_api_v1_collections_deleted__deleted_id__restore_post"];
         delete?: never;
@@ -8758,6 +8779,36 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** KeptCollection */
+        KeptCollection: {
+            /** Deleted Id */
+            deleted_id: string;
+            /**
+             * File
+             * @description Its name when it was deleted
+             */
+            file: string;
+            /**
+             * At
+             * @description When it was deleted
+             */
+            at: string;
+            /**
+             * Copies
+             * @description Null: not known
+             */
+            copies: number | null;
+            /**
+             * Taken
+             * @description Another collection has this name now, so it can only come back under a new one
+             */
+            taken: boolean;
+        };
+        /** KeptCollections */
+        KeptCollections: {
+            /** Collections */
+            collections: components["schemas"]["KeptCollection"][];
+        };
         /** KeptEdits */
         KeptEdits: {
             /**
@@ -11675,20 +11726,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** RestoreRequest */
-        RestoreRequest: {
-            /**
-             * Maybe Saved
-             * @description Save although an earlier attempt may have saved them already
-             * @default false
-             */
-            maybe_saved: boolean;
-            /**
-             * Overwrite
-             * @description `current.answer` of a `save_conflict`: keep the edits where both changed something
-             */
-            overwrite?: string | null;
-        };
         /** Restored */
         Restored: {
             /** Collection */
@@ -13997,6 +14034,14 @@ export interface components {
              */
             currency: "EUR";
         };
+        /** RestoreRequest */
+        src__api__models_merge__RestoreRequest: {
+            /**
+             * Name
+             * @description A new name, if its own is taken
+             */
+            name?: string | null;
+        };
         /** PricePoint */
         src__api__models_prices__PricePoint: {
             /**
@@ -14057,6 +14102,20 @@ export interface components {
             opening_id: string;
             /** Pack */
             pack?: number | null;
+        };
+        /** RestoreRequest */
+        src__api__routes_recovery__RestoreRequest: {
+            /**
+             * Maybe Saved
+             * @description Save although an earlier attempt may have saved them already
+             * @default false
+             */
+            maybe_saved: boolean;
+            /**
+             * Overwrite
+             * @description `current.answer` of a `save_conflict`: keep the edits where both changed something
+             */
+            overwrite?: string | null;
         };
         /** PricePoint */
         src__api__routes_values__PricePoint: {
@@ -16482,6 +16541,47 @@ export interface operations {
             };
         };
     };
+    list_deleted_collections_api_v1_collections_deleted_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptCollections"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_collection_api_v1_collections__filename__get: {
         parameters: {
             query?: never;
@@ -16804,7 +16904,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["src__api__models_merge__RestoreRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -22882,7 +22986,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["RestoreRequest"];
+                "application/json": components["schemas"]["src__api__routes_recovery__RestoreRequest"];
             };
         };
         responses: {

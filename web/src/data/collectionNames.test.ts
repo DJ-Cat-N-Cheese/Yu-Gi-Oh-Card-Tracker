@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { nameProblem } from "./collectionNames";
+import { freeName, nameProblem } from "./collectionNames";
 
 const FILES = ["Main.json", "Älter.yaml", "カード.json"];
 
@@ -19,4 +19,20 @@ test("names that only look alike are free", () => {
 test("what cannot be a file name says why", () => {
   expect(nameProblem("  ", FILES)).toBe("Enter a name");
   for (const name of ["a/b", "a\\b", "..", ".hidden", "New.json", "ä".repeat(101)]) expect(nameProblem(name, FILES)).toMatch(/^Use a/);
+});
+
+test("one name on a Mac or on Windows is one name here", () => {
+  for (const [taken, wanted] of [["Straße", "STRASSE"], ["strasse", "Straße"], ["Caf\u00E9", "CAFE\u0301"]]) {
+    expect(nameProblem(wanted!, [`${taken}.json`])).toBe(`There is already ${taken}, which is the same name`);
+  }
+});
+
+test("what Windows refuses is refused everywhere", () => {
+  for (const name of ["a:b", "a?b", "a*b", "<a>", 'a"b', "a|b", "a\tb", "a\nb", "trail.", "%2e%2e", "a／b"]) expect(nameProblem(name, [])).toMatch(/^Use a name without/);
+  for (const name of ["CON", "nul", "com1.x", "LPT¹"]) expect(nameProblem(name, [])).toContain("Windows keeps this name");
+  for (const name of ["Console", "com", "100 % holo", "Nullify"]) expect(nameProblem(name, [])).toBeUndefined();
+});
+
+test("a free name like a taken one", () => {
+  expect(freeName("Straße", ["Straße.json", "STRASSE 2.json"])).toBe("Straße 3");
 });

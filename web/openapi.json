@@ -3823,6 +3823,73 @@
         }
       }
     },
+    "/api/v1/collections/deleted": {
+      "get": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "List Deleted Collections",
+        "description": "Collections that were deleted and can come back: the latest 20, the newest first.",
+        "operationId": "list_deleted_collections_api_v1_collections_deleted_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since.",
+              "title": "If-Match"
+            },
+            "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeptCollections"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/collections/{filename}": {
       "get": {
         "tags": [
@@ -4393,7 +4460,7 @@
           "collections"
         ],
         "summary": "Restore Collection",
-        "description": "Take back ``DELETE /collections/{filename}``: the file as it was, with its undo log; scans and purchases find it again.",
+        "description": "Take back ``DELETE /collections/{filename}``: the file as it was, with its undo log; scans and purchases find it\nagain. With a ``name`` it comes back under this one.",
         "operationId": "restore_collection_api_v1_collections_deleted__deleted_id__restore_post",
         "security": [
           {
@@ -4429,6 +4496,23 @@
             "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since."
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/src__api__models_merge__RestoreRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -16173,7 +16257,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RestoreRequest",
+                "$ref": "#/components/schemas/src__api__routes_recovery__RestoreRequest",
                 "default": {
                   "maybe_saved": false
                 }
@@ -33443,6 +33527,66 @@
         ],
         "title": "KeptCard"
       },
+      "KeptCollection": {
+        "properties": {
+          "deleted_id": {
+            "type": "string",
+            "title": "Deleted Id"
+          },
+          "file": {
+            "type": "string",
+            "title": "File",
+            "description": "Its name when it was deleted"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "When it was deleted"
+          },
+          "copies": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copies",
+            "description": "Null: not known"
+          },
+          "taken": {
+            "type": "boolean",
+            "title": "Taken",
+            "description": "Another collection has this name now, so it can only come back under a new one"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted_id",
+          "file",
+          "at",
+          "copies",
+          "taken"
+        ],
+        "title": "KeptCollection"
+      },
+      "KeptCollections": {
+        "properties": {
+          "collections": {
+            "items": {
+              "$ref": "#/components/schemas/KeptCollection"
+            },
+            "type": "array",
+            "title": "Collections"
+          }
+        },
+        "type": "object",
+        "required": [
+          "collections"
+        ],
+        "title": "KeptCollections"
+      },
       "KeptEdits": {
         "properties": {
           "name": {
@@ -41569,31 +41713,6 @@
         "type": "object",
         "title": "ReportPrinting"
       },
-      "RestoreRequest": {
-        "properties": {
-          "maybe_saved": {
-            "type": "boolean",
-            "title": "Maybe Saved",
-            "description": "Save although an earlier attempt may have saved them already",
-            "default": false
-          },
-          "overwrite": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Overwrite",
-            "description": "`current.answer` of a `save_conflict`: keep the edits where both changed something"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "RestoreRequest"
-      },
       "Restored": {
         "properties": {
           "collection": {
@@ -48256,6 +48375,27 @@
         ],
         "title": "PriceVersion"
       },
+      "src__api__models_merge__RestoreRequest": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "A new name, if its own is taken"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RestoreRequest"
+      },
       "src__api__models_prices__PricePoint": {
         "properties": {
           "t": {
@@ -48391,6 +48531,31 @@
           "opening_id"
         ],
         "title": "MoveInput"
+      },
+      "src__api__routes_recovery__RestoreRequest": {
+        "properties": {
+          "maybe_saved": {
+            "type": "boolean",
+            "title": "Maybe Saved",
+            "description": "Save although an earlier attempt may have saved them already",
+            "default": false
+          },
+          "overwrite": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overwrite",
+            "description": "`current.answer` of a `save_conflict`: keep the edits where both changed something"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RestoreRequest"
       },
       "src__api__routes_values__PricePoint": {
         "properties": {

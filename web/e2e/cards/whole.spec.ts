@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
 
 const CARD = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", storage_location: "Box" };
 const nameOf = (file: string) => file.replace(".json", "");
@@ -12,6 +12,14 @@ const dialog = (page: Page) => page.getByRole("dialog");
 const task = async (page: Page, entry: string) => {
   await chooser(page).click();
   await page.getByRole("menuitem", { name: entry, exact: true }).click();
+};
+
+/** Messages fade in; half transparent their colours are others. */
+const still = (page: Page) => page.evaluate(() => Promise.all(document.getAnimations().filter((one) => one.effect?.getComputedTiming().iterations !== Infinity).map((one) => one.finished.catch(() => undefined))).then(() => undefined));
+/** What another device does. This page does not hear of it. */
+const silent = async (page: Page) => {
+  await page.routeWebSocket(/\/api\/v1\/live/, () => undefined);
+  await page.route("**/api/v1/live/poll*", (route) => route.abort());
 };
 
 async function start(page: Page): Promise<string> {
@@ -33,6 +41,7 @@ test("a new collection is made and open, and a name with other capitals is refus
   await dialog(page).getByLabel("Name").fill(nameOf(file).toUpperCase());
   await create.click();
   await expect(dialog(page).getByText(`There is already ${nameOf(file)}`)).toBeVisible();
+  await still(page);
   await expectAccessible(page, "[role=dialog]");
   await expectNoSidewaysScroll(page);
   expect(sent).toBe(0);
@@ -133,4 +142,67 @@ test("a deletion that the server refuses keeps the collection and says why", asy
   await expect(dialog(page).getByText("Only the owner can do this")).toBeVisible();
   await dialog(page).getByRole("button", { name: "Cancel" }).click();
   await expect(chooser(page)).toHaveAccessibleName(`Collection: ${nameOf(file)}`);
+});
+
+test("a deleted collection comes back later, under a new name if another has its own by now", async ({ page }) => {
+  const file = await start(page);
+  const name = nameOf(file);
+  await makeCollection(page, "Other");
+  await task(page, "Delete");
+  await dialog(page).getByRole("button", { name: "Delete 3 copies" }).click();
+  await expect(toast(page, `Deleted ${name}`)).toBeVisible();
+  await change(page, "POST", "/collections", { name });
+  await toast(page, `Deleted ${name}`).getByRole("button", { name: "Undo" }).click();
+  await expect(toast(page, "Cannot be undone").getByRole("button", { name: "Try again" })).toBeVisible(); // it stays
+  await page.reload();
+  await task(page, "Deleted collections");
+  const row = dialog(page).getByRole("listitem").filter({ hasText: name });
+  await expect(row).toContainText("3 copies, on");
+  await expect(dialog(page)).toContainText("The last 20 are kept");
+  await still(page);
+  await expectAccessible(page, "[role=dialog]");
+  await expectNoSidewaysScroll(page);
+  await page.screenshot({ path: `test-results/look-deleted-${test.info().project.name}.png` });
+  await row.getByRole("button", { name: `Bring back ${name}` }).click();
+  await expect(dialog(page).getByLabel("Name")).toHaveValue(`${name} 2`);
+  await still(page);
+  await expectAccessible(page, "[role=dialog]");
+  await dialog(page).getByRole("button", { name: "Bring back" }).click();
+  await toast(page, `${name} 2 is back`).getByRole("button", { name: "Open" }).click();
+  await expect(chooser(page)).toHaveAccessibleName(`Collection: ${name} 2`);
+  await expect(page.locator(".figures")).toContainText("3 copies");
+});
+
+test("never more is deleted than the button says", async ({ page }) => {
+  await silent(page);
+  const file = await start(page);
+  await task(page, "Delete");
+  const button = dialog(page).getByRole("button", { name: "Delete 3 copies" });
+  await expect(button).toBeVisible();
+  await change(page, "POST", `/collections/${encodeURIComponent(file)}/cards`, { ...CARD, quantity: 4 });
+  await button.click();
+  await expect(dialog(page)).toContainText("changed just now on another device");
+  expect(await files(page)).toContain(file);
+  await dialog(page).getByRole("button", { name: "Delete 7 copies" }).click();
+  await expect(toast(page, `Deleted ${nameOf(file)}, 7 copies`)).toBeVisible();
+});
+
+test("a name given on another device is said in the open windows, which go on with it", async ({ page }) => {
+  let file = await start(page);
+  for (const [entry, press] of [["Rename", "Rename"], ["Delete", "Delete 3 copies"]] as const) {
+    await task(page, entry);
+    const window = page.getByRole("dialog", { name: new RegExp(`^${entry} `) }); // a message with a button is a dialog too
+    await expect(window.getByRole("button", { name: press, exact: true })).toBeVisible();
+    const next = nameOf(file).replace(/Whole|Moved/, "Moved again");
+    await change(page, "POST", `/collections/${encodeURIComponent(file)}/rename`, { new_name: next });
+    await expect(window).toContainText(`${nameOf(file)} is now called ${next}`);
+    file = `${next}.json`;
+    if (entry === "Rename") {
+      await window.getByLabel("Name").fill(nameOf(file).replace("Moved again", "Whole"));
+      file = file.replace("Moved again", "Whole");
+    }
+    await window.getByRole("button", { name: press, exact: true }).click();
+    await expect(window).toHaveCount(0);
+  }
+  expect(await files(page)).not.toContain(file);
 });
