@@ -21,17 +21,17 @@ export function valueNotes({ currency, uncertain, copiesWithoutPrice }: TotalVal
   ].filter(Boolean);
 }
 
-/** Copies and their value, above a list. `onOpen` leads to what they consist of. The only place that decides how they look. */
-export function Figures({ totals: { copies, value }, onOpen }: { totals: Totals; onOpen?: () => void }) {
+/** Copies and, unless hidden, their value, above a list. `onOpen` leads to what they consist of. The only place that decides how they look. */
+export function Figures({ totals: { copies, value }, showValue = true, onOpen }: { totals: Totals; showValue?: boolean; onOpen?: () => void }) {
   const notes = valueNotes(value);
   return (
     <ul className="figures" aria-label="Figures">
-      <li data-tip={["Value today", ...notes].join("\n")}>
+      {showValue && <li data-tip={["Value today", ...notes].join("\n")}>
         <Icon name="value" />
         <span className="sr">Value today: </span>
         <b>{value.uncertain > 0 && <span aria-hidden="true">≈ </span>}{money(value.amount, value.currency)}</b>
         {notes.length > 0 && <span className="sr">, {notes.join(", ")}</span>}
-      </li>
+      </li>}
       <li>
         <Icon name="copies" />
         <b>{copies.toLocaleString("en-US")}</b> {wordFor(copies, "copy")}

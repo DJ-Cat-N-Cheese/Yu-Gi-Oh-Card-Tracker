@@ -3769,6 +3769,11 @@ export interface components {
              * @description Show the owner's own scans instead of the catalog pictures
              */
             scans?: boolean | null;
+            /**
+             * Prices
+             * @description Show prices and the value; unset counts as yes
+             */
+            prices?: boolean | null;
         };
         /** CardSearchHit */
         CardSearchHit: {
