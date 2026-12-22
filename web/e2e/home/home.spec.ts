@@ -142,6 +142,44 @@ test("on Home one press on the logo calls the Cardmadillo, one at a time and wit
   await expect(runner(page)).toHaveCount(0);
 });
 
+test("a press on the logo before the Cardmadillo is loaded is remembered for a moment, while Home stays open", async ({ page }) => {
+  await ownCollection(page, "Early guest", [DRAGON]);
+  const slow = async (file: RegExp, ms: number) => {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.route(file, async (route) => {
+      await new Promise((done) => { setTimeout(done, ms); });
+      await route.fallback();
+    });
+  };
+  const loaded = (name: RegExp) => page.waitForResponse(name);
+  // The part that listens to the logo is late, then the Cardmadillo itself.
+  for (const file of [/AfterStart[^/]*\.js/, /cardmadillo[^/]*\.js/]) {
+    await slow(file, 1200);
+    await openSignedIn(page, "/");
+    await logoOf(page).click();
+    await expect(runner(page)).toHaveCount(0);
+    await expect(runner(page)).toHaveCount(1, { timeout: 2800 });
+  }
+  // Too late: nobody remembers the press.
+  await slow(/cardmadillo[^/]*\.js/, 4000);
+  let there = loaded(/cardmadillo[^/]*\.css/);
+  await openSignedIn(page, "/");
+  await logoOf(page).click();
+  await there;
+  await page.waitForTimeout(500);
+  await expect(runner(page)).toHaveCount(0);
+  // Home was left meanwhile.
+  await slow(/AfterStart[^/]*\.js/, 1200);
+  there = loaded(/cardmadillo[^/]*\.css/);
+  await openSignedIn(page, "/");
+  await logoOf(page).click();
+  await page.getByRole("link", { name: "Cards", exact: true }).filter({ visible: true }).first().click();
+  await expect(page).toHaveURL(/\/cards/);
+  await there;
+  await page.waitForTimeout(500);
+  await expect(runner(page)).toHaveCount(0);
+});
+
 test("on another page the logo leads to Home and calls nobody by that; with less motion only the head looks in", async ({ page }) => {
   test.skip(isPhone(page), "there the logo stands on Home only");
   await ownCollection(page, "Guest elsewhere", [DRAGON]);
@@ -165,8 +203,10 @@ test("on another page the logo leads to Home and calls nobody by that; with less
   await guestIsThere(page);
   // Something keeps the page open: the five quick taps still work there.
   await page.evaluate(() => document.querySelector(".brand")!.addEventListener("click", (event) => event.preventDefault()));
-  for (let time = 0; time < 5; time++) await logoOf(page).click();
-  await expect(runner(page)).toHaveCount(1, { timeout: 500 });
+  await expect(async () => {
+    for (let time = 0; time < 5; time++) await logoOf(page).click();
+    await expect(runner(page)).toHaveCount(1, { timeout: 500 });
+  }).toPass(); // the first tap may come before it listens
 });
 
 test("on a quiet day it walks over the bar, takes no room and leaves with the page", async ({ page }) => {
