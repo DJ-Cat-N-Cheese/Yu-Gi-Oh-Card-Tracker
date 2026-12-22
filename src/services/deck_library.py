@@ -67,6 +67,7 @@ class DeckSummary:
     updated_at: float = 0.0
     chosen_cover_id: Optional[int] = None  # None: ``cover_card_id`` is only the default
     banlist: Optional[str] = None  # None: never chosen for this deck, "": no list
+    open_suggestions: int = 0
 
 
 @dataclass
@@ -187,11 +188,17 @@ def _default_deck_meta() -> Dict[str, Any]:
         "notes": "",
         "format_label": "",
         "banlist": None,
+        "suggestions": [],  # see deck_suggestions
     }
 
 
 def _has_details(entry: Mapping[str, Any]) -> bool:
     return any(entry.get(field, value) != value for field, value in _default_deck_meta().items())
+
+
+def _suggestion_rows(entry: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    rows = entry.get("suggestions")
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
 
 def _is_usable(section: str, entry: Any) -> bool:
@@ -226,7 +233,7 @@ def _normalize_tags(tags: Sequence[str]) -> List[str]:
     return cleaned
 
 
-_AUDITED_DECK_FIELDS = tuple(_default_deck_meta().keys())
+_KEPT_DECK_FIELDS = tuple(_default_deck_meta().keys())
 
 
 def _user_facing_metadata(raw: Any) -> Dict[str, Dict[str, Any]]:
@@ -237,7 +244,7 @@ def _user_facing_metadata(raw: Any) -> Dict[str, Dict[str, Any]]:
     return {
         "folders": {k: copy.deepcopy(v) for k, v in folders.items()},
         "decks": {
-            k: {f: copy.deepcopy(v.get(f)) for f in _AUDITED_DECK_FIELDS if f in v}
+            k: {f: copy.deepcopy(v.get(f)) for f in _KEPT_DECK_FIELDS if f in v}
             for k, v in decks.items()
             if isinstance(v, dict)
         },
@@ -255,8 +262,11 @@ def _record_metadata_changes(before: Dict[str, Dict[str, Any]], after: Dict[str,
     for section, entity_type in (("decks", "deck"), ("folders", "deck_folder")):
         old_map, new_map = before[section], after[section]
         for key in sorted(new_map):
-            new_value = new_map[key]
+            # What happens to suggestions is recorded where it is done.
+            new_value = {f: v for f, v in new_map[key].items() if f != "suggestions" or section != "decks"}
             old_value = old_map.get(key)
+            if old_value is not None and section == "decks":
+                old_value = {f: v for f, v in old_value.items() if f != "suggestions"}
             if old_value is None:
                 # A new key starts from the defaults, so only real edits show up.
                 old_value = ({f: defaults.get(f) for f in new_value} if section == "decks"
@@ -646,6 +656,7 @@ class DeckLibraryService:
                         updated_at=mtime_ns / 1_000_000_000.0,
                         chosen_cover_id=int(user_cover) if user_cover is not None else None,
                         banlist=entry.get("banlist"),
+                        open_suggestions=sum(one.get("state", "open") == "open" for one in _suggestion_rows(entry)),
                     )
                 )
 
@@ -931,6 +942,7 @@ class DeckLibraryService:
             if src_meta:
                 cloned = copy.deepcopy(src_meta)
                 cloned["favorite"] = False
+                cloned.pop("suggestions", None)  # they were made for the other one
                 cloned.pop("cache", None)
                 meta["decks"][dst_key] = cloned
             if src_meta or waiting:
@@ -1138,7 +1150,7 @@ class DeckLibraryService:
 
     def update_details(self, filename: str, folder: str, changes: Mapping[str, Any]) -> None:
         """Change several details of a deck with one save, so the history has one entry for them."""
-        unknown = set(changes) - set(_AUDITED_DECK_FIELDS)
+        unknown = set(changes) - set(_KEPT_DECK_FIELDS)
         if unknown:
             raise ValueError(f"Unknown deck details: {', '.join(sorted(unknown))}")
         with self._lock:

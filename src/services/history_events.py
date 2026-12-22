@@ -61,6 +61,7 @@ class Event:
     folders: List[str] = field(default_factory=list)  # of decks
     ledger_ids: List[str] = field(default_factory=list)
     restore_ids: List[str] = field(default_factory=list)
+    suggestion: str = ""  # for a deck, that was applied or dismissed
     names: Set[str] = field(default_factory=set)  # of what was done in the ledger
     deals: List[Dict[str, Any]] = field(default_factory=list)  # the purchase or sale itself, as the ledger has it
     product: str = ""  # the sealed product that was opened
@@ -171,7 +172,9 @@ class HistoryEvents:
         if summary and len(event.summaries) < 3 and summary not in event.summaries:
             # What was done to a deck or a folder says more than that its notes or its style followed.
             first = str(entry.get("entity_type") or "").startswith("deck") and not str(summary).startswith("Updated ")
-            event.summaries.insert(0 if first and event.summaries and event.summaries[0].startswith("Updated ") else len(event.summaries), str(summary))
+            behind = bool(event.summaries) and event.summaries[0].startswith("Updated ")
+            suggested = (entry.get("metadata") or {}).get("suggestion") is not None  # says more than that the deck was saved
+            event.summaries.insert(0 if suggested or (first and behind) else len(event.summaries), str(summary))
         self._describe(event, entry)
 
     def _describe(self, event: Event, entry: Dict[str, Any]) -> None:
@@ -204,6 +207,8 @@ class HistoryEvents:
                 names.append(new)
             if what == "deck":
                 self._see_cards(event, new, entry)
+            if metadata.get("suggestion"):
+                event.suggestion = str(metadata["suggestion"])
             if metadata.get("restore_id"):
                 event.restore_ids.append(str(metadata["restore_id"]))
         elif what in _UPDATES:

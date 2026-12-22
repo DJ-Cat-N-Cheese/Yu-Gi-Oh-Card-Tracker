@@ -1214,6 +1214,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/decks/{filename}/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deck Suggestions
+         * @description What an assistant suggested for a deck. Nothing of it is in the deck before a person applies it.
+         */
+        get: operations["list_deck_suggestions_api_v1_decks__filename__suggestions_get"];
+        put?: never;
+        /**
+         * Add Deck Suggestions
+         * @description Suggest changes to a deck. The deck stays as it is; a person sees each suggestion with its reason and decides.
+         *
+         *     All of them are stored, or none. At most 30 may be open for one deck.
+         */
+        post: operations["add_deck_suggestions_api_v1_decks__filename__suggestions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/decks/{filename}/suggestions/{suggestion_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Deck Suggestion
+         * @description Change the deck as suggested, for the person who decided it. 409 `deck_changed`: the deck is another one than the
+         *     suggestion was made for; say so, and send `although_changed` if it is still wanted.
+         */
+        post: operations["apply_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/decks/{filename}/suggestions/{suggestion_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss Deck Suggestion */
+        post: operations["dismiss_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/decks/{filename}/suggestions/{suggestion_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Deck Suggestion
+         * @description The suggestion is open again. If it was applied, the deck gets the cards it had before; 409 if it was changed since.
+         */
+        post: operations["undo_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/decks/{filename}/ownership": {
         parameters: {
             query?: never;
@@ -5281,6 +5365,23 @@ export interface components {
             points: number | null;
             price: components["schemas"]["CardPrice"] | null;
         };
+        /**
+         * DeckChange
+         * @description Copies of one card that come, go or change their place.
+         */
+        DeckChange: {
+            /** Card Id */
+            card_id: number;
+            /**
+             * Copies
+             * @default 1
+             */
+            copies: number;
+            /** From Section */
+            from_section?: ("main" | "extra" | "side") | null;
+            /** To Section */
+            to_section?: ("main" | "extra" | "side") | null;
+        };
         /** DeckChoices */
         DeckChoices: {
             /**
@@ -5544,6 +5645,12 @@ export interface components {
              * @description List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck
              */
             banlist?: string | null;
+            /**
+             * Open Suggestions
+             * @description Suggestions of an assistant that wait for a decision
+             * @default 0
+             */
+            open_suggestions: number;
         };
         /** DeckLegality */
         DeckLegality: {
@@ -5641,6 +5748,12 @@ export interface components {
              * @description List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck
              */
             banlist?: string | null;
+            /**
+             * Open Suggestions
+             * @description Suggestions of an assistant that wait for a decision
+             * @default 0
+             */
+            open_suggestions: number;
             /** @description null: see `unreadable` */
             summary: components["schemas"]["DeckSummary"] | null;
             /**
@@ -5741,6 +5854,102 @@ export interface components {
              * @description `undo` of the answer to the deletion
              */
             undo: string[];
+        };
+        /**
+         * DeckSuggestion
+         * @description `asked`, `reason` and `by` are words of an assistant or a person: show them as plain text only.
+         */
+        DeckSuggestion: {
+            /** Id */
+            id: string;
+            /** Asked */
+            asked: string;
+            /** Reason */
+            reason: string;
+            /**
+             * By
+             * @description Name of the user or API key that added it
+             */
+            by: string;
+            /** By Key */
+            by_key: boolean;
+            /** At */
+            at: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "applied" | "dismissed";
+            /** Decided At */
+            decided_at: number | null;
+            /** Changes */
+            changes: components["schemas"]["SuggestedChange"][];
+            /**
+             * Deck Changed
+             * @description Open, and the deck is another one than it was made for
+             */
+            deck_changed: boolean;
+            /**
+             * Problem
+             * @description Why it cannot be applied (open), or not be undone (applied)
+             */
+            problem: string | null;
+        };
+        /** DeckSuggestionDone */
+        DeckSuggestionDone: {
+            /**
+             * Revision
+             * @description Of the deck as it is now
+             */
+            revision: string;
+            /**
+             * Suggestions
+             * @description Open ones first, then the latest decisions
+             */
+            suggestions: components["schemas"]["DeckSuggestion"][];
+            deck: components["schemas"]["DeckPage"];
+        };
+        /** DeckSuggestionInput */
+        DeckSuggestionInput: {
+            /**
+             * Reason
+             * @description Why, for a person. Plain text
+             */
+            reason: string;
+            /**
+             * Changes
+             * @description Applied together. Only `to_section`: copies are added; only `from_section`: removed; both: moved
+             */
+            changes: components["schemas"]["DeckChange"][];
+        };
+        /** DeckSuggestionList */
+        DeckSuggestionList: {
+            /**
+             * Revision
+             * @description Of the deck as it is now
+             */
+            revision: string;
+            /**
+             * Suggestions
+             * @description Open ones first, then the latest decisions
+             */
+            suggestions: components["schemas"]["DeckSuggestion"][];
+        };
+        /** DeckSuggestionsRequest */
+        DeckSuggestionsRequest: {
+            /**
+             * Asked
+             * @description What the person asked for. Plain text
+             * @default
+             */
+            asked: string;
+            /**
+             * Revision
+             * @description `revision` of the deck they are made for. If it was changed since: 412
+             */
+            revision?: string | null;
+            /** Suggestions */
+            suggestions: components["schemas"]["DeckSuggestionInput"][];
         };
         /**
          * DeckSummary
@@ -6193,6 +6402,15 @@ export interface components {
             /** At */
             at: string;
         };
+        /** EventSuggestion */
+        EventSuggestion: {
+            /** Folder */
+            folder: string;
+            /** Filename */
+            filename: string;
+            /** Id */
+            id: string;
+        };
         /** EventUndo */
         EventUndo: {
             /**
@@ -6216,6 +6434,8 @@ export interface components {
              * @description For POST /decks/restore
              */
             decks?: string[];
+            /** @description For POST /decks/{filename}/suggestions/{id}/undo */
+            suggestion?: components["schemas"]["EventSuggestion"] | null;
         };
         /** ExchangeRate */
         ExchangeRate: {
@@ -9724,6 +9944,39 @@ export interface components {
              * @description Overrides the remembered product to scan into
              */
             preferred_opening_id?: string | null;
+        };
+        /** SuggestedChange */
+        SuggestedChange: {
+            /** Card Id */
+            card_id: number;
+            /**
+             * Copies
+             * @default 1
+             */
+            copies: number;
+            /** From Section */
+            from_section?: ("main" | "extra" | "side") | null;
+            /** To Section */
+            to_section?: ("main" | "extra" | "side") | null;
+            /**
+             * Name
+             * @description null: the card catalog does not know this card
+             */
+            name: string | null;
+        };
+        /** SuggestionApplyRequest */
+        SuggestionApplyRequest: {
+            /**
+             * Revision
+             * @description `revision` of the deck the person sees
+             */
+            revision: string;
+            /**
+             * Although Changed
+             * @description The person was told that the deck changed since the suggestion
+             * @default false
+             */
+            although_changed: boolean;
         };
         /** SuggestionList */
         SuggestionList: {
@@ -13805,6 +14058,232 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeckPage"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_deck_suggestions_api_v1_decks__filename__suggestions_get: {
+        parameters: {
+            query?: {
+                /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
+                folder?: string;
+            };
+            header?: never;
+            path: {
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckSuggestionList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    add_deck_suggestions_api_v1_decks__filename__suggestions_post: {
+        parameters: {
+            query?: {
+                /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
+                folder?: string;
+            };
+            header?: never;
+            path: {
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeckSuggestionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckSuggestionList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    apply_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__apply_post: {
+        parameters: {
+            query?: {
+                /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
+                folder?: string;
+            };
+            header?: never;
+            path: {
+                filename: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestionApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckSuggestionDone"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    dismiss_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__dismiss_post: {
+        parameters: {
+            query?: {
+                /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
+                folder?: string;
+            };
+            header?: never;
+            path: {
+                filename: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckSuggestionList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__undo_post: {
+        parameters: {
+            query?: {
+                /** @description Folder path; `main` is the root, nested as `Tournament/2026` */
+                folder?: string;
+            };
+            header?: never;
+            path: {
+                filename: string;
+                suggestion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckSuggestionDone"];
                 };
             };
             /** @description The request was refused */

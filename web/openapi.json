@@ -6172,6 +6172,400 @@
         }
       }
     },
+    "/api/v1/decks/{filename}/suggestions": {
+      "get": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "List Deck Suggestions",
+        "description": "What an assistant suggested for a deck. Nothing of it is in the deck before a person applies it.",
+        "operationId": "list_deck_suggestions_api_v1_decks__filename__suggestions_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Folder path; `main` is the root, nested as `Tournament/2026`",
+              "default": "main",
+              "title": "Folder"
+            },
+            "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckSuggestionList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Add Deck Suggestions",
+        "description": "Suggest changes to a deck. The deck stays as it is; a person sees each suggestion with its reason and decides.\n\nAll of them are stored, or none. At most 30 may be open for one deck.",
+        "operationId": "add_deck_suggestions_api_v1_decks__filename__suggestions_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Folder path; `main` is the root, nested as `Tournament/2026`",
+              "default": "main",
+              "title": "Folder"
+            },
+            "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeckSuggestionsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckSuggestionList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/decks/{filename}/suggestions/{suggestion_id}/apply": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Apply Deck Suggestion",
+        "description": "Change the deck as suggested, for the person who decided it. 409 `deck_changed`: the deck is another one than the\nsuggestion was made for; say so, and send `although_changed` if it is still wanted.",
+        "operationId": "apply_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__apply_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Suggestion Id"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Folder path; `main` is the root, nested as `Tournament/2026`",
+              "default": "main",
+              "title": "Folder"
+            },
+            "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestionApplyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckSuggestionDone"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/decks/{filename}/suggestions/{suggestion_id}/dismiss": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Dismiss Deck Suggestion",
+        "operationId": "dismiss_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__dismiss_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Suggestion Id"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Folder path; `main` is the root, nested as `Tournament/2026`",
+              "default": "main",
+              "title": "Folder"
+            },
+            "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckSuggestionList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/decks/{filename}/suggestions/{suggestion_id}/undo": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Undo Deck Suggestion",
+        "description": "The suggestion is open again. If it was applied, the deck gets the cards it had before; 409 if it was changed since.",
+        "operationId": "undo_deck_suggestion_api_v1_decks__filename__suggestions__suggestion_id__undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "suggestion_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Suggestion Id"
+            }
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Folder path; `main` is the root, nested as `Tournament/2026`",
+              "default": "main",
+              "title": "Folder"
+            },
+            "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckSuggestionDone"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/decks/{filename}/ownership": {
       "get": {
         "tags": [
@@ -22656,6 +23050,61 @@
         "title": "DeckCard",
         "description": "One card of the deck. Alternate artworks count as their card."
       },
+      "DeckChange": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "maximum": 2147483648.0,
+            "minimum": 1.0,
+            "title": "Card Id"
+          },
+          "copies": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Copies",
+            "default": 1
+          },
+          "from_section": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "main",
+                  "extra",
+                  "side"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Section"
+          },
+          "to_section": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "main",
+                  "extra",
+                  "side"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Section"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id"
+        ],
+        "title": "DeckChange",
+        "description": "Copies of one card that come, go or change their place."
+      },
       "DeckChoices": {
         "properties": {
           "banlist": {
@@ -23262,6 +23711,12 @@
             ],
             "title": "Banlist",
             "description": "List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck"
+          },
+          "open_suggestions": {
+            "type": "integer",
+            "title": "Open Suggestions",
+            "description": "Suggestions of an assistant that wait for a decision",
+            "default": 0
           }
         },
         "type": "object",
@@ -23484,6 +23939,12 @@
             ],
             "title": "Banlist",
             "description": "List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck"
+          },
+          "open_suggestions": {
+            "type": "integer",
+            "title": "Open Suggestions",
+            "description": "Suggestions of an assistant that wait for a decision",
+            "default": 0
           },
           "summary": {
             "anyOf": [
@@ -23801,6 +24262,211 @@
           "undo"
         ],
         "title": "DeckRestoreRequest"
+      },
+      "DeckSuggestion": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "asked": {
+            "type": "string",
+            "title": "Asked"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "by": {
+            "type": "string",
+            "title": "By",
+            "description": "Name of the user or API key that added it"
+          },
+          "by_key": {
+            "type": "boolean",
+            "title": "By Key"
+          },
+          "at": {
+            "type": "number",
+            "title": "At"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "applied",
+              "dismissed"
+            ],
+            "title": "State"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestedChange"
+            },
+            "type": "array",
+            "title": "Changes"
+          },
+          "deck_changed": {
+            "type": "boolean",
+            "title": "Deck Changed",
+            "description": "Open, and the deck is another one than it was made for"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "Why it cannot be applied (open), or not be undone (applied)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "asked",
+          "reason",
+          "by",
+          "by_key",
+          "at",
+          "state",
+          "decided_at",
+          "changes",
+          "deck_changed",
+          "problem"
+        ],
+        "title": "DeckSuggestion",
+        "description": "`asked`, `reason` and `by` are words of an assistant or a person: show them as plain text only."
+      },
+      "DeckSuggestionDone": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision",
+            "description": "Of the deck as it is now"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/DeckSuggestion"
+            },
+            "type": "array",
+            "title": "Suggestions",
+            "description": "Open ones first, then the latest decisions"
+          },
+          "deck": {
+            "$ref": "#/components/schemas/DeckPage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "suggestions",
+          "deck"
+        ],
+        "title": "DeckSuggestionDone"
+      },
+      "DeckSuggestionInput": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Reason",
+            "description": "Why, for a person. Plain text"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/DeckChange"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Changes",
+            "description": "Applied together. Only `to_section`: copies are added; only `from_section`: removed; both: moved"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason",
+          "changes"
+        ],
+        "title": "DeckSuggestionInput"
+      },
+      "DeckSuggestionList": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision",
+            "description": "Of the deck as it is now"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/DeckSuggestion"
+            },
+            "type": "array",
+            "title": "Suggestions",
+            "description": "Open ones first, then the latest decisions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "suggestions"
+        ],
+        "title": "DeckSuggestionList"
+      },
+      "DeckSuggestionsRequest": {
+        "properties": {
+          "asked": {
+            "type": "string",
+            "maxLength": 400,
+            "title": "Asked",
+            "description": "What the person asked for. Plain text",
+            "default": ""
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision",
+            "description": "`revision` of the deck they are made for. If it was changed since: 412"
+          },
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/DeckSuggestionInput"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Suggestions"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "suggestions"
+        ],
+        "title": "DeckSuggestionsRequest"
       },
       "DeckSummary": {
         "properties": {
@@ -25121,6 +25787,29 @@
         ],
         "title": "EventOperation"
       },
+      "EventSuggestion": {
+        "properties": {
+          "folder": {
+            "type": "string",
+            "title": "Folder"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "folder",
+          "filename",
+          "id"
+        ],
+        "title": "EventSuggestion"
+      },
       "EventUndo": {
         "properties": {
           "possible": {
@@ -25153,6 +25842,17 @@
             "type": "array",
             "title": "Decks",
             "description": "For POST /decks/restore"
+          },
+          "suggestion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventSuggestion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For POST /decks/{filename}/suggestions/{id}/undo"
           }
         },
         "type": "object",
@@ -34866,6 +35566,94 @@
           "cards"
         ],
         "title": "SuggestInput"
+      },
+      "SuggestedChange": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "maximum": 2147483648.0,
+            "minimum": 1.0,
+            "title": "Card Id"
+          },
+          "copies": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Copies",
+            "default": 1
+          },
+          "from_section": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "main",
+                  "extra",
+                  "side"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Section"
+          },
+          "to_section": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "main",
+                  "extra",
+                  "side"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Section"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "null: the card catalog does not know this card"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name"
+        ],
+        "title": "SuggestedChange"
+      },
+      "SuggestionApplyRequest": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision",
+            "description": "`revision` of the deck the person sees"
+          },
+          "although_changed": {
+            "type": "boolean",
+            "title": "Although Changed",
+            "description": "The person was told that the deck changed since the suggestion",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "SuggestionApplyRequest"
       },
       "SuggestionList": {
         "properties": {

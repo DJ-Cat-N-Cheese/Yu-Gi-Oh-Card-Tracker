@@ -594,6 +594,28 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         """Which cards of a deck the collection owns and which are missing."""
         return (await call("GET", f"/decks/{seg(name)}/ownership", params={"collection": collection, "folder": folder})).data
 
+    @tool(read_only=True, needs=("GET", "/decks/{filename}/suggestions", "deck suggestions"))
+    async def deck_suggestions(name: str, folder: FOLDER = "main") -> Dict[str, Any]:
+        """Suggestions stored for a deck, and whether the person applied or dismissed them."""
+        return (await call("GET", f"/decks/{seg(name)}/suggestions", params={"folder": folder})).data
+
+    @tool(needs=("POST", "/decks/{filename}/suggestions", "deck suggestions"))
+    async def deck_suggest(
+        name: str,
+        suggestions: Annotated[List[Dict[str, Any]], Field(description=(
+            "1 to 10 of {reason, changes: [{card_id, copies, from_section, to_section}]}. Sections: main, extra, side. Only "
+            "to_section adds copies, only from_section removes them, both move them. One suggestion is applied as a whole"))],
+        asked: Annotated[str, Field(description="What the person asked for, in their words")] = "",
+        revision: Annotated[Optional[str], Field(description="revision from deck_get, so nothing is suggested for an older deck")] = None,
+        folder: FOLDER = "main",
+    ) -> Dict[str, Any]:
+        """Suggest changes to a deck. Prefer this to deck_save: the deck stays as it is, and the person sees every
+        suggestion with its reason in the app and applies or dismisses it. Plain text, short reasons."""
+        body = {"asked": asked, "suggestions": suggestions, "revision": revision}
+        r = await call("POST", f"/decks/{seg(name)}/suggestions", json={k: v for k, v in body.items() if v is not None},
+                       params={"folder": folder})
+        return _changed(r, f"Added suggestions for deck {name}. The deck itself is unchanged", suggestions=r.data)
+
     # ------------------------------------------------------------------ history
 
     @tool(read_only=True)

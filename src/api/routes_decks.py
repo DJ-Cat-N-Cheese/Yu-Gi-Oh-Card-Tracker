@@ -48,15 +48,21 @@ from src.api.models_decks import (
     DeckListItem,
     DeckPage,
     DeckRestoreRequest,
+    DeckSuggestion,
+    DeckSuggestionDone,
+    DeckSuggestionList,
+    DeckSuggestionsRequest,
     DeckSummary,
     DeckSummaryRequest,
     PullList,
+    SuggestedChange,
+    SuggestionApplyRequest,
 )
 from src.core.audit import audit
 from src.core.models import ApiCard, Deck
 from src.core.persistence import RevisionError
 from src.core.ydk import MAX_CARD_ID
-from src.services import deck_export, deck_rules, deck_summary
+from src.services import deck_export, deck_rules, deck_suggestions, deck_summary
 from src.services.deck_analytics import UNASSIGNED_STORAGE_SENTINEL, compute_filtered_owned_map
 from src.services.deck_import_service import fetch_ygoprodeck_deck, validate_ygoprodeck_url
 from src.services.deck_library import DeckDetailsUnreadable, FolderNode
@@ -549,6 +555,95 @@ async def duplicate_deck(filename: str, request: DeckDuplicateRequest, folder: s
     await _load(folder, filename)
     created = await _call(common.deck_library().duplicate_deck, filename, new_filename, folder, target)
     return await _detail(target, created, await _load(target, created))
+
+
+# --------------------------------------------------------------------------- suggestions
+
+
+def _suggestions() -> deck_suggestions.DeckSuggestions:
+    return deck_suggestions.DeckSuggestions(common.deck_library())
+
+
+async def _catalog() -> deck_summary.Catalog:
+    return await _io_bound(deck_summary.catalog_of, await common.card_database())
+
+
+def _suggestion_list(folder: str, filename: str, catalog: deck_summary.Catalog) -> DeckSuggestionList:
+    deck, found = _suggestions().of(folder, filename)
+    rows = []
+    for one in sorted(found, key=lambda one: (one.state != "open", -(one.decided_at or 0))):
+        is_open = one.state == "open"
+        rows.append(DeckSuggestion(
+            **one.model_dump(include={"id", "asked", "reason", "by", "by_key", "at", "state", "decided_at"}),
+            changes=[SuggestedChange(**change.model_dump(), name=catalog.name(catalog.card_id(change.card_id))) for change in one.changes],
+            deck_changed=is_open and one.revision != deck._revision,
+            problem=deck_suggestions.apply_problem(deck, one, catalog) if is_open else deck_suggestions.undo_problem(deck, one),
+        ))
+    return DeckSuggestionList(revision=deck._revision or "", suggestions=rows)
+
+
+async def _decide(folder: str, filename: str, func, *args) -> None:
+    try:
+        await _io_bound(func, folder, filename, *args)
+    except RevisionError as exc:
+        current = await _detail(folder, filename, await _load(folder, filename)) if exc.current else None
+        raise ApiError(status.HTTP_412_PRECONDITION_FAILED, str(exc), "revision_changed", current=current) from exc
+    except deck_suggestions.DeckChangedSince as exc:
+        raise ApiError(status.HTTP_409_CONFLICT, str(exc), "deck_changed") from exc
+    except deck_suggestions.TooMany as exc:
+        raise ApiError(status.HTTP_409_CONFLICT, str(exc), "too_many_suggestions") from exc
+    except (FileNotFoundError, FileExistsError, ValueError) as exc:
+        raise _map_errors(exc) from exc
+
+
+async def _decided(folder: str, filename: str, catalog: deck_summary.Catalog) -> DeckSuggestionDone:
+    left = await _call(_suggestion_list, folder, filename, catalog)
+    return DeckSuggestionDone(**dict(left), deck=await _detail(folder, filename, await _load(folder, filename)))
+
+
+@router.get("/decks/{filename}/suggestions", response_model=DeckSuggestionList)
+async def list_deck_suggestions(filename: str, folder: str = FOLDER_QUERY) -> DeckSuggestionList:
+    """What an assistant suggested for a deck. Nothing of it is in the deck before a person applies it."""
+    folder, filename = _deck_path(filename, folder)
+    return await _call(_suggestion_list, folder, filename, await _catalog())
+
+
+@router.post("/decks/{filename}/suggestions", response_model=DeckSuggestionList, status_code=status.HTTP_201_CREATED)
+async def add_deck_suggestions(filename: str, request: DeckSuggestionsRequest, folder: str = FOLDER_QUERY) -> DeckSuggestionList:
+    """Suggest changes to a deck. The deck stays as it is; a person sees each suggestion with its reason and decides.
+
+    All of them are stored, or none. At most 30 may be open for one deck."""
+    folder, filename = _deck_path(filename, folder)
+    catalog = await _catalog()
+    wanted = [(one.reason, one.changes) for one in request.suggestions]
+    await _decide(folder, filename, _suggestions().add, request.asked, wanted, catalog, request.revision)
+    return await _call(_suggestion_list, folder, filename, catalog)
+
+
+@router.post("/decks/{filename}/suggestions/{suggestion_id}/apply", response_model=DeckSuggestionDone)
+async def apply_deck_suggestion(filename: str, suggestion_id: str, request: SuggestionApplyRequest,
+                                folder: str = FOLDER_QUERY) -> DeckSuggestionDone:
+    """Change the deck as suggested, for the person who decided it. 409 `deck_changed`: the deck is another one than the
+    suggestion was made for; say so, and send `although_changed` if it is still wanted."""
+    folder, filename = _deck_path(filename, folder)
+    catalog = await _catalog()
+    await _decide(folder, filename, _suggestions().apply, suggestion_id, request.revision, request.although_changed, catalog)
+    return await _decided(folder, filename, catalog)
+
+
+@router.post("/decks/{filename}/suggestions/{suggestion_id}/dismiss", response_model=DeckSuggestionList)
+async def dismiss_deck_suggestion(filename: str, suggestion_id: str, folder: str = FOLDER_QUERY) -> DeckSuggestionList:
+    folder, filename = _deck_path(filename, folder)
+    await _decide(folder, filename, _suggestions().dismiss, suggestion_id)
+    return await _call(_suggestion_list, folder, filename, await _catalog())
+
+
+@router.post("/decks/{filename}/suggestions/{suggestion_id}/undo", response_model=DeckSuggestionDone)
+async def undo_deck_suggestion(filename: str, suggestion_id: str, folder: str = FOLDER_QUERY) -> DeckSuggestionDone:
+    """The suggestion is open again. If it was applied, the deck gets the cards it had before; 409 if it was changed since."""
+    folder, filename = _deck_path(filename, folder)
+    await _decide(folder, filename, _suggestions().undo, suggestion_id)
+    return await _decided(folder, filename, await _catalog())
 
 
 # --------------------------------------------------------------------------- ownership and export

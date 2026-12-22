@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.models import (DeckContent, DeckDetail, DeckImportRequest, DeckMetadataRequest, DeckSummaryModel,
                             FolderDeleteResponse)
+from src.services.deck_suggestions import MAX_AT_ONCE, MAX_CHANGES, MAX_TEXT, DeckChange
 
 Section = Literal["main", "extra", "side"]
 
@@ -157,6 +158,7 @@ class DeckInfo(DeckSummaryModel):
     banlist: Optional[str] = Field(None, description=(
         "List this deck is checked with, a file name or a family such as `TCG` (its newest list). "
         "Empty: no list. null: never chosen for this deck"))
+    open_suggestions: int = Field(0, description="Suggestions of an assistant that wait for a decision")
 
 
 class DeckListItem(DeckInfo):
@@ -241,6 +243,58 @@ class DeckRestoreRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     undo: List[str] = Field(..., min_length=1, max_length=1000, description="`undo` of the answer to the deletion")
+
+
+class DeckSuggestionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(..., min_length=1, max_length=MAX_TEXT, description="Why, for a person. Plain text")
+    changes: List[DeckChange] = Field(..., min_length=1, max_length=MAX_CHANGES, description=(
+        "Applied together. Only `to_section`: copies are added; only `from_section`: removed; both: moved"))
+
+
+class DeckSuggestionsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asked: str = Field("", max_length=MAX_TEXT, description="What the person asked for. Plain text")
+    revision: Optional[str] = Field(None, description="`revision` of the deck they are made for. If it was changed since: 412")
+    suggestions: List[DeckSuggestionInput] = Field(..., min_length=1, max_length=MAX_AT_ONCE)
+
+
+class SuggestedChange(DeckChange):
+    name: Optional[str] = Field(..., description="null: the card catalog does not know this card")
+
+
+class DeckSuggestion(BaseModel):
+    """`asked`, `reason` and `by` are words of an assistant or a person: show them as plain text only."""
+
+    id: str
+    asked: str
+    reason: str
+    by: str = Field(..., description="Name of the user or API key that added it")
+    by_key: bool
+    at: float
+    state: Literal["open", "applied", "dismissed"]
+    decided_at: Optional[float]
+    changes: List[SuggestedChange]
+    deck_changed: bool = Field(..., description="Open, and the deck is another one than it was made for")
+    problem: Optional[str] = Field(..., description="Why it cannot be applied (open), or not be undone (applied)")
+
+
+class DeckSuggestionList(BaseModel):
+    revision: str = Field(..., description="Of the deck as it is now")
+    suggestions: List[DeckSuggestion] = Field(..., description="Open ones first, then the latest decisions")
+
+
+class SuggestionApplyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: str = Field(..., description="`revision` of the deck the person sees")
+    although_changed: bool = Field(False, description="The person was told that the deck changed since the suggestion")
+
+
+class DeckSuggestionDone(DeckSuggestionList):
+    deck: DeckPage
 
 
 class PullEntry(BaseModel):

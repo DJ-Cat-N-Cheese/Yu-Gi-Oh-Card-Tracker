@@ -123,11 +123,18 @@ class HistoryEvents(BaseModel):
     next: Optional[str] = Field(description="``before`` for the next page; null: that was all")
 
 
+class EventSuggestion(BaseModel):
+    folder: str
+    filename: str
+    id: str
+
+
 class EventUndo(BaseModel):
     possible: bool = Field(description="Whether it can be tried")
     reason: str = Field("", description="Why not")
     operation_id: Optional[str] = Field(None, description="For POST /undo")
     decks: List[str] = Field(default_factory=list, description="For POST /decks/restore")
+    suggestion: Optional[EventSuggestion] = Field(None, description="For POST /decks/{filename}/suggestions/{id}/undo")
 
 
 class HistoryEventDetail(HistoryEvent):

@@ -9,13 +9,13 @@ from fastapi import HTTPException, Query, status
 from src.api import common
 from src.api.common import _io_bound, make_router
 from src.api.models_history import (
-    EventCard, EventDeal, EventDeck, EventFilter, EventUndo, HistoryEntry, HistoryEvent, HistoryEventDetail, HistoryEvents,
+    EventCard, EventDeal, EventDeck, EventFilter, EventSuggestion, EventUndo, HistoryEntry, HistoryEvent, HistoryEventDetail, HistoryEvents,
     HistoryFull, HistoryPage, HistoryStatus, HistoryTotal,
 )
 from src.api.routes_undo import _of_collection, _of_ledger, guarded
 from src.core.audit import audit
 from src.core.models import ApiCard
-from src.services import deck_summary, operations as combined
+from src.services import deck_suggestions, deck_summary, operations as combined
 from src.services.history_events import CARDS_KEPT, PICTURES, Event, history_events
 
 logger = logging.getLogger(__name__)
@@ -130,6 +130,14 @@ def _undo_of(event: Event) -> EventUndo:
         return EventUndo(possible=False, reason="It was undone already.")
     if event.restore_ids:
         return EventUndo(possible=True, decks=event.restore_ids)
+    if event.suggestion:
+        found = deck_suggestions.DeckSuggestions(common.deck_library()).find(event.suggestion)
+        if found is None or found[3].event != event.id:
+            return EventUndo(possible=False, reason="The deck or the suggestion is not there any more.")
+        folder, filename, deck, one = found
+        problem = deck_suggestions.undo_problem(deck, one)
+        return EventUndo(possible=problem is None, reason=f"{problem}." if problem else "",
+                         suggestion=EventSuggestion(folder=folder, filename=filename, id=one.id))
     if event.added or event.removed or event.moved:
         return EventUndo(possible=False, reason="This change is too old, or it was made in a way that cannot be undone from here.")
     return EventUndo(possible=False)
