@@ -14,7 +14,9 @@ from src.core.models import Collection
 from src.services import preferences, scan_filing
 from src.services.collection_merges import CollectionMerges
 from src.services.ledger.service import ConflictError
+from src.services.operations import Parts
 from tests.ledger_helpers import world  # noqa: F401
+from tests.lock_order import WrongOrder, wrong
 from tests.scan_helpers import seen, shows
 from tests.test_scan_filing import box, tde  # noqa: F401
 from tests.test_scan_saving import desk  # noqa: F401
@@ -47,7 +49,7 @@ def together(*works):
     def run(at):
         try:
             works[at]()
-        except Exception as error:
+        except BaseException as error:
             raised[at] = error
     threads = [threading.Thread(target=run, args=(at,), daemon=True) for at in range(len(works))]
     for thread in threads:
@@ -56,7 +58,25 @@ def together(*works):
     for thread in threads:
         thread.join(max(0, until - time.monotonic()))
     assert not any(thread.is_alive() for thread in threads), "they wait for each other for ever"
+    for error in raised:
+        if isinstance(error, WrongOrder):
+            raise error
     return raised
+
+
+def test_a_wrong_order_is_noticed_also_in_what_follows_an_operation(box):  # noqa: F811
+    def follow(_data):
+        with box.session.lock:
+            pass
+
+    def prepare(collection):
+        collection.description = "changed"
+        return Parts({}, "test", None, follow=[{"store": "without its lock", "data": {}}], undo_follow=[])
+
+    box.operations.add_store("without its lock", follow)
+    with pytest.raises(WrongOrder):
+        box.operations.run("test", prepare, collection="main.json")
+    assert wrong.pop()
 
 
 def copies(store):

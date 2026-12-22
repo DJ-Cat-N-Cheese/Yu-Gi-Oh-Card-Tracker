@@ -14,6 +14,7 @@ from src.core.audit_snapshots import entry_rows
 from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
 from src.services import backup_service, card_scans as module, scan_journal
 from src.services.card_scans import CardScans, OtherPrinting, ScanError
+from src.services.history_events import HistoryEvents
 from src.services.collection_editor import CollectionEditor
 from src.services.collection_operations import EntryRef, edit_entry, move_entry
 from src.services.undo_service import UndoService, save_and_log
@@ -103,6 +104,17 @@ def test_a_scan_is_one_readable_file_with_two_pictures_without_camera_data(store
         "image_id": 1}
     [line] = history("card_scan", record["scan_id"])
     assert line["action"] == "create"
+
+
+def test_the_history_tells_a_picture_somebody_added_but_not_the_scan_of_a_saved_card(store, start, env):  # noqa: F811
+    def told():
+        return [event.summaries for event in HistoryEvents().page()[0] if any("a scan" in one for one in event.summaries)]
+
+    scan = store.add(picture(), 1)
+    store.hide([scan["scan_id"]])
+    assert told() == [] and len(history("card_scan", scan["scan_id"])) == 2, "the log has both"
+    store.add(picture("blue"), 1, strict=True)
+    assert told() == [["Kept a scan"]]
 
 
 def test_the_same_id_adds_once_and_the_same_picture_twice_is_two_scans(store):

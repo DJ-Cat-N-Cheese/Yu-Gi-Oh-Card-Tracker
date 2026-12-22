@@ -293,11 +293,16 @@ def ledger_entry(ledger: LedgerService, changes: Mapping[Tuple[str, str], Dict[s
 # files -------------------------------------------------------------------------------------
 
 
+def holds_drafts() -> bool:
+    """Whether this thread is inside ``drafts_lock``."""
+    return getattr(_held, "drafts", False)
+
+
 @contextmanager
 def drafts_lock(data_dir: str) -> Iterator[None]:
     """No import draft is written meanwhile. Taken before the lock of a collection."""
     folder = os.path.join(data_dir, "imports")
-    if not os.path.isdir(folder) or getattr(_held, "drafts", False):
+    if not os.path.isdir(folder) or holds_drafts():
         yield
         return
     path = os.path.join(folder, ".lock")
@@ -458,4 +463,4 @@ def files_back(data_dir: str, kept_at: str) -> None:
                  metadata={"files": sorted(kept["files"]), "price_series": len(kept["prices"]), "product_links": sorted(links)})
 
 
-__all__ = ["Move", "Moves", "drafts_lock", "files_back", "files_follow", "ledger_changes", "ledger_entry", "names_before", "printings", "put_back"]
+__all__ = ["Move", "Moves", "drafts_lock", "files_back", "files_follow", "holds_drafts", "ledger_changes", "ledger_entry", "names_before", "printings", "put_back"]

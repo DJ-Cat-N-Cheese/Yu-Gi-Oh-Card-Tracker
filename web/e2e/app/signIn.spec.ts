@@ -235,7 +235,7 @@ test("an answer to the old session never shows the sign-in window, and what it r
       if (document.querySelector("dialog[aria-label='Sign in again']")) seen.window = true;
     }).observe(document, { childList: true, subtree: true });
   });
-  await openSignedIn(page, "/more");
+  await signIn(page); // no page yet: its requests would take the refusals below
   let refused = 0;
   let asked = 0;
   await page.route("**/api/v1/session", async (route) => { // slow enough to see what the page does until then
@@ -252,10 +252,10 @@ test("an answer to the old session never shows the sign-in window, and what it r
 });
 
 test("a second refusal soon after the first does not leave the sign-in window open", async ({ page }) => {
-  await openSignedIn(page, "/more");
+  await signIn(page); // no page yet: its requests would take the refusals below
   let refused = 0;
   await page.route("**/api/v1/preferences", (route) => (refused++ < 2 ? route.fulfill({ status: 401, json: { detail: "Sign in", code: "unauthorized" } }) : route.continue()));
-  await page.reload();
+  await page.goto("/more");
   await expect.poll(() => refused).toBeGreaterThan(2);
   await expect(page.getByRole("dialog", { name: "Sign in again" })).toHaveCount(0);
 });

@@ -32,10 +32,12 @@ class OperationError(ValueError):
 
 
 class StackChangedError(OperationError):
-    """The caller saw another number of copies than there are now. ``current``: the stack, or ``None`` if it is gone."""
+    """The caller saw another number of copies than there are now. ``current``: the stack, or ``None`` if there is none like
+    it. ``others``: there are copies of this printing, so these may only have another condition or place now."""
 
-    def __init__(self, current: Optional[Dict[str, Any]], seen: Optional[int] = None):
-        now = f"there {_are(current['quantity'])} now, not {seen} as you saw" if current else "these copies are gone"
+    def __init__(self, current: Optional[Dict[str, Any]], seen: Optional[int] = None, others: bool = False):
+        now = (f"there {_are(current['quantity'])} now, not {seen} as you saw" if current
+               else "these copies were changed, moved or removed meanwhile" if others else "these copies are gone")
         super().__init__(f"{now[0].upper()}{now[1:]}. Nothing was changed", status=409)
         self.current = current
 
@@ -129,11 +131,18 @@ def find_entry(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard, C
         _join_twins(variant, entry, ref.expected_quantity)
     except OperationError as error:
         if ref.expected_quantity and error.status == 404:
-            raise StackChangedError(None) from error
+            raise StackChangedError(None, others=_has_copies(collection, ref)) from error
         raise
     if ref.expected_quantity is not None and ref.expected_quantity != entry.quantity:
         raise StackChangedError(stack_row(card, variant, entry), ref.expected_quantity)
     return card, variant, entry
+
+
+def _has_copies(collection: Collection, ref: EntryRef) -> bool:
+    try:
+        return any(entry.quantity > 0 for entry in find_variant(collection, ref)[1].entries)
+    except OperationError:
+        return False
 
 
 def _same_stack(variant: CollectionVariant, entry: CollectionEntry) -> List[CollectionEntry]:

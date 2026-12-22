@@ -55,9 +55,13 @@ export function choosing(old: Chosen, collection: string, files: readonly string
   return { collection, former_collections: former.slice(0, 20), replaced_collection: null };
 }
 
-/** What is remembered after this one was deleted. */
+/** Made by "Try it with sample cards", and not renamed: `Sample Collection.json`, `Sample Collection (2).json`. */
+export const isSample = (file: string): boolean => /^Sample Collection( \(\d+\))?\.json$/.test(file);
+
+/** What is remembered after this one was deleted. After a sample with one other left it is clear where new cards go. */
 export function without(old: Chosen, gone: string, files: readonly string[], shown?: string): Chosen {
   if (openFile(old, files, shown) !== gone) return {};
-  const now = openFile({ former_collections: old.former_collections ?? null }, files.filter((file) => file !== gone)) ?? null;
-  return { collection: now, former_collections: (old.former_collections ?? []).filter((one) => one !== now), replaced_collection: gone };
+  const left = files.filter((file) => file !== gone);
+  const now = openFile({ former_collections: old.former_collections ?? null }, left) ?? null;
+  return { collection: now, former_collections: (old.former_collections ?? []).filter((one) => one !== now), replaced_collection: isSample(gone) && left.length === 1 ? null : gone };
 }

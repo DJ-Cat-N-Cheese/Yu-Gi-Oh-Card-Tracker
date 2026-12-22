@@ -26,9 +26,6 @@ export const collectionsQuery = queryOptions({
 /** The file name without its ending, as every list shows it. */
 export const collectionName = (file: string): string => file.replace(/\.(json|ya?ml)$/i, "");
 
-/** Made by "Try it with sample cards", and not renamed: `Sample Collection.json`, `Sample Collection (2).json`. */
-export const isSample = (file: string): boolean => /^Sample Collection( \(\d+\))?\.json$/.test(file);
-
 /** What counts as owned: the open collection, all of them together, or nothing. */
 export type OwnedFrom = "open" | "all" | "none";
 

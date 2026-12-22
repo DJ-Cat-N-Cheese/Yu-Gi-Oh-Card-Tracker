@@ -54,8 +54,10 @@ class CollectionMerger:
         storage_conflict_policy: MergeStorageConflictPolicy = MergeStorageConflictPolicy.KEEP_A,
         purchase_price_policy: PurchasePriceMergePolicy = PurchasePriceMergePolicy.WEIGHTED_AVERAGE,
         moved: Optional[Tuple[Dict[str, str], Dict[str, str]]] = None,
+        renamed_storages: Optional[Dict[str, str]] = None,
     ) -> Collection:
-        """``moved``: two empty dicts, for A and B, that are filled with ``{stack: the one it is in now}``."""
+        """``moved``: two empty dicts, for A and B, that are filled with ``{stack: the one it is in now}``.
+        ``renamed_storages``: an empty one for the storages of B that have another name now."""
         merged_name = name if name is not None else f"{collection_a.name} + {collection_b.name}"
         merged_desc = description if description is not None else (collection_a.description or collection_b.description or "")
 
@@ -88,6 +90,9 @@ class CollectionMerger:
                     storage_by_name[new_name] = cloned
                     storage_order.append(new_name)
                     b_storage_remap[sdef.name] = new_name
+
+        if renamed_storages is not None:
+            renamed_storages.update(b_storage_remap)
 
         # 2. Index cards, variants, and entries from collection_a
         merged_cards: Dict[int, CollectionCard] = {}

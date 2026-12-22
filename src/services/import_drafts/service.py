@@ -17,11 +17,11 @@ import os
 import re
 import shutil
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import date as date_type
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
+from typing import Any, Callable, ContextManager, Dict, Iterator, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -30,7 +30,7 @@ from src.core.audit import audit
 from src.core.constants import CARD_CONDITIONS
 from src.core.file_locks import lock_for
 from src.core.models import Collection
-from src.core.persistence import PersistenceManager, persistence, sanitize_collection_filename
+from src.core.persistence import PersistenceManager, locks_before_moving, persistence, sanitize_collection_filename
 from src.services.exchange_rates import exchange_rates, is_close
 from src.services.import_drafts import prices_paid
 from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
@@ -46,6 +46,7 @@ from src.services.ledger.service import Amount, ConflictError, LedgerService, No
 from src.services.operations import Done, Operations, Parts
 from src.services.operations import operations as shared_operations
 from src.services.preferences import where_cards_go
+from src.services.printing_moves import holds_drafts
 from src.services.results_service import ResultsService
 from src.services.sealed.products import ProductInput, ProductService, SealedProduct, product_service
 from src.services.sealed.yugioh import check_language
@@ -763,6 +764,23 @@ class ImportDraftService:
 
         return pricing_service.history
 
+    def renamed(self, old: str, new: str) -> None:
+        """An import that is not saved yet goes to its collection under the new name."""
+        if not os.path.isdir(self.directory):
+            return
+        with self._writing():
+            for head in self.list():
+                if head.state == "committed" or head.options.collection != old:
+                    continue
+                before = self._load(head.id)
+                self._save(before.model_copy(update={"options": before.options.model_copy(update={"collection": new}),
+                                                     "revision": before.revision + 1, "updated_at": _now()}))
+                live.publish("changes", "changed", {"areas": ["imports"]})
+
+    def follows_names(self) -> ContextManager[None]:
+        """Its lock comes before those of collections, so a rename takes it first: ``file_locks.py``."""
+        return self._writing() if os.path.isdir(self.directory) and not holds_drafts() else nullcontext()
+
     def _mark(self, data: Dict[str, Any]) -> None:
         """The draft follows the operation that saved it, or its undo. Safe to repeat."""
         with self._writing():
@@ -847,3 +865,5 @@ _SORTS: Dict[str, Callable[[RowPlan], Any]] = {
 __all__ = ["DraftView", "ImportDraftService", "MoneyError", "RowPage", "SourceTooLarge", "UnreadableSource", "import_draft_service"]
 
 import_draft_service = ImportDraftService()
+persistence.rename_listeners.append(import_draft_service.renamed)
+locks_before_moving.insert(0, lambda: import_draft_service.follows_names())  # before that of the scan session

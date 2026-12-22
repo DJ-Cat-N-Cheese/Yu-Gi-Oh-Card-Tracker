@@ -208,6 +208,13 @@ def test_purchases_sales_and_openings(world, monkeypatch):  # noqa: F811
     assert events.page()[0][0].kind == "opened" and events.page()[0][0].product == "Test Defenders Box"
     world.assign(card(1))
     assert events.page(kind="opened")[0][0].product == "Test Defenders Box"
+    before = [event.id for event in events.page()[0]]
+    kept, _ = world.openings.hold("not decided")
+    assert [event.id for event in events.page()[0]] == before, "a place kept for a card to be decided is no step of its own"
+    assert audit.query(entity_type="opening", limit=1)["items"][0]["metadata"]["operation_id"] == kept.operation_id, "the log has it"
+    world.openings.drop_holds(["not decided"])
+    assert [event.id for event in events.page()[0]] == before
+    world.assign(card(2))
     world.ledger.undo()
     assert [event.kind for event in events.page()[0][:2]] == ["undo", "opened"] and events.page()[0][1].undone
     assert events.get(events.page(kind="bought")[0][-1].id).ledger_ids[-1] == buy.operation_id

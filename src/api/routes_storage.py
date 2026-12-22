@@ -30,6 +30,7 @@ from src.core.file_locks import lock_for
 from src.core.models import Collection, StorageDefinition
 from src.core.persistence import RevisionError
 from src.services import collection_operations as ops
+from src.services import scanning
 from src.services import storage as storage_module
 from src.services.collection_editor import CollectionEditor
 from src.services.operations import Parts
@@ -187,6 +188,7 @@ def _delete_storage(filename: str, name: str, remap_to: Optional[str]) -> None:
             pm.check_revision(filename, common.expected_revision())
             _find(collection, name)
             was[:] = [collection_snapshot(collection), pm.collection_revision(filename)]
+            follow, undo_follow = scanning.storage_deleted(filename, name, remap_to)
             storage_module.storage_service.delete_storage(collection, name, remap_to=remap_to)
         except RevisionError as exc:
             raise common.revision_changed(exc) from exc
@@ -195,10 +197,11 @@ def _delete_storage(filename: str, name: str, remap_to: Optional[str]) -> None:
         except ValueError as exc:
             raise bad_request(str(exc)) from exc
         was.append(collection_snapshot(collection))
-        return Parts({"storage": name}, f"Deleted storage {name}")
+        return Parts({"storage": name}, f"Deleted storage {name}", follow=follow, undo_follow=undo_follow)
 
     with audit.batch("delete storage") as correlation:
-        done = common.operations_service().run("delete storage", prepare, collection=filename, uses_ledger=False)
+        done = common.operations_service().run("delete storage", prepare, collection=filename, uses_ledger=False,
+                                                 locks=[lambda: scanning.scan_session.lock])
     before, revision, after = was
     common.note_saved(filename, SavedChange(before, after, revision, pm.collection_revision(filename), correlation))
     common.note_undo(filename, done.operation_id)

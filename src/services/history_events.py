@@ -36,6 +36,7 @@ _SETTINGS = {"settings", "api_key", "backup"}
 _OPENINGS = {"start opening", "finish opening", "close pack", "reopen pack", "assign cards", "tick contents", "take packs",
              "return packs", "unpack case", "change opening", "release cards", "move cards", "correct card"}
 _CORRECTIONS = {"correct printing", "Catalog repair"}  # NAME of printing_correction.py and catalog_repair.py
+_BESIDE = {"keep a place", "free a place"}  # what the ledger notes about a scanned card until it is decided
 _Card = Tuple[int, Optional[int]]
 _DeckCards = Tuple[array, array]  # Main and Extra Deck
 
@@ -77,6 +78,7 @@ class Event:
     corrected: bool = False  # other printings were written down for the same copies, or that was taken back
     ban_cards: int = 0  # on the ban lists that changed
     undid_cards: bool = False  # an undo of something about cards
+    beside: bool = True  # nothing but what followed by itself from other events: only the log shows it
 
     @property
     def kind(self) -> str:
@@ -93,6 +95,8 @@ class Event:
         return next((name for name, kind in (("decks", "deck"), ("updates", "update"), ("settings", "settings")) if kind in self.kinds), "other")
 
     def fits(self, wanted: Optional[str], collection: Optional[str]) -> bool:
+        if self.beside:
+            return False
         if collection and self.collections and collection not in self.collections and "collection" not in self.kinds:
             return False
         if wanted is None:
@@ -206,6 +210,8 @@ class HistoryEvents:
     def _describe(self, event: Event, entry: Dict[str, Any], place: Tuple[str, int]) -> None:
         what, action, item = str(entry.get("entity_type") or ""), entry.get("action"), str(entry.get("entity_id") or "")
         metadata = entry.get("metadata") or {}
+        if not metadata.get("by_itself") and (metadata.get("ledger") or {}).get("name") not in _BESIDE:
+            event.beside = False
         if action == "undo":
             event.kinds.add("undo")
             undone = entry.get("before") or {}

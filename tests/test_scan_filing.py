@@ -7,11 +7,16 @@ from src.core.models import Collection, StorageDefinition
 from src.core import persistence
 from src.services import scanning
 from src.services.preferences import where_cards_go
-from src.services.scan_filing import OpeningFiler
+from src.services.collection_merges import CollectionMerges
+from src.services.importers.merger import CollectionMerger
+from src.services.importers.models import MergeStorageConflictPolicy
+from src.services.ledger.model import Hold
+from src.services.scan_filing import OpeningFiler, card_of
 from src.services.scan_into_opening import OpeningScanner, Place
 from src.services.scan_saving import ScanSaver
 from src.services.review_desk import Answer, ReviewDesk
 from src.services.scan_session import PARTS, SessionError
+from src.services.sealed.openings import Assignment
 from src.services.sealed.products import FixedCard, ProductInput
 from tests.ledger_helpers import card as tde_card, world  # noqa: F401
 from tests.scan_helpers import Scanner, card, catalog, seen, shows, value
@@ -194,6 +199,30 @@ def test_after_undoing_only_the_saving_the_answer_can_still_be_undone(box, answe
     assert states(box) == {"a": ("needs_review", "rarity")} and copies(box) == 0
 
 
+def test_the_right_answer_after_an_undo_saves_the_card_without_another_question(box, answers):
+    opening = box.running_box()
+    unclear(box, "a", "b", "c", "d")
+    answered(box, "a", "b", "c", "d")
+    box.desk.scan(tde("e", 5))  # the second pack has begun
+    assert packs(box, opening) == {"a": 1, "b": 1, "c": 1, "d": 1, "e": 2}
+    step = next(one for one in box.session.undo_list("review") if one["possible"])
+    [ref] = box.session.undo(step["id"])["item_ids"]
+    box.desk.work()
+    assert {hold.source_ref: hold.unit for hold in box.ledger.records("hold", Hold).values()} == {ref: 1}, "in the pack it lay in"
+    box.connect()
+    answered(box, ref)
+    assert states(box)[ref] == ("saved", None) and packs(box, opening)[ref] == 1 and copies(box) == 5
+    assert not box.ledger.records("hold", Hold)
+
+
+def test_a_card_that_a_person_took_out_is_still_asked_about(box, answers):
+    opening = box.running_box()
+    box.desk.scan(tde("a"))
+    box.filer.take_out("a", box.session.item("a").revision)
+    found = box.filer.scanner.record(Assignment(card=card_of(box.session.item("a")), source_ref="a"), Place("main.json"))
+    assert found.operation_id is None and packs(box, opening) == {} and not box.ledger.records("hold", Hold)
+
+
 def test_equal_cards_in_one_stack_do_not_stand_in_the_way(box, answers):
     opening = box.running_box()
     for ref in ("a", "b"):
@@ -349,12 +378,25 @@ def test_a_saved_card_is_moved_released_corrected_and_taken_out(box):
     assert set(packs(box, opening)) == {"a", "b"} and copies(box) == 2
 
 
-def test_a_storage_that_is_not_there_is_said_and_nothing_is_saved(box):
+def test_cards_for_a_deleted_storage_wait_for_another_one_or_for_undo_and_go_into_their_pack(box):
     opening = box.running_box()
     box.session.update_settings({"defaults": {"storage": "Nowhere"}})
     box.desk.scan(tde("a"))
-    assert states(box) == {"a": ("needs_review", "product")} and "Nowhere" in box.session.item("a").product_note
-    assert copies(box) == 0 and packs(box, opening) == {}
+    box.desk.scan(tde("b", 2))
+    # It is no question about the product. Nothing is saved, and saving names what is missing.
+    assert states(box) == {"a": ("ready", None), "b": ("ready", None)} and copies(box) == 0 and packs(box, opening) == {}
+    with pytest.raises(SessionError) as refused:
+        box.saver.save("main.json")
+    assert refused.value.code == "storage_missing"
+    box.session.edit(["a"], {"storage": "Box A"})
+    box.desk.work()
+    assert packs(box, opening) == {"a": 1} and states(box)["b"] == ("ready", None)
+    # The storage is there again.
+    collection = box.store.load_collection("main.json")
+    collection.storage_definitions.append(StorageDefinition(name="Nowhere"))
+    box.store.save_collection(collection, "main.json")
+    box.desk.work()
+    assert packs(box, opening) == {"a": 1, "b": 1} and copies(box) == 2
 
 
 def test_a_product_still_marked_as_closed_is_asked_about_once(box):
@@ -513,3 +555,88 @@ def test_scans_of_an_opened_product_are_not_saved_as_others_while_it_is_open_whe
     assert not box.filer.step() and box.session.to_be_filed() == {"a"}
     with pytest.raises(SessionError, match="being put to the product"):
         box.saver.save("other.json")
+
+
+def merged(box, into="all.json", name="main.json"):
+    """``main`` becomes a part of ``into``, where its storage has another name, and is deleted."""
+    box.store.save_collection(Collection(name="other", storage_definitions=[StorageDefinition(name="Box A")]), "other.json")
+    moved, storages = ({}, {}), {}
+    together = CollectionMerger.merge(*map(box.store.load_collection, ("other.json", name)), name="all", moved=moved, renamed_storages=storages,
+                                      storage_conflict_policy=MergeStorageConflictPolicy.RENAME_B)
+    box.store.save_collection(together, into)
+    merges = CollectionMerges(box.store)
+    merge_id = merges.add(into, {"other.json": moved[0], name: moved[1]}, {name: storages})
+    merges.delete_sources(merge_id)
+    return merge_id
+
+
+def in_file(box, name):
+    return [(v.set_code, e.storage_location, e.quantity) for c in box.store.load_collection(name).cards for v in c.variants for e in v.entries]
+
+
+@pytest.mark.parametrize("then", ["", "moved", "renamed and moved"])
+def test_a_filed_card_can_be_taken_out_after_its_collection_was_merged_and_deleted(box, then):
+    opening = box.running_box()
+    box.session.update_settings({"defaults": {"storage": "Box A"}})
+    box.desk.scan(tde("a", 1))
+    box.desk.scan(tde("b", 2))
+    merged(box)
+    name = "all.json"
+    if "renamed" in then:
+        name = "new.json"
+        box.store.rename_collection("all.json", name)
+    if "moved" in then:
+        def move(collection):
+            for card_ in collection.cards:
+                for variant in card_.variants:
+                    variant.entries[0].storage_location = None
+            return True
+        box.store.update_collection(name, move)
+    if "renamed" in then:
+        box.store.rename_collection(name, "last.json")
+        name = "last.json"
+    place = None if then else "Box A (main)"
+    assert sorted(in_file(box, name)) == [("TDE-EN001", place, 1), ("TDE-EN002", place, 1)]
+    box.filer.correct("b", box.session.item("b").revision, {"first_edition": True})
+    box.filer.take_out("a", box.session.item("a").revision)
+    assert in_file(box, name) == [("TDE-EN002", place, 1)] and packs(box, opening) == {"b": 1} and box.session.item("a").state == "removed"
+    undo_last(box)
+    assert len(in_file(box, name)) == 2 and packs(box, opening) == {"a": 1, "b": 1}
+
+
+@pytest.mark.parametrize("then", ["", "another one took its old name", "renamed after the merge"])
+def test_a_card_can_be_taken_out_if_its_collection_was_renamed_before_the_merge(box, monkeypatch, then):
+    monkeypatch.setattr("src.core.changelog_manager.changelog_manager", box.operations.changelog)
+    opening = box.running_box()
+    box.desk.scan(tde("a", 1))
+    box.store.rename_collection("main.json", "mine.json")
+    if then.startswith("another"):  # an equal card, which is not the scanned one
+        box.store.save_collection(Collection(name="main", cards=box.store.load_collection("mine.json").cards), "main.json")
+        merged(box, "wrong.json")
+        box.store.save_collection(Collection(name="mine", cards=box.store.load_collection("mine.json").cards), "main.json")
+    if then.startswith("renamed"):
+        moved = {}
+        box.store.save_collection(CollectionMerger.merge(Collection(name="none"), box.store.load_collection("mine.json"), name="all", moved=({}, moved)), "all.json")
+        merges = CollectionMerges(box.store)
+        merge_id = merges.add("all.json", {"mine.json": moved})
+        box.store.rename_collection("mine.json", "later.json")
+        merges.delete_sources(merge_id)
+    else:
+        merged(box, name="mine.json")
+    box.filer.take_out("a", box.session.item("a").revision)
+    assert in_file(box, "all.json") == [] and packs(box, opening) == {}
+    if then.startswith("another"):
+        assert in_file(box, "wrong.json") == in_file(box, "main.json") == [("TDE-EN001", None, 1)]
+
+
+def test_a_card_scanned_after_the_merge_is_not_looked_for_in_the_merged_one(box):
+    """It was never copied there, so an equal card in it is another one."""
+    box.running_box()
+    box.desk.scan(tde("a", 1))
+    box.store.save_collection(Collection(name="all", cards=box.store.load_collection("main.json").cards), "all.json")
+    CollectionMerges(box.store).add("all.json", {"main.json": {}})
+    box.desk.scan(tde("b", 1))
+    box.store.delete_collection("main.json")
+    with pytest.raises(ValueError):
+        box.filer.take_out("b", box.session.item("b").revision)
+    assert in_file(box, "all.json") == [("TDE-EN001", None, 1)]

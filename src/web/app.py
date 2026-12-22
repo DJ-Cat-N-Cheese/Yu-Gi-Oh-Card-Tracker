@@ -74,6 +74,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await background.run("backup before the update", automatic_backup.before_update)  # before anything changes the data
     # Write history entries that were spooled because a previous write failed, and keep retrying.
     await background.run("history recovery", audit.recover)
+    await background.run("interrupted renames", persistence.finish_renames)  # first, so that every collection is there
     # Finish changes of several files that a crash interrupted, before any request sees them.
     # Through the repair, which has registered its own part of an operation then.
     await background.run("interrupted operations", lambda: catalog_updates.repair.operations.start())

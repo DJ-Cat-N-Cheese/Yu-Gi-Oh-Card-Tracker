@@ -225,6 +225,35 @@ scanTest("with several collections and none chosen, the scan page asks and does 
   await expect(page.getByText("There is no collection yet")).toHaveCount(0);
 });
 
+scanTest("a scan waits until the server knows the collection that was opened on this page", async ({ page }) => {
+  const file = await emptySession(page, "Before");
+  await page.context().unroute("**/api/v1/preferences");
+  await change(page, "PATCH", "/scan/session", { collection: null });
+  const wanted = await makeCollection(page, "Wanted");
+  await choose(page, file);
+  const { fakeCamera, pictureFile } = await import("../scan/fakeCamera");
+  await fakeCamera(page, { none: true });
+  await page.goto("/cards");
+  const picture = await pictureFile(page, 12);
+  await expect(open(page)).toHaveText(nameOf(file));
+  let isBroken = true;
+  await page.route("**/api/v1/preferences", (route) => (isBroken && route.request().method() === "PATCH" ? route.abort("connectionreset") : route.fallback()));
+  let sent = 0;
+  page.on("request", (request) => void (request.url().endsWith("/scan/captures") && sent++));
+  await page.locator(".chooser button").click();
+  await page.getByRole("menu").getByText(nameOf(wanted), { exact: true }).click();
+  await expect(open(page)).toHaveText(nameOf(wanted));
+  await page.locator("a[href='/scan']").filter({ visible: true }).first().click();
+  await page.getByLabel("Pictures of cards").first().setInputFiles(picture);
+  await page.waitForTimeout(2500);
+  expect(sent).toBe(0);
+  isBroken = false;
+  await expect(page.locator(".scan-new")).toContainText(nameOf(wanted), { timeout: 20_000 });
+  await page.getByRole("button", { name: "Save 1 card" }).click({ timeout: 20_000 });
+  await expect.poll(() => saved(page, wanted), { timeout: 15_000 }).toBe(1);
+  expect(await saved(page, file)).toBe(0);
+});
+
 scanTest("cards for an opened product go to the open collection as long as none was chosen for scans, and ask when that is deleted", async ({ page }) => {
   const file = await emptySession(page, "Never chosen");
   await noSealed(page);

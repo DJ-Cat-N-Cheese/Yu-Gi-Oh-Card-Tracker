@@ -465,3 +465,14 @@ def test_every_route_of_the_lab_is_for_administrators(server):
         key = server.bearer(scope)
         for method, path in LAB_ROUTES:
             assert server.browser(signed_in=False).request(method, path, headers=key).status_code == 403, (method, path, scope)
+
+
+def test_card_pictures_are_read_also_if_the_priority_cannot_go_lower(monkeypatch, tmp_path):
+    pytest.importorskip("cv2")
+
+    def refused(_step):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(lab_pictures.os, "nice", refused, raising=False)
+    sent = []
+    lab_pictures._read(SimpleNamespace(send=sent.append), str(tmp_path), [7])
+    assert sent == [(1, [7])]

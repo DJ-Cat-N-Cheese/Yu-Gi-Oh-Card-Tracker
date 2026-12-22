@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { keyOf } from "./collectionChange";
-import { movedHere } from "./move";
+import { cardsIn, movedHere } from "./move";
 import { testLibrary } from "./testLibrary";
 
 const copy = { id: 1, code: "AAA-EN001", rarity: "Common" };
@@ -33,4 +33,10 @@ describe("moving is shown before the server has answered", () => {
     expect(places(both)).toEqual(["1 -", "2 P1-S1", "3 P1-S2"]);
   });
   test("what is loaded is not changed", () => expect(collection.entries.quantity).toEqual([2, 3, 1]));
+});
+
+test("a refused move says which cards it was about", () => {
+  const many = ["Azure Wizard", "Test Dragon", "Paper Knight"].map((name, at) => ({ id: at + 1, name, printings: [{ code: `AAA-EN00${at + 1}`, rarity: "Common" }] }));
+  const all = testLibrary(many, many.flatMap(({ id, printings: [printing] }) => [{ id, ...printing!, quantity: 1 }, { id, ...printing!, quantity: 1, language: "DE" }]));
+  expect([[0, 1], [0, 2], [0, 1, 2, 3, 4]].map((stacks) => cardsIn(all, stacks))).toEqual(["Azure Wizard", "Azure Wizard and Test Dragon", "Azure Wizard and 2 other cards"]);
 });

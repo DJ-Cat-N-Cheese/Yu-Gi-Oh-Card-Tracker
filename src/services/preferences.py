@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import logging
 import os
-from typing import Any, Dict, List, NamedTuple, Optional
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence
 
 from src.core import live
 from src.core import persistence as persistence_module
@@ -15,6 +16,7 @@ from src.core.persistence import collection_order, collections_in, persistence
 logger = logging.getLogger(__name__)
 MOST_CHOICES = 200
 MOST_FORMER = 20
+STORAGE_CHOICES = ("decks", "new_copies")  # each may name a storage of the open collection
 OLDER = "older_pages"  # marks that the choices of the pages before the web app were taken over
 
 
@@ -62,6 +64,9 @@ def _former(stored: Dict[str, Any]) -> List[str]:
     return [name for name in former if isinstance(name, str)] if isinstance(former, list) else []
 
 
+_SAMPLE = re.compile(r"Sample Collection( \(\d+\))?\.json")  # not renamed; ``isSample`` in web/src/data/whichOpen.ts
+
+
 class Target(NamedTuple):
     """Where new cards go. Neither: there is no collection."""
 
@@ -86,7 +91,7 @@ def where_cards_go(chosen: Optional[str] = None, files: Optional[List[str]] = No
     return Target(was if was in files else next((name for name in former if name in files), None))
 
 
-def merge_undone(merged: str, _sources: List[str], undone: bool) -> None:
+def merge_undone(merged: str, _sources: Dict[str, Dict[str, str]], undone: bool) -> None:
     """Going back to the collection before a merge is what its Undo is for: nobody has to be asked."""
     with lock_for(preferences_path()):
         stored = load_preferences()
@@ -110,7 +115,47 @@ def collection_deleted(gone: str, _change: Any = None) -> None:
         stored, files = _to_change(), _files()
         if open_collection(stored, sorted({*files, gone}, key=collection_order)) == gone:
             now = open_collection({**stored, "collection": None}, files)
-            _store({**stored, "collection": now, "former_collections": [name for name in _former(stored) if name != now], "replaced_collection": gone})
+            clear = _SAMPLE.fullmatch(gone) and len(files) == 1  # it was only to try things out, and one other is left
+            _store({**stored, "collection": now, "former_collections": [name for name in _former(stored) if name != now],
+                    "replaced_collection": None if clear else gone})
+
+
+def collection_back(was: str, filename: str, _change: Any = None) -> None:
+    """The open collection was deleted, nobody chose another one since, and now it is there again: it is the open one, as
+    if nothing had happened."""
+    with lock_for(preferences_path()):
+        stored = load_preferences()
+        if stored.get("replaced_collection") == was:
+            update_preferences({"collection": filename})
+
+
+def in_storage(file: str, name: str) -> List[str]:
+    """The last choices that name this storage; for ``only`` of :func:`storages_renamed`."""
+    stored = load_preferences()
+    if open_collection(stored, _files()) != file:
+        return []
+    return [part for part in STORAGE_CHOICES if isinstance(stored.get(part), dict) and stored[part].get("storage") == name]
+
+
+def storages_renamed(file: str, renamed: Mapping[Optional[str], Optional[str]], only: Optional[Sequence[str]] = None) -> None:
+    """The last choices keep a storage under its new name. Decks do not go on counting only a deleted one, which would be
+    none; the page for new copies says itself that the one chosen for them is gone."""
+    with lock_for(preferences_path()):
+        stored = load_preferences()
+        if open_collection(stored, _files()) != file:
+            return
+        now = dict(stored)
+        for part in STORAGE_CHOICES if only is None else only:
+            chosen = stored.get(part)
+            name = chosen.get("storage") if isinstance(chosen, dict) else None
+            if name in renamed and (renamed[name] or part == "decks"):
+                now[part] = {**chosen, "storage": renamed[name]}
+        recent = stored.get("recent_storages")
+        if isinstance(recent, list) and only is None:
+            now["recent_storages"] = list(dict.fromkeys(name for one in recent if (name := renamed.get(one, one))))
+        if now != stored:
+            _store(now)
+            live.publish("changes", "changed", {"areas": ["preferences"]})
 
 
 def add_older(found: Dict[str, Any]) -> bool:
@@ -161,4 +206,6 @@ def _store(stored: Dict[str, Any]) -> None:
 
 persistence.rename_listeners.append(collection_renamed)
 persistence.delete_listeners.append(collection_deleted)
+persistence.back_listeners.append(collection_back)
 persistence.merge_listeners.append(merge_undone)
+persistence.storage_listeners.append(storages_renamed)

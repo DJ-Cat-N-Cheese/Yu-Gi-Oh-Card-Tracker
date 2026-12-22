@@ -20,6 +20,12 @@ export function toMove(library: Library, stacks: readonly number[], storage: str
   return stacks.filter((stack) => (library.storages[library.stacks.storage[stack]!]?.name ?? null) !== storage);
 }
 
+/** "Azure Wizard", "Azure Wizard and Test Dragon", "Azure Wizard and 3 other cards". */
+export function cardsIn({ cards, printings, stacks: { printing } }: Library, stacks: readonly number[]): string {
+  const [first = "", second, ...more] = [...new Set(stacks.map((stack) => cards.name[printings.card[printing[stack]!]!]!))];
+  return second === undefined ? first : `${first} and ${more.length === 0 ? second : `${more.length + 1} other cards`}`;
+}
+
 /** Where some copies go. Without `copies` all of the stack. */
 export interface Place {
   stack: number;
@@ -126,7 +132,7 @@ export function useMove() {
     shown.current = { before: shown.current?.now === before ? shown.current.before : before, now };
   };
   /** Somebody else may have changed the collection meanwhile; then only loading it takes a refused move back for certain. */
-  const isRefused = useRef(false);
+  const refused = useRef(new Set<string>());
   const hide = (file: string) => {
     const old = shown.current;
     shown.current = undefined;
@@ -137,14 +143,11 @@ export function useMove() {
     settled: (left, { file }, isSaved) => {
       if (!isSaved) {
         hide(file);
-        isRefused.current = true;
+        refused.current.add(file);
       }
       const own = left.filter(({ batch }) => batch.file === file);
       for (const { batch, done } of own) show(file, wheres.current.get(batch)!.slice(done), done === 0 ? batch.newStorage : undefined);
-      if (isRefused.current && own.length === 0) {
-        isRefused.current = false;
-        void reload(client, { queryKey: collectionKey(file) });
-      }
+      if (own.length === 0 && refused.current.delete(file)) void reload(client, { queryKey: collectionKey(file) });
     },
   });
   const place = (library: Library, places: readonly Place[], text?: string, make?: Move["make"]) => {
@@ -161,6 +164,7 @@ export function useMove() {
       operations: moveOperations(library, left),
       text: text ?? (to === null ? `Took ${all} out of storage` : `Moved ${all} to ${to}`),
       same: sameMove(library, left, count),
+      cards: cardsIn(library, left.map(({ stack }) => stack)),
       ...(make && { newStorage: { ...make, description: "", layout_type: "none", dividers: [] } }),
       onDone: () => to !== null && remember({ recent_storages: withStorage(preferences, to) }),
     };
