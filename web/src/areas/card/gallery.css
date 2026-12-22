@@ -30,7 +30,6 @@ button.card-gallery-big { cursor: zoom-in; }
 .card-gallery-artworks img { display: block; width: 100%; aspect-ratio: 59/86; object-fit: cover; border-radius: 5px; }
 .card-gallery-missing { filter: grayscale(1) brightness(.6); }
 
-.dialog:has(.card-viewer) { width: min(1400px, calc(100vw - 32px)); }
 .card-viewer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
 .card-viewer:has(.card-viewer-side) { grid-template-columns: minmax(0, 1fr) 300px; }
 .card-viewer-stage { display: flex; align-items: center; justify-content: center; gap: var(--s4); min-width: 0; }

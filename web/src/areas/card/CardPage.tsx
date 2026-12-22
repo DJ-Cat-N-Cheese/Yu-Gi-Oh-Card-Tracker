@@ -162,21 +162,23 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
             value: "copies",
             label: `My copies ${copies.toLocaleString("en-US")}`,
             content: copyRows.length === 0 || !file ? <p>You have no copy of this card.</p> : (
-              <List label="My copies">
-                {copyRows.map(({ row, gone }) => (
-                  <CopyRow
-                    key={row.key}
-                    library={row.library}
-                    stack={row.stack}
-                    file={file}
-                    gone={gone}
-                    onUse={(inUse) => stay(row, inUse)}
-                    scans={pictures && scansOfStack(row.library, file, pictures.scans, row.stack)}
-                    onOpen={() => !gone && show(library.stacks.printing[row.stack]!, row.stack)}
-                    onEdit={() => library.collection && !gone && setOpen({ is: "edit", copy: keyOf(library.collection, row.stack) })}
-                  />
-                ))}
-              </List>
+              <div className="card-copies">
+                <List label="My copies">
+                  {copyRows.map(({ row, gone }) => (
+                    <CopyRow
+                      key={row.key}
+                      library={row.library}
+                      stack={row.stack}
+                      file={file}
+                      gone={gone}
+                      onUse={(inUse) => stay(row, inUse)}
+                      scans={pictures && scansOfStack(row.library, file, pictures.scans, row.stack)}
+                      onOpen={() => !gone && show(library.stacks.printing[row.stack]!, row.stack)}
+                      onEdit={() => library.collection && !gone && setOpen({ is: "edit", copy: keyOf(library.collection, row.stack) })}
+                    />
+                  ))}
+                </List>
+              </div>
             ),
           },
           {

@@ -107,7 +107,8 @@ test("several are moved to a new storage and removed, each with one Undo and wit
   await bar.getByRole("button", { name: "Remove" }).click();
   await expect(page.getByText("4 copies removed").first()).toBeVisible();
   await expect(lines(page)).toHaveCount(0);
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  // The message before may still be there; the newest one is for this change.
+  await page.locator(".toast").filter({ hasText: "4 copies removed" }).getByRole("button", { name: "Undo" }).click();
   await expect(lines(page)).toHaveCount(3);
 });
 

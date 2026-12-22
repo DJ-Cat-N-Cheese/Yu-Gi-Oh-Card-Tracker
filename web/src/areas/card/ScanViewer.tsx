@@ -28,7 +28,7 @@ interface ViewerProps {
 /** One picture as large as the window allows, a scan beside the catalog picture if wanted. */
 export function ScanViewer({ open, onClose, ...rest }: ViewerProps & { open: boolean; onClose: () => void }) {
   return (
-    <Dialog open={open} onClose={onClose} title={rest.library.cards.name[rest.card]!} wide>
+    <Dialog open={open} onClose={onClose} title={rest.library.cards.name[rest.card]!} wide="full">
       <Viewer {...rest} onClose={onClose} />
     </Dialog>
   );

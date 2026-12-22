@@ -24,6 +24,10 @@
 .card-chart-waiting { min-height: 390px; }
 @media (max-width: 699px) {
   .card-art { width: 62%; margin: 0 auto; }
+}
+/* By the room of the list, not of the page: beside the picture there is little on a tablet too. */
+.card-copies { container-type: inline-size; }
+@container (max-width: 560px) {
   .card-copy-end { display: grid; grid-template-columns: 1fr auto; justify-items: end; gap: 2px 4px; }
   .card-copy-end > .stepper { grid-row: 2; grid-column: 1 / -1; }
 }
