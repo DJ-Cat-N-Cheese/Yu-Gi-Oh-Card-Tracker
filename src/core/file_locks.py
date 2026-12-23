@@ -16,7 +16,9 @@ several threads (API requests, UI handlers) write the same file.
 6. ``db/overlay.json``, then the card databases
 7. ``ledger/journal.jsonl`` (processes)
 8. the decks folder, then its details file and single decks
-9. every other file (prices, choices, decisions about the catalog, history): nothing of 1 to 8 is taken while one of them is held
+9. every other file (prices, choices, decisions about the catalog, history): nothing of 1 to 8 is taken while one of them is held.
+   Files that an update job in its own process writes too (``sources/status.json``, ``prices/collection_totals.json``)
+   are held across processes with :func:`lock_across_processes`.
 
 A single change takes only what it needs. A backup takes 1 to 3, 5, 7, 8 and the price history. A collection that is
 renamed or merged takes the scan session along, so it needs 4 before 5: ``persistence.moving_files``. So does the repair
@@ -42,6 +44,32 @@ def lock_for(path: str) -> threading.RLock:
         if lock is None:
             lock = _locks[key] = threading.RLock()
         return lock
+
+
+_depth: Dict[str, int] = {}
+
+
+@contextmanager
+def lock_across_processes(path: str) -> Iterator[None]:
+    """:func:`lock_for` plus a lock file (``<path>.lock``) that other OpenYuGi processes respect, such as an update job
+    running in a child process (``services/job_child.py``). Re-entrant like ``lock_for``: only the outermost use in
+    this process holds the lock file."""
+    from src.core.process_lock import process_lock
+
+    key = os.path.normcase(os.path.abspath(path))
+    with lock_for(key):
+        outermost = not _depth.get(key)
+        _depth[key] = _depth.get(key, 0) + 1
+        try:
+            if outermost:
+                with process_lock(key + ".lock"):
+                    yield
+            else:
+                yield
+        finally:
+            _depth[key] -= 1
+            if not _depth[key]:
+                del _depth[key]
 
 
 @contextmanager

@@ -27,6 +27,7 @@ from src.services.shown_price import ShownPrices
 from src.services.sources import SourceClient
 from src.services.update_scheduler import Job, Progress, UpdateScheduler
 from src.services.value_job import ValueJob
+from src.services.job_child import isolate
 
 _runs: Dict[str, JobRun] = {}
 
@@ -105,8 +106,8 @@ value_job = ValueJob(price_book, collection_totals, _catalog)
 catalog_updates = CatalogUpdates(source_client)
 price_thinning = PriceThinning(price_book.series)
 price_collection = PriceCollection(source_client, price_archive, _fill_rates)
-update_scheduler = UpdateScheduler([*price_collection.jobs(),
+update_scheduler = UpdateScheduler(isolate([*price_collection.jobs(),
                                     *MarketProducts(source_client).jobs(), *catalog_updates.jobs(),
                                     Job("set_pictures", "Pictures of sets", "yugipedia", timedelta(days=1), _set_pictures, setting="catalog"),
                                     *banlist_service.jobs(), *value_job.jobs(), *price_thinning.jobs(),
-                                    *PriceArchiveImport(source_client, price_collection).jobs()], listener=_tell_jobs)
+                                    *PriceArchiveImport(source_client, price_collection).jobs()]), listener=_tell_jobs)

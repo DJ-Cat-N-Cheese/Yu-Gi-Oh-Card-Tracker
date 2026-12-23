@@ -18,6 +18,9 @@ def pytest_configure(config):
     config._openyugi_isolated_cwd = tempfile.mkdtemp(prefix="openyugi-pytest-")
     os.chdir(config._openyugi_isolated_cwd)
     os.environ["OPENYUGI_AUTO_UPDATES"] = "off"  # a test that starts the app must not fetch anything
+    # Tests replace services in this process; a job in a child process would not see that (tests/test_job_child.py
+    # switches it on where it is the subject).
+    os.environ.setdefault("OPENYUGI_JOBS_IN_PROCESS", "1")
     if os.environ.get("OPENYUGI_READ_WITH_DOCTR") != "1":       # that test alone downloads docTR's models
         _stay_at_home()
 
