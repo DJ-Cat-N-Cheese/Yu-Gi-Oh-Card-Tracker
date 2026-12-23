@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-const FIRST_MS = 8000; // most of what the server had no time to wait for is there by then
-const AGAIN_MS = 65_000; // the server asks a site that does not answer again after a minute
-const TRIES = 5;
+// Each question goes only to our own server. First soon, for what it had no time to wait for. Then after more than a minute: so long it asks
+// nothing of a site that does not answer.
+const WAITS_MS = [2000, 6000, 65_000, 65_000, 65_000, 65_000];
 
 /** Which pictures could not be loaded, and how to say so. Each is asked for again a few times, and once it is there it is none of them
  * any more: it shows without a reload. */
@@ -28,9 +28,9 @@ export function useFailedPictures(): [ReadonlySet<string>, (address: string) => 
         setFailed((before) => new Set([...before].filter((one) => one !== address)));
       });
       picture.src = address;
-      if (tries < TRIES) running.set(address, setTimeout(ask, AGAIN_MS, tries + 1));
+      if (tries < WAITS_MS.length) running.set(address, setTimeout(ask, WAITS_MS[tries], tries + 1));
     };
-    running.set(address, setTimeout(ask, FIRST_MS, 1));
+    running.set(address, setTimeout(ask, WAITS_MS[0], 1));
   }, []);
   return [failed, fail];
 }
