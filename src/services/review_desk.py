@@ -202,8 +202,10 @@ class ReviewDesk:
         if item.first_edition is None and not (item.looks_first or item.looks_other or item.from_import):
             first = self.session.state.settings.same_for_all.first_edition
         if entry is not None and entry.raw_metadata.get("hybrid"):
-            edition = recommended_edition(entry, {"card_id": best.card_id, "set_code": best.set_code} if best else None)
-            first = None if edition is None else edition == "1st Edition"
+            # It was read on the card itself, so it holds whichever printing is chosen.
+            edition = recommended_edition(entry, {"card_id": entry.card_id, "set_code": entry.set_code})
+            if edition or item.first_edition is not None:
+                first = None if edition is None else edition == "1st Edition"
         return {"language": language_of_code((best.set_code if best else item.set_code) or "") or item.language, "first_edition": first, "complete": False}
 
     def confidence(self, item: ScanItem) -> Optional[float]:

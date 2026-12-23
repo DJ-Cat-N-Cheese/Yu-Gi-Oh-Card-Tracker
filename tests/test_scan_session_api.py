@@ -415,3 +415,19 @@ def test_an_old_question_whose_rarities_are_known_from_the_english_printing_can_
     assert done.status_code == 200, done.text
     [item] = done.json()["items"]
     assert (item["set_code"], item["rarity"], item["language"], item["new_printing"]) == ("AAA-DE001", "Common", "DE", not listed)
+
+
+@pytest.mark.parametrize("read, confidence, for_all, offered", [
+    ("1st Edition", .95, None, True), ("Unlimited", .9, None, False), ("Unknown", 0., None, None), ("Uncertain", .45, None, None), ("Unknown", 0., True, True)])
+def test_an_edition_the_older_scanner_read_is_not_asked_again(app, monkeypatch, read, confidence, for_all, offered):
+    """Whichever printing is chosen: the line was read on the card. What was not read is not made up."""
+    queue = ReviewQueueService(str(app.tmp / "review_queue.json"))
+    entry = queue.enqueue(card_id=1, name="Test Dragon", edition=read, first_edition=read == "1st Edition", reason="low_confidence",
+                          field_confidences={"edition": confidence}, raw_metadata={"hybrid": {"signals": ["title"]}})
+    scanner = Scanner(app.tmp / "old", old_queue=lambda: queue)
+    monkeypatch.setattr(scanning, "scan_session", scanner.session)
+    monkeypatch.setattr(scanning, "review_desk", ReviewDesk(scanner.session, catalog, lambda: queue))
+    if for_all is not None:
+        scanner.session.update_settings({"same_for_all": {"first_edition": for_all}})
+    answer = app.client.get(f"{API}/review/items/review-{entry.id}").json()
+    assert (answer["suggested"]["choice_id"], answer["suggested"]["first_edition"]) == (None, offered)
