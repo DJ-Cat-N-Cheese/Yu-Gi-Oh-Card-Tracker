@@ -1,12 +1,13 @@
 name: Build macOS Executable
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
+  # Only by hand until the next big version is ready. Then put these lines back:
+  # push:
+  #   branches:
+  #     - main
+  # pull_request:
+  #   branches:
+  #     - main
   workflow_dispatch:
 
 jobs:
