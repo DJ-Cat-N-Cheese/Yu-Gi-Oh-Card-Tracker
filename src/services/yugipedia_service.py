@@ -28,8 +28,10 @@ class DeckCard:
 class YugipediaService:
     API_URL = "https://yugipedia.com/api.php"
 
-    async def get_all_decks(self) -> List[StructureDeck]:
-        """Fetches list of TCG Structure Decks and Starter Decks."""
+    async def get_all_decks(self, missed: Optional[List[str]] = None) -> List[StructureDeck]:
+        """Fetches list of TCG Structure Decks and Starter Decks. ``missed`` gets the categories without an answer."""
+        missed = [] if missed is None else missed
+
         async def fetch_category(category: str, deck_type: str) -> List[StructureDeck]:
             params = {
                 "action": "query",
@@ -43,6 +45,8 @@ class YugipediaService:
 
                 if response.status_code == 200:
                     data = response.json()
+                    if "query" not in data:
+                        missed.append(category)
                     members = data.get("query", {}).get("categorymembers", [])
                     # Filter out "Category:" subcategories if any, keep pages (ns=0)
                     return [
@@ -51,9 +55,11 @@ class YugipediaService:
                     ]
                 else:
                     logger.error(f"Yugipedia API error for {category}: {response.status_code}")
+                    missed.append(category)
                     return []
             except Exception as e:
                 logger.error(f"Failed to fetch {category}: {e}")
+                missed.append(category)
                 return []
 
         # Fetch categories concurrently
