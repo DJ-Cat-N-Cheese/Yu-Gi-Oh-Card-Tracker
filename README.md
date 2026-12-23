@@ -201,7 +201,7 @@ Ready, or a question in Review
 
 This runs in a process of its own, so the app stays quick meanwhile.
 
-**Second look at hard cards** in the scan settings is optional and off at first. A small language model (Qwen3-VL 2B) then reads blurred set codes and "1st Edition" again, also on your own computer. Switching it on downloads 1.6 GB. It runs on Macs with Apple silicon, and more slowly on Windows and Linux with Intel or AMD processors.
+**Second look at hard cards** in the scan settings is optional and off at first. A small language model (Qwen3-VL 2B) then reads blurred set codes, "1st Edition" and cards that were not recognised again, also on your own computer. Switching it on downloads 1.6 GB. It runs on Macs with Apple silicon, and more slowly on Windows and Linux with Intel or AMD processors.
 
 📖 More in the [Card scanning guide](docs/CardScanning.md) and, for how it decides, in [Scanner core](docs/ScannerCore.md).
 
@@ -218,7 +218,7 @@ There is no SQL or NoSQL database. Persistent application state is stored in ord
 | `data/sets/` | Cached set artwork |
 | `data/banlists/` | Downloaded and custom banlists |
 | `data/prices/` | Prices of every day, exchange rates. A missed day cannot be fetched again |
-| `data/sources/`, `data/models/` | Files of the automatic updates, and the second look if you switched it on; both can be fetched again |
+| `data/sources/`, `data/models/` | Files of the automatic updates; models of the scanner, with the second look if you switched it on. OpenYuGi fetches or makes them again |
 | `data/ledger/`, `data/imports/` | Purchases, sales, sealed products and openings; imports and their source files |
 | `data/audit/`, `data/changelogs/`, `data/operations/` | History of every change, and what undo needs |
 | `data/scans/`, `data/scan_frames/` | Cards that wait to be saved, and their pictures |
@@ -315,7 +315,7 @@ OpenYuGi uses a single local account and session-based authentication. The pages
 | `OPENYUGI_ENABLE_DEBUG_STATIC` | Expose the local `debug/` directory at `/media/debug`; use only for controlled debugging |
 | `OPENYUGI_AUTO_UPDATES` | Set to `off` to stop everything that OpenYuGi fetches by itself, for example in a second copy; see `docs/Updates.md` |
 
-The local-first model keeps collection data on your machine, but some actions intentionally contact external services, including YGOPRODeck, YGOResources, Yugipedia, Konami's ban list page, Cardmarket's price files, TCGCSV and the European Central Bank; the second look comes from Hugging Face and GitHub. [Updates](docs/Updates.md) lists what is fetched when, and each source can be switched off. OpenYuGi does not pretend stale data is current just to stay offline.
+The local-first model keeps collection data on your machine, but some actions intentionally contact external services, including YGOPRODeck, YGOResources, Yugipedia, Konami's ban list page, Cardmarket's price files, TCGCSV and the European Central Bank. [Updates](docs/Updates.md) lists what is fetched by itself and when; each of these sources can be switched off there. The scanner's files are not part of that: docTR comes with the first scan (GitHub), and the second look only if you switch it on (Hugging Face and GitHub). OpenYuGi does not pretend stale data is current just to stay offline.
 
 ## 🏗️ Architecture
 
