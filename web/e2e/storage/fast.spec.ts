@@ -306,9 +306,10 @@ test("an empty place closes soon although the mouse moves on it, and a press whi
   await page.mouse.move(x, y);
   // The first press is a real one; what comes after it is measured in the page, where the test itself costs no time. The page
   // must be watching before that press: on a busy machine the press can be faster.
-  const seen = await page.evaluateHandle(([left, top]) => ({ result: new Promise<{ closedAt: number; open: number; begun: number; gliding: number; late: number; moved: number }>((resolve) => {
+  const seen = await page.evaluateHandle(([left, top]) => ({ result: new Promise<{ closedAt: number; open: number; atOnce: number; gliding: number; late: number; moved: number }>((resolve) => {
     // oxlint-disable-next-line unicorn/consistent-function-scoping -- it runs in the page
     const gap = () => document.querySelector(".kept-place");
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- it runs in the page
     const glides = () => document.getAnimations().filter((one) => one instanceof Animation && (one.effect as KeyframeEffect).target?.matches(".tile")).length;
     let opened = 0;
     let step = 0;
@@ -319,7 +320,7 @@ test("an empty place closes soon although the mouse moves on it, and a press whi
         observer.disconnect();
         clearInterval(move);
         const closedAt = performance.now();
-        const begun = glides();
+        const atOnce = glides();
         requestAnimationFrame(() => {
           const late = performance.now() - closedAt;
           const gliding = glides();
@@ -328,16 +329,16 @@ test("an empty place closes soon although the mouse moves on it, and a press whi
           target.dispatchEvent(new PointerEvent("pointerdown", { ...at, buttons: 2, pointerType: "mouse" }));
           target.dispatchEvent(new PointerEvent("pointerup", { ...at, pointerType: "mouse" }));
           target.dispatchEvent(new MouseEvent("contextmenu", at));
-          resolve({ closedAt, open: closedAt - opened, begun, gliding, late, moved: step });
+          resolve({ closedAt, open: closedAt - opened, atOnce, gliding, late, moved: step });
         });
       }
     }).observe(document.querySelector("main")!, { childList: true, subtree: true });
   }) }), [x, y] as const);
   await page.mouse.click(x, y, { button: "right" });
-  const { closedAt, open, begun, gliding, late, moved } = await seen.evaluate(({ result }) => result);
+  const { closedAt, open, atOnce, gliding, late, moved } = await seen.evaluate(({ result }) => result);
   expect(moved).toBeGreaterThan(3);
   expect(open).toBeLessThan(1000); // about 300 ms; before, it stayed as long as the mouse moved
-  expect(begun, "the others glide from the moment the place closes").toBe(5);
+  expect(atOnce, "the others glide from the moment the place closes").toBe(5);
   test.skip(gliding === 0 && late > 200, "this machine draws the next picture only when the glide is over");
   expect(gliding, `after ${late} ms`).toBe(5);
   await expect(tiles).toHaveCount(5);
