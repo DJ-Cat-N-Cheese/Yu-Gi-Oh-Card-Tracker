@@ -29,8 +29,17 @@ export function openFile(chosen: Chosen | undefined, files: readonly string[] | 
   return files.toSorted(byName)[0] ?? null;
 }
 
-/** What this page shows, and what was chosen on it but is not in its list yet. */
-export const page: { shown?: string | null; chosen?: string } = {};
+/** What this page shows, what was chosen on it but is not in its list yet, and which one it left only because that one
+ * seemed to be gone. */
+export const page: { shown?: string | null; chosen?: string; left?: { gone: string; next: string | null } } = {};
+
+/** The one that seemed to be gone has a new name: the page goes back to it, unless somebody has chosen another one. */
+export function backTo(from: string, to: string): boolean {
+  if (page.left?.gone !== from || page.shown !== page.left.next || page.chosen) return false;
+  page.shown = to;
+  page.left = undefined;
+  return true;
+}
 
 /**
  * Which one is open on this page. It stays with its collection until somebody chooses another one here, or it is gone: a

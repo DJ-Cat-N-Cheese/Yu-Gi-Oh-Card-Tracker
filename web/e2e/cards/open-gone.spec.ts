@@ -177,6 +177,61 @@ test("a second device never shows another collection while one is renamed", asyn
   await expect(toast(page, "You are now in")).toBeHidden();
 });
 
+for (const [until, times] of [["is right a moment later", 1], ["stays old until the news of it", Infinity]] as const) {
+  test(`a rename elsewhere leaves this page in its collection, also if the last choice ${until}`, async ({ page }) => {
+    const other = await makeCollection(page, "Aaa");
+    const old = await makeCollection(page, "Old", [CARD]);
+    await choose(page, other);
+    await choose(page, old);
+    const held: (() => void)[] = [];
+    let holds = true;
+    await page.routeWebSocket(/api\/v1\/live/, (socket) => {
+      const server = socket.connectToServer();
+      socket.onMessage((message) => server.send(message));
+      server.onMessage((message) => (holds && String(message).includes('"renamed"') ? held.push(() => socket.send(message)) : socket.send(message)));
+    });
+    await openSignedIn(page, "/cards");
+    await expect(open(page)).toHaveText(nameOf(old));
+    await watch(page);
+    // The list is loaded because of something else, and answered when the file has its new name.
+    let [lists, asked, rename] = [0, 0, () => undefined as void];
+    const renamed = new Promise<void>((done) => (rename = done));
+    await page.route("**/api/v1/collections", async (route) => {
+      lists++;
+      await renamed;
+      await route.continue();
+    });
+    await makeCollection(page, "Something else");
+    await expect.poll(() => lists).toBeGreaterThan(0);
+    const before = (await (await page.request.get("/api/v1/preferences")).json()) as { collection: string };
+    expect(before.collection).toBe(old);
+    const now = nameOf(old).replace("Old", "New");
+    await change(page, "POST", `${pathOf(old)}/rename`, { new_name: now });
+    await page.route("**/api/v1/preferences", (route) => (route.request().method() === "GET" && asked++ < times ? route.fulfill({ json: before }) : route.continue()));
+    rename();
+    await expect(open(page)).toHaveText(times === 1 ? now : nameOf(other));
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    await page.unroute("**/api/v1/preferences");
+    holds = false;
+    held.forEach((send) => send());
+    await expect(open(page)).toHaveText(now);
+    if (times === 1) {
+      await expect.poll(() => seen(page)).toEqual([nameOf(old), now]);
+      await expect(toast(page, "was deleted")).toBeHidden();
+      return;
+    }
+    // Whoever leaves a collection on purpose is not brought back by its next name.
+    await page.locator(".chooser button").click();
+    await page.getByRole("menu").getByText(nameOf(other), { exact: true }).click();
+    await expect(open(page)).toHaveText(nameOf(other));
+    const later = now.replace("New", "Newer");
+    await change(page, "POST", `${pathOf(`${now}.json`)}/rename`, { new_name: later });
+    await page.locator(".chooser button").click();
+    await expect(page.getByRole("menu").getByText(later, { exact: true })).toBeVisible();
+    await expect(open(page)).toHaveText(nameOf(other));
+  });
+}
+
 // Here, because it needs the real choices of the server too.
 /** The scan session first, then the choice, in every test: so none waits for another one that waits for it. */
 const scanTest = withSession.extend<{ choice: void }>({ choice: [({ page, alone: session }, use) => alone(page, CHOICE, () => use(session)), WAITS] });

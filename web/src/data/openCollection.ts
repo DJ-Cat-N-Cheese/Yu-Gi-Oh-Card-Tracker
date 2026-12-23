@@ -6,7 +6,9 @@ import { api, take } from "../api/client";
 import { preferencesQuery, useRememberChoice } from "./preferences";
 import { SHOWN } from "./recent";
 import { fileNow } from "./renames";
-import { openFile, openHere, page as onPage, replacedBy } from "./whichOpen";
+import { backTo, openFile, openHere, page as onPage, replacedBy } from "./whichOpen";
+
+const ASK_AGAIN_MS = 500;
 
 export const collectionsQuery = queryOptions({
   queryKey: ["collections", "list"],
@@ -16,8 +18,15 @@ export const collectionsQuery = queryOptions({
     const chosen = client.getQueryData(preferencesQuery.queryKey)?.collection;
     for (const there of collections) for (const marks of [deleted, missing]) marks.delete(there);
     if (chosen && !collections.includes(fileNow(chosen))) {
+      const isNews = !missing.has(chosen);
       missing.add(chosen);
-      await client.fetchQuery({ ...preferencesQuery, staleTime: 0 }).catch(() => undefined);
+      const ask = () => client.fetchQuery({ ...preferencesQuery, staleTime: 0 }).catch(() => undefined);
+      const now = (await ask())?.collection;
+      // It is just being renamed: the file has its new name a moment before the choice has it.
+      if (isNews && now && !collections.includes(fileNow(now))) {
+        await new Promise((done) => setTimeout(done, ASK_AGAIN_MS));
+        await ask();
+      }
     }
     return collections;
   },
@@ -92,6 +101,11 @@ export const deleted = new Set<string>();
 const missing = new Set<string>();
 let replacedBefore: string | null | undefined; // undefined: nothing was shown yet
 
+/** After a rename that this page took for a deletion. The pages are drawn anew: the list and the choice may both be right already. */
+export function goBackTo(from: string, to: string): void {
+  if (backTo(from, to)) listeners.forEach((listener) => listener());
+}
+
 /** For code outside a page: the collection that is open. */
 export const openNow = (client: QueryClient): string | null | undefined =>
   openHere(client.getQueryData(preferencesQuery.queryKey), client.getQueryData(collectionsQuery.queryKey), lastShown());
@@ -106,10 +120,13 @@ export function useCollectionGone(say: (gone: string, next: string | null, isDel
     const isNew = replaced !== undefined && replacedBefore !== undefined && replacedBefore !== replaced;
     setShown(file);
     replacedBefore = replaced ?? null;
+    if (onPage.left && files.includes(onPage.left.gone)) onPage.left = undefined; // brought back: what is done to it now is another matter
     if (!last || last === file || fileNow(last) === file) return;
     const isGone = !files.includes(last) || missing.has(last) || deleted.has(last) || (isNew && replaced === last);
     const isDeleted = deleted.has(last) || replaced === last; // otherwise it may have a new name that this page has not heard of
-    if (!told.delete(last) && isGone) tell(last, file, isDeleted);
+    const isTold = told.delete(last);
+    onPage.left = isGone && !isTold ? { gone: last, next: file } : undefined;
+    if (!isTold && isGone) tell(last, file, isDeleted);
   }, [file, files, replaced]);
 }
 
@@ -123,6 +140,7 @@ export function useOpenCollection(): OpenCollection {
   const remember = useRememberChoice();
   const page = useLocation().pathname;
   const ofPage = useSyncExternalStore(listen, () => (here?.page === page ? here.file : undefined));
+  useSyncExternalStore(listen, lastShown); // see `goBackTo`
   const known = preferences.data !== undefined || preferences.isError; // without the last choice, the first one is open
   const opened = known ? openHere(preferences.data, list.data, lastShown()) : undefined;
   const replaced = opened === openFile(preferences.data, list.data, lastShown()) ? replacedBy(preferences.data, list.data) : undefined;

@@ -1,11 +1,12 @@
 import { beforeEach, expect, test } from "vitest";
 
 import { fileRenamed } from "./renames";
-import { choosing, openFile, openHere, page, replacedBy, without } from "./whichOpen";
+import { backTo, choosing, openFile, openHere, page, replacedBy, without } from "./whichOpen";
 
 beforeEach(() => {
   delete page.shown;
   delete page.chosen;
+  delete page.left;
 });
 
 test("a page stays with its collection when another device chooses one, until it is gone or somebody chooses here", () => {
@@ -18,6 +19,22 @@ test("a page stays with its collection when another device chooses one, until it
   page.chosen = "New.json"; // made a moment ago, the list does not have it yet
   expect(openHere({ collection: "New.json" }, files)).toBe("B.json");
   expect(openHere({ collection: "New.json" }, [...files, "New.json"])).toBe("New.json");
+});
+
+const seemsGone = () => Object.assign(page, { shown: "B.json", chosen: undefined, left: { gone: "A.json", next: "B.json" } });
+test("a page goes back to the one that only had a new name, unless somebody chose another one", () => {
+  seemsGone();
+  expect(backTo("C.json", "D.json")).toBe(false); // another one was renamed
+  expect(backTo("A.json", "New.json")).toBe(true);
+  expect(openHere({ collection: "New.json" }, ["B.json", "New.json"])).toBe("New.json");
+  expect(backTo("A.json", "Newer.json")).toBe(false); // only once
+  seemsGone();
+  page.shown = "C.json"; // chosen here since
+  expect(backTo("A.json", "New.json")).toBe(false);
+  seemsGone();
+  page.chosen = "B.json"; // stays on purpose
+  expect(backTo("A.json", "New.json")).toBe(false);
+  expect(page.shown).toBe("B.json");
 });
 
 test("the last choice is open while it exists, then the one before it, then the first by name", () => {

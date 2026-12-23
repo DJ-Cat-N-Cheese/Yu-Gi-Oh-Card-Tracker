@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 
-import { collectionName, collectionsQuery, goneText, lastShown, openNow, told } from "./openCollection";
+import { collectionName, collectionsQuery, goBackTo, goneText, lastShown, openNow, told } from "./openCollection";
 import { preferencesQuery } from "./preferences";
 import { say } from "../ui/say";
 import { fileRenamed } from "./renames";
@@ -51,6 +51,7 @@ export function collectionRenamed(client: QueryClient, from: string, to: string)
     ...old, ...(old.collection && { collection: now(old.collection) }), ...(old.former_collections && { former_collections: old.former_collections.map(now) }),
   });
   setCollections(client, (files) => [...files.filter((file) => file !== from && file !== to), to]);
+  goBackTo(from, to);
 }
 
 /** Before a deletion is sent from this page: whether that one is open. What becomes of it is then said with the deletion. */
