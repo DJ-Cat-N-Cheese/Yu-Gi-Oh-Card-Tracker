@@ -770,8 +770,13 @@ class PrintEvidence:
             # Whatever may be the line in any picture, of this copy or not, makes it a question.
             seen = any(look.edition_trace or look.edition_read or look.edition_word for look in self._editions)
             return None if seen or not _ENGLISH_CODE.fullmatch(self._own_code() or "") else False
-        by_network = any(look.edition_word for look in looks) and any(look.edition_first for look in looks)
-        return True if by_network or any(look.edition_read and look.proof for look in looks) else None
+        # The word at its place is enough. In "Limited Edition" the word starts much further to the right (measured: 89 to
+        # 97 instead of 56 to 66), so it is not found here, even if glare hides what stands before it. "Édition Limitée"
+        # begins with the word, so there and where the language is not known a clear "1st" is needed, too.
+        code = self._own_code()
+        known = code and code_language(code) or self.language or ("EN" if code else None)
+        clear = any(look.edition_first for look in looks) or known in ("EN", "DE")
+        return True if any(look.edition_word and clear or look.edition_read and look.proof for look in looks) else None
 
     def edition_seen(self) -> bool:
         """Whether any picture shows the line of a first edition, or its word without a readable "1st"."""

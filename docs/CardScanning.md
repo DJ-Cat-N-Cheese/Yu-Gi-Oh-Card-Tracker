@@ -32,7 +32,7 @@ After an update the first start can take a few minutes while macOS gets text rec
 A card is ready only if its name, set code, rarity, language and edition are all certain. Everything else goes to Review with the most likely answer first, so often one tap is enough. Nothing is guessed:
 
 * **Several rarities.** The set code does not tell them apart. You choose.
-* **Edition.** "1st Edition" counts only if it was read. A missing line is no proof of an unlimited card: sleeves and light hide it. Say it once for the whole session if all cards are alike.
+* **Edition.** "1st Edition" counts if its line was seen, also with a hardly readable "1st" (small misreadings and other languages count), and then it is not asked. "Limited Edition" stays apart. A missing line is no proof of an unlimited card: sleeves and light hide it. Say it once for the whole session if all cards are alike.
 * **Language.** A language that is known stays, also when you choose or type a set code with other letters: `LOB-EN001` becomes
   `LOB-DE001` for a German card. Only the field **Language** changes it.
 * **A set code the catalog does not have** is shown as read and never replaced by a similar one.

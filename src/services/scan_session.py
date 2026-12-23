@@ -574,6 +574,8 @@ def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bo
             part in ("card", "printing", "rarity", "edition") or part in said
             or (part == "language" and (card.language.state == "certain" or nothing_else))
             or (part == "artwork" and (one_artwork or nothing_else)))]
+    elif card.reason == "unconfirmed" and there["edition"] and "edition" not in against:
+        sure = ["edition"]  # the line was read on the card itself, whichever card it is
     # Said for all cards, so it is not asked again for a card about which more is open.
     sure += [part for part in PARTS if part in said and part not in sure]
     if question in said:
