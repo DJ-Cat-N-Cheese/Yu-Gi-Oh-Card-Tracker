@@ -16,12 +16,14 @@ export function Cover({ set: { id, code, name, picture }, rarest, soon = false, 
   );
 }
 
+/** A colour for each code, so that drawn covers side by side can be told apart. */
+const hue = (code: string) => [...code].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 360, 7);
+
 function Drawn({ code, name, images }: { code: string; name: string | undefined; images: readonly number[] }) {
   const [failed, setFailed] = useState<ReadonlySet<number>>(new Set());
   const shown = images.filter((image) => !failed.has(image));
   return (
-    <span className="sets-plain" aria-hidden="true">
-      {shown.length > 0 && <img className="sets-glow" src={cardPicture(shown[0]!)} alt="" loading="lazy" decoding="async" />}
+    <span className="sets-plain" aria-hidden="true" style={{ "--hue": hue(code) } as CSSProperties}>
       <b>{code}</b>
       {shown.length > 0
         // The rarest in the middle and on top, the others in turn to its left and right.
