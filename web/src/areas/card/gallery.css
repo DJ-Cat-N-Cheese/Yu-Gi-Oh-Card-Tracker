@@ -2,8 +2,8 @@
 .card-gallery figure { margin: 0; display: grid; gap: var(--s3); }
 .card-gallery figcaption { display: flex; align-items: start; gap: var(--s3); }
 .card-gallery-price { display: none; }
-.card-gallery-beside { display: grid; align-content: space-between; gap: var(--s4); min-width: 0; }
-.card-gallery figcaption > div { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.card-gallery-beside { display: grid; grid-template-columns: minmax(0, 1fr); align-content: space-between; gap: var(--s4); min-width: 0; }
+.card-gallery figcaption > div { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; overflow-wrap: anywhere; }
 .card-gallery figcaption b { display: flex; align-items: center; gap: 7px; color: var(--ink); font-size: var(--t-ui); }
 .card-gallery-big { display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-card); background: var(--up2); overflow: hidden; aspect-ratio: 59/86; box-shadow: var(--shadow-card); }
 button.card-gallery-big { cursor: zoom-in; }
@@ -56,7 +56,7 @@ button.card-gallery-big { cursor: zoom-in; }
 .card-viewer-strip .card-gallery-strip { min-width: 0; }
 .card-details { display: grid; gap: 9px; margin: 0; font-size: var(--t-ui); }
 .card-details > div { display: flex; justify-content: space-between; gap: 16px; }
-.card-details dt { flex: none; color: var(--mute); }
+.card-details dt { flex: none; max-width: 75%; color: var(--mute); }
 .card-details dd { margin: 0; color: var(--ink); text-align: right; overflow-wrap: anywhere; }
 .card-zoom-window { max-width: 100%; aspect-ratio: 59/86; overflow: auto; border-radius: var(--r-card); touch-action: pan-x pan-y; scrollbar-width: none; }
 .card-zoom-buttons { grid-area: zoom; display: flex; gap: 6px; }
@@ -71,7 +71,9 @@ button.card-gallery-big { cursor: zoom-in; }
 @media (max-width: 699px) {
   .card-gallery > figure { grid-template-columns: minmax(0, 47fr) minmax(0, 53fr); gap: var(--s4); }
   /* Printing and price stand beside the picture there, so nobody has to scroll for them. */
-  .card-gallery-price { display: grid; justify-items: start; gap: 6px; font-size: var(--t-ui); }
-  .card-gallery-price .price { font-size: var(--t-figure); font-weight: 700; color: var(--ink); }
+  .card-gallery-price { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 6px; font-size: var(--t-ui); overflow-wrap: anywhere; }
+  /* The column is narrow: the icon says that it leads away, and the full words are still read out. */
+  .card-gallery-price .card-shop-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .card-gallery-price .price { font-size: var(--t-figure); font-weight: 700; color: var(--ink); white-space: normal; }
 }
 .card-gallery-departed { color: var(--ink); font-weight: 650; }
