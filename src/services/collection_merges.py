@@ -193,24 +193,6 @@ class CollectionMerges:
         return out
 
     # ----------------------------------------------------------------------- the owner's three steps
-    def finish(self) -> None:
-        """What a stopped server left half done is completed: the old collections are all gone, or all back. Call it once
-        at the start."""
-        for record in self._all():
-            try:
-                if record.get("deleting"):
-                    self.delete_sources(record["id"])
-                elif record.get("restoring"):
-                    self.restore_sources(record["id"])
-                elif record.get("undoing") and record["undoing"] not in self.store.list_collections():
-                    self.undo(record["id"])
-            except Exception:  # one of them must not keep the others from their turn
-                logger.exception("What was begun with the merge %s could not be completed", record["id"])
-
-    def _forget(self, record: Record, mark: str) -> None:
-        if record.pop(mark, None):
-            self._write(record)
-
     def _finish(self, record: Record, deletes: bool = False) -> Tuple[Record, List[str]]:
         """What a stopped server left half done is completed, by looking at which files are there. So every step can
         simply be repeated. ``deleting``: the history group of the deletion, the same one for every try. The second
@@ -265,13 +247,13 @@ class CollectionMerges:
                     for name in names:
                         self.store.delete_collection(name)
                         done.append(name)
-            except BaseException as error:
+            except BaseException:
                 if done:
                     self.restore_sources(merge_id)
-                if isinstance(error, Exception) and set(names) <= set(self.store.list_collections()):  # nothing is deleted, so the next start must not go on with it
-                    self._forget(self._get(merge_id), "deleting")
                 raise
-            self._forget(self._get(merge_id), "deleting")
+            record = self._get(merge_id)
+            if record.pop("deleting", None):
+                self._write(record)
             return names
 
     def restore_sources(self, merge_id: str) -> List[str]:
@@ -282,8 +264,6 @@ class CollectionMerges:
             record, finished = self._finish(self._get(merge_id))
             back = [source for source in record["sources"] if source["gone"] and source["content"] is not None]
             if not back:
-                self._forget(record, "restoring")
-                self._forget(record, "deleting")  # a deletion that never began is given up
                 if not finished:
                     raise ConflictError("the old collections are there already")
                 return finished
@@ -291,15 +271,11 @@ class CollectionMerges:
             for source in back:
                 if same_name(source["file"]) in there:
                     raise ConflictError(f"there is another collection called {shown(source['file'])} now")
-            record["restoring"] = True
-            record.pop("deleting", None)  # that is over, wherever it was stopped
-            self._write(record)  # before the first one is back
             with audit.batch(f"Bring back {' and '.join(shown(source['file']) for source in back)}"):
                 for source in back:
                     self.store.bring_back_collection(source["file"], source["content"], source["gone"])
                     source.update(gone=None, content=None)
                     self._write(record)
-            self._forget(record, "restoring")
             return finished + [source["file"] for source in back]
 
     def undo(self, merge_id: str) -> str:

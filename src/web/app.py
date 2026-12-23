@@ -27,7 +27,6 @@ from src.core.audit import audit
 from src.core.persistence import persistence
 from src.services import automatic_backup, background, older_choices
 from src.services.auth_middleware import AuthenticationMiddleware
-from src.services.collection_merges import CollectionMerges
 from src.services.deleted_collections import DeletedCollections
 from src.services.deck_proposals import finish_interrupted
 from src.services.history_events import history_events
@@ -81,7 +80,6 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await background.run("interrupted operations", lambda: catalog_updates.repair.operations.start())
     await background.run("interrupted deck suggestions", finish_interrupted)
     await background.run("interrupted deletions", lambda: DeletedCollections(persistence).finish())
-    await background.run("interrupted merges", lambda: CollectionMerges(persistence).finish())
     await background.run("scanner timestamps", _migrate_scanner_timestamps)
     await background.run("history retry worker", audit.start_retry_worker)
     await background.run("history events", history_events.warm)
