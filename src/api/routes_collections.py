@@ -137,6 +137,10 @@ class _TypedCodes:
                         cards[card.id].setdefault(name, []).append(card)
         return cls(cards)
 
+    def standard_image(self, card_id: int) -> Optional[int]:
+        """The picture that a printing without a picture number has."""
+        return next((card.card_images[0].id for card in self._cards.get(card_id, {}).get("loaded", ()) if card.card_images), None)
+
     def meant(self, collection: Collection, request: Any) -> Any:
         """The request with the code that is stored."""
         request = self._lettered(collection, request)
@@ -610,7 +614,7 @@ def _stand_in_api_card(collection: Collection, card_id: int) -> ApiCard:
     return ApiCard(id=card.card_id, name=card.name, type="", frameType="", desc="")
 
 
-def _edit(collection: Collection, request: EntryEditRequest) -> ops.OperationResult:
+def _edit(collection: Collection, request: EntryEditRequest, codes: _TypedCodes) -> ops.OperationResult:
     try:
         changes = request.changes.provided()
     except ValueError as exc:
@@ -618,7 +622,8 @@ def _edit(collection: Collection, request: EntryEditRequest) -> ops.OperationRes
     if not changes and not request.printing:
         raise ops.OperationError("No changes given")
     return ops.edit_entry(collection, _entry_ref(request.entry), changes, copies=request.copies,
-                          printing=request.printing and ops.Printing(**request.printing.model_dump(exclude={"exact_code", "not_in_catalog"})))
+                          printing=request.printing and ops.Printing(**request.printing.model_dump(exclude={"exact_code", "not_in_catalog"}),
+                                                                     standard_image=codes.standard_image(request.entry.card_id)))
 
 
 def _move(collection: Collection, request: EntryMoveRequest) -> ops.OperationResult:
@@ -710,7 +715,7 @@ async def edit_collection_entry(filename: str, request: EntryEditRequest) -> Any
     """
     await _refuse_if_gone(filename)
     codes = await _TypedCodes.of([request])
-    collection = await _apply_edits(filename, lambda col: _edit(col, codes.meant(col, request)), "API entry edit", request.printing is not None)
+    collection = await _apply_edits(filename, lambda col: _edit(col, codes.meant(col, request), codes), "API entry edit", request.printing is not None)
     return common.saved_summary(codes.warnings) or EditedCollection(**dict(collection), warnings=codes.warnings)
 
 
@@ -767,7 +772,7 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> A
         total = ops.OperationResult(changed=request.new_storage is not None and make_storage(collection, request.new_storage))
         for index, op in enumerate(operations):
             with _naming(index, op, collection, api_cards):
-                result = _apply_batch_op(collection, _without_expectation(op), api_cards)
+                result = _apply_batch_op(collection, _without_expectation(op), api_cards, codes)
             total.changed = total.changed or result.changed
             total.records.extend(result.records)
             total.corrections.extend(result.corrections)
@@ -810,7 +815,7 @@ def _without_expectation(op: Any) -> Any:
     return op.model_copy(update={"entry": op.entry.model_copy(update={"expected_quantity": None})})
 
 
-def _apply_batch_op(collection: Collection, op: Any, api_cards: Dict[int, ApiCard]) -> ops.OperationResult:
+def _apply_batch_op(collection: Collection, op: Any, api_cards: Dict[int, ApiCard], codes: _TypedCodes) -> ops.OperationResult:
     if isinstance(op, (BatchAdd, BatchSet)):
         return ops.apply_quantity_change(
             collection, api_cards[op.card_id], mode="ADD" if op.op == "add" else "SET",
@@ -827,5 +832,5 @@ def _apply_batch_op(collection: Collection, op: Any, api_cards: Dict[int, ApiCar
             raise ops.OperationError(f"Only {entry.quantity} copies to remove")
         return ops.edit_entry(collection, ref, {"quantity": remaining})
     if isinstance(op, BatchEdit):
-        return _edit(collection, op)
+        return _edit(collection, op, codes)
     return _move(collection, op)

@@ -72,6 +72,12 @@ export function withoutSaved(library: Library, saved: readonly Pick[]): (now: Pi
   return (now) => now && new Map([...now].filter(([key]) => !keys.has(key)));
 }
 
+/** Puts back what was set aside for a move that was not saved, beside what was selected meanwhile. */
+export function putBack(library: Library, aside: readonly Pick[]): (now: Picked | undefined) => Picked | undefined {
+  const keys = aside.map(({ stack, copies }) => [keyOf(library.collection!, stack), copies] as const);
+  return (now) => now && new Map([...now, ...keys.map(([key, copies]) => [key, (now.get(key) ?? 0) + copies] as const)]);
+}
+
 /** How the box of a row stands: `some` if only a part of its copies is selected. */
 export function tickOf(library: Library, picked: Picked, stacks: readonly number[]): { checked: boolean; some: boolean } {
   const all = stacks.map((stack) => ({ has: picked.get(keyOf(library.collection!, stack)) ?? 0, of: library.stacks.quantity[stack]! }));

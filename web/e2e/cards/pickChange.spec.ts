@@ -1,7 +1,7 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, openSignedIn, ownCollection, type TestCopy } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, ownCollection, type TestCopy } from "../app/helpers";
 
 const WIZARD: TestCopy = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", language: "EN", condition: "Near Mint", first_edition: false };
 const RARE: TestCopy = { ...WIZARD, set_code: "DS23-EN024", rarity: "Rare" };
@@ -19,8 +19,8 @@ const copiesIn = async (page: Page, file: string) => {
   return cards.flatMap(({ variants }) => variants.flatMap(({ set_code, entries }) =>
     entries.map((one) => `${one.quantity} ${set_code} ${one.language} ${one.condition}${one.first_edition ? " 1st" : ""} ${one.storage_location ?? "-"}`))).toSorted();
 };
-const start = async (page: Page, name: string) => {
-  const file = await ownCollection(page, name, [{ ...WIZARD, quantity: 3, storage_location: "Blue" }, RARE, KNIGHT], ["Blue"]);
+const start = async (page: Page, name: string, more: TestCopy[] = []) => {
+  const file = await ownCollection(page, name, [{ ...WIZARD, quantity: 3, storage_location: "Blue" }, RARE, KNIGHT, ...more], ["Blue"]);
   await openSignedIn(page, "/cards");
   await page.locator("main").getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menu").getByText("Select several").click();
@@ -99,4 +99,55 @@ test("removing asks if some are not in sight, and what changed elsewhere stops t
   expect(await copiesIn(page, file)).toContain("2 DS18-EN024 EN Near Mint Blue");
   await expect(bar(page)).toContainText("2 copies");
   await expect(bar(page)).toContainText("1 gone");
+});
+
+test("a move that is refused leaves the cards selected, and one that is saved does not", async ({ page }) => {
+  const file = await start(page, "Refused");
+  const before = await copiesIn(page, file);
+  await tick(page, "DS18-EN024").check();
+  await tick(page, "DS23-EN024").check();
+  await bar(page).getByRole("button", { name: /^4 copies/ }).click();
+  await dialog(page, "4 copies selected").getByRole("button", { name: "One less" }).click();
+  await dialog(page, "3 copies selected").getByRole("button", { name: "Done" }).click();
+  const move = async () => {
+    await act(page, "Move");
+    await dialog(page, "Move 3 copies to").getByRole("button", { name: /^No storage/ }).click();
+  };
+  await page.route("**/batch?*", (route) => route.fulfill({ status: 409, json: { detail: "Somebody else has this card", code: "conflict" } }), { times: 1 });
+  await move();
+  await expect(page.locator("main").getByRole("alert").filter({ hasText: "Somebody else has this card" })).toBeVisible();
+  await expect(bar(page)).toContainText("3 copies");
+  await expect(bar(page)).not.toContainText("gone");
+  await expect(tick(page, "DS18-EN024")).toHaveJSProperty("indeterminate", true);
+  expect(await copiesIn(page, file)).toEqual(before);
+  await move();
+  await expect(bar(page)).toContainText("Tap cards to select them");
+  await expect.poll(() => copiesIn(page, file)).toContain("2 DS18-EN024 EN Near Mint -");
+  await expect(bar(page)).toContainText("Tap cards to select them");
+});
+
+test("a late answer leaves the selection of another collection alone, and equal copies are one stack", async ({ page }) => {
+  // Neither stack names a picture, but the page sends the standard one.
+  const german = { ...WIZARD, set_code: "DS18-DE024", language: "DE", storage_location: "Blue", quantity: 2 };
+  const other = await makeCollection(page, "Other", [{ ...WIZARD, quantity: 3, storage_location: "Blue" }], ["Blue"]);
+  const file = await start(page, "Late", [german]);
+  await tick(page, "DS18-EN024").check();
+  const held: Route[] = [];
+  await page.route("**/batch?*", (route) => void held.push(route), { times: 1 });
+  await act(page, "Change");
+  await dialog(page, "Change selected").getByLabel("Language").selectOption("German");
+  await dialog(page, "Change selected").getByRole("button", { name: "Change 3 copies" }).click();
+  await page.getByRole("button", { name: /^Collection: / }).click();
+  await page.getByRole("menuitemcheckbox", { name: other.replace(".json", "") }).click();
+  await expect(tiles(page)).toHaveCount(1);
+  await page.locator("main").getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menu").getByText("Select several").click();
+  await tick(page, "DS18-EN024").check();
+  await held[0]!.continue();
+  await expect(page.locator(".toast", { hasText: "Changed 3 copies to German" })).toBeVisible();
+  await expect(bar(page)).toContainText("3 copies");
+  await expect(tick(page, "DS18-EN024")).toBeChecked();
+  const now = await copiesIn(page, file);
+  expect(now).toContain("5 DS18-DE024 DE Near Mint Blue");
+  expect(now).toHaveLength(3);
 });

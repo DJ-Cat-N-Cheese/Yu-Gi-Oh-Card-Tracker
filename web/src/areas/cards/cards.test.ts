@@ -9,7 +9,7 @@ import { testLibrary } from "../../data/testLibrary";
 import { asCsv, exportLines } from "./exportList";
 import { filterWords } from "../../data/query/filterWords";
 import { rowPicture } from "../../data/rowPicture";
-import { copiesPicked, NOTHING, outsideWords, picksIn, removeOperations, rowKey, stacksByKey, stacksByRow, ticked, tickOf, withoutSaved } from "./selection";
+import { copiesPicked, NOTHING, outsideWords, picksIn, putBack, removeOperations, rowKey, stacksByKey, stacksByRow, ticked, tickOf, withoutSaved } from "./selection";
 import { sharesOf } from "../../data/query/shares";
 
 const library = testLibrary(
@@ -71,6 +71,14 @@ describe("what is selected", () => {
     const now = ticked(library, NOTHING, [...sent, ...others].map(({ stack }) => stack), true);
     expect(copiesPicked(picksIn(library, stacksByKey(library), done(now)!))).toBe(3);
     expect(done(undefined)).toBeUndefined(); // "Done" was pressed
+  });
+  test("what did not move comes back beside what was selected meanwhile", () => {
+    const [{ stack } = { stack: -1 }] = pick("stacks", 2); // three copies, of which two were to move
+    const back = putBack(library, [{ stack, copies: 2 }]);
+    const [key] = [...ticked(library, NOTHING, [stack], true).keys()];
+    expect([...back(NOTHING)!]).toEqual([[key, 2]]);
+    expect([...back(new Map([[key!, 1]]))!]).toEqual([[key, 3]]);
+    expect(back(undefined)).toBeUndefined();
   });
   test("a part of equal copies is removed as such", () => {
     const [{ stack } = { stack: -1 }] = pick("stacks", 2);
