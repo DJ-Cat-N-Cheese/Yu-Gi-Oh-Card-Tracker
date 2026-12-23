@@ -36,7 +36,7 @@ A card is ready only if its name, set code, rarity, language and edition are all
 * **Language.** A language that is known stays, also when you choose or type a set code with other letters: `LOB-EN001` becomes
   `LOB-DE001` for a German card. Only the field **Language** changes it.
 * **A set code the catalog does not have** is shown as read and never replaced by a similar one.
-* **The same card again** may be another copy or the same one, moved. A picture cannot tell, so you are asked.
+* **The same card again** may be another copy or the same one, moved. The page follows the movement in the picture; if that does not tell for certain, you are asked.
 
 ## Trouble
 
@@ -50,6 +50,9 @@ A card is ready only if its name, set code, rarity, language and edition are all
 | "The scanner is paused" | Text recognition did not answer three times. It is tried again every minute; no picture is lost |
 | Every card is a question, on Windows or Linux | The text reader there (docTR) is slower, and what it reads of the printing is only proposed. The first scan downloads 165 MB |
 | Fewer sure set codes than before | The small print network may be missing. It is made once in the background and needs `python-doctr[torch]` and an internet connection |
+
+**Second look at hard cards** in the scan settings is off at first. A small language model then reads what the scanner left
+open, on your own computer. It is downloaded when you switch it on, 1.6 GB; [Scanner core](ScannerCore.md) has the details.
 
 **Scan settings → Diagnostics** shows what the scanner is doing. **Read text with** chooses the text reader, for example if
 one does not work on your computer; **Automatic** is right for nearly everybody.

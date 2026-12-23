@@ -30,11 +30,11 @@ It is built for both **players** and **collectors**. Player-oriented views conso
 - 🗃️ **Cards**: every copy with its set code, rarity, artwork, condition, language, edition, price and place. Look at cards or at exact printings, search, filter, and change many at once.
 - 📦 **Storage**: your real boxes and binders, with pages and slots. Drag cards from slot to slot.
 - 🎁 **Sealed**: displays, packs and decks. Open one pack by pack while you scan, and see whether it was worth it.
-- 💶 **Money**: what you paid and sold, and what is left of it. Every order with its seller, and when it was bought, sent and arrived. Other currencies are converted at the rate of the day.
+- 💶 **Money**: what you paid and sold, and what is left of it. Every order with its seller, and when it was bought, sent and arrived. What the seller changed, a tip or a refund can be entered later. Other currencies are converted at the rate of the day.
 - 🔍 **Sets**: how much of each set you have and what is missing.
 - 🃏 **Decks**: build, check against ban lists (TCG, OCG, Goat, Genesys and your own), see what you own, draw test hands and playtest. Import and export `.ydk`, CSV, JSON and Cardmarket wants lists.
-- 📷 **Scan**: card after card with the camera. What is certain is entered; the rest is asked in Review. Everything is recognised on your own computer.
-- 📥 **Import**: Cardmarket orders, tables, lists and backups. You see what happens before anything is saved.
+- 📷 **Scan**: card after card with the camera. Every card gets its line in the list: what is certain is ready to save, the rest is asked. Everything is recognised on your own computer.
+- 📥 **Import**: Cardmarket orders (PDF, read without AI), tables, lists and backups. An assistant can enter orders from other shops. You see what happens before anything is saved.
 - 📈 **Prices**: fetched every night in the background, with a history.
 - ↩️ **History**: every change, who made it, and undo.
 - 🤖 **Assistants**: an API and an MCP server with keys that can do only what you allow.
@@ -144,7 +144,9 @@ Build the pages again as above, and start OpenYuGi. Your data stays in `data/`; 
 2. Wait until the card database is there. OpenYuGi fetches it by itself at the first start; **System → Updates** shows how far it is.
 3. Make a collection, then scan, add or import your first cards.
 
-Card pictures are fetched when you first see them. To have all of them at once, use **Updates → Do it by hand → Card pictures**. With cards and pictures on your disk, collection and decks also work **offline**.
+Card pictures are fetched when you first see them. To have all of them at once, use **Updates → Do it by hand → Card pictures**.
+
+What is on your disk also works **offline**: collection, decks, orders and purchases. What has to be fetched, such as a picture you have never seen, comes when the connection is back, and no page waits for it.
 
 ## 🖥️ Using the application
 
@@ -162,7 +164,7 @@ Card pictures are fetched when you first see them. To have all of them at once, 
 | [Decks](docs/DeckBuilder.md) | Build, check and playtest |
 | [Money](docs/Ledger.md#on-the-pages) | Purchases, sales, profit and loss |
 | [History](docs/History.md) | Every change, and undo |
-| [Updates](docs/Updates.md) | What OpenYuGi fetches by itself |
+| [Updates](docs/Updates.md) | What OpenYuGi fetches by itself, exchange rates, and **Do it by hand** |
 | [Card catalog](docs/DBEditor.md) | Correct cards, printings and sets |
 | [Settings](docs/Settings.md) | Account, keys, backup, a sample collection |
 
@@ -199,6 +201,8 @@ Ready, or a question in Review
 
 This runs in a process of its own, so the app stays quick meanwhile.
 
+**Second look at hard cards** in the scan settings is optional and off at first. A small language model (Qwen3-VL 2B) then reads blurred set codes and "1st Edition" again, also on your own computer. Switching it on downloads 1.6 GB. It runs on Macs with Apple silicon, and more slowly on Windows and Linux with Intel or AMD processors.
+
 📖 More in the [Card scanning guide](docs/CardScanning.md) and, for how it decides, in [Scanner core](docs/ScannerCore.md).
 
 ## 💾 Local data, backups, and offline use
@@ -214,6 +218,7 @@ There is no SQL or NoSQL database. Persistent application state is stored in ord
 | `data/sets/` | Cached set artwork |
 | `data/banlists/` | Downloaded and custom banlists |
 | `data/prices/` | Prices of every day, exchange rates. A missed day cannot be fetched again |
+| `data/sources/`, `data/models/` | Files of the automatic updates, and the second look if you switched it on; both can be fetched again |
 | `data/ledger/`, `data/imports/` | Purchases, sales, sealed products and openings; imports and their source files |
 | `data/audit/`, `data/changelogs/`, `data/operations/` | History of every change, and what undo needs |
 | `data/scans/`, `data/scan_frames/` | Cards that wait to be saved, and their pictures |
@@ -250,7 +255,7 @@ This structure is what lets OpenYuGi keep alternate artworks distinct for collec
 
 ## 🤖 Agents (MCP server)
 
-OpenYuGi ships an [MCP](https://modelcontextprotocol.io) server so AI agents such as Claude Code and Claude Desktop can search the catalog, manage collections, storage and decks, and query the history. It calls the REST API with an API key, so the key's scope applies and every change appears in **History** under the key's name with source `mcp`. Full tool list and details: **[MCP server](docs/MCP.md)**.
+OpenYuGi ships an [MCP](https://modelcontextprotocol.io) server so AI agents such as Claude Code and Claude Desktop can search the catalog, manage collections, storage and decks, enter and correct orders, and query the history. It calls the REST API with an API key, so the key's scope applies and every change appears in **History** under the key's name with source `mcp`. Full tool list and details: **[MCP server](docs/MCP.md)**.
 
 1. Install the MCP package into OpenYuGi's environment: `pip install -r requirements-mcp.txt`. It is optional, so app builds stay lean.
 2. Create a key in **Settings → Assistants and API**: scope `write` for collections and decks, `admin` for catalog changes, settings and backups.
@@ -310,7 +315,7 @@ OpenYuGi uses a single local account and session-based authentication. The pages
 | `OPENYUGI_ENABLE_DEBUG_STATIC` | Expose the local `debug/` directory at `/media/debug`; use only for controlled debugging |
 | `OPENYUGI_AUTO_UPDATES` | Set to `off` to stop everything that OpenYuGi fetches by itself, for example in a second copy; see `docs/Updates.md` |
 
-The local-first model keeps collection data on your machine, but some actions intentionally contact external services, including YGOPRODeck, YGOResources, Yugipedia, Konami's ban list page, Cardmarket's price files, TCGCSV and the European Central Bank. [Updates](docs/Updates.md) lists what is fetched when, and each source can be switched off. OpenYuGi does not pretend stale data is current just to stay offline.
+The local-first model keeps collection data on your machine, but some actions intentionally contact external services, including YGOPRODeck, YGOResources, Yugipedia, Konami's ban list page, Cardmarket's price files, TCGCSV and the European Central Bank; the second look comes from Hugging Face and GitHub. [Updates](docs/Updates.md) lists what is fetched when, and each source can be switched off. OpenYuGi does not pretend stale data is current just to stay offline.
 
 ## 🏗️ Architecture
 
