@@ -151,6 +151,7 @@ class RowChange(_Input):
     cancelled: Optional[int] = Field(None, ge=0)
     there: Optional[int] = Field(None, ge=0, description="Of an order whose cards are partly in the collection already: so many copies of this row are there and only get "
                                                        "price and date; the others are added. null: as `mode` says (add: none, prices_only: all)")
+    place: Optional[str] = Field(None, max_length=200, description="Which of the copies that are there are meant, if `choose` names several: those of this storage, '': those in none")
     refunded: Optional[Amount] = Field(None, description="Money back for this row; null: none")
     refunded_on: Optional[date_type] = Field(None, description="The day it came back; null: the day of the order")
     sent: Optional[Literal["changed", "replaced"]] = Field(None, description="The other values say what the seller sent, and the row was read rightly. changed: the "
@@ -555,7 +556,7 @@ class ImportDraftService:
         if reference:  # a line that the older reader could not read is not in it, so most of the lines have to do
             named = Counter((row.was.quantity if row.was else row.quantity, row.ordered_amount) for row in draft.rows if row.kind in ("card", "sealed", "accessory") and not row.added)
             for one in [_Bought(tx.id, tx.platform, tx.date, tx.counterparty, [(line.quantity, line.amount) for line in tx.lines]) for tx in bought if not tx.reference] + self._older_unnumbered():
-                lines = Counter(one.lines)
+                lines = Counter(line for line in one.lines if line[1] is not None)  # what was entered by hand without a price says nothing
                 if same_site(one.platform, order.platform) and one.day in days and one.seller and order.seller and same_seller(one.seller, order.seller) \
                         and not lines - named and 2 * sum(lines.values()) >= sum(named.values()):
                     return one.id
@@ -902,7 +903,7 @@ class ImportDraftService:
                 for name in ("kind", "name", "unit_amount", "language", "condition", "first_edition", "printing", "product_id", "new_product"):
                     setattr(row, name, getattr(row.was, name))
                 row.was = None
-            row.note, row.refunded_on, row.there = "", None, None
+            row.note, row.refunded_on, row.there, row.place = "", None, None, None
         if data.note is not None:
             row.note = data.note.strip()
         if data.refunded_on and is_to_come(data.refunded_on.isoformat()):
@@ -913,6 +914,8 @@ class ImportDraftService:
             if row.kind != "card":
                 raise ValueError(f"row {row.id}: only of cards it can be said that they are there already")
             row.there = data.there
+        if "place" in given:
+            row.place = data.place
         values: Dict[str, Any] = {}
         for name in ("kind", "name", "quantity"):
             if getattr(data, name) is not None:

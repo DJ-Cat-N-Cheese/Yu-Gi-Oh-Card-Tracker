@@ -196,14 +196,14 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         import_id: IMPORT_ID,
         revision: REVISION,
         change: Annotated[Dict[str, Any], Field(description=(
-            "sent: 'changed' or 'replaced' (the line was read rightly, but the seller sent this instead; quantity: of so many copies), note, printing {card_id, variant_id}, product_id or new_product, quantity, condition, language, first_edition, storage, unit_amount "
-            "(null: unknown), purchase_date, exclude (leave the line out), not_sent, refunded, refunded_on, there (copies already owned, only priced), reset (take back all corrections)"))],
+            "sent: 'changed' or 'replaced' (read rightly, but the seller sent this instead; quantity: of so many copies), note, printing {card_id, variant_id}, product_id or new_product, quantity, condition, language, first_edition, storage, unit_amount "
+            "(null: unknown), purchase_date, exclude (leave out), not_sent, refunded, refunded_on, there (copies already owned, only priced), place (which are meant: `choose`), reset (take back all corrections)"))],
         rows: Annotated[Optional[List[int]], Field(description="Line ids")] = None,
         add: Annotated[bool, Field(description="`change` is a line of its own that came in addition: also `kind`, `name` of an accessory")] = False,
         filter: Annotated[Optional[Dict[str, Any]], Field(description="Instead of rows: q, status, kind, set, rarity, storage, noted, edited, left_out")] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Correct lines of a draft, all or none. Ask the user if a printing is not certain."""
+        """Correct lines of a draft, all or none. Ask if a printing is not certain."""
         if [rows is not None, filter is not None, add].count(True) != 1:
             raise ToolError("Give either rows, filter or add")
         if add:

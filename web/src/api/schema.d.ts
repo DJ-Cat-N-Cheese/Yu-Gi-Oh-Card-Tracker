@@ -16554,6 +16554,10 @@ export interface components {
             unpriced: number;
             /** Rows */
             rows: number;
+            /** Replaces */
+            replaces: number;
+            /** Unclear */
+            unclear: number;
         };
         /** PreviewOut */
         PreviewOut: {
@@ -19300,6 +19304,11 @@ export interface components {
              */
             there?: number | null;
             /**
+             * Place
+             * @description Which of the copies that are there are meant, if `choose` names several: those of this storage, '': those in none
+             */
+            place?: string | null;
+            /**
              * Refunded
              * @description Money back for this row; null: none
              */
@@ -19517,6 +19526,10 @@ export interface components {
             unpriced: number;
             /** Places */
             places: components["schemas"]["PlaceOut"][];
+            /** Choose */
+            choose: components["schemas"]["PlaceOut"][];
+            /** Place */
+            place: string | null;
             /** Similar */
             similar: number;
             /** Added Copies */

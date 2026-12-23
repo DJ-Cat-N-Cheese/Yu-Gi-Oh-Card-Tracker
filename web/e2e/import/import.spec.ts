@@ -366,13 +366,33 @@ test("an order for cards that are there: prices and dates are filled in, chosen 
   await page.getByRole("radio", { name: /^They are already in my collection/ }).check();
   await expect(rows(page).first()).toContainText("2 of 2 found in Blue Binder and no storage");
   await page.getByRole("switch", { name: /^Also replace/ }).click(); // of the copy that has one
-  await expect(page.getByText("2 copies get the new price.")).toBeVisible();
+  await expect(page.getByText("1 copy gets the new price.")).toBeVisible();
   await expectNoSidewaysScroll(page);
   await saveButton(page, "Fill in prices for 2 cards").click();
   await expect(message(page).getByText("prices for 2 cards filled in")).toBeVisible();
   expect(await entriesIn(page, file)).toMatchObject([{ quantity: 1, purchase_price: 3, purchase_date: "2026-11-03" }, { quantity: 1, purchase_price: 3 }]);
   await page.getByRole("button", { name: "Undo import" }).click();
   await expect.poll(async () => (await entriesIn(page, file)).map(({ purchase_price: price }) => price)).toEqual([9, null]);
+});
+
+test("replacing prices stays with the copies of the order, and the page asks which ones are meant", async ({ page }) => {
+  const own = { card_id: 1003, set_code: "DS13-EN003", rarity: "Ultra Rare", variant_id: "v3-0", image_id: 1003, first_edition: true };
+  const file = await ownFile(page, "Whose", [{ ...own, quantity: 3, storage_location: "Blue Binder", purchase_price: 9 }, { ...own, quantity: 4, purchase_price: 1 }], ["Blue Binder"]);
+  const id = await makeImport(page, file, order(reference()));
+  for (const row of [2, 3, 4, 5]) await change(page, "PATCH", `/imports/${id}/rows/${row}`, { exclude: true });
+  await page.goto(`/import/${id}`);
+  await page.getByRole("radio", { name: /^They are already in my collection/ }).check();
+  await page.getByRole("switch", { name: "Also replace prices that are there" }).click();
+  await expect(rows(page).first()).toContainText("2 of 2 found in Blue Binder or no storage. Which ones are they?");
+  await expect(page.getByText(/it is not clear which cards are meant/)).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await rows(page).first().getByRole("button", { name: /those in Blue Binder/ }).click();
+  await expect(page.getByRole("switch", { name: "Also replace the price of 2 cards that have one" })).toBeChecked();
+  await expect(page.getByText("2 copies get the new price.")).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await saveButton(page, "Fill in prices for 2 cards").click();
+  await expect(message(page).getByText("prices for 2 cards filled in")).toBeVisible();
+  expect((await entriesIn(page, file)).map(({ quantity, purchase_price: price }) => [quantity, price])).toEqual([[3, 5], [4, 1]]); // (9 + 3 + 3) / 3
 });
 
 test("prices in another currency are not lost without a word", async ({ page }) => {

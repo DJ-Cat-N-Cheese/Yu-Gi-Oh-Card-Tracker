@@ -108,7 +108,63 @@ def test_a_copy_in_another_condition_is_not_taken_for_it_but_said(imports, there
 def test_the_api_says_it_per_line(imports, there, api):  # noqa: F811
     view = read(imports, ORDER, record_purchase=True, collection="main.json", mode="prices_only")
     shown = ok(api("GET", f"/imports/{view.draft.id}", scope="read"))
-    assert shown["present"] == {"copies": 4, "found": 3, "unpriced": 3, "rows": 2}
+    assert shown["present"] == {"copies": 4, "found": 3, "unpriced": 3, "rows": 2, "replaces": 0, "unclear": 0}
     row = ok(api("GET", f"/imports/{view.draft.id}/rows", scope="read"))["rows"][1]
     assert {name: row[name] for name in ("there", "found", "unpriced", "places", "added_copies")} == {
         "there": None, "found": 1, "unpriced": 1, "places": [{"storage": "Box", "copies": 1}], "added_copies": 0}
+
+
+def test_replacing_prices_reaches_only_the_copies_of_the_order(imports, there):  # noqa: F811
+    """The label, the button, the preview and the result name one number, and no price of another purchase is lost."""
+    def held(*stacks):
+        entries = [CollectionEntry(quantity=n, storage_location=name, purchase_price=price) for n, name, price in stacks]
+        imports.store.save_collection(Collection(name="Main", cards=[CollectionCard(card_id=1001, name="Test Dragon", variants=[
+            CollectionVariant(variant_id="v1001-0", set_code="TDE-EN001", rarity="Ultra Rare", image_id=1001, entries=entries)])]), "main.json")
+
+    def look(change=None):
+        view = read(imports, ORDER.replace("2 Lonely Knight 004 EN NM TLK R 1,00 EUR\n", "").replace("8,40", "6,40").replace("9,40", "7,40"),
+                    record_purchase=True, collection="main.json", mode="prices_only")
+        if change:
+            view = imports.change_rows(view.draft.id, change, row_ids=[1])
+        label = view.plan.present.replaces
+        view = imports.change(view.draft.id, DraftChange(options=OptionsInput(overwrite_prices=True)))
+        return view, label
+
+    def saved(change=None):
+        before, (view, label) = there(), look(change)
+        number = view.plan.saves.new_prices
+        done = commit(imports, view)
+        after = there()
+        imports.operations.undo(done.operation_id)
+        assert there() == before
+        return label, number, {k[1]: v[:3] for k, v in after.items()}
+
+    for order_ in (1, -1):
+        held(*[(2, "Box", 1.0), (5, "Binder A", 9.0)][::order_])
+        assert saved() == (2, 2, {"Box": (2, 3.2, None), "Binder A": (5, 9.0, None)})  # one place holds exactly these two
+    # One of them missing: it can be any of seven, so nothing is replaced until somebody says which.
+    missing = RowChange(not_sent=1)
+    view, label = look(missing)
+    row = view.plan.rows[0]
+    assert (label, view.plan.saves.new_prices, view.plan.present.unclear) == (0, 0, 1) and "choose which ones are meant" in row.reason
+    assert sorted(row.choose) == [("Binder A", 5), ("Box", 2)]
+    assert saved(missing)[2] == {"Box": (2, 1.0, None), "Binder A": (5, 9.0, None)}
+    assert saved(RowChange(not_sent=1, place="Box")) == (1, 1, {"Box": (2, 2.1, None), "Binder A": (5, 9.0, None)})
+    held((10, "Box", 1.0))  # one stack with more than were ordered: the others keep what they cost
+    assert saved() == (2, 2, {"Box": (10, 1.44, None)})
+    assert saved(missing) == (1, 1, {"Box": (10, 1.22, None)})
+    held((4, "Box", None))  # also those without a price
+    assert saved() == (0, 2, {"Box": (4, 3.2, 2)})
+    held((1, "Box", None), (3, None, 1.0))
+    assert saved() == (1, 2, {"Box": (1, 3.2, None), None: (3, pytest.approx(5.2 / 3), None)})
+    held((2, "Box", 1.0), (2, None, 9.0))
+    assert saved()[:2] == (0, 0) and saved(RowChange(place="")) == (2, 2, {"Box": (2, 1.0, None), None: (2, 3.2, None)})
+
+
+def test_two_lines_replace_two_copies_each_only_once(imports, there):  # noqa: F811
+    imports.store.save_collection(Collection(name="Main", cards=[CollectionCard(card_id=1001, name="Test Dragon", variants=[
+        CollectionVariant(variant_id="v1001-0", set_code="TDE-EN001", rarity="Ultra Rare", image_id=1001, entries=[CollectionEntry(quantity=4, storage_location="Box", purchase_price=1.0)])])]), "main.json")
+    view = read(imports, ORDER.replace("2 Lonely Knight 004 EN NM TLK R 1,00", "2 Test Dragon 001 EN NM TDE UR 1,00"), record_purchase=True, collection="main.json", mode="prices_only", overwrite_prices=True)
+    assert (view.plan.present.replaces, view.plan.saves.new_prices) == (2, 2)  # the other two cost 1.00 already
+    commit(imports, view)
+    assert there()["TDE-EN001", "Box"][:3] == (4, 2.1, None)

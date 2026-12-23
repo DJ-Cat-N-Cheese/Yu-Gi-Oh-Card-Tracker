@@ -158,14 +158,16 @@ const thingOf = ({ name, printing, language, condition, first_edition: first }: 
 export const goneOf = ({ not_received: lost }: Pick<ImportRow, "not_received">): number => lost.missing + lost.not_sent + lost.cancelled;
 
 /** Which copies of an order are in the collection already, and what becomes of the others. "" if nobody said that they are. */
-export function foundWords(row: Pick<ImportRow, "there" | "found" | "places" | "added_copies" | "arrived" | "kind" | "unpriced" | "similar">, { mode, overwrite_prices: over }: Pick<Draft["options"], "mode" | "overwrite_prices">): string {
+export function foundWords(row: Pick<ImportRow, "there" | "found" | "places" | "added_copies" | "arrived" | "kind" | "unpriced" | "similar" | "choose">, { mode, overwrite_prices: over }: Pick<Draft["options"], "mode" | "overwrite_prices">): string {
   if (row.kind !== "card" || row.arrived === 0 || (row.there ?? (mode === "prices_only" ? row.arrived : 0)) === 0) return "";
   if (row.there === null && row.added_copies > 0) return ""; // the mode was changed just now, and the rows are still those of before
-  const names = [...new Set(row.places.map(({ storage }) => storage))].toSorted((a, b) => Number(a === null) - Number(b === null));
-  const where = names.length > 2 ? `in ${names.length} places` : names.every((name) => name === null) ? "" : `in ${names.map((name) => name ?? "no storage").join(" and ")}`;
+  const isUnclear = row.choose.length > 0;
+  const names = [...new Set((isUnclear ? [...row.places, ...row.choose] : row.places).map(({ storage }) => storage))].toSorted((a, b) => Number(a === null) - Number(b === null));
+  const where = names.length > 2 ? `in ${names.length} places` : names.every((name) => name === null) ? "" : `in ${names.map((name) => name ?? "no storage").join(isUnclear ? " or " : " and ")}`;
   const found = row.found === 0 ? "Not found" : `${number(row.found)} of ${number(row.arrived)} found ${where}`.trim();
   if (row.added_copies === 0 && row.found > 0 && row.unpriced === 0 && !over) return `${found}, with a price already`;
   if (row.added_copies > 0) return `${found}, ${number(row.added_copies)} will be added`;
+  if (isUnclear && over) return `${found}. Which ones are they?`;
   return row.similar > 0 ? `${found}, but ${number(row.similar)} with another condition, language or edition` : found;
 }
 

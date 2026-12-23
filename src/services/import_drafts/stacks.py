@@ -219,25 +219,27 @@ class Filled:
     not_dated: bool = False  # it is not clear which copies were bought, so they get no day
 
 
-def fill_in(draft: Draft, row: Row, entries: Sequence[CollectionEntry], before: Sequence[CollectionEntry], *, bought: bool) -> Filled:
+def fill_in(draft: Draft, row: Row, entries: Sequence[CollectionEntry], before: Sequence[CollectionEntry],
+            taken: Optional[Sequence[Tuple[int, int]]] = None) -> Filled:
     """Change ``entries`` (copies of the real ones) and return what was set. Without ``overwrite_prices`` only what is empty.
     ``before``: the same stacks without what other rows of this import did to them.
 
-    ``bought``: the row is the purchase of these copies, so its price covers as many as were bought and no more. Otherwise
-    it says what each copy of the stack cost. A stack has one day for all of its copies, so a purchase gives it only to
-    stacks that it paid for as a whole."""
+    ``taken``: the row is the purchase of these copies: of each stack so many without a price, and so many that have one.
+    Its price covers these and no more. Otherwise it says what each copy of the stack cost. A stack has one day for all
+    of its copies, so a purchase gives it only to stacks that it paid for as a whole."""
     overwrite, day = draft.options.overwrite_prices, row.purchase_date or draft.order.date
     price, market = euros(draft, row, "unit"), euros(draft, row, "market")
-    out, left, dated = Filled(), row.arrived, []
+    out, bought, dated = Filled(), taken is not None, []
     everything = not bought or row.arrived >= sum(entry.quantity for entry in entries)
-    for entry, was in zip(entries, before):
+    for entry, was, (empty, priced) in zip(entries, before, taken or [(0, 0)] * len(entries)):
         copies, old = 0, entry_cost(entry)
         kept = price is not None and bool(entry.purchase_price) and not overwrite
-        if price is not None and bought and not overwrite:
-            copies = min(left, entry.quantity - old.priced)
-            kept, left = copies < 1, left - copies
+        priced = priced if overwrite else 0
+        if price is not None and bought:
+            unit = entry_cost(was).unit or 0.0
+            kept, copies = empty + priced < 1, empty + (priced if unit != price else 0)
             if copies:
-                set_cost(entry, Cost(old.priced + copies, old.total + copies * price))
+                set_cost(entry, Cost(old.priced + empty, old.total + empty * price + priced * (price - unit)))
         elif price is not None and not kept:
             if old != Cost(entry.quantity, entry.quantity * price):
                 copies = entry.quantity
@@ -249,9 +251,9 @@ def fill_in(draft: Draft, row: Row, entries: Sequence[CollectionEntry], before: 
         out.price += copies
         whole = bool(copies) and not entry_cost(was).priced and entry_cost(entry).priced == entry.quantity
         if day and (entry.purchase_date != day if overwrite else not entry.purchase_date):
-            if everything or (whole and not overwrite):
+            if everything or (empty + priced == entry.quantity if bought and overwrite else whole and not overwrite):
                 dated.append(entry)
-            else:
+            elif not (bought and overwrite) or empty + priced:
                 out.not_dated = True
     for entry in dated:
         entry.purchase_date = day

@@ -241,6 +241,8 @@ def test_a_new_price_for_the_whole_stack_is_said_before_saving(imports):
     view = read(imports, SMALL_ORDER.format(n=1), mode="prices_only")
     assert view.plan.saves.new_prices == 1  # only the copy without a price
     view = change(imports, view, options={"overwrite_prices": True})
+    assert view.plan.saves.new_prices == 1  # a purchase of one copy changes no more than one
+    view = change(imports, view, options={"record_purchase": False})
     assert view.plan.saves.new_prices == 4  # the two at 3.00 cost that already
     save(imports, view)
     assert [e.purchase_price for e in there(imports)] == [3.0, 3.0, 3.0]

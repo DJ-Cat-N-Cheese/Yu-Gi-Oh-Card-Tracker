@@ -28,6 +28,7 @@ export function SaveButton({ draft, save, wide = false }: { draft: Draft; save: 
 export function SaveNotes({ draft, save }: { draft: Draft; save: Save }) {
   const [looking, setLooking] = useState(false);
   const { saves, block_reason: reason, options } = draft;
+  const replaced = options.record_purchase ? draft.present.replaces : saves.new_prices;
   const decide = <ButtonLink small to={`/import/${draft.id}/rows?part=${(draft.counts.needs_decision ?? 0) > 0 ? "decide" : "unread"}`}>Decide</ButtonLink>;
   return (
     <>
@@ -41,7 +42,7 @@ export function SaveNotes({ draft, save }: { draft: Draft; save: Save }) {
         </Note>
       )}
       {draft.state === "ready" && saves.kept_storages > 0 && <Note>{saves.kept_storages === 1 ? "1 storage is not in the file. It stays, empty." : `${some(saves.kept_storages, "storage")} are not in the file. They stay, empty.`}</Note>}
-      {draft.state === "ready" && options.overwrite_prices && saves.new_prices > 0 && <Note kind="warn">{some(saves.new_prices, "copy gets", "copies get")} the new price.</Note>}
+      {draft.state === "ready" && options.overwrite_prices && replaced > 0 && <Note kind="warn">{some(replaced, "copy gets", "copies get")} the new price.</Note>}
       <Removals id={draft.id} open={looking} onClose={() => setLooking(false)} />
     </>
   );

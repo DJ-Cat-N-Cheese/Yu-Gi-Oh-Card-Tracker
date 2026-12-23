@@ -65,7 +65,7 @@ test("the dates of a document are named in their order, with the time if it is k
 });
 
 test("a line says which of its cards are there already", () => {
-  const row = { kind: "card", arrived: 2, there: null, similar: 0, found: 1, unpriced: 1, added_copies: 0, places: [{ storage: "Binder A", copies: 1 }] } as unknown as Parameters<typeof foundWords>[0];
+  const row = { kind: "card", arrived: 2, there: null, similar: 0, choose: [], found: 1, unpriced: 1, added_copies: 0, places: [{ storage: "Binder A", copies: 1 }] } as unknown as Parameters<typeof foundWords>[0];
   const [there, add] = [{ mode: "prices_only" as const, overwrite_prices: false }, { mode: "add" as const, overwrite_prices: false }];
   expect(foundWords(row, add)).toBe("");
   expect(foundWords(row, there)).toBe("1 of 2 found in Binder A");
@@ -74,6 +74,9 @@ test("a line says which of its cards are there already", () => {
   expect(foundWords({ ...row, found: 2, unpriced: 0, places: [{ storage: null, copies: 1 }, { storage: "Binder A", copies: 1 }] }, there)).toBe("2 of 2 found in Binder A and no storage, with a price already");
   expect(foundWords({ ...row, found: 0, unpriced: 0, places: [] }, there)).toBe("Not found");
   expect(foundWords({ ...row, found: 0, similar: 2, places: [] }, there)).toBe("Not found, but 2 with another condition, language or edition");
+  const unclear = { ...row, found: 2, unpriced: 0, places: [], choose: [{ storage: null, copies: 2 }, { storage: "Box", copies: 5 }] };
+  expect(foundWords(unclear, { ...there, overwrite_prices: true })).toBe("2 of 2 found in Box or no storage. Which ones are they?");
+  expect(foundWords(unclear, there)).toBe("2 of 2 found in Box or no storage, with a price already");
   expect(foundWords({ ...row, there: 0 }, there)).toBe("");
 });
 

@@ -200,6 +200,8 @@ class PresentOut(BaseModel):
     found: int
     unpriced: int  # of ``found``, without a price
     rows: int
+    replaces: int  # copies whose price the option `overwrite_prices` replaces, never more than the order names
+    unclear: int  # rows where `choose` is open; their prices are kept
 
 
 class PreviewOut(BaseModel):
@@ -359,6 +361,8 @@ class RowOut(BaseModel):
     found: int  # of the copies that came, so many are in the collection already, in ``places``
     unpriced: int  # of ``found``, without a price
     places: List[PlaceOut]
+    choose: List[PlaceOut]  # the copies that have a price could be in one of these: say which with `place`, or their price is kept
+    place: Optional[str]  # what was said
     similar: int  # if some were not found: copies of the same printing in another condition, language, edition or storage
     added_copies: int  # saving puts so many into the collection
     before_quantity: Optional[int]
@@ -390,7 +394,7 @@ class RowOut(BaseModel):
             target_storage=plan.storage, unit_amount=text(row.unit_amount), line_amount=text(row.line_amount),
             extras=text(plan.extras), cost=text(plan.cost), market_amount=text(row.market_amount, market_currency), currency=currency, market_currency=market_currency,
             priced_copies=row.priced, unit_rate=plan.rates.get("unit"), market_rate=plan.rates.get("market"),
-            there=row.there, found=plan.found, unpriced=plan.unpriced, similar=plan.similar, places=[PlaceOut(storage=name, copies=count) for name, count in plan.places], added_copies=plan.added,
+            there=row.there, found=plan.found, unpriced=plan.unpriced, choose=[PlaceOut(storage=name, copies=count) for name, count in plan.choose], place=row.place, similar=plan.similar, places=[PlaceOut(storage=name, copies=count) for name, count in plan.places], added_copies=plan.added,
             before_quantity=plan.before, after_quantity=plan.after,
             was=row.was and OrderedOut(**row.was.model_dump(include={"replaced", "kind", "name", "language", "condition", "first_edition", "quantity"}),
                                        printing=row.was.printing, unit_amount=text(row.was.unit_amount)),

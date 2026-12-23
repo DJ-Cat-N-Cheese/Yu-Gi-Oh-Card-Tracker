@@ -124,6 +124,23 @@ def test_an_order_saved_without_its_number_and_an_unread_line_is_asked_about(imp
     assert imports.change(draft.id, DraftChange(options=OptionsInput(again=True))).plan.duplicate_of is None  # it is another order
 
 
+def test_a_line_entered_by_hand_without_its_price_does_not_hide_the_order(imports):  # noqa: F811
+    view = read(imports, ARRIVED.replace("Purchase #1900000001\n", ""))
+    last = view.plan.rows[-1].row
+    imports.change_rows(view.draft.id, RowChange(not_sent=1, refunded="1.50"), row_ids=[view.plan.rows[0].row.id])
+    old = save(imports, imports.change_rows(view.draft.id, RowChange(quantity=1, unit_amount=None), row_ids=[last.id])).result["transaction_id"]
+
+    def saved():
+        entries = imports.ledger.records("tx", Transaction)
+        return {key: entry.model_dump(exclude={"reference", "revision", "updated_at"}) for key, entry in entries.items()}, imports.store.load_collection("main.json").model_dump()
+
+    before, view = saved(), read(imports, ARRIVED)
+    assert len(before[0]) == 2  # the order and its refund
+    assert view.plan.duplicate_of == old and view.plan.new_dates["reference"] == "1900000001"
+    imports.add_dates(view.draft.id, revision=view.draft.revision, base=view.plan.base)
+    assert imports.ledger.get(old).reference == "1900000001" and saved() == before
+
+
 def test_a_day_corrected_at_the_order_counts_from_then_on(imports, service, api):  # noqa: F811
     entry = save(imports, read(imports, ARRIVED)).result["transaction_id"]
     shown = api("GET", f"/money/entries/{entry}", scope="read").json()

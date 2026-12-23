@@ -106,9 +106,8 @@ export function Target({ draft }: Props) {
 /** The cards of an order are new, or somebody has added them already and only the order was missing. Suggested, never chosen by itself. */
 export function OrderKind({ draft }: { draft: Draft }) {
   const { change, set, options } = useOptions(draft);
-  const { copies: all, found, unpriced } = draft.present;
+  const { copies: all, found, unpriced, replaces, unclear } = draft.present;
   const isThere = options.mode === "prices_only";
-  const priced = found - unpriced;
   return (
     <div className="import-form import-kind">
       <RadioList
@@ -116,7 +115,12 @@ export function OrderKind({ draft }: { draft: Draft }) {
         options={[{ value: "add", label: "Add these cards" }, { value: "prices_only", label: <>They are already in my collection<small>Fills in prices and dates. Adds only what you choose below.</small></> }] satisfies { value: Mode; label: ReactNode }[]}
       />
       {!isThere && unpriced > 0 && unpriced * 2 >= all && <Note>{unpriced === all ? (all === 1 ? "This card is" : `All ${all} cards are`) : `${unpriced} of ${all} cards are`} in your collection already, without a price.</Note>}
-      {isThere && (priced > 0 || options.overwrite_prices) && <Switch label={`Also replace the price of ${some(priced, "copy", "copies")} that ${priced === 1 ? "has" : "have"} one`} checked={options.overwrite_prices} onChange={({ target }) => set({ overwrite_prices: target.checked })} />}
+      {isThere && (found > unpriced || options.overwrite_prices) && (
+        <div>
+          <Switch label={options.record_purchase && replaces > 0 ? `Also replace the price of ${some(replaces, "card")} that ${replaces === 1 ? "has" : "have"} one` : "Also replace prices that are there"} checked={options.overwrite_prices} onChange={({ target }) => set({ overwrite_prices: target.checked })} />
+          {options.overwrite_prices && options.record_purchase && unclear > 0 && <p className="small">Of {some(unclear, "row")} it is not clear which cards are meant. Choose the place there, or their prices stay.</p>}
+        </div>
+      )}
       <NotSavedNote change={change} />
     </div>
   );
