@@ -332,7 +332,9 @@ test("a set without a picture shows its rarest cards, and the import by link is 
 for (const place of ["wall", "page"] as const) {
   test(`a picture that came too late shows without a reload: ${place}`, async ({ page }) => {
     const { code } = await start(page);
-    await page.clock.install();
+    // The clock stands still and only moves by `later`, so a slow computer does not bring the next question forward.
+    await page.clock.install({ time: new Date("2026-01-01T10:00:00") });
+    await page.clock.pauseAt(new Date("2026-01-01T10:01:00"));
     let here = false, asked = 0;
     await page.route(`**/media/sets/${code}*`, (route) => {
       asked += 1;
@@ -342,12 +344,32 @@ for (const place of ["wall", "page"] as const) {
     });
     await page.goto(place === "wall" ? "/sets" : `/sets/${code}`);
     const cover = place === "wall" ? tile(page, nameOf(code)) : page.getByRole("main");
-    await expect(cover.locator(".sets-plain")).toBeVisible();
-    const before = asked;
-    await page.clock.runFor(5000);
+    await expect(async () => {
+      await page.clock.runFor(20); // what the page does with a short delay
+      await expect(cover.locator(".sets-plain")).toBeVisible({ timeout: 500 });
+    }).toPass();
+    // Two pictures of the page can be this one. With the clock standing still no other question can come.
+    const settled = async () => {
+      for (let last = -1; last !== asked;) {
+        last = asked;
+        await page.waitForTimeout(500);
+      }
+      return asked;
+    };
+    const before = await settled();
+    await page.clock.runFor(1500);
     expect(asked).toBe(before);
-    here = true;
-    await page.clock.runFor(4000);
+    here = place === "wall"; // there after 2 seconds, or only at the next question
+    await page.clock.runFor(1000);
+    await expect.poll(() => asked).toBeGreaterThan(before);
+    if (place === "page") {
+      const second = await settled();
+      await page.clock.runFor(4000);
+      expect(asked).toBe(second);
+      await expect(cover.locator(".sets-plain")).toBeVisible();
+      here = true;
+      await page.clock.runFor(2000);
+    }
     await expect(cover.locator(".sets-cover > img")).toBeVisible();
   });
 }

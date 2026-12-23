@@ -452,6 +452,6 @@ test("a card picture that came too late shows without a reload", async ({ page }
   await expect(card(page, 2).locator("img")).toBeVisible();
   await expect(card(page, 3).locator("img")).toHaveCount(0);
   here = true;
-  await page.clock.runFor(9000);
+  await page.clock.runFor(2500);
   await expect(card(page, 3).locator("img")).toBeVisible();
 });
