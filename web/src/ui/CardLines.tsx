@@ -22,7 +22,7 @@ export interface RowParts {
   picture: RowPicture;
   /** The copies behind it. */
   stacks: readonly number[];
-  select: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
+  select: { checked: boolean; some?: boolean; onChange: (checked: boolean) => void } | undefined;
   nearMint: boolean;
   showPrices: boolean;
   /** Type, race and level, if that was chosen. */

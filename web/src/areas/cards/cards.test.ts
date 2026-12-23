@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
 
-import { keyOf } from "../../data/collectionChange";
 import type { Library } from "../../data/library";
 import { evaluate, type View } from "../../data/query/evaluate";
 import { EMPTY_FILTER } from "../../data/query/filter";
@@ -10,7 +9,7 @@ import { testLibrary } from "../../data/testLibrary";
 import { asCsv, exportLines } from "./exportList";
 import { filterWords } from "../../data/query/filterWords";
 import { rowPicture } from "../../data/rowPicture";
-import { chosenStacks, rowKey } from "./selection";
+import { copiesPicked, NOTHING, outsideWords, picksIn, removeOperations, rowKey, stacksByKey, stacksByRow, ticked, tickOf, withoutSaved } from "./selection";
 import { sharesOf } from "../../data/query/shares";
 
 const library = testLibrary(
@@ -19,27 +18,67 @@ const library = testLibrary(
   [{ id: 1, code: "AAA-EN001", rarity: "Common", quantity: 2, storage: "Blue" }, { id: 1, code: "AAA-DE001", rarity: "Common", language: "DE" }, { id: 2, code: "BBB-EN002", rarity: "Common", quantity: 3 }],
 );
 const ask = (view: View, from: Library = library) => evaluate(from, { filter: EMPTY_FILTER, sort: { key: "name", descending: false }, view });
-const keys = (view: View, card: number) => {
-  const result = ask(view);
-  return new Set([...result.card].flatMap((one, row) => (library.cards.id[one] === card ? [rowKey(library, view, one, result.printing[row]!, result.stack[row]!)] : [])));
+/** What a page with this view selects when every row of the card is ticked. */
+const pick = (view: View, card: number) => {
+  const stacks = [...stacksByRow(library, view, ask("stacks")).values()].flat().filter((stack) => library.cards.id[library.printings.card[library.stacks.printing[stack]!]!] === card);
+  return picksIn(library, stacksByKey(library), ticked(library, NOTHING, stacks, true));
 };
 
-describe("what is ticked", () => {
-  test.each(["cards", "printings", "stacks"] as const)("stands for all of its copies, by %s", (view) => {
-    const chosen = chosenStacks(library, view, ask("stacks"), keys(view, 1));
-    expect(copiesIn(library, chosen)).toBe(3);
-    expect(chosen.map((stack) => library.cards.id[library.printings.card[library.stacks.printing[stack]!]!])).toEqual([1, 1]);
-  });
-  test("a line is one kind of copy", () => {
-    const one = [...ask("stacks").stack].find((stack) => library.stacks.quantity[stack] === 2)!;
-    expect(chosenStacks(library, "stacks", ask("stacks"), new Set([keyOf(library.collection!, one)]))).toEqual([one]);
+/** The knight after another device changed it. */
+const later = (quantity: number, storage?: string) => testLibrary([{ id: 2, name: "=Knight", images: [2], printings: [{ code: "BBB-EN002", rarity: "Common" }] }], [{ id: 2, code: "BBB-EN002", rarity: "Common", quantity, ...(storage && { storage }) }]);
+
+describe("what is selected", () => {
+  test.each(["cards", "printings", "stacks"] as const)("is all copies behind the ticked rows, by %s", (view) => {
+    expect(copiesPicked(pick(view, 1))).toBe(3);
   });
   test("copies that are there already do not move", () => {
-    const all = chosenStacks(library, "cards", ask("stacks"), keys("cards", 1));
+    const all = pick("cards", 1).map(({ stack }) => stack);
     const left = toMove(library, all, "Blue");
     expect(copiesIn(library, left)).toBe(1);
     expect(moveOperations(library, left.map((stack) => ({ stack, to: "Blue" })))).toEqual([expect.objectContaining({ op: "move", to_storage: "Blue", quantity: 1, entry: expect.objectContaining({ language: "DE", expected_quantity: 1 }) })]);
     expect(copiesIn(library, toMove(library, all, null))).toBe(2);
+  });
+
+  const search = (text: string) => evaluate(library, { filter: { ...EMPTY_FILTER, text }, sort: { key: "name", descending: false }, view: "stacks" });
+  const onlyBlue = () => evaluate(library, { filter: { ...EMPTY_FILTER, storages: ["Blue"] }, sort: { key: "name", descending: false }, view: "stacks" });
+  const row = rowKey(library, "cards", 0, 0, -1);
+
+  test("a tile ticks the copies it shows, not those that a filter leaves out", () => {
+    const shown = stacksByRow(library, "cards", onlyBlue()).get(row)!;
+    const picked = ticked(library, NOTHING, shown, true);
+    expect(copiesPicked(picksIn(library, stacksByKey(library), picked))).toBe(2);
+    const all = stacksByRow(library, "cards", ask("stacks")).get(row)!; // the filter is gone: nothing more is selected by that
+    expect(tickOf(library, picked, all)).toEqual({ checked: false, some: true });
+    expect(tickOf(library, picked, shown)).toEqual({ checked: true, some: false });
+    // Unticked where only a part is in sight, the rest stays.
+    const both = ticked(library, NOTHING, all, true);
+    expect(copiesPicked(picksIn(library, stacksByKey(library), ticked(library, both, shown, false)))).toBe(1);
+  });
+  test("gathers over several searches", () => {
+    let picked = NOTHING;
+    for (const text of ["azure", "knight"]) picked = ticked(library, picked, [...stacksByRow(library, "printings", search(text)).values()].flat(), true);
+    expect(copiesPicked(picksIn(library, stacksByKey(library), picked))).toBe(6);
+  });
+  test("is never more than was ticked, and what is gone does not count", () => {
+    const [stack] = pick("stacks", 2).map((one) => one.stack);
+    const picked = ticked(library, NOTHING, [stack!], true);
+    const copies = (now: Library) => copiesPicked(picksIn(now, stacksByKey(now), picked));
+    expect([copies(later(5)), copies(later(2)), copies(later(3, "Blue"))]).toEqual([3, 2, 0]);
+  });
+  test("what was selected while the rest was saved stays selected", () => {
+    const [sent, others] = [pick("stacks", 2), pick("stacks", 1)];
+    const done = withoutSaved(library, sent);
+    const now = ticked(library, NOTHING, [...sent, ...others].map(({ stack }) => stack), true);
+    expect(copiesPicked(picksIn(library, stacksByKey(library), done(now)!))).toBe(3);
+    expect(done(undefined)).toBeUndefined(); // "Done" was pressed
+  });
+  test("a part of equal copies is removed as such", () => {
+    const [{ stack } = { stack: -1 }] = pick("stacks", 2);
+    expect(removeOperations(library, [{ stack, copies: 2 }])).toMatchObject([{ op: "remove", quantity: 2, entry: { expected_quantity: 3 } }]);
+    expect(removeOperations(library, [{ stack, copies: 3 }])[0]).not.toHaveProperty("quantity");
+  });
+  test("what is not in sight is named by number", () => {
+    expect([outsideWords(0, 0), outsideWords(1200, 0), outsideWords(3, 1)]).toEqual([undefined, "1,200 not in this search", "3 not in this search, 1 gone"]);
   });
 });
 

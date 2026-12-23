@@ -267,7 +267,7 @@ test("the whole collection: find many, change them together, remove them, each w
   await some.getByLabel("Language").selectOption("DE");
   await some.getByLabel("Condition").selectOption("Good");
   await expect(some.getByRole("button", { name: "Change and move 14 copies" })).toBeVisible(); // Red is still chosen
-  await some.getByLabel("Storage").selectOption("Keep");
+  await some.getByLabel("Storage").selectOption("Leave as is");
   await some.getByRole("button", { name: "Change 14 copies" }).click();
   await expect(toast(page, "Changed 14 copies")).toBeVisible();
   await expect(main(page).getByText(/-DE001/).first()).toBeVisible();
@@ -818,7 +818,7 @@ test("the order of the added copies and what is changed together are remembered"
   await page.goto("/add/collection");
   await expect(button(page, "Sort: Price")).toBeVisible();
   await expect(form.getByLabel("Language")).toHaveValue("DE");
-  await expect(form.getByLabel("Condition").locator("option:checked")).toHaveText("Keep");
+  await expect(form.getByLabel("Condition").locator("option:checked")).toHaveText("Leave as is");
   await expect(form.getByLabel("Storage").locator("option:checked")).toHaveText("Blue");
 });
 

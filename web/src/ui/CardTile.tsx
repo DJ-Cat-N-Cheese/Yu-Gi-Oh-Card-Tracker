@@ -38,7 +38,7 @@ export interface CardTileProps {
   /** Their own scans. */
   scans?: OwnScans | undefined;
   /** In select mode a press ticks the card instead of opening it. */
-  select?: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
+  select?: { checked: boolean; some?: boolean; onChange: (checked: boolean) => void } | undefined;
   /** A press does this instead of opening the card, which a button on the picture does then. `label` says what: "Add ...". */
   press?: { label: string; run: () => void } | undefined;
   /** A minus beside the number of copies takes one of them out. `label` says what: "Remove one ...". */

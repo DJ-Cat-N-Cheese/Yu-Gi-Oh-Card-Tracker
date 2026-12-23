@@ -54,12 +54,13 @@ export function SearchInput({ label, value, onChange }: SearchInputProps) {
   );
 }
 
-/** The system's own list, for a short and fixed choice. */
-export function Select({ label, hint, error, children, ...select }: FieldTexts & Omit<ComponentProps<"select">, "id" | "className">) {
+/** The system's own list, for a short and fixed choice. `before`: a sign for what is chosen, such as its flag. */
+export function Select({ label, hint, error, before, children, ...select }: FieldTexts & { before?: ReactNode } & Omit<ComponentProps<"select">, "id" | "className">) {
   return (
     <Field label={label} hint={hint} error={error}>
       {(control) => (
         <>
+          {before}
           <select {...select} {...control}>
             {children}
           </select>
@@ -101,14 +102,14 @@ export function RadioList<Value extends string>({ label, value, options, onChang
   );
 }
 
-/** The tick box of a row or tile. `bare`: it already stands in a label. */
-export function Tick({ name, checked, onChange, bare = false }: { name: string; checked: boolean; onChange: (checked: boolean) => void; bare?: boolean }) {
+/** The tick box of a row or tile. `bare`: it already stands in a label. `some`: only a part of what it stands for is ticked. */
+export function Tick({ name, checked, some = false, onChange, bare = false }: { name: string; checked: boolean; some?: boolean | undefined; onChange: (checked: boolean) => void; bare?: boolean }) {
   const Frame = bare ? "span" : "label";
   return (
     <Frame className="check">
-      <input type="checkbox" aria-label={`Select ${name}`} checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <input type="checkbox" aria-label={`Select ${name}`} checked={checked} ref={(input) => { if (input) input.indeterminate = some && !checked; }} onChange={(event) => onChange(event.target.checked)} />
       <i>
-        <Icon name="check" />
+        <Icon name={some && !checked ? "minus" : "check"} />
       </i>
     </Frame>
   );

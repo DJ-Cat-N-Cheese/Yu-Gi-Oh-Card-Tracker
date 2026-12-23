@@ -6,6 +6,7 @@ import { type FormEvent, useMemo, useState } from "react";
 import { messageOf } from "../../api/errors";
 import { useChoice } from "../../data/choice";
 import { type Batch, useBatches } from "../../data/batches";
+import { type Changes, changeOperations, changeWords } from "../../data/changeCopies";
 import { keyOf } from "../../data/collectionChange";
 import { lastChangesQuery } from "../../data/history";
 import { useUndoEntry } from "../../data/lastUndo";
@@ -19,6 +20,7 @@ import { activeFilters, type Filter } from "../../data/query/filter";
 import { overviewQuery } from "../../data/rowPicture";
 import { useAddressFilter } from "../../data/useAddressFilter";
 import { Button, ButtonLink } from "../../ui/Button";
+import { ChangeFields, chosenFields, EDITIONS, KEEP, LEAVE } from "../../ui/ChangeFields";
 import { Chips } from "../../ui/Chip";
 import { SearchInput, Select } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
@@ -36,7 +38,6 @@ import { fieldsReady } from "../../ui/useField";
 import { useMedia } from "../../ui/useMedia";
 import { VirtualList } from "../../ui/Virtual";
 import { CardSummaries } from "../../ui/summary/CardSummaries";
-import { type Changes, changeOperations, changeWords } from "./copies";
 import { useGuard } from "./Guard";
 import { takeFrom, useLines } from "./lines";
 import { StackLine } from "./StackLine";
@@ -119,9 +120,7 @@ export function Component() {
   );
 }
 
-const KEEP = "keep";
 const NONE = "none";
-const EDITIONS = [KEEP, "1st", "unlimited"];
 /** So that a storage can be called "keep" too. */
 const placeOf = (name: string) => `=${name}`;
 
@@ -142,13 +141,11 @@ function ChangeAll({ library, file: opened, stacks, isFiltered }: { library: Lib
     else send.add({ file, operations, text, onDone: () => field.set("") });
   };
   const changes: Changes = {
-    ...(language !== KEEP && { language }),
-    ...(condition !== KEEP && { condition }),
-    ...(edition !== KEEP && { firstEdition: edition === "1st" }),
+    ...chosenFields({ language, condition, edition }),
     ...(storage !== KEEP && { storage: storage === NONE ? null : storage.slice(1) }),
   };
   const chosen = Object.keys(changes);
-  const operations = chosen.length === 0 ? [] : changeOperations(library, stacks, changes, (stack) => entryOf(library, stack));
+  const operations = chosen.length === 0 ? [] : changeOperations(library, stacks, changes);
   // Those that are like this already are not counted.
   const words = changeWords(operations);
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -162,21 +159,17 @@ function ChangeAll({ library, file: opened, stacks, isFiltered }: { library: Lib
   return (
     <form className="add-form add-beside" aria-labelledby="change-all" onSubmit={submit}>
       <h2 id="change-all">Change all {copies.toLocaleString("en-US")}</h2>
-      <Select label="Language" value={language} onChange={(event) => setLanguage(event.target.value)}>
-        <option value={KEEP}>Keep</option>
-        {vocabulary.languages.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
-      </Select>
-      <Select label="Condition" value={condition} onChange={(event) => setCondition(event.target.value)}>
-        <option value={KEEP}>Keep</option>
-        {vocabulary.conditions.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
-      </Select>
-      <Select label="Edition" value={edition} onChange={(event) => setEdition(event.target.value)}>
-        <option value={KEEP}>Keep</option>
-        <option value="1st">1st edition</option>
-        <option value="unlimited">Unlimited</option>
-      </Select>
+      <ChangeFields
+        vocabulary={vocabulary}
+        value={{ language, condition, edition }}
+        onChange={(next) => {
+          if (next.language !== undefined) setLanguage(next.language);
+          if (next.condition !== undefined) setCondition(next.condition);
+          if (next.edition !== undefined) setEdition(next.edition);
+        }}
+      />
       <Select label="Storage" value={storage} onChange={(event) => setStorage(event.target.value)}>
-        <option value={KEEP}>Keep</option>
+        <option value={KEEP}>{LEAVE}</option>
         <option value={NONE}>No storage</option>
         {library.storages.map(({ name }) => <option key={name} value={placeOf(name)}>{name}</option>)}
       </Select>
