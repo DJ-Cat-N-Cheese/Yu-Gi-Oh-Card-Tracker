@@ -868,6 +868,7 @@ test("the filters stand in the address, and what they leave is said", async ({ p
   await expect(page).toHaveURL(/show=sell/);
   await page.reload();
   await expect(button(page, "Sold")).toHaveAttribute("aria-pressed", "true");
+  await expect(list(page).getByRole("button")).toHaveCount(1); // the page has come
   await button(page, "Everything").click();
   await button(page, "Platform").click();
   await page.getByRole("menuitemcheckbox", { name: "Cardmarket" }).click();
