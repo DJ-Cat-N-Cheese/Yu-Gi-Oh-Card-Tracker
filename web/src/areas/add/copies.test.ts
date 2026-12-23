@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { entryOf } from "../../data/library";
+import { entryOf, groupOf } from "../../data/library";
 import { EMPTY_FILTER } from "../../data/query/filter";
 import { evaluate, sortBy } from "../../data/query/evaluate";
 import { testLibrary } from "../../data/testLibrary";
@@ -36,6 +36,13 @@ test("copies in every language count for the printing", () => {
 test("a new copy has the code of its language", () => {
   const library = testLibrary(CARDS, []);
   expect(addOperation(library, 4, { ...NEW, language: "DE", storage: "Blue" }, 2)).toMatchObject({ op: "add", card_id: 2, set_code: "AB-DE002", rarity: "Common", image_id: 2, quantity: 2, language: "DE", storage_location: "Blue" });
+});
+
+test("only a printing that the catalog does not have is sent as such", () => {
+  const library = testLibrary(CARDS, [{ id: 2, code: "ZZ-EN999", rarity: "Common" }]);
+  const [lost] = groupOf(library.printingsOfCard, 1).filter((one) => library.printings.code[one] === "ZZ-EN999");
+  expect([addOperation(library, 4, NEW, 1), addOperation(library, lost!, NEW, 1), addOperation(library, 4, NEW, 1, "Ultra Rare")].map((one) => one.not_in_catalog)).toEqual([false, true, true]);
+  expect(changeOperations(library, [0], { language: "DE" }, (stack) => entryOf(library, stack))).toMatchObject([{ printing: { set_code: "ZZ-DE999", not_in_catalog: true } }]);
 });
 
 test("presses on the same card are one operation, other copies are not", () => {

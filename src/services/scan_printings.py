@@ -67,6 +67,12 @@ def _family(code: str) -> Optional[Tuple[str, str]]:
     return (parsed[0], parsed[2]) if parsed else None
 
 
+def same_printing(one: str, other: str) -> bool:
+    """The same code, or that of another region."""
+    one, other = code_of(one), code_of(other)
+    return one == other or (_family(one) is not None and _family(one) == _family(other))
+
+
 def without_letters(code: str) -> bool:
     """LOB-001, not LOB-EN001."""
     family = _family(code)

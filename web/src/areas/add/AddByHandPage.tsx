@@ -137,7 +137,7 @@ export function Component() {
     const { storage_position, ...kind } = was.kind;
     const key = keyOfKind(was.kind);
     const back = out + was.before - onItsWay(add.latest(key), was.kind);
-    if (back > 0) add.step({ file, key, kind: was.kind, copies: back, operation: { op: "add", ...kind, exact_code: true, quantity: back, storage_position, purchase_price: was.paid, purchase_date: was.bought } });
+    if (back > 0) add.step({ file, key, kind: was.kind, copies: back, operation: { op: "add", ...kind, exact_code: true, not_in_catalog: true, quantity: back, storage_position, purchase_price: was.paid, purchase_date: was.bought } });
   };
   /** From the cards to the list beside them adds a copy, back takes one out. */
   const drop = (item: string, place: string) => {

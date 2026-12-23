@@ -201,11 +201,18 @@ def test_the_way_back_of_every_change_works(app_env, tmp_path, monkeypatch):  # 
                 assert await stacks() == start, tool
 
             other = await use("collection_batch", collection="main.json", operations=[
-                {"op": "edit", "entry": entry, "changes": {}, "printing": {"set_code": "NOPE-EN999", "rarity": "Rare"}}])
-            assert "NOPE-EN999" in other["warnings"][0]  # an assistant hears what was special about a correction
+                {"op": "edit", "entry": entry, "changes": {}, "printing": {"set_code": "NOPE-EN999", "rarity": "Rare", "not_in_catalog": True}}])
             await use("undo_apply", operation_id=other["operation_id"])
-            exact = await use("collection_set_quantity", **{**card, "set_code": "LOB-002"}, quantity=1, exact_code=True)
+            exact = await use("collection_set_quantity", **{**card, "set_code": "LOB-002"}, quantity=1, exact_code=True, not_in_catalog=True)
             await use("undo_apply", operation_id=exact["operation_id"])
+            nope = {**card, "set_code": "NOPE-EN999", "quantity": 1}
+            for tool, args in (("collection_add_card", nope), ("collection_set_quantity", nope), ("collection_batch", {
+                    "collection": "main.json", "operations": [{"op": "add", **entry, "set_code": "NOPE-EN999", "quantity": 1}]})):
+                refused = (await mcp.call_tool(tool, args)).content[0].text
+                assert "unknown_printing" in refused and "LOB-001" in refused and "ask the user" in refused, tool
+                assert await stacks() == start, tool
+            for tool in ("collection_add_card", "collection_set_quantity"):
+                await use("undo_apply", operation_id=(await use(tool, **nope, not_in_catalog=True))["operation_id"])
 
             await use("deck_create", name="Dragons", main=[1, 1, 2])
             saved = await use("deck_save", name="Dragons", main=[2])

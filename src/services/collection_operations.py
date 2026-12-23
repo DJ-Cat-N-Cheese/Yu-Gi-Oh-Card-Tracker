@@ -42,6 +42,15 @@ class StackChangedError(OperationError):
         self.current = current
 
 
+class UnknownPrintingError(OperationError):
+    """Neither the catalog nor the collection has this printing of the card. ``current``: those the catalog has."""
+
+    def __init__(self, message: str, field: str, printings: List[Dict[str, str]]):
+        super().__init__(message, status=422)
+        self.field = field
+        self.current = {"printings": printings}
+
+
 def _are(copies: int) -> str:
     return f"is {copies} copy" if copies == 1 else f"are {copies} copies"
 

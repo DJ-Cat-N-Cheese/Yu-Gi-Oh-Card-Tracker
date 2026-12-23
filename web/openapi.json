@@ -33961,6 +33961,12 @@
             "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
             "default": false
           },
+          "not_in_catalog": {
+            "type": "boolean",
+            "title": "Not In Catalog",
+            "description": "This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`",
+            "default": false
+          },
           "expected_quantity": {
             "anyOf": [
               {
@@ -34283,7 +34289,7 @@
             },
             "type": "array",
             "title": "Warnings",
-            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have"
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked"
           }
         },
         "type": "object",
@@ -34366,6 +34372,12 @@
             "type": "boolean",
             "title": "Exact Code",
             "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
+            "default": false
+          },
+          "not_in_catalog": {
+            "type": "boolean",
+            "title": "Not In Catalog",
+            "description": "This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`",
             "default": false
           },
           "expected_quantity": {
@@ -35067,6 +35079,12 @@
             "type": "boolean",
             "title": "Exact Code",
             "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
+            "default": false
+          },
+          "not_in_catalog": {
+            "type": "boolean",
+            "title": "Not In Catalog",
+            "description": "This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`",
             "default": false
           },
           "expected_quantity": {
@@ -36759,6 +36777,12 @@
             "type": "boolean",
             "title": "Exact Code",
             "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
+            "default": false
+          },
+          "not_in_catalog": {
+            "type": "boolean",
+            "title": "Not In Catalog",
+            "description": "This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`",
             "default": false
           },
           "expected_quantity": {
@@ -53617,7 +53641,7 @@
             },
             "type": "array",
             "title": "Warnings",
-            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have"
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked"
           }
         },
         "type": "object",
@@ -59152,6 +59176,12 @@
             "type": "boolean",
             "title": "Exact Code",
             "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
+            "default": false
+          },
+          "not_in_catalog": {
+            "type": "boolean",
+            "title": "Not In Catalog",
+            "description": "This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`",
             "default": false
           }
         },
@@ -67386,7 +67416,7 @@
             },
             "type": "array",
             "title": "Warnings",
-            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have"
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked"
           },
           "already_committed": {
             "type": "boolean",

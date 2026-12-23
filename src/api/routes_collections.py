@@ -47,6 +47,7 @@ from src.api.models import (
 )
 from src.api.routes_undo import guarded
 from src.api.models_merge import CollectionDeleted, KeptCollection, KeptCollections, MergedCollection, MergeRequest, MergeStep, OpenMerges, RestoreRequest
+from src.core import rarities
 from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
@@ -56,7 +57,7 @@ from src.services import collection_operations as ops
 from src.services import operations as combined
 from src.services import preferences, printing_correction
 from src.services import storage as storage_module
-from src.services.scan_printings import Printings, code_of, without_letters
+from src.services.scan_printings import Printings, code_of, same_printing, without_letters
 from src.services.sample_generator import generate_sample_collection
 from src.services.collection_merges import CollectionMerges
 from src.services.deleted_collections import DeletedCollections
@@ -106,11 +107,12 @@ async def _refuse_if_gone(filename: str) -> None:
 
 
 class _TypedCodes:
-    """What typed set codes without letters mean (see ``exact_code``), and which printings the catalog does not
-    have, for the requests of one change."""
+    """What typed set codes without letters mean (see ``exact_code``), and whether there are such printings
+    (see ``not_in_catalog``), for the requests of one change."""
 
-    def __init__(self, cards: Dict[int, Dict[str, List[Any]]]) -> None:
-        self._cards = cards
+    def __init__(self, cards: Optional[Dict[int, Dict[str, List[Any]]]]) -> None:
+        self._cards = cards or {}
+        self._is_read = cards is not None
         self._checked: Set[Tuple[int, str, str]] = set()
         self.warnings: List[str] = []
 
@@ -126,7 +128,9 @@ class _TypedCodes:
             except Exception:
                 if typed:
                     raise
-                return cls({})  # only the warning needs it, and a correction works without the catalog
+                return cls(None)  # a correction works without the catalog
+            if not database:
+                return cls(None)
             for name, every in {**ygo_service._cards_cache, "loaded": database}.items():
                 for card in every:
                     if card.id in wanted:
@@ -136,28 +140,38 @@ class _TypedCodes:
     def meant(self, collection: Collection, request: Any) -> Any:
         """The request with the code that is stored."""
         request = self._lettered(collection, request)
-        self._warn_if_unlisted(collection, request)
+        self._refuse_unknown(collection, request)
         return request
 
-    def _warn_if_unlisted(self, collection: Collection, request: Any) -> None:
-        """Stored all the same: the catalog may lack a printing that somebody holds in the hand."""
+    def _refuse_unknown(self, collection: Collection, request: Any) -> None:
         found = _named_printing(request)
-        if found is None:
+        if found is None or found[1].not_in_catalog:
             return
         card_id, named = found
-        code, rarity = code_of(named.set_code), named.rarity.strip().casefold()
-        if card_id not in self._cards or (card_id, code, rarity) in self._checked:
+        code, rarity = code_of(named.set_code), _same_rarity(named.rarity)
+        if (card_id, code, rarity) in self._checked:
             return
         self._checked.add((card_id, code, rarity))
-        printings = Printings(lambda: self._cards[card_id])
-        if any(one.rarity.casefold() == rarity for one in printings.with_code(card_id, code)) or any(
-                code_of(variant.set_code) == code and variant.rarity.casefold() == rarity
-                for card in collection.cards if card.card_id == card_id for variant in card.variants):
+        # What the collection has can be added to, also in another language.
+        if any(variant.variant_id == getattr(named, "variant_id", None) or same_printing(variant.set_code, code) and _same_rarity(variant.rarity) == rarity
+               for card in collection.cards if card.card_id == card_id for variant in card.variants):
             return
-        listed = list(dict.fromkeys(f"{one.set_code} ({one.rarity})" for one in printings.of(card_id)))
+        if not self._is_read:
+            self.warnings.append(f"The card database could not be read, so nobody checked whether there is {named.set_code} ({named.rarity}). It was stored as sent.")
+            return
+        printings = Printings(lambda: self._cards[card_id])
+        if any(_same_rarity(one.rarity) == rarity for one in printings.with_code(card_id, code)):
+            return
+        self._checked.discard((card_id, code, rarity))
+        # The most alike first, because most of these are typing errors.
+        listed = sorted(dict.fromkeys((one.set_code, one.rarity) for one in printings.of(card_id)),
+                        key=lambda one: (not same_printing(one[0], code), one[0].split("-")[0] != code.split("-")[0]))
         more = f" and {len(listed) - 5} more" if len(listed) > 5 else ""
-        self.warnings.append(f"The catalog has no {named.set_code} ({named.rarity}) for {printings.name(card_id) or card_id}. It was stored as sent. "
-                             f"The catalog has: {', '.join(listed[:5]) or 'no printings of this card'}{more}.")
+        raise ops.UnknownPrintingError(
+            f"The catalog has no {named.set_code} ({named.rarity}) for {printings.name(card_id) or card_id}, so nothing was saved. "
+            f"It has: {', '.join(f'{one} ({its})' for one, its in listed[:5]) or 'no printings of this card'}{more}. "
+            "If there is such a card all the same, send not_in_catalog.",
+            "printing" if isinstance(request, EntryEditRequest) else "set_code", [{"set_code": one, "rarity": its} for one, its in listed])
 
     def _lettered(self, collection: Collection, request: Any) -> Any:
         typed = _typed_code(request)
@@ -182,6 +196,12 @@ class _TypedCodes:
             assert request.printing is not None
             return request.model_copy(update={"printing": request.printing.model_copy(update={"set_code": stored})})
         return request.model_copy(update={"set_code": stored})
+
+
+def _same_rarity(name: str) -> str:
+    """The same for every spelling of a rarity."""
+    known = rarities.find(name)
+    return known.name if known else name.strip().casefold()
 
 
 def _named_printing(request: Any) -> Optional[Tuple[int, Any]]:
@@ -544,6 +564,8 @@ def _mutated(collection: Collection, safe_name: str, mutate: Mutate) -> ops.Oper
         result = mutate(collection)
     except ops.StackChangedError as exc:
         raise ApiError(exc.status, str(exc), "stack_changed", field=exc.field, current=exc.current) from exc
+    except ops.UnknownPrintingError as exc:
+        raise ApiError(exc.status, str(exc), "unknown_printing", field=exc.field, current=exc.current) from exc
     except ops.OperationError as exc:
         raise ApiError(exc.status, str(exc), STATUS_CODES[exc.status], field=exc.field) from exc
     if not result.changed:
@@ -596,7 +618,7 @@ def _edit(collection: Collection, request: EntryEditRequest) -> ops.OperationRes
     if not changes and not request.printing:
         raise ops.OperationError("No changes given")
     return ops.edit_entry(collection, _entry_ref(request.entry), changes, copies=request.copies,
-                          printing=request.printing and ops.Printing(**request.printing.model_dump(exclude={"exact_code"})))
+                          printing=request.printing and ops.Printing(**request.printing.model_dump(exclude={"exact_code", "not_in_catalog"})))
 
 
 def _move(collection: Collection, request: EntryMoveRequest) -> ops.OperationResult:
@@ -731,7 +753,13 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> A
     def mutate(collection: Collection) -> ops.OperationResult:
         if reprints and any(op.op in ("set", "remove") or op.op == "edit" and op.changes.quantity is not None for op in request.operations):
             raise ops.OperationError("Correct a printing in a step of its own, not together with copies that go")
-        operations = [codes.meant(collection, op) for op in request.operations]
+        operations = []
+        for index, op in enumerate(request.operations):
+            try:
+                operations.append(codes.meant(collection, op))
+            except ops.UnknownPrintingError as exc:
+                exc.field = f"operations.{index}"
+                raise
         # What the caller saw is the collection before the batch, not between two of its steps.
         for index, op in enumerate(operations):
             with _naming(index, op, collection, api_cards):

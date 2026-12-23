@@ -436,17 +436,18 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         condition: Annotated[str, Field(description="Mint, Near Mint, Excellent, Good, Light Played, Played, Poor")] = "Near Mint",
         language: Annotated[str, Field(description="EN, DE, FR, IT, ES, PT, JP, KR, ...")] = "EN",
         first_edition: bool = False,
-        storage_location: Annotated[Optional[str], Field(description="Existing storage; default: none")] = None,
+        storage_location: Annotated[Optional[str], Field(description="Existing storage")] = None,
         image_id: Optional[int] = None,
         variant_id: Optional[str] = None,
         exact_code: bool = False,
+        not_in_catalog: bool = False,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Add copies of a card printing to a collection. Take set_code and rarity from catalog_get_card:
-        unlisted printings only warn. exact_code: no letters on the card."""
+        """Add copies of a printing, with set_code and rarity as in catalog_get_card.
+        exact_code: no letters on the card."""
         body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
                 "condition": condition, "language": language, "first_edition": first_edition,
-                "storage_location": storage_location, "image_id": image_id, "variant_id": variant_id, "exact_code": exact_code or None}
+                "storage_location": storage_location, "image_id": image_id, "variant_id": variant_id, "exact_code": exact_code or None, "not_in_catalog": not_in_catalog or None}
         r = await call("POST", f"/collections/{seg(collection)}/cards", json={k: v for k, v in body.items() if v is not None},
                        request_id=request_id)
         return changed(r, f"Added {quantity}x {card_id} {set_code} {rarity} to {collection}",
@@ -465,12 +466,13 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         storage_location: Optional[str] = None,
         variant_id: Optional[str] = None,
         exact_code: bool = False,
+        not_in_catalog: bool = False,
     ) -> Dict[str, Any]:
         """DESTRUCTIVE when lowering (removes copies; ask the user first): set the quantity of one entry
         (printing, condition, language, edition, storage); no storage_location means the copies in none."""
         body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
                 "condition": condition, "language": language, "first_edition": first_edition,
-                "storage_location": storage_location, "variant_id": variant_id, "exact_code": exact_code or None}
+                "storage_location": storage_location, "variant_id": variant_id, "exact_code": exact_code or None, "not_in_catalog": not_in_catalog or None}
         r = await call("PATCH", f"/collections/{seg(collection)}/cards/{seg(card_id)}",
                        json={k: v for k, v in body.items() if v is not None})
         return changed(r, f"Set {card_id} {set_code} {rarity} to {quantity} in {collection}",

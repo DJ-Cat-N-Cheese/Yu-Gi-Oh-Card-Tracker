@@ -1,6 +1,6 @@
 import type { components } from "../../api/schema";
 import { stacksOfPrinting } from "../../data/copies";
-import { groupOf, type Library, printingName } from "../../data/library";
+import { groupOf, isMissing, type Library, printingName } from "../../data/library";
 import type { Result } from "../../data/query/evaluate";
 import { codeForLanguage, splitSetCode, withoutRegion } from "../../data/setCodes";
 import { counted } from "../../ui/Figures";
@@ -74,7 +74,7 @@ export function addOperation(library: Library, printing: number, copies: NewCopi
   const card = printings.card[printing]!;
   const known = printingName(library, printing);
   return {
-    op: "add" as const, card_id: cards.id[card]!, set_code: codeForLanguage(known.code, copies.language, vocabulary.regions), exact_code: true, rarity: rarity ?? known.rarity,
+    op: "add" as const, card_id: cards.id[card]!, set_code: codeForLanguage(known.code, copies.language, vocabulary.regions), exact_code: true, not_in_catalog: rarity !== undefined || isMissing(library, printing), rarity: rarity ?? known.rarity,
     image_id: known.image ?? cards.images[card]![0] ?? null, quantity, language: copies.language,
     condition: copies.condition as Schemas["EntryRefModel"]["condition"], first_edition: copies.firstEdition, storage_location: copies.storage,
   };
@@ -133,7 +133,7 @@ export function changeOperations(library: Library, stacks: readonly number[], { 
     const old = library.stacks.code[stack]!;
     const code = changes.language ? codeForLanguage(old, changes.language, vocabulary.regions) : old;
     const { rarity, image } = printingName(library, printing);
-    return [{ op: "edit", entry, changes, ...(code !== old && { printing: { set_code: code, exact_code: true, rarity, image_id: image ?? cards.images[printings.card[printing]!]![0] ?? null } }) }];
+    return [{ op: "edit", entry, changes, ...(code !== old && { printing: { set_code: code, exact_code: true, not_in_catalog: isMissing(library, printing), rarity, image_id: image ?? cards.images[printings.card[printing]!]![0] ?? null } }) }];
   });
 }
 
