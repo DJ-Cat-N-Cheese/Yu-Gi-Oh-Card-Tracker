@@ -26,6 +26,7 @@ from src.services.ledger.model import NEVER_ARRIVED, ItemRef, Line, Transaction
 from src.services.ledger.money import BASE_CURRENCY, convert, parse_amount, parse_rate, portion
 from src.services.ledger.results import extra_shares
 from src.services.ledger.service import ORDER_CHANGES, ORDER_TIMES, Amount, Complete, ConflictError, Draft, LedgerService, NotFoundError, Outcome, TransactionInput, _describe, check_revision, with_revision
+from src.services.order_copies import with_price
 from src.services.order_times import Moments, OrderTimes, corrected, moments_of
 from src.services.sellers import Sellers
 from src.services.purchase_models import PurchaseItem, PurchaseOrder
@@ -125,6 +126,8 @@ class Entry:
     other: int = 0
     postage_received: int = 0  # paid by the buyer of a sale
     stated: Optional[int] = None  # the total somebody entered, if it is not the sum of the parts
+    prices_given: int = 0  # copies that were there before the import and have its price; only :meth:`MoneyEntries.with_cards` knows it
+    prices_changed: int = 0  # the same, but somebody changed their price since
     moments: Moments = field(default_factory=Moments)  # purchases: ordered, paid, sent, arrived
     cost: Optional[int] = None  # sales and losses, base cents; None: not known for every copy
     result: Optional[int] = None
@@ -360,7 +363,23 @@ class MoneyEntries:
             _, shares = self.purchases.brought(entry.id)
             for line in entry.lines:
                 line.removable = sum(copies for one, _, copies in shares if one.id == line.id) if shares else line.quantity - line.never_came if line.added else 0
+            entry.prices_given, entry.prices_changed = self._prices(entry.id)
         return entry
+
+    def _prices(self, entry_id: str) -> Tuple[int, int]:
+        """Copies that were there before the import and still have its price, and those whose price was changed since."""
+        still = changed = 0
+        files: Dict[str, Optional[Collection]] = {}
+        for one in self.purchases.prices_given(entry_id):
+            if one.file not in files:
+                try:
+                    files[one.file] = operations.operations.store.load_collection(one.file)
+                except (OSError, ValueError):
+                    files[one.file] = None
+            collection = files[one.file]
+            has = collection is not None and with_price(collection, one) is not None
+            still, changed = still + one.copies * has, changed + one.copies * (not has)
+        return still, changed
 
     def uses(self, entry: Entry) -> List[Use]:
         """What keeps copies of this purchase. Losses reported for the order belong to it, but are named too."""

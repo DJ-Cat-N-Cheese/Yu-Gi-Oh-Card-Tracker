@@ -23,7 +23,7 @@ from src.core.file_locks import lock_for
 from src.services import operations
 from src.services.ledger.model import ItemRef, Line, Transaction
 from src.services.ledger.service import ORDER_CHANGES, ORDER_TIMES, ConflictError, Draft, LedgerService, Outcome, fingerprint, ledger_service
-from src.services.order_copies import Put, is_imported, of_lines, placed
+from src.services.order_copies import Given, Put, given, is_imported, of_lines, placed
 from src.services.purchase_models import (  # noqa: F401 - names used by callers of this module
     CONDITIONS, PLATFORMS, DuplicateOrderError, PurchaseItem, PurchaseOrder, PurchaseOrderInput, order_fingerprint,
 )
@@ -353,6 +353,11 @@ class PurchasesService:
                 return None, []
             lots = {lot.id: lot for lot in book.lots.values() if lot.transaction_id == tx.id}
         return tx, of_lines(tx, lots, placed(operations.operations, tx, order_id))
+
+    def prices_given(self, order_id: str) -> List[Given]:
+        """Prices that the import of this order gave to copies which were in the collection before."""
+        tx = self.ledger.records("tx", Transaction).get(order_id)
+        return given(operations.operations, tx) if tx is not None and is_imported(tx) else []
 
     def add_attachment(self, order_id: str, filename: str, content: bytes) -> PurchaseOrder:
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(filename or "order.pdf"))[:80] or "order.pdf"

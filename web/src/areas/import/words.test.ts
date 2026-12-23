@@ -74,7 +74,7 @@ test("a line says which of its cards are there already", () => {
   expect(foundWords({ ...row, found: 2, unpriced: 0, places: [{ storage: null, copies: 1 }, { storage: "Binder A", copies: 1 }] }, there)).toBe("2 of 2 found in Binder A and no storage, with a price already");
   expect(foundWords({ ...row, found: 0, unpriced: 0, places: [] }, there)).toBe("Not found");
   expect(foundWords({ ...row, found: 0, similar: 2, places: [] }, there)).toBe("Not found, but 2 with another condition, language or edition");
-  const unclear = { ...row, found: 2, unpriced: 0, places: [], choose: [{ storage: null, copies: 2 }, { storage: "Box", copies: 5 }] };
+  const unclear = { ...row, found: 2, unpriced: 0, places: [], choose: [{ storage: null, position: null, copies: 2 }, { storage: "Box", position: null, copies: 5 }] };
   expect(foundWords(unclear, { ...there, overwrite_prices: true })).toBe("2 of 2 found in Box or no storage. Which ones are they?");
   expect(foundWords(unclear, there)).toBe("2 of 2 found in Box or no storage, with a price already");
   expect(foundWords({ ...row, there: 0 }, there)).toBe("");

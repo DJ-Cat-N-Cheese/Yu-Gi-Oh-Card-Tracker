@@ -171,6 +171,10 @@ export function foundWords(row: Pick<ImportRow, "there" | "found" | "places" | "
   return row.similar > 0 ? `${found}, but ${number(row.similar)} with another condition, language or edition` : found;
 }
 
+/** Where one stack of a card lies. The slot is only named where the storage holds several. */
+export const spotWords = ({ storage, position }: Pick<ImportRow["choose"][number], "storage" | "position">): string =>
+  `${storage ?? "no storage"}${position === null ? "" : position === "" ? ", no slot" : `, slot ${position}`}`;
+
 /** What came instead of what the order names, what was not there, and the money that came back. For copies that are missing the money stands beside the row. */
 export function changeWords(row: Had & Pick<ImportRow, "was" | "added" | "note" | "not_received" | "refunded_on" | "quantity" | "unit_amount" | "currency">): string {
   const { was, not_received: lost, quantity } = row;

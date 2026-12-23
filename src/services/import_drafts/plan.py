@@ -18,7 +18,7 @@ from src.core.stack_cost import entry_cost
 from src.services.import_drafts.model import ORDERS, Draft, Row
 from src.services.import_drafts.reader import product_type
 from src.services.import_drafts.stacks import (WORDS, RateBasis, StackKey, UsedRate, differences, euros, fill_in, kept_values, other_values, partly_said, rate_of,
-                                               replaced, without_rate)
+                                               replaced, slot, without_rate)
 from src.services.ledger.model import ItemRef
 from src.services.ledger.money import BASE_CURRENCY, MoneyError, portion, split
 from src.services.sealed.products import ProductInput, SealedProduct
@@ -27,6 +27,9 @@ from src.services.sealed.yugioh import GAME, CardInput
 Status = Literal["new", "adds_to_existing", "changes", "skipped", "needs_decision", "unread", "saved"]
 STATUSES = ("new", "adds_to_existing", "changes", "skipped", "needs_decision", "unread", "saved")
 UNRESOLVED = ("needs_decision", "unread")
+
+
+Spot = Tuple[Optional[str], Optional[str], int]  # storage, slot (None: there is only one stack; "": the one without a slot), copies
 
 
 @dataclass
@@ -48,7 +51,8 @@ class RowPlan:
     unpriced: int = 0  # of those, nobody has said what they cost
     similar: int = 0  # if some were not found: copies of the same printing in another condition, language, edition or storage
     places: List[Tuple[Optional[str], int]] = field(default_factory=list)  # storage and copies of ``found``
-    choose: List[Tuple[Optional[str], int]] = field(default_factory=list)  # the rest has a price and can be in one of these: storage, copies
+    choose: List[Spot] = field(default_factory=list)  # the rest has a price and can be in one of these
+    others: List[Spot] = field(default_factory=list)  # one place was taken because it has just as many; these have some too
     take: Dict[int, Tuple[int, int]] = field(default_factory=dict)  # by ``id`` of an entry: copies without and with a price
     replaces: int = 0  # so many get another price if prices are replaced
     there: int = 0  # they are not added: they get their price and date
@@ -240,7 +244,8 @@ class _Planner:
     def __init__(self, draft: Draft, state: State) -> None:
         self.draft, self.state, self.options = draft, state, draft.options
         self.stacks: Dict[StackKey, int] = Counter()
-        self.new_prices = 0  # copies that a purchase gives a price to, which can be a part of their stack
+        self.new_prices = 0  # copies that get a price as a part of their stack
+        self.parts: set = set()  # the stacks of these
         self.prices: Dict[StackKey, List[Any]] = defaultdict(list)
         self.stack_rows: Dict[StackKey, List[RowPlan]] = defaultdict(list)  # replace and prices_only: one result per stack
         self.entries: Dict[StackKey, List[CollectionEntry]] = defaultdict(list)  # as they are now; shared, never changed
@@ -354,9 +359,16 @@ class _Planner:
         """Rows about the same stack get one common result, once all of them are known."""
         plans = list(plans)
         if self.options.mode in ("add", "prices_only"):
-            # Rows of a purchase share the copies among them. Otherwise each row speaks for the whole stack.
-            shared = self.options.record_purchase
-            for rows in () if shared else self.stack_rows.values():
+            # Rows that name their copies share them. Any other row speaks for the whole stack.
+            for rows in self.stack_rows.values():
+                whole = [plan for plan in rows if not self.names_copies(plan.row)]
+                if not whole:
+                    continue
+                if len(whole) < len(rows):
+                    for plan in rows:
+                        plan.status = "needs_decision"
+                        plan.reason = "One row says how many of these copies are meant and another speaks for all of them; say it for both, or leave one out."
+                    continue
                 for said in ({p.row.unit_amount for p in rows}, {p.row.market_amount for p in rows}, {self.date(p.row) for p in rows}):
                     if len(said - {None}) > 1:
                         for plan in rows:
@@ -405,6 +417,13 @@ class _Planner:
         said = row.there if row.there is not None else row.arrived if self.options.mode == "prices_only" else 0
         return min(said, row.arrived) if self.options.mode in ("add", "prices_only") else 0
 
+    def names_copies(self, row: Row) -> bool:
+        """Whether the price is about so many copies, and not about each one that is there."""
+        return self.options.record_purchase or row.there is not None or row.priced_quantity is not None
+
+    def spot(self, key: StackKey, entry: CollectionEntry) -> Tuple[Optional[str], Optional[str]]:
+        return key[5], None if len(self.entries[key]) == 1 else slot(entry) or ""
+
     def same_copies(self, row: Row) -> List[StackKey]:
         return [key for key in self.alike[self.key(row, None)[:5]] if row.storage in (None, key[5]) and self.before.get(key)]
 
@@ -419,32 +438,46 @@ class _Planner:
             cost = entry_cost(entry).priced
             return (cost if priced else entry.quantity - cost) - claims[id(entry), priced]
 
-        def take(among: List[StackKey], priced: bool) -> int:
+        stacks = [(key, entry) for key in keys for entry in self.entries[key]]
+
+        def take(among: List[Tuple[StackKey, CollectionEntry]], priced: bool) -> int:
             missing = left
-            for key in among:
-                for entry in self.entries[key]:
-                    count = min(missing, free(entry, priced))
-                    claims[id(entry), priced] += count
-                    missing, places[key] = missing - count, places[key] + count
-                    if out.there and count:
-                        took = out.take.get(id(entry), (0, 0))
-                        out.take[id(entry)] = (took[0], count) if priced else (count, took[1])
-                        out.replaces += count if priced and price is not None and entry_cost(entry).unit != price else 0
+            for key, entry in among:
+                count = min(missing, free(entry, priced))
+                claims[id(entry), priced] += count
+                missing, places[key] = missing - count, places[key] + count
+                if out.there and count:
+                    took = out.take.get(id(entry), (0, 0))
+                    out.take[id(entry)] = (took[0], took[1] + count) if priced else (count, took[1])
             return missing
 
-        whole, left = left, take(keys, False)
+        whole, left = left, take(stacks, False)
         out.unpriced = whole - left
-        if row.place is not None:  # said by a person: of those that have a price, the ones there
-            left = take([key for key in keys if (key[5] or "") == row.place], True)
-        others = {key: count for key in keys if (count := sum(free(entry, True) for entry in self.entries[key]))}
-        exact = [key for key, count in others.items() if count == left]
+        for place in row.place or ():  # said by a person: of those that have a price, the ones there
+            left = take([(key, entry) for key, entry in stacks if key[5] == place.storage and place.position in (None, slot(entry) or "")], True)
+        others: Dict[Tuple[Optional[str], Optional[str]], int] = Counter()
+        for key, entry in stacks:
+            others[self.spot(key, entry)] += free(entry, True)
+        others = {spot: count for spot, count in others.items() if count}
+        exact = [spot for spot, count in others.items() if count == left]
         if left and others:
             if sum(others.values()) <= left or len(others) == 1:
-                left = take(list(others), True)
+                left = take(stacks, True)
             elif len(exact) == 1:
-                left = take(exact, True)
+                left = take([one for one in stacks if self.spot(*one) == exact[0]], True)
+                out.others = [(*spot, count) for spot, count in others.items() if spot != exact[0]]
             else:
-                out.choose, left = [(key[5], count) for key, count in others.items()], 0
+                out.choose, left = [(*spot, count) for spot, count in others.items()], 0
+        if row.priced_quantity is not None and out.there:  # its price covers only some: copies that have one count first
+            covered, taken = row.part(out.there).priced, dict(out.take)
+            for one, (_, has) in taken.items():
+                out.take[one] = 0, min(has, covered)
+                covered -= out.take[one][1]
+            for one, (empty, _) in taken.items():
+                out.take[one] = min(empty, covered), out.take[one][1]
+                covered -= out.take[one][0]
+        if price is not None:
+            out.replaces = sum(out.take.get(id(entry), (0, 0))[1] for _, entry in stacks if entry_cost(entry).unit != price)
         out.found = whole - left
         out.places = [(key[5], count) for key, count in places.items() if count]
         if left:
@@ -493,15 +526,17 @@ class _Planner:
 
     def fill_in(self, plan: RowPlan) -> None:
         """Say what a row sets, and keep it for saving."""
-        row, keys, bought = plan.row.part(plan.there), self.places[plan.row.id], self.options.record_purchase
+        row, keys, bought = plan.row.part(plan.there), self.places[plan.row.id], self.names_copies(plan.row)
         copies = {key: self.after.get(key) or [entry.model_copy() for entry in self.entries[key]] for key in keys}
         now = [entry for key in keys for entry in self.entries[key]]
         done = fill_in(self.draft, row, [entry for entries in copies.values() for entry in entries], now, [plan.take.get(id(entry), (0, 0)) for entry in now] if bought else None)
         found = f"{plan.found} of {_count(row.arrived)} found. " if bought and plan.found < row.arrived else ""
         no_day = f" {'The others get no date' if done.date else 'No date'}: equal copies in one place share one." if done.not_dated else ""
-        self.new_prices += done.price if bought else 0
+        if bought and row.unit_amount is not None:
+            self.new_prices += done.price
+            self.parts.update(keys)
         if bought and plan.choose and self.options.overwrite_prices:
-            no_day = f" The price of {_count(row.arrived - sum(map(sum, plan.take.values())))} is kept: choose which ones are meant.{no_day}"
+            no_day = f" The price of {_count(row.priced - sum(map(sum, plan.take.values())))} is kept: choose which ones are meant.{no_day}"
         if not done.price and not done.date:
             plan.status = "skipped" if not plan.added else plan.status
             says = plan.reason
@@ -743,7 +778,7 @@ def _saves(draft: Draft, planner: _Planner, rows: List[RowPlan], counts: Dict[st
     out.lost_prices, out.prices = _lost_prices(draft, rows), len(planner.revalued)
     out.rates = _rates_used(draft, rows)
     if options.mode in ("add", "prices_only"):
-        out.new_prices = planner.new_prices if options.record_purchase else sum(entry.quantity for key in planner.revalued for old, entry in zip(planner.entries[key], planner.after[key])
+        out.new_prices = planner.new_prices + sum(entry.quantity for key in planner.revalued if key not in planner.parts for old, entry in zip(planner.entries[key], planner.after[key])
                              if entry_cost(old) != entry_cost(entry))
     if options.mode == "replace":
         named = {key[5] for key, count in planner.replaced.items() if count} | planner.listed_storages

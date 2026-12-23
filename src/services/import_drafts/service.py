@@ -22,7 +22,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import date as date_type
 from datetime import datetime, timezone
-from typing import AbstractSet, Any, Callable, ContextManager, Dict, Iterator, List, Literal, NamedTuple, Optional, Set, Tuple
+from typing import AbstractSet, Annotated, Any, Callable, ContextManager, Dict, Iterator, List, Literal, NamedTuple, Optional, Set, Tuple, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -37,7 +37,7 @@ from src.services.exchange_rates import exchange_rates, is_close
 from src.services.import_drafts import prices_paid
 from src.services.import_drafts.deleted_orders import KnownAgain, known_again
 from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
-from src.services.import_drafts.model import ORDERS, Draft, Kind, Mode, Options, Order, OrderAmount, Ordered, Printing, Row, RowKind
+from src.services.import_drafts.model import ORDERS, Draft, Kind, Mode, Options, Order, OrderAmount, Ordered, Place, Printing, Row, RowKind
 from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, card_input, make_plan, only_rates_differ, question_of
 from src.services.import_drafts.reader import UnreadableSource, printings, read_source, table_lines
 from src.services.importers.resolver import VariantResolver
@@ -129,6 +129,16 @@ class PrintingChoice(_Input):
     variant_id: str
 
 
+class PlaceChoice(BaseModel):
+    """One of `choose` or `others`; `copies` may stay in it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    storage: Optional[str] = Field(None, max_length=200)
+    position: Optional[str] = Field(None, max_length=200, description="The slot, '': without one. null: any")
+    copies: Optional[int] = None
+
+
 class RowChange(_Input):
     """Correct a row. Fields left out stay as they are."""
 
@@ -152,7 +162,9 @@ class RowChange(_Input):
     cancelled: Optional[int] = Field(None, ge=0)
     there: Optional[int] = Field(None, ge=0, description="Of an order whose cards are partly in the collection already: so many copies of this row are there and only get "
                                                        "price and date; the others are added. null: as `mode` says (add: none, prices_only: all)")
-    place: Optional[str] = Field(None, max_length=200, description="Which of the copies that have a price are meant, if `choose` names several: those of this storage, '': those in none")
+    place: Union[None, Annotated[str, Field(max_length=200)], Annotated[List[PlaceChoice], Field(min_length=1, max_length=20)]] = Field(None, description=(
+        "Which of the copies that have a price are meant, if `choose` or `others` names several: the entries of these, the first one's copies first. Or the name of one storage, '': those in none"))
+    place_too: Optional[PlaceChoice] = Field(None, description="One more place, after those that `place` named")
     refunded: Optional[Amount] = Field(None, description="Money back for this row; null: none")
     refunded_on: Optional[date_type] = Field(None, description="The day it came back; null: the day of the order")
     sent: Optional[Literal["changed", "replaced"]] = Field(None, description="The other values say what the seller sent, and the row was read rightly. changed: the "
@@ -936,7 +948,10 @@ class ImportDraftService:
                 raise ValueError(f"row {row.id}: only of cards it can be said that they are there already")
             row.there = data.there
         if "place" in given:
-            row.place = data.place
+            row.place = [Place(storage=data.place or None)] if isinstance(data.place, str) else data.place and [Place(storage=one.storage or None, position=one.position) for one in data.place]
+        if data.place_too is not None:
+            one = Place(storage=data.place_too.storage or None, position=data.place_too.position)
+            row.place = [*(place for place in row.place or () if place != one), one]
         values: Dict[str, Any] = {}
         for name in ("kind", "name", "quantity"):
             if getattr(data, name) is not None:

@@ -7,14 +7,14 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Dict, Iterator, List, Literal, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterator, List, Literal, Optional, Set, Tuple
 
 from src.services.import_drafts.model import Draft
 from src.services.ledger.journal import Journal
 from src.services.ledger.model import Transaction
 from src.services.ledger.service import COMBINED
 from src.services.operations import Operations
-from src.services.order_copies import is_imported, placed
+from src.services.order_copies import given, is_imported, placed
 from src.services.purchase_orders import KIND, OrderRecord
 from src.services.sellers import same_seller, same_site
 
@@ -109,22 +109,5 @@ def _left(one: _Deleted, done: Dict[str, Dict[str, Any]], operations: Operations
         return "all", files
     if not puts and not entered:  # it brought none: it was entered for cards that were there already
         return "all", files
-    return ("some" if result.get("warnings") or _gave_prices(tx, done.values(), operations) else "none"), files
-
-
-def _gave_prices(tx: Optional[Transaction], rows: Sequence[Dict[str, Any]], operations: Operations) -> bool:  # type: ignore[type-arg]
-    """Whether its import also found copies that were there before. These stay when the order is deleted with its cards."""
-    for row in rows:
-        if tx is None or row["name"] != "import" or row["undone"] or (row["result"] or {}).get("transaction_id") != tx.id:
-            continue
-        for stack in operations._full(row["id"])["stacks"]:
-            before, after = stack["before"], stack["after"]
-            if before and after and _priced(after) - _priced(before) > (after.get("quantity") or 0) - (before.get("quantity") or 0):
-                return True
-    return False
-
-
-def _priced(stack: Dict[str, Any]) -> int:
-    if not stack.get("purchase_price"):
-        return 0
-    return stack.get("quantity") or 0 if stack.get("priced_quantity") is None else stack["priced_quantity"]
+    # Copies that were there before and only got their price from it stay in any case.
+    return ("some" if result.get("warnings") or tx is not None and given(operations, tx) else "none"), files

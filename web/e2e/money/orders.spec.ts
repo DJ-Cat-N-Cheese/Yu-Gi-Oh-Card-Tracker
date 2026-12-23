@@ -123,6 +123,32 @@ test("a deleted order whose cards stayed is known again, and its cards come twic
   expect(await copiesIn(page, file)).toBe(4);
 });
 
+test("deleting an order offers to take back the prices it gave to cards that were there", async ({ page }) => {
+  await openSignedIn(page, "/import");
+  const own = { card_id: 1171, set_code: "DS21-EN171", rarity: "Ultra Rare", variant_id: "v171-0", image_id: 1171, first_edition: true };
+  const file = await ownFile(page, "Prices", [{ ...own, quantity: 3 }]);
+  const prices = async () => JSON.stringify(await send(page, "GET", `/collections/${encodeURIComponent(file)}`)).match(/"(purchase_price|priced_quantity)":[^,}]*/g);
+  const before = await prices();
+  const reference = numbered();
+  const id = await makeImport(page, file, purchase(reference, ownName("Kartenhaus Nord"), "arrived"), { mode: "prices_only" });
+  await send(page, "PATCH", `/imports/${id}/rows/2`, { exclude: true });
+  await page.goto(`/import/${id}`);
+  await page.getByRole("button", { name: /^Fill in prices for 2 cards/ }).filter({ visible: true }).first().click();
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+  expect(await prices()).not.toEqual(before);
+  const [entry] = (await entriesOf(page, reference)).entries;
+  await page.goto(`/money/purchases/${entry!.id}`);
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  const window = page.getByRole("dialog", { name: "Delete this order?" });
+  const back = window.getByRole("switch", { name: "Take back the price it gave to 2 copies you had before" });
+  await expect(back).not.toBeChecked();
+  await expectAccessible(page);
+  await back.click();
+  await window.getByRole("button", { name: "Delete order" }).click();
+  await expect(window).toHaveCount(0);
+  await expect.poll(prices).toEqual(before);
+});
+
 test("the same order again brings its new dates, and never its cards", async ({ page }) => {
   await openSignedIn(page, "/import");
   const file = await ownFile(page, "Again");
