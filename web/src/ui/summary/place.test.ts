@@ -17,10 +17,22 @@ test("in a small window it is never too low to read, and stays in the window bel
   for (const [height, top, bottom] of [[420, 70, 400], [420, 90, 440], [420, -20, 380], [420, 60, 412], [600, 100, 560]] as const) {
     windowOf(500, height);
     const place = placeAt(card(top, bottom), 250);
-    expect(place.maxHeight).toBeGreaterThanOrEqual(280);
+    expect(place.maxHeight).toBeGreaterThanOrEqual(160);
     const [from, to] = reach(height, place);
     expect(from).toBeGreaterThanOrEqual(68);
     expect(to).toBeLessThanOrEqual(height - 12);
+  }
+});
+
+test("a line is never covered, so the next lines can still be reached", () => {
+  for (const [width, height] of [[460, 360], [700, 480]] as const) {
+    windowOf(width, height);
+    for (let top = 60; top + 64 < height; top += 20) {
+      const place = placeAt({ left: 16, right: width - 16, top, bottom: top + 64 }, 200);
+      const [from, to] = reach(height, place);
+      expect(from! >= top + 64 || to! <= top).toBe(true);
+      expect(place.maxHeight).toBeGreaterThanOrEqual(100);
+    }
   }
 });
 

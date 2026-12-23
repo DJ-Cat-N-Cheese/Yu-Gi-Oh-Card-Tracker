@@ -49,13 +49,14 @@ def world(tmp_path, monkeypatch):
     async def all_sets():
         return sets
 
+    monkeypatch.setattr(offline_pictures.ygo_api, "SETS_FILE", str(tmp_path / "cards.json"))
     monkeypatch.setattr(ygo_service, "load_card_database", load)
     monkeypatch.setattr(ygo_service, "get_all_sets_info", all_sets)
     world = SimpleNamespace(asked=[], answers={}, waits=[], free=50_000_000_000, tmp=tmp_path, cards=cards, jobs=JobService(), on_ask=lambda url: None)
 
     class Client:
-        def __init__(self, user_agent):
-            assert user_agent.startswith("OpenYuGi")
+        def __init__(self, user_agent, allowed):
+            assert allowed(SITE) and not allowed("https://example.com/1.jpg") and user_agent.startswith("OpenYuGi")
 
         async def get(self, url, params=None, max_bytes=0):
             world.asked.append(url.removeprefix(SITE + "/"))
@@ -106,7 +107,7 @@ def test_it_says_the_size_loads_only_what_is_missing_and_then_all_is_here(world)
     (world.tmp / "images" / "1.jpg").write_bytes(b"here")
     (world.tmp / "images" / "2_high.jpg").write_bytes(b"")  # an empty one is none
     before = size()
-    assert before["pictures"] == 6 and before["bytes"] == 2 * offline_pictures.SMALL + offline_pictures.SET + 3 * offline_pictures.LARGE
+    assert before["has_lists"] and before["pictures"] == 6 and before["bytes"] == 2 * offline_pictures.SMALL + offline_pictures.SET + 3 * offline_pictures.LARGE
     assert before["seconds"] == round(6 * (sources.SOURCES["ygoprodeck"].pause + offline_pictures.ANSWER_SECONDS))
     assert before["needed_bytes"] == before["bytes"] + offline_pictures.SPARE and world.asked == []  # asking for the size loads nothing
     job = run(world)
@@ -173,13 +174,68 @@ def test_a_site_that_goes_on_refusing_is_left_alone(world):
 
 def test_errors_of_single_pictures_do_not_end_it(world):
     world.answers["cards_small/1.jpg"] = ConnectionError("gone")  # both times
-    world.answers["cards_small/2.jpg"] = [b"<html>Please sign in to this network", picture()]
+    world.answers["cards_small/2.jpg"] = b"<html>Please sign in to this network"
     world.answers["cards_small/3.jpg"] = status(404)
     job = run(world)
-    assert (job.state, dict(job.counts), job.done) == ("done", {"loaded": 5, "without": 1, "failed": 1}, 7), job.error
+    assert (job.state, dict(job.counts), job.done) == ("done", {"loaded": 4, "without": 2, "failed": 1}, 7), job.error
     assert world.asked.count("cards_small/1.jpg") == 2 and not (world.tmp / "images" / "3.jpg").exists()
-    assert size()["pictures"] == 1  # what no source has is not asked for again for some weeks, the failed one is
-    assert max(world.waits) <= 60
+    # What no source has is not asked for again for some weeks. The failed one is, and the one that was unreadable.
+    assert (size()["pictures"], size()["not_available"]) == (2, 1)
+    assert world.waits == [10]  # for the one without an answer
+
+
+def many(world, monkeypatch, number=30):
+    """So many more cards with small pictures that the source does not have, before the large ones."""
+    monkeypatch.setattr(offline_pictures, "MOST_MISSING", 5)
+    for one in range(100, 100 + number):
+        card = make_card(one, f"Fictional Card {one}")
+        card.card_images[0].image_url, card.card_images[0].image_url_small = "", f"{SITE}/cards_small/{one}.jpg"
+        world.cards.append(card)
+        world.answers[f"cards_small/{one}.jpg"] = status(404)
+
+
+@pytest.mark.parametrize("nothing", [status(404), b"<html>Please sign in to this network"])
+def test_a_source_that_has_nothing_any_more_ends_it_and_nothing_is_noted(world, monkeypatch, nothing):
+    many(world, monkeypatch)
+    before = size()["pictures"]
+    world.on_ask = lambda url: world.answers.update({name: nothing for name in [*ALL, *world.answers]}) if len(world.asked) > 3 else None
+    job = run(world)
+    assert job.state == "failed" and "YGOPRODeck had none of the last 5 pictures" in job.error and world.waits == []
+    assert len(world.asked) == 3 + 5 + 1  # that one more is a picture that came before
+    assert (size()["pictures"], size()["not_available"]) == (before - 3, 0)
+
+
+def test_many_that_are_really_missing_do_not_stop_it(world, monkeypatch):
+    many(world, monkeypatch, 12)
+    world.answers["sets/AAA.jpg"] = status(404)
+    job = run(world)
+    assert (job.state, dict(job.counts)) == ("done", {"loaded": 6, "without": 13}), job.error
+    assert (size()["pictures"], size()["not_available"]) == (0, 13)
+
+
+def test_a_picture_that_is_somewhere_else_is_left_out_without_waiting(world):
+    world.answers["cards/2.jpg"] = image_sync.WrongAddress("Refusing to load from example.com")
+    job = run(world)
+    assert (job.state, dict(job.counts), world.waits) == ("done", {"loaded": 6, "without": 1}, [])
+    assert size()["pictures"] == 1
+
+
+def test_a_tiny_picture_is_not_kept(world):
+    world.answers["cards_small/2.jpg"] = picture(1, 1)
+    world.answers["cards/2.jpg"] = picture(60, 90)
+    assert run(world).counts["without"] == 2 and not list((world.tmp / "images").glob("2*"))
+
+
+def test_the_size_does_not_load_the_list_of_sets(world, monkeypatch):
+    monkeypatch.setattr(offline_pictures.ygo_api, "SETS_FILE", str(world.tmp / "none.json"))
+
+    async def never():
+        raise AssertionError("asked")
+
+    with monkeypatch.context() as only_here:
+        only_here.setattr(ygo_service, "get_all_sets_info", never)
+        assert (size()["pictures"], size()["has_lists"]) == (6, False)
+    assert run(world).counts["loaded"] == 7  # but the start does
 
 
 def test_the_disk_is_never_filled(world):

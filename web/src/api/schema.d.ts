@@ -15241,6 +15241,16 @@ export interface components {
              */
             pictures: number;
             /**
+             * Not Available
+             * @description Missing too, but no source had them lately; not asked for again for three weeks
+             */
+            not_available: number;
+            /**
+             * Has Lists
+             * @description False: the list of cards or of sets is not here, so more may be missing
+             */
+            has_lists: boolean;
+            /**
              * Bytes
              * @description Their size, estimated
              */

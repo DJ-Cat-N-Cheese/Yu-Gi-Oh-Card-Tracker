@@ -1,7 +1,7 @@
 import "./CardSummaries.css";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { type CSSProperties, type FocusEvent, type PointerEvent, type ReactNode, type SyntheticEvent, useEffect, useEffectEvent, useRef, useState } from "react";
+import { type CSSProperties, type FocusEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { largePicture } from "../../data/addresses";
@@ -15,6 +15,7 @@ const WAIT_MS = 400; // as the tooltips
 const NEXT_MS = 100;
 /** To get from the card to its summary. */
 const LEAVE_MS = 250;
+const PRESS_PX = 6; // a hand is never quite still
 
 /** What a page of the collection says about a card. */
 const inCollection = loadLater(() => import("./CollectionWords"));
@@ -39,7 +40,7 @@ interface Shown {
 /**
  * Around elements with `data-card`: the mouse resting on one, or the keyboard, shows what the card is and does. The
  * mouse can go into the summary, to scroll or to mark its text. Only for the eyes and without anything to press;
- * pressing the card opens the same. A finger never sees it.
+ * pressing the card opens the same, also where the summary lies over it in a small window. A finger never sees it.
  */
 export function CardSummaries({ library, renderWords, prices = true, copiesOf, children }: CardSummariesProps) {
   const [shown, setShown] = useState<Shown>();
@@ -51,6 +52,7 @@ export function CardSummaries({ library, renderWords, prices = true, copiesOf, c
   const done = useRef<HTMLElement>(undefined); // it was pressed or closed: nothing more until the mouse has left it
   const inside = useRef(false); // the mouse is in the summary
   const marks = useRef(false); // and marks text there
+  const began = useRef<{ x: number; y: number; hadMarks: boolean }>(undefined); // where it was pressed there
   const lastKey = useRef("");
   const { module: collection } = inCollection.useLater(shown !== undefined && !renderWords);
 
@@ -105,6 +107,21 @@ export function CardSummaries({ library, renderWords, prices = true, copiesOf, c
   const pressed = () => {
     done.current = near.current?.element;
     hide();
+  };
+  /** A plain press where the summary lies over its own card is meant for the card. Marking text, or ending that, is not. */
+  const through = (event: ReactMouseEvent<HTMLElement>) => {
+    event.stopPropagation();
+    const { clientX: x, clientY: y, currentTarget: summary } = event;
+    const from = began.current;
+    const card = open.current?.closest("li") ?? open.current;
+    if (!card || !from || from.hadMarks || !getSelection()!.isCollapsed || Math.hypot(x - from.x, y - from.y) > PRESS_PX) return;
+    const below = document.elementsFromPoint(x, y).find((one) => !summary.contains(one));
+    if (!below || !card.contains(below)) return;
+    done.current = open.current;
+    near.current = undefined;
+    hide();
+    const { ctrlKey, metaKey, shiftKey, altKey } = event;
+    below.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window, detail: 1, clientX: x, clientY: y, ctrlKey, metaKey, shiftKey, altKey }));
   };
   const focus = ({ target }: FocusEvent) => {
     // Closing the window of a card puts the keyboard back on it, which is not asking for the same again.
@@ -167,9 +184,13 @@ export function CardSummaries({ library, renderWords, prices = true, copiesOf, c
           aria-hidden="true"
           style={shown.place}
           onPointerOver={(event) => { event.stopPropagation(); if (!marks.current) enter(); }}
-          onPointerDown={(event) => { event.stopPropagation(); marks.current = true; }}
+          onPointerDown={(event) => {
+            event.stopPropagation();
+            marks.current = true;
+            began.current = { x: event.clientX, y: event.clientY, hadMarks: !getSelection()!.isCollapsed };
+          }}
           onMouseDown={still}
-          onClick={still}
+          onClick={through}
           onFocus={still}
           onBlur={still}
         >

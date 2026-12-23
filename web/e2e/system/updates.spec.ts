@@ -281,7 +281,7 @@ test("everything for offline use: the size first, then progress, stop and go on"
   await withUpdates(page);
   const run = { id: "off-1", kind: "offline_pictures", title: "Offline download", state: "running", step: null, total: 28_714, done: 3_120, counts: { loaded: 3_118, without: 2 }, can_cancel: true, error: null, started_at: at(1), ended_at: null as string | null };
   let jobs: object[] = [];
-  let missing = { pictures: 28_714, bytes: 3_100_000_000, seconds: 18_664, free_bytes: 4_000_000_000, needed_bytes: 4_100_000_000 };
+  let missing = { pictures: 28_714, not_available: 0, has_lists: true, bytes: 3_100_000_000, seconds: 18_664, free_bytes: 4_000_000_000, needed_bytes: 4_100_000_000 };
   let started = 0;
   await page.route("**/api/v1/jobs", (route) => route.fulfill({ json: { jobs } }));
   await page.route("**/api/v1/images/offline", (route) => {
@@ -324,6 +324,17 @@ test("everything for offline use: the size first, then progress, stop and go on"
   await expect(part).toContainText("3,118 loaded, 2 not available");
   await expect(part).toContainText("25,594 pictures missing");
   await seen("stopped");
+  missing = { ...missing, pictures: 0, not_available: 8 };
+  await page.reload();
+  await expect(part).toContainText("Everything available is here. 8 pictures not available.");
+  await expect(part).not.toContainText("All pictures are here");
+  missing = { ...missing, not_available: 0, has_lists: false };
+  await page.reload();
+  await expect(part).toContainText("The list of cards or sets is not loaded yet.");
+  await expect(button).toBeEnabled();
+  missing = { ...missing, pictures: 25_594, not_available: 8, has_lists: true };
+  await page.reload();
+  await expect(part).toContainText("8 pictures not available.");
   await button.click();
   await expect(part).toContainText("3,120 of 28,714");
   expect(started).toBe(2);

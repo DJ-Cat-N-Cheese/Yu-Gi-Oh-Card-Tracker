@@ -54256,6 +54256,16 @@
             "title": "Pictures",
             "description": "Card pictures, small and large, and set pictures that are not here yet"
           },
+          "not_available": {
+            "type": "integer",
+            "title": "Not Available",
+            "description": "Missing too, but no source had them lately; not asked for again for three weeks"
+          },
+          "has_lists": {
+            "type": "boolean",
+            "title": "Has Lists",
+            "description": "False: the list of cards or of sets is not here, so more may be missing"
+          },
           "bytes": {
             "type": "integer",
             "title": "Bytes",
@@ -54279,6 +54289,8 @@
         "type": "object",
         "required": [
           "pictures",
+          "not_available",
+          "has_lists",
           "bytes",
           "seconds",
           "free_bytes",

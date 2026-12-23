@@ -14,6 +14,11 @@ const tile = (page: Page, name: string) => tiles(page).filter({ hasText: name })
 const summary = (page: Page) => page.locator(".card-summary");
 const show = (page: Page, what: RegExp) => page.locator("main label").filter({ hasText: what }).first().click();
 
+const choose = async (page: Page, menu: string, entry: string) => {
+  await page.locator("main").getByRole("button", { name: menu, exact: true }).click();
+  await page.getByRole("menu").getByText(entry, { exact: true }).click();
+};
+
 test("the summary tells about all printings of a card, or about just the one", async ({ page }) => {
   test.skip(isPhone(page), "a mouse");
   await stored(page, "Summary", [{ name: "Blue Binder", type: "Binder", layout_type: "binder", pages: 6, rows: 3, cols: 3 }], [
@@ -115,10 +120,53 @@ test("in a small window it is high enough to read, inside the window, and its en
   expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height);
   expect(box.y + box.height).toBeLessThanOrEqual(360);
   const words = page.locator(".card-summary-words");
+  await page.waitForTimeout(300);
+  const at = (await words.locator("b").first().boundingBox())!;
+  await page.mouse.move(at.x + 1, at.y + 8, { steps: 8 });
+  await page.waitForTimeout(500); // the mouse on it keeps it
+  await page.mouse.down();
+  await page.mouse.move(at.x + 80, at.y + 8, { steps: 5 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => getSelection()!.toString())).not.toBe("");
+  await expect(page).toHaveURL(/\/cards\?/);
+  await expect(summary(page)).toBeVisible();
   await words.evaluate((element) => { element.scrollTop = element.scrollHeight; });
   const end = (await words.locator("> :last-child").boundingBox())!;
   expect(end.y + end.height).toBeLessThanOrEqual(box.y + box.height);
 });
+
+for (const [width, height] of [[460, 360], [700, 480], [720, 700]] as const) {
+  for (const view of ["pictures", "list"] as const) {
+    test(`a press opens the card while its summary shows, ${view} at ${width}x${height}`, async ({ page }) => {
+      test.skip(isPhone(page), "a mouse");
+      await ownCollection(page, `Press ${view} ${width}`, [WIZARD]);
+      await openSignedIn(page, "/cards?owned=all");
+      if (view === "list") await choose(page, "What is shown", "List");
+      await page.setViewportSize({ width, height });
+      const cards = page.locator("#content [data-card]:not(.wall--measure *)");
+      const card = cards.nth(3);
+      await expect(card).toBeVisible();
+      const number = (await card.getAttribute("data-card"))!;
+      for (const part of [0.25, 0.5, 0.75]) {
+        await expect(async () => { // coming back, the page still scrolls to where it was, which closes the summary
+          await page.mouse.move(2, 2);
+          await card.evaluate((one) => one.scrollIntoView({ block: "center", behavior: "instant" }));
+          const box = (await card.boundingBox())!;
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height * part, { steps: 3 });
+          await expect(summary(page)).toBeVisible({ timeout: 1500 });
+          await page.waitForTimeout(500); // the first moment lets every press through
+          await expect(summary(page)).toBeVisible({ timeout: 1 });
+        }).toPass({ timeout: 15_000 });
+        await page.mouse.down();
+        await page.mouse.up();
+        await expect(page).toHaveURL((url) => url.href.includes(`/cards/${number}`));
+        await expect(summary(page)).toHaveCount(0);
+        await page.goBack();
+        await expect(card).toBeVisible();
+      }
+    });
+  }
+}
 
 test("moving quickly over the cards opens nothing, resting does, then the next comes at once; the texts are asked for once", async ({ page }) => {
   test.skip(isPhone(page), "a mouse");
