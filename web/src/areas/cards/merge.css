@@ -3,3 +3,6 @@
 .cards-merge-actions { display: flex; justify-content: flex-end; gap: var(--s2); }
 .cards-merged { max-width: 720px; margin-top: var(--s6); }
 .cards-merged .txt small { white-space: normal; }
+/* Two buttons after an interruption: on a phone they go below the text. */
+.cards-merged .row { flex-wrap: wrap; }
+.cards-merged .txt { flex-basis: 160px; }
