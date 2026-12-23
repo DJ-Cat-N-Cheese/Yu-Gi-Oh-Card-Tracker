@@ -37905,6 +37905,18 @@
             "title": "Picture",
             "description": "File name of the picture somebody chose for exactly this set, for `/media/own-sets`"
           },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover",
+            "description": "What shows this set under `/media/sets`: its code, or its id if it is not the main set of the code. Null: only another set of the code is known"
+          },
           "source_name": {
             "anyOf": [
               {

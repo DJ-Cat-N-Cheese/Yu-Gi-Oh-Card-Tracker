@@ -14,7 +14,7 @@ from src.core.models import (ApiCard, Collection, CollectionCard, CollectionEntr
                              StorageDefinition)
 from src.core.persistence import PersistenceManager
 from src.core.utils import LANGUAGE_COUNTRY_MAP, normalize_set_code
-from src.services import app_data, ygo_api
+from src.services import app_data, catalog_sets, ygo_api
 from src.services.price_rule import cents as cents_of
 from src.services.pricing_service import PricingService
 from src.services.shown_price import ShownPrices
@@ -119,10 +119,20 @@ def test_printings_name_exact_sets_and_their_day(app):
     assert body["code"] == ["AAA-EN001", "AAA-EN001", "AAA-SE1", "BBB-DE002"]
     assert body["image"] == [None, 11, None, None]
     assert body["sets"] == [
-        {"code": "AAA", "name": "Alpha Set", "released": "2024-05-01", "code_released": "2024-05-01", "picture": None, "source_name": None},
+        {"code": "AAA", "name": "Alpha Set", "released": "2024-05-01", "code_released": "2024-05-01", "picture": None, "cover": "AAA", "source_name": None},
         # Shares the code with another set, so its own day is not known.
-        {"code": "AAA", "name": "Alpha Set: Special Edition", "released": None, "code_released": "2024-05-01", "picture": None, "source_name": None},
-        {"code": "BBB", "name": "Beta", "released": None, "code_released": None, "picture": None, "source_name": None}]
+        {"code": "AAA", "name": "Alpha Set: Special Edition", "released": None, "code_released": "2024-05-01", "picture": None, "cover": "AAA", "source_name": None},
+        {"code": "BBB", "name": "Beta", "released": None, "code_released": None, "picture": None, "cover": "BBB", "source_name": None}]
+
+
+def test_a_set_whose_name_has_html_signs_in_one_place_only_is_the_same_set():
+    card = ApiCard(id=1, name="A", type="Normal Monster", frameType="normal", desc="", card_sets=[
+        {"set_name": name, "set_code": "DEC-EN001", "set_rarity": "Rare", "set_price": "0"} for name in ("Alpha&apos;s Decks", "Alpha's Decks")])
+    for listed in ("Alpha&apos;s Decks", "Alpha's Decks"):
+        found = app_data.printing_columns([card], [{"id": "DEC~alphas", "code": "DEC", "name": listed, "date": "2020-01-01", "primary": True, "picture": "own.jpg"}])
+        assert [(one["cover"], one["released"], one["picture"]) for one in found["sets"]] == [("DEC", "2020-01-01", "own.jpg")] * 2
+        assert catalog_sets.SetMatcher([{"id": "DEC~big", "code": "DEC", "name": "Big", "primary": True},
+                                        {"id": "DEC~alphas", "code": "DEC", "name": listed, "primary": False}]).set_id("DEC-EN001", "Alpha&apos;s Decks") == "DEC~alphas"
 
 
 def test_texts_come_in_the_order_of_the_cards_and_are_never_downloaded(app):
@@ -342,3 +352,15 @@ def test_a_new_installation_without_internet_says_what_is_missing(app, monkeypat
     answer = app.client.get("/api/v1/app/manifest")
     assert answer.status_code == 503 and answer.json()["code"] == "no_catalog"
     assert "internet" in answer.json()["detail"]
+
+
+def test_a_set_with_the_code_of_another_one_has_its_own_cover():
+    main = {"id": "AAA~alpha", "code": "AAA", "name": "Alpha", "primary": True, "date": "2020-01-01", "names": ["First name"]}
+    prize = {"id": "AAA~prize", "code": "AAA", "name": "Prize", "primary": False, "date": "2009-01-01"}
+    names = {"Prize": "AAA~prize", "Alpha": "AAA", "First name": "AAA", "Alpha: Deluxe": "AAA", "Unknown one": None}
+    cards = [ApiCard(id=1, name="Test", type="Normal Monster", frameType="normal", desc="", card_sets=[
+        {"set_name": name, "set_code": f"AAA-EN{at:03}", "set_rarity": "Common"} for at, name in enumerate(names)])]
+    sets = app_data.printing_columns(cards, [main, prize])["sets"]
+    assert {one["name"]: one["cover"] for one in sets} == names
+    assert {one["code_released"] for one in sets} == {"2020-01-01"}  # that of the main set, whatever comes last in the list
+    assert {one["cover"] for one in app_data.printing_columns(cards, [])["sets"]} == {"AAA"}  # the list is not here yet

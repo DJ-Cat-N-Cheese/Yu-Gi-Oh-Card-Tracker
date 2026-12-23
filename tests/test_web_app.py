@@ -296,7 +296,7 @@ def test_the_picture_somebody_chose_for_a_set_is_shown_wherever_its_code_is(serv
     assert client.get(f"/media/own-sets/{name}").status_code == 404
     (pictures / "sets" / "own").mkdir(parents=True)
     (pictures / "sets" / "own" / name).write_bytes(JPEG)
-    assert client.get(f"/media/own-sets/{name}").content == client.get("/media/sets/LOB").content == JPEG
+    assert client.get(f"/media/own-sets/{name}").content == client.get("/media/sets/LOB").content == client.get("/media/sets/LOB~legend-2").content == JPEG
 
 
 @pytest.mark.asyncio
@@ -319,7 +319,7 @@ async def test_a_picture_is_fetched_once_and_failures_are_remembered():
 
 @pytest.mark.parametrize("address", [
     "/media/cards/0", "/media/cards/abc", "/media/cards/..%2f7", "/media/cards/7?size=../x", "/media/sets/..", "/media/own-sets/..%2fsecret.txt",
-    "/media/sets/a%2fb", "/media/flags/deu", "/media/flags/..", "/media/storage/..%2f..%2fsecret.txt",
+    "/media/sets/a%2fb", "/media/sets/LOB~..", "/media/sets/LOB~a.b", "/media/flags/deu", "/media/flags/..", "/media/storage/..%2f..%2fsecret.txt",
     "/media/storage/.hidden.jpg", "/media/storage/Main.json", "/media/storage/link.jpg",
 ])
 def test_pictures_never_leave_their_folder(server, pictures, address):

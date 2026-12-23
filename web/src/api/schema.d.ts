@@ -8819,6 +8819,11 @@ export interface components {
              */
             picture?: string | null;
             /**
+             * Cover
+             * @description What shows this set under `/media/sets`: its code, or its id if it is not the main set of the code. Null: only another set of the code is known
+             */
+            cover?: string | null;
+            /**
              * Source Name
              * @description What the sources call it, if somebody gave it another name
              */

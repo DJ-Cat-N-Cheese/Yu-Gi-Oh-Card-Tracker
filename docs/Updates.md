@@ -32,6 +32,10 @@ that was missed cannot be fetched again: the files only exist for one day.
   `data/prices/raw/refused/`. If a price file keeps its smaller size on three days without a normal one in between, it is
   believed: that day and the two held back are recorded, marked with `smaller_than`. Until then `GET /api/v1/updates`
   shows it under the source as `smaller`.
+- **Refusals.** A source that refuses the app (401, 403) is left alone for 15 minutes, then an hour, then a day at a time. Once
+  in between the app still asks if a person wants something: with the two buttons for the pictures of sets, with the refresh of the card
+  database, and with the link of a card or set to import. What runs by itself waits, also a run that goes on after a restart. If it only says that it answers this kind of question to nobody, nothing else stops. Yugipedia makes no scaled
+  pictures for programs: the app asks for the original, at most 15 MB, scales it itself and keeps the result.
 - **Ban lists.** A new list is refused if it is empty or not understood, has fewer than 100 (TCG), 90 (OCG), 40 (Goat) or
   300 (Genesys) cards, or less than 80 % of the cards of the newest one, or if more than 10 % of the Genesys names are not
   in the card database. TCG and Goat need their date. No source gives one for OCG and Genesys: these lists are saved under

@@ -116,7 +116,7 @@ function SetView({ state: { open, isOld, pricesError, retry }, library, set, pos
       band={{
         className: "sets-hero",
         before: <>
-          {!noPicture && <img key={set.picture} className="sets-blur" src={setPicture(set.code, set.picture)} alt="" onError={() => setNoPicture(true)} />}
+          {set.picture && !noPicture && <img key={set.picture} className="sets-blur" src={set.picture} alt="" onError={() => setNoPicture(true)} />}
           <Cover set={set} rarest={rarestOf(library)} first />
         </>,
         below: (

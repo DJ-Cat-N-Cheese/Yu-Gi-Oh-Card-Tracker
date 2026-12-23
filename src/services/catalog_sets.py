@@ -18,6 +18,7 @@ code also accepts an id.
 
 from __future__ import annotations
 
+import html
 import re
 import unicodedata
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
@@ -33,7 +34,8 @@ def slug(name: str) -> str:
 
 
 def name_key(name: Optional[str]) -> str:
-    return " ".join((name or "").split()).casefold()
+    """YGOPRODeck writes "5D&apos;s", in its list of sets and with every printing."""
+    return " ".join(html.unescape(name or "").split()).casefold()
 
 
 def is_set_id(ref: Optional[str]) -> bool:
@@ -82,6 +84,7 @@ def merge(registry: Mapping[str, Mapping[str, Any]], incoming: Sequence[Mapping[
     for sid, entry in out.items():
         for name in [entry.get("name"), *(entry.get("names") or [])]:
             by_name.setdefault((entry.get("code"), name_key(name)), sid)
+    incoming = [{**item, "name": html.unescape(item.get("name") or "")} for item in incoming]  # YGOPRODeck writes "5D&apos;s"
     listed = {(s.get("code"), name_key(s.get("name"))) for s in incoming}
     for item in incoming:
         code, name = item.get("code"), item.get("name")
@@ -170,8 +173,16 @@ def index_document(index: Mapping[str, Mapping[str, Any]]) -> Dict[str, Dict[str
 
 
 def image_key(entry: Mapping[str, Any]) -> str:
-    """File key of a set's picture: the prefix for the primary set (as always), else the set id."""
+    """What stands for a set in ``/media/sets``: the prefix for the primary set (as always), else the set id."""
     return entry["code"] if entry.get("primary", True) or not entry.get("id") else entry["id"]
+
+
+def belongs_to(name: Optional[str], main_name: Optional[str]) -> bool:
+    """Whether a set is a part of the main set of its code, so that the picture of that one stands for it: "Alpha Set:
+    Special Edition" of "Alpha Set". "Alpha Volume 2" is no part of "Alpha Volume 1", although they share a code, and an
+    anniversary edition is a product of its own."""
+    main, whole = re.sub(r"\s*\([^()]*\)$", "", name_key(main_name)), name_key(name)
+    return bool(main) and re.match(re.escape(main) + r"(?!\w)", whole) is not None and "anniversary" not in whole[len(main):]
 
 
 class SetMatcher:

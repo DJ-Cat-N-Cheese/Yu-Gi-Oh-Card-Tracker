@@ -3,7 +3,7 @@ import { type FormEvent, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { api, take } from "../../api/client";
-import { setAddress, setPicture } from "../../data/addresses";
+import { setAddress } from "../../data/addresses";
 import { useChange } from "../../data/change";
 import type { CardSet, Library } from "../../data/library";
 import { longDate } from "../../data/money";
@@ -49,7 +49,7 @@ function Editor({ library, set, to }: Omit<Props, "id"> & { set: CardSet }) {
   return (
     <>
       <div className="catalog-head catalog-head--set">
-        <Thumb picture={setPicture(set.code, set.picture)} icon="sets" />
+        <Thumb picture={set.picture ?? undefined} icon="sets" />
         <div>
           <h2>{set.name}</h2>
           <p>{set.code} · {counted(cards, "card")} · {counted(printings, "printing")}</p>

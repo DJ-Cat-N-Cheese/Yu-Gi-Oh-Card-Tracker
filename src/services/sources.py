@@ -3,8 +3,9 @@
 * :class:`UpdateSettings`: what may run (``config.json``, key ``updates``).
 * :class:`SourceStore`: ``data/sources/``: the last good download of every document (gzip) and ``status.json``.
 * :class:`SourceClient`: every request of the automatic updates goes through it. One request at a time per
-  source, a minimum pause, ``Retry-After`` respected, backing off up to a day. A 401/403 stops the source until
-  the next day; a block is never worked around. A download is staged, checked, and only then swapped in, so a
+  source, a minimum pause, ``Retry-After`` respected, backing off up to a day. A 401/403 stops the source for 15 minutes,
+  then an hour, then a day; a block is never worked around. An answer that only refuses this kind of question
+  (:func:`refused_question`) stops nothing else. A download is staged, checked, and only then swapped in, so a
   failed one leaves the old data in place.
 """
 
@@ -25,7 +26,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import IO, Any, Awaitable, Callable, Dict, Iterator, List, Mapping, Optional
+from typing import IO, Any, Awaitable, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 from urllib.parse import urlsplit
 
 from src.core.file_locks import lock_for
@@ -42,6 +43,8 @@ MAX_BACKOFF = 24 * 3600
 BUSY_BACKOFF = 6 * 3600  # some data exists for one day only: ask again on the same day
 OFFLINE_BACKOFF = 3600  # no connection: nobody was bothered
 FIRST_BACKOFF = 15 * 60
+REFUSED = "refused the request"  # how the reason of a refusal begins
+REFUSED_BACKOFF = (15 * 60, 3600, 24 * 3600)  # after the first, second and every further refusal in a row
 SMALLER_DAYS = 3  # a smaller price file is believed when it kept its new size on this many days
 SAME_SIZE = 0.01
 HELD_FOR = 12 * 3600  # a download that was not finished (crash, full disk) is used again for this long
@@ -176,7 +179,7 @@ def remember_refusal(url: str, status: int) -> str:
     """A site answered 401 or 403: leave it alone for a day. The app never tries to look like something else."""
     until = iso(now() + timedelta(seconds=MAX_BACKOFF))
     with SourceStore().edit_status(f"page:{urlsplit(url).hostname}") as entry:
-        entry.update(last_error=f"refused the request (HTTP {status})", last_error_at=iso(now()), not_before=until)
+        entry.update(last_error=f"{REFUSED} (HTTP {status})", last_error_at=iso(now()), not_before=until)
     return until
 
 
@@ -445,28 +448,81 @@ def reason(exc: BaseException) -> str:
     return ((getattr(exc, "strerror", None) or str(exc))[:500] or type(exc).__name__)
 
 
-def fetch(url: str, params: Optional[Mapping[str, Any]] = None, timeout: float = 120) -> Any:
+# What sources say to a question that they answer to nobody. Every other refusal may mean the app.
+REFUSED_QUESTIONS = frozenset({"thumbsize-blocked"})
+
+
+def refused_question(status: int, body: bytes) -> Optional[str]:
+    """What a source says about a question it answers to nobody. It answers others as before."""
+    code, info = _error(body) if status in (200, 400, 401, 403) else ("", "")
+    return f"{code}: {info}"[:300] if code in REFUSED_QUESTIONS else None
+
+
+def _error(body: bytes) -> Tuple[str, str]:
+    """Code and text of an error of MediaWiki, which can come with status 200 too."""
+    if not isinstance(body, bytes) or len(body) > 64 * 1024 or not body.lstrip().startswith(b"{"):
+        return "", ""
+    try:
+        error = json.loads(body).get("error")
+    except ValueError:
+        return "", ""
+    return (str(error.get("code") or ""), str(error.get("info") or "")) if isinstance(error, dict) else ("", "")
+
+
+def _is_block(code: str) -> bool:
+    """Whether an error that came with status 200 says that the app is not wanted, or not now."""
+    return bool(re.search(r"block|denied|limit|throttl|forbidden|unauthori[sz]ed", code)) and code not in REFUSED_QUESTIONS
+
+
+def _body(response: Any, most: int) -> None:
+    """Read at most ``most`` bytes of a ``requests`` response. A longer one counts as empty."""
+    body = b""
+    for chunk in response.iter_content(64 * 1024):
+        body += chunk
+        if len(body) > most:
+            response.close()
+            body = b""
+            break
+    response._content = body
+
+
+def fetch(url: str, params: Optional[Mapping[str, Any]] = None, timeout: float = 120, most: Optional[int] = None,
+          early: bool = False) -> Any:
     """One request for something a person asked for, outside the daily job: the first card database, a list of
     decks. Same name, spacing and respect for a refusal as every other request. Blocks: for worker threads.
-    Returns the ``requests`` response whatever its status."""
+    Returns the ``requests`` response whatever its status. ``most``: a longer answer is not read and comes back empty.
+    ``early``: a person has just asked for it, so a source that refused the app is asked once more before its waiting time
+    is over."""
     import requests
 
     client = SourceClient()
     source = client.source_for(url)
     entry = client.store.status().get(source.key) or {}
     until = client.blocked_until(source.key)
+    once_more = False
     if until and not str(entry.get("last_error")).startswith("no answer"):  # being offline earlier is no reason to wait
-        raise SourceError(source.key, PAUSED, until)
+        once_more = early and client.once_more(source.key)
+        if not once_more:
+            raise SourceError(source.key, PAUSED, until)
     time.sleep(SPACING.wait(source))
     try:
-        response = requests.get(url, params=params, headers={"User-Agent": client.settings.header()}, timeout=timeout)
+        response = requests.get(url, params=params, headers={"User-Agent": client.settings.header()}, timeout=timeout,
+                                **({} if most is None else {"stream": True}))
+        if most is not None:
+            _body(response, most)
     finally:
         SPACING.answered(source)
-    status = response.status_code
-    if status in (401, 403):
-        client.note_failure(source.key, f"refused the request (HTTP {status})", refused=True)
+    status, body = response.status_code, getattr(response, "content", b"")
+    question, code = refused_question(status, body), _error(body)[0]
+    if question:
+        logger.warning("%s does not answer this question: %s", source.title, question)
+    elif status in (401, 403) or status == 200 and _is_block(code):
+        if not once_more:
+            client.note_failure(source.key, f"{REFUSED} (HTTP {status})", refused=True)
     elif status == 429 or status >= 500:
         client.note_failure(source.key, f"busy (HTTP {status})")
+    elif status == 200 and not code and entry.get("refusals"):
+        client.answers_again(source.key, entry.get("not_before"))
     return response
 
 
@@ -516,8 +572,11 @@ class SourceClient:
             finally:
                 self._spacing.answered(source)
             status = response.status
-            if status in (401, 403):
-                raise await self._failed(source.key, f"refused the request (HTTP {status})", refused=True)
+            question = refused_question(status, response.body)
+            if question:
+                raise SourceError(source.key, f"does not answer this question ({question})")
+            if status in (401, 403) or status == 200 and _is_block(_error(response.body)[0]):
+                raise await self._failed(source.key, f"{REFUSED} (HTTP {status})", refused=True)
             if status == 429 or status >= 500 or self._lagging(response):
                 raise await self._failed(source.key, f"busy (HTTP {status})", retry_after=self._retry_after(response))
             if status not in (200, 304) and not (missing_ok and status == 404):
@@ -549,23 +608,51 @@ class SourceClient:
 
     def note_failure(self, source: str, message: str, retry_after: Optional[float] = None,
                      refused: bool = False, longest: float = BUSY_BACKOFF) -> datetime:
-        """Until when the source is left alone."""
+        """Until when the source is left alone. Questions that were on their way together count once, and nothing makes a
+        wait shorter that has begun."""
         moment = self.clock()
         with self.store.edit_status(source) as entry:
-            entry["failures"] = int(entry.get("failures") or 0) + 1
-            wait = float(MAX_BACKOFF) if refused else min(
-                float(MAX_BACKOFF),
-                max(retry_after or 0.0, min(longest, FIRST_BACKOFF * 2.0 ** min(entry["failures"] - 1, 10))))
-            until = moment + timedelta(seconds=wait)
-            entry.update(last_error=message, last_error_at=iso(moment), not_before=iso(until))
+            waiting = parse_iso(entry.get("not_before"))
+            waiting = waiting if waiting and waiting > moment else None
+            after_refusal = waiting is not None and str(entry.get("last_error")).startswith(REFUSED)
+            if after_refusal and refused:
+                return waiting
+            if waiting is None:
+                entry["failures"] = int(entry.get("failures") or 0) + 1
+            if refused:
+                entry["refusals"] = int(entry.get("refusals") or 0) + 1
+                wait = float(REFUSED_BACKOFF[min(entry["refusals"], len(REFUSED_BACKOFF)) - 1])
+            else:
+                wait = min(float(MAX_BACKOFF),
+                           max(retry_after or 0.0, min(longest, FIRST_BACKOFF * 2.0 ** min(entry["failures"] - 1, 10))))
+            until = max(moment + timedelta(seconds=wait), waiting or moment)
+            entry["not_before"] = iso(until)
+            if not after_refusal:
+                entry.update(last_error=message, last_error_at=iso(moment))
         return until
+
+    def once_more(self, source: str) -> bool:
+        """Whether a person may ask before the waiting time after a refusal is over: once in that time."""
+        with self.store.edit_status(source) as entry:
+            free = str(entry.get("last_error")).startswith(REFUSED) and entry.get("asked_in") != entry.get("last_error_at")
+            if free:
+                entry["asked_in"] = entry.get("last_error_at")
+        return free
+
+    def answers_again(self, source: str, waited_until: Optional[str] = None) -> None:
+        """``waited_until``: only if nothing has been refused since."""
+        with self.store.edit_status(source) as entry:
+            if waited_until is not None and entry.get("not_before") != waited_until:
+                return
+            entry["failures"] = 0
+            for key in ("last_error", "last_error_at", "not_before", "refusals", "asked_in"):
+                entry.pop(key, None)
 
     async def succeeded(self, source: str) -> None:
         def record() -> None:
+            self.answers_again(source)
             with self.store.edit_status(source) as entry:
-                entry.update(last_success=iso(self.clock()), failures=0)
-                for key in ("last_error", "last_error_at", "not_before"):
-                    entry.pop(key, None)
+                entry["last_success"] = iso(self.clock())
 
         await io_bound(record)
 
