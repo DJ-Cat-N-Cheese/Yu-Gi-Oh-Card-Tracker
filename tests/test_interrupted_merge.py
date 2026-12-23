@@ -106,3 +106,25 @@ def test_a_start_of_the_app_ignores_notes_that_were_left_behind(server, merged, 
         pass
     assert contents(world) == there and open(note).read() == written
     assert sorted(there) == sorted({"both.json", *OLD} - set(gone))
+
+
+@pytest.mark.parametrize("new", ["all.json", "BOTH.json"])
+@pytest.mark.parametrize("changed", [False, True])
+def test_an_undo_that_was_stopped_does_not_say_that_a_renamed_collection_is_gone(merged, new, changed):
+    world = merged("undo")
+    merges, number = CollectionMerges(world.store), 0
+    while not merges._get(world.id).get("undoing"):
+        number += 1
+        assert world.stopped_before(number, lambda: merges.undo(world.id))
+    assert contents(world) == world.before, "nothing is deleted yet"
+    world.start()
+    merges = CollectionMerges(world.store)
+    world.store.rename_collection("both.json", new, "All")
+    if changed:
+        world.store.update_collection(new, lambda one: one.cards.append(CollectionCard(card_id=3, name="Test Dragon")) or True)
+    there = contents(world)
+    for _ in range(2):
+        with pytest.raises(ValueError, match=f"^{new.removesuffix('.json')} is still there"):
+            merges.undo(world.id)
+        assert contents(world) == there and sorted(there) == sorted([new, *OLD])
+        assert offered(world)["file"] == new and offered(world)["left"] == OLD
