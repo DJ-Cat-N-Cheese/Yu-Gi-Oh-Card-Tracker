@@ -166,6 +166,8 @@ test("an empty folder is deleted without a question and comes back with Undo", a
   await expect(page.getByText(`${folder} deleted`, { exact: true })).toBeVisible();
   await expect(page.getByRole("dialog", { name: /Delete the folder/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: `${folder} 0` })).toHaveCount(0);
+  // Until then a busy page still has the folder open, and the press below would close it.
+  await expect(page.getByRole("button", { name: /^All \d/, pressed: true })).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await page.getByRole("button", { name: `${folder} 0` }).click();
   await expect(page.getByText("For the store")).toBeVisible();

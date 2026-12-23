@@ -162,6 +162,7 @@ test("two devices: a card scanned on one shows on the other, and so does an ende
   await dialog(page).getByRole("button", { name: "It held only 1" }).click();
   await expect(into(page)).toContainText("Pack 2");
   await expect.poll(() => openingsNow(page)).toMatchObject([{ packs: { done: 1, current: 2 }, cards: { not_recorded: 0 } }]);
+  await expect(dialog(page)).toHaveCount(0); // the message moves down when the window has gone
   await undo(page).click();
   await expect.poll(() => openingsNow(page)).toMatchObject([{ packs: { done: 0, current: 1 } }]);
   await other.close();
