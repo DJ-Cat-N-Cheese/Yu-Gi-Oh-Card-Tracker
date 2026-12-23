@@ -4,6 +4,7 @@ Started by playwright.config.ts on WEB_TEST_PORT (8110) after ``vite build --mod
 """
 
 import os
+import socket
 import sys
 import tempfile
 from pathlib import Path
@@ -16,6 +17,19 @@ HOST, PORT = "127.0.0.1", int(os.environ.get("WEB_TEST_PORT") or 8110)
 
 async def _offline() -> None:
     """Instead of the start step that would download the card catalog."""
+
+
+def _stay_at_home() -> None:
+    """As in tests/conftest.py: no address of the internet is looked up. Playtest had fetched the real card back."""
+    look_up = socket.getaddrinfo
+
+    def only_here(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name and name != "localhost" and not name.replace(".", "").isdigit() and ":" not in name:
+            raise socket.gaierror(f"The test server asked for {name}. It has no internet: give it a stand-in.")
+        return look_up(host, *args, **kwargs)
+
+    socket.getaddrinfo = only_here
 
 
 def _picture_from_yugipedia(data: Path, card: int, file: str) -> None:
@@ -99,6 +113,7 @@ def main() -> None:
     for name in [name for name in os.environ if name.startswith("OPENYUGI_")]:
         del os.environ[name]
     os.environ["OPENYUGI_AUTO_UPDATES"] = "off"  # nothing is fetched from the internet
+    _stay_at_home()
     sys.path.insert(0, str(WEB.parent))
     with tempfile.TemporaryDirectory(prefix="openyugi-e2e-") as folder:
         os.chdir(folder)  # data/ and config.json are relative to the working directory

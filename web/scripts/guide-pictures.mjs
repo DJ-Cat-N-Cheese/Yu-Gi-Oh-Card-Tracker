@@ -1,11 +1,11 @@
 // The pictures of the guides in docs/images, with invented cards. After `npx vite build --mode e2e`:
 //   PYTHON=../.venv/bin/python node scripts/guide-pictures.mjs [name …]
-// It starts its own server (WEB_TEST_PORT, 8110) with drawn card pictures and stops it again.
+// It starts its own server (WEB_TEST_PORT, 8110) with drawn card pictures and stops it again. PICTURES names another folder.
 import { spawn } from "node:child_process";
 import { chromium, devices } from "@playwright/test";
 
 const ADDRESS = `http://127.0.0.1:${process.env.WEB_TEST_PORT ?? "8110"}`;
-const FOLDER = "../docs/images";
+const FOLDER = process.env.PICTURES ?? "../docs/images";
 const WEB = { "X-OpenYuGi-Client": "web" };
 const only = process.argv.slice(2);
 
@@ -68,6 +68,9 @@ async function prepare(request) {
   await send("POST", "/decks", { name: "Night Watch", folder: "Tournaments", main: main(24), extra: [], side: [] });
 }
 
+if (await fetch(ADDRESS).then(() => true, () => false)) throw new Error(`Another server runs at ${ADDRESS}. Choose a free WEB_TEST_PORT.`);
+const unknown = only.filter((name) => !PICTURES.some((one) => one.name === name));
+if (unknown.length > 0) throw new Error(`No such picture: ${unknown.join(", ")}`);
 const server = spawn(process.env.PYTHON ?? "python3", ["e2e/server.py"], { env: { ...process.env, DEMO_ART: "1", DEMO_CARDS: "120" }, stdio: ["ignore", "ignore", "inherit"] });
 const browser = await chromium.launch({ args: ["--mute-audio"] });
 try {
