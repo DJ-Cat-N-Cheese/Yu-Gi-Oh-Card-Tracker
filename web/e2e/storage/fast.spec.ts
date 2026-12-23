@@ -468,8 +468,8 @@ test("the browser stands still when the glide begins: fast presses stay with the
   const tiles = page.locator(".wall:not(.wall--measure) .tile");
   await expect(tiles).toHaveCount(5);
   const next = await middle(tiles.nth(1).locator(".art"));
-  const [meant, after] = [await stackOf(tiles.nth(1)), await stackOf(tiles.nth(2))];
-  const watching = await page.evaluateHandle(([left, top, stack]) => ({ pressed: new Promise<string>((resolve) => {
+  const [first, meant, after] = [await stackOf(tiles.first()), await stackOf(tiles.nth(1)), await stackOf(tiles.nth(2))];
+  const watching = await page.evaluateHandle(([left, top, gone, stack]) => ({ pressed: new Promise<string>((resolve) => {
     let isOpen = false;
     const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true, button: 2 };
     const send = (event: MouseEvent) => document.elementFromPoint(left, top)!.dispatchEvent(event);
@@ -482,7 +482,8 @@ test("the browser stands still when the glide begins: fast presses stay with the
     const still = () => {
       const glides = document.getAnimations().filter((one) => one instanceof Animation && (one.effect as KeyframeEffect).target?.matches(".tile"));
       for (const glide of glides) glide.currentTime = 0; // the card is still drawn at its old place
-      if (glides.length === 0 || !isThere()) return resolve("the card is not at its old place");
+      if (glides.length === 0) return resolve("late: the glide is over");
+      if (!isThere()) return resolve("the card is not at its old place");
       for (const until = performance.now() + 190; performance.now() < until;); // nothing is drawn anew meanwhile
       const since = performance.now();
       press();
@@ -496,12 +497,13 @@ test("the browser stands still when the glide begins: fast presses stay with the
     };
     new MutationObserver((_, observer) => {
       if (document.querySelector(".kept-place")) isOpen = true;
-      else if (isOpen) {
+      // If news comes before the answer to an earlier press, the card itself is back in its place for a moment.
+      else if (isOpen && !document.querySelector(`[data-stack="${gone}"]`)) {
         observer.disconnect();
         requestAnimationFrame(still);
       }
     }).observe(document.querySelector("main")!, { childList: true, subtree: true });
-  }) }), [...next, meant] as const);
+  }) }), [...next, first, meant] as const);
   await goTo(page, tiles.first().locator(".art"));
   await presses(page, 4, 100, "right"); // the first card is gone then
   await page.mouse.move(...next);
