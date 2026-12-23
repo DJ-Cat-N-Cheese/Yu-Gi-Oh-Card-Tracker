@@ -19,7 +19,7 @@ from src.api import common
 from src.api.common import bad_request, make_router, not_found, safe_collection_filename
 from src.api.errors import NOTHING_SAVED
 from src.services import market_links, offload, price_rule, updates
-from src.services.art_sources import code_key
+from src.services.art_sources import code_key, same_print
 from src.services.collection_values import with_offers
 from src.services.market_values import ITEM, CardRef, PriceBook, Value, rarity_name
 from src.services.price_import import cardmarket_link
@@ -343,7 +343,7 @@ def _in_catalog(ref: CardRef) -> Tuple[str, Optional[str], Optional[str]]:
             if page and one.variant_id == ref.variant_id:
                 own = own or page
             elif page and (code_key(one.set_code), rarity_name(one.set_rarity), one.image_id or ref.card_id) == (
-                    code_key(ref.set_code), rarity_name(ref.rarity), ref.image_id or ref.card_id):
+                    code_key(ref.set_code), rarity_name(ref.rarity), ref.image_id or ref.card_id) and same_print(one.set_code, ref.set_code):
                 others.add(page)
     return name, own, others.pop() if len(others) == 1 else None
 
@@ -352,7 +352,7 @@ def _link(book: PriceBook, item: str, found: Any) -> ProductLink:
     products, key = book.products(found), book.link_key(found)
     ids = list(products.link.products) if products else []
     prices = book.product_values(ids, sealed=not isinstance(found, CardRef))
-    sure, search = bool(ids) and products.link.confirmed, None
+    sure, search = bool(ids) and products.link.confirmed and not products.other_print, None
     product = market_links.product_page(ids[0]) if sure and len(ids) == 1 else None
     if isinstance(found, CardRef):
         name, own, other = _in_catalog(found)

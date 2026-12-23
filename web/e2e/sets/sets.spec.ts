@@ -7,7 +7,8 @@ import { CARD, printingsOf, type TestPrinting } from "../card/helpers";
 declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
 declare const Buffer: { from: (text: string, kind?: string) => never };
 
-const tiles = (page: Page) => page.getByRole("list", { name: "Sets" }).getByRole("listitem");
+/** Without the sets that the tests of the questions add to the catalog of this server. */
+const tiles = (page: Page) => page.getByRole("list", { name: "Sets" }).getByRole("listitem").filter({ hasText: /Demo Set \d|Harbor Lights/ });
 const tile = (page: Page, set: string) => tiles(page).filter({ has: page.getByText(set, { exact: true }) });
 const chip = (page: Page, name: string | RegExp) => page.getByRole("group", { name: "Filters" }).getByRole("button", { name });
 const wall = (page: Page) => page.getByRole("list", { name: /^(Cards|Printings)$/ }).getByRole("listitem");
@@ -238,6 +239,13 @@ test("prices whose version just ended are loaded again without a word, and nothi
     const manifest = (await now.json()) as { prices: object };
     // The first one names prices that the server no longer has.
     return route.fulfill({ response: now, json: { ...manifest, prices: { ...manifest.prices, version: "0".repeat(16) } } });
+  });
+  // Another test may change the catalog just now. Then its version has ended too, and the page would need the answer that is held back.
+  await page.route("**/api/v1/app/catalog/*/*", async (route) => {
+    const response = await route.fetch();
+    if (response.status() !== 404) return route.fulfill({ response });
+    const { catalog } = (await (await page.request.get("/api/v1/app/manifest")).json()) as { catalog: { version: string } };
+    return route.fulfill({ response: await route.fetch({ url: route.request().url().replace(/catalog\/[^/]+/, `catalog/${catalog.version}`) }) });
   });
   await page.goto(`/sets/${other}`);
   await asked.promise;

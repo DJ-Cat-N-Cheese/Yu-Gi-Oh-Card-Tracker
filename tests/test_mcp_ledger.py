@@ -1,10 +1,15 @@
 """MCP tools for purchases, sales, opened products and undo, against the real routes. All names and prices are invented."""
 
+from pathlib import Path
+
 import pytest
 
+from src.api import routes_purchases
 from src.services.sealed import events, openings, products
+from src.services import purchases_service as purchases_module
 from src.services import results_service, scan_into_opening
 from src.services.ledger import service as ledger_module
+from src.services.purchases_service import PurchasesService
 from src.services.sealed import openings, products
 from tests.ledger_helpers import card, collection_with, world  # noqa: F401
 from tests.test_mcp_server import _call, _data, _error, app_env as shared_app_env, run  # noqa: F401
@@ -22,6 +27,8 @@ def agent(app_env, world, monkeypatch):  # noqa: F811
     monkeypatch.setattr(products, "product_service", world.products)
     monkeypatch.setattr(openings, "opening_service", world.openings)
     monkeypatch.setattr(events, "opening_events", events.OpeningEvents(world.ledger))
+    monkeypatch.setattr(purchases_module, "purchases_service", PurchasesService(str(Path(world.path).parent.parent / "purchases"), world.ledger))
+    monkeypatch.setattr(routes_purchases, "purchases_service", purchases_module.purchases_service)
     monkeypatch.setattr(results_service, "results_service", results_service.ResultsService(world.ledger, world.store))
     monkeypatch.setattr(scan_into_opening, "opening_scanner", scan_into_opening.OpeningScanner(world.operations, world.openings))
     collection_with(world, {})
@@ -127,3 +134,47 @@ def test_what_records_money_needs_an_id_of_its_own(world, agent):  # noqa: F811
                        ("opening_start", {"product_id": "p"}), ("opening_finish", {"opening_id": "o"})):
         assert "request_id" in _error(agent(name, **args)), name
     assert not world.ledger.list()
+
+
+def test_a_parcel_that_an_assistant_reports_brings_its_cards(world, agent):  # noqa: F811
+    """The import said that they wait until then. The repeated request adds them once, and correcting the order keeps the place."""
+    into = {"into": "main.json"}
+    line = {"item": card(1).item().model_dump(), "quantity": 2, "amount": "0.21", "expected": 2, "link": into}
+    order = _data(agent("ledger_record", transaction={"type": "buy", "date": "2026-12-01", "lines": [line]}, request_id="parcel"))["transaction"]
+    kept = {name: value for name, value in line.items() if name != "link"}
+    fixed = {"type": "buy", "date": "2026-12-01", "note": "a word", "lines": [{**kept, "id": order["lines"][0]["id"]}]}
+    order = _data(agent("ledger_correct", transaction_id=order["id"], transaction=fixed, revision=order["revision"], request_id="word"))["transaction"]
+    before = copies(world)
+    for _ in range(2):
+        got = _data(agent("ledger_receive", transaction_id=order["id"], received_on="2026-12-04", request_id="there"))
+        assert got["collection"] == "main.json" and got["transaction"]["lines"][0]["expected"] == 0
+        assert copies(world) == before + 2
+
+
+def test_the_box_of_a_parcel_can_arrive_after_its_cards(world, agent):  # noqa: F811
+    box = {"item": {"kind": "sealed", "key": world.product()}, "quantity": 1, "amount": "9.00", "expected": 1}
+    cards = {"item": card(1).item().model_dump(), "quantity": 2, "amount": "1.00", "expected": 2, "link": {"into": "main.json"}}
+    order = _data(agent("ledger_record", transaction={"type": "buy", "date": "2026-12-01", "lines": [cards, box]}, request_id="both"))["transaction"]
+    first, second = (line["id"] for line in order["lines"])
+    before = copies(world)
+    _data(agent("ledger_receive", transaction_id=order["id"], lines={first: 2}, received_on="2026-12-04", request_id="cards"))
+    assert copies(world) == before + 2
+    for _ in range(2):
+        rest = _data(agent("ledger_receive", transaction_id=order["id"], received_on="2026-12-05", request_id="box"))
+        assert "collection" not in rest and [line["expected"] for line in rest["transaction"]["lines"]] == [0, 0]
+        assert copies(world) == before + 2
+    assert "nothing of these" in _error(agent("ledger_receive", transaction_id=order["id"], request_id="more")).lower()
+    _data(agent("undo_apply", operation_id=rest["operation_id"]))
+    lines = _data(agent("ledger_list", type="buy"))["transactions"][0]["lines"]
+    assert {line["id"]: line["expected"] for line in lines} == {first: 0, second: 1} and copies(world) == before + 2
+
+
+def test_an_assistant_deletes_an_imported_order_with_its_cards(world, agent):  # noqa: F811
+    line = {"item": card(1).item().model_dump(), "quantity": 2, "amount": "1.00", "expected": 2, "link": {"into": "main.json", "import": "d-1"}}
+    order = _data(agent("ledger_record", transaction={"type": "buy", "date": "2026-12-01", "lines": [line]}, request_id="mine"))["transaction"]
+    before = copies(world)
+    _data(agent("ledger_receive", transaction_id=order["id"], received_on="2026-12-04", request_id="came"))
+    gone = _data(agent("ledger_remove", transaction_id=order["id"], with_cards=True, request_id="gone"))
+    assert gone["cards_removed"] == {"main.json": 2} and "2 of its cards" in gone["changed"] and copies(world) == before
+    _data(agent("undo_apply", operation_id=gone["operation_id"]))
+    assert copies(world) == before + 2

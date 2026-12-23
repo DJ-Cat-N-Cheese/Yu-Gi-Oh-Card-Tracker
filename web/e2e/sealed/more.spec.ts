@@ -166,7 +166,7 @@ test("the photo of an old storage comes along; a picture is replaced, removed an
 });
 
 test("a price nobody else has is entered by hand, and one copy is marked as sold from the product", async ({ page }) => {
-  const name = `Own Price Box ${Date.now()}`; // a price belongs to the name, and stays when the product is deleted
+  const name = `Own Price Box ${Date.now()}`;
   await product(page, name, { copies: 2, total: "20.00" });
   await page.goto("/sealed");
   const more = page.getByRole("button", { name: `More about ${name}` });
@@ -200,4 +200,19 @@ test("a price nobody else has is entered by hand, and one copy is marked as sold
   await page.getByRole("menuitem", { name: "Mark as sold" }).click();
   await sale.getByRole("button", { name: "Cancel" }).click();
   await expect(page).toHaveURL(/\/sealed\?product=/);
+  await more.click();
+  await page.getByRole("menuitem", { name: "Mark as sold" }).click();
+  await expect(sale).toBeVisible();
+  await page.goBack(); // closes the window, and the address is the one of the page that shows then
+  await expect(sale).toBeHidden();
+  await expect(page).toHaveURL(/\/sealed\?product=/);
+  await page.reload();
+  await expect(tile).toContainText("35.50");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await more.click();
+  await page.getByRole("menuitem", { name: "Change", exact: true }).click();
+  await dialog(page).getByLabel("Name", { exact: true }).fill(`Renamed ${name}`);
+  await dialog(page).getByRole("button", { name: /^Save/ }).click();
+  await expect(tile).toContainText(`Renamed ${name}`);
+  await expect(tile).toContainText("35.50"); // the price goes with the product
 });

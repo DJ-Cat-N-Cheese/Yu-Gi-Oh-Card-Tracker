@@ -50,31 +50,37 @@ class HistoryPrices:
 
     def __init__(self, store: Callable[[], PriceHistoryStore]) -> None:
         self._store = store
-        self._index: Optional[Tuple[Any, int, Dict[str, List[Dict[str, Any]]]]] = None
+        self._index: Optional[Tuple[Any, Any, Dict[str, List[Dict[str, Any]]]]] = None
 
     def _series(self, key: str) -> List[Dict[str, Any]]:
-        series = self._store().series()
-        if self._index is None or self._index[0] is not series or self._index[1] != len(series):
+        store = self._store()
+        series = store.series()
+        stamp = (len(series), store.names_stamp())
+        if self._index is None or self._index[0] is not series or self._index[1] != stamp:
             index: Dict[str, List[Dict[str, Any]]] = {}
             for entry in list(series.values()):
                 if entry["currency"] == BASE_CURRENCY and entry["price_type"] in PRICE_TYPES \
                         and entry["source"] not in NOT_MARKET:
-                    index.setdefault(subject_key(entry["subject"]), []).append(entry)
-            self._index = (series, len(series), index)
+                    subject = entry["subject"]
+                    if subject["kind"] == "variant":
+                        subject = {**subject, "variant_id": store.printing(subject["card_id"], subject["variant_id"])}
+                    index.setdefault(subject_key(subject), []).append(entry)
+            self._index = (series, stamp, index)
         return self._index[2].get(key, [])
 
-    @staticmethod
-    def _keys(item: ItemRef) -> List[Tuple[str, bool]]:
+    def _keys(self, item: ItemRef) -> List[Tuple[Tuple[str, ...], bool]]:
+        """Where its prices are, and whether that is a price of the card in general. Those of a closed product are under its
+        id, which stays when it is renamed, and those of a source under its name."""
         if item.kind == "card":
             card = str(item.info.get("card_id"))
-            return [(f"variant:{card}:{item.info.get('variant_id')}", False), (f"card:{card}", True)]
-        return [(f"product:{(item.info.get('name') or item.label).lower()}", False)]
+            return [((f"variant:{card}:{self._store().printing(card, item.info.get('variant_id'))}",), False), ((f"card:{card}",), True)]
+        return [((f"product:{item.key.lower()}", f"product:{(item.info.get('name') or item.label).lower()}"), False)]
 
     def quote(self, item: ItemRef, day: str) -> Valuation:
         earliest = (date.fromisoformat(day) - timedelta(days=MAX_AGE_DAYS)).isoformat()
         try:
-            for key, general in self._keys(item):
-                found = self._sources(key, earliest, day)
+            for keys, general in self._keys(item):
+                found = self._sources(keys, earliest, day)
                 if item.kind != "card":  # an own price counts until a source has one
                     found = [one for one in found if one["source"] != "manual"] or found
                 if found:
@@ -86,12 +92,12 @@ class HistoryPrices:
 
     def own(self, item: ItemRef, day: str) -> Valuation:
         """The newest price somebody entered by hand, however old: it counts until a source has one."""
-        found = [one for key, _ in self._keys(item) for one in self._sources(key, "", day) if one["source"] == "manual"]
+        found = [one for keys, _ in self._keys(item) for one in self._sources(keys, "", day) if one["source"] == "manual"]
         return self._combine(found, day, False) if found else Valuation(as_of=day, rule=RULE, notes=["No price is known."])
 
-    def _sources(self, key: str, earliest: str, day: str) -> List[Dict[str, Any]]:
+    def _sources(self, keys: Tuple[str, ...], earliest: str, day: str) -> List[Dict[str, Any]]:
         best: Dict[str, Tuple[Tuple[str, int], Dict[str, Any]]] = {}
-        for entry in self._series(key):
+        for entry in [one for key in keys for one in self._series(key)]:
             points = [p for p in entry["points"] if p.get("p") and earliest <= p["t"][:10] <= day]
             if not points:
                 continue

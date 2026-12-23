@@ -112,6 +112,12 @@ export function OrderKind({ draft }: { draft: Draft }) {
         <option value="add">Add them</option>
         <option value="prices_only">Only prices and dates</option>
       </Select>
+      {options.record_purchase && options.mode === "add" && (
+        <div>
+          <Switch label="The parcel has arrived" checked={options.arrived} onChange={({ target }) => set({ arrived: target.checked })} />
+          {!options.arrived && <p className="small">The cards wait until you mark the parcel as arrived, under Money, Purchases.</p>}
+        </div>
+      )}
       <NotSavedNote change={change} />
     </div>
   );
@@ -215,7 +221,7 @@ export function SaveTo({ draft, library }: Props) {
       )}
       {options.mode === "prices_only" && <Switch label="Also replace prices and dates that are there" checked={options.overwrite_prices} onChange={({ target }) => set({ overwrite_prices: target.checked })} />}
       {(options.mode === "add" || (options.mode === "prices_only" && isOrder(draft))) && <Switch label="Record as a purchase" checked={options.record_purchase} onChange={({ target }) => set({ record_purchase: target.checked, ...(!target.checked && { arrived: true }) })} />}
-      {options.record_purchase && options.mode === "add" && <Switch label="The parcel has arrived" checked={options.arrived} onChange={({ target }) => set({ arrived: target.checked })} />}
+      {options.record_purchase && options.mode === "add" && !isOrder(draft) && <Switch label="The parcel has arrived" checked={options.arrived} onChange={({ target }) => set({ arrived: target.checked })} />}
       <NotSavedNote change={change} />
       {draft.csv && options.mode !== "subtract" && !options.record_purchase && !draft.order.unclear.includes("currency") && <CurrencyChoice draft={draft} />}
       {options.record_purchase && !isOrder(draft) && <OrderDetails draft={draft} />}

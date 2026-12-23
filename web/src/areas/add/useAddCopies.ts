@@ -2,57 +2,108 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { api, take } from "../../api/client";
-import { type CollectionChange, takeChange, useCollectionChange } from "../../data/collectionChange";
+import { type CollectionChange, keyOf, takeChange, useCollectionChange } from "../../data/collectionChange";
 import { useBatches } from "../../data/batches";
+import { collectionKey } from "../../data/keys";
 import { savingEnded, savingStarted } from "../../data/lastUndo";
+import { entryOf, type Library } from "../../data/library";
 import { usePreferences, useRememberChoice, withStorage } from "../../data/preferences";
+import { reload } from "../../data/refresh";
 import { sayDone } from "../../data/undo";
 import { counted } from "../../ui/Figures";
 import { rememberAdded } from "./added";
 import type { AddOperation } from "./copies";
+import type { Touched } from "./added";
+import { type Coming, isSame, type Kind, kindOf } from "./stacks";
+import type { components } from "../../api/schema";
 
-/** Copies that belong into one step. */
-export interface Addition {
+type Schemas = components["schemas"];
+type Operation = Schemas["BatchRequest"]["operations"][number];
+
+/** Copies of one kind that come in, or go out. */
+export interface Step extends Coming {
   /** Another collection may be open when it is sent. */
   file: string;
   /** Of the printing: under it the page counts what is on its way. */
   key: string;
-  operation: AddOperation;
+  /** For one more. One that is put back brings along its place in the storage and what was paid. */
+  operation: AddOperation & Partial<Pick<Schemas["BatchAdd"], "storage_position" | "purchase_price" | "purchase_date">> | { op: "remove"; entry: Schemas["EntryRefModel"] };
+  /** The stack that a copy is taken from, as it was. */
+  from?: readonly [key: string, was: Touched] | undefined;
 }
 
-const sumOf = (some: readonly Addition[]): number => some.reduce((sum, { operation }) => sum + operation.quantity, 0);
+/** "2 copies added, 1 removed" */
+export function stepWords(added: number, removed: number): string {
+  if (removed === 0) return `${counted(added, "copy")} added`;
+  return added === 0 ? `${counted(removed, "copy")} removed` : `${counted(added, "copy")} added, ${removed.toLocaleString("en-US")} removed`;
+}
 
-/** Presses on the same card become one operation, as the server keeps them in one stack. */
-export function joined(some: readonly Addition[]): AddOperation[] {
-  const operations = new Map<string, AddOperation>();
-  for (const { operation } of some) {
+export const addStep = (file: string, key: string, operation: AddOperation): Step => ({ file, key, kind: kindOf(operation), copies: operation.quantity, operation });
+
+/** How many copies come and go in the end. */
+const sumsOf = (some: readonly Step[]) => {
+  const sum = (op: "add" | "remove") => joined(some).reduce((all, one) => all + (one.op === op ? one.quantity ?? 0 : 0), 0);
+  return { came: sum("add"), went: sum("remove") };
+};
+
+/** One less of this kind. `stack`: where it lies, unless its first copy is still on its way. */
+export function takeStep(library: Library, file: string, key: string, kind: Kind, stack: number | undefined): Step {
+  const { collection } = library;
+  const { expected_quantity: _, ...entry } = stack === undefined ? { ...kind, expected_quantity: 0 } : entryOf(library, stack);
+  const paid = stack === undefined ? null : library.stacks.paidCents[stack] ?? null;
+  return {
+    file, key, kind, copies: -1, operation: { op: "remove", entry },
+    from: stack === undefined ? undefined : [keyOf(collection!, stack), { before: library.stacks.quantity[stack]!, kind, paid: paid === null ? null : paid / 100, bought: library.stacks.bought[stack] ?? null }],
+  };
+}
+
+/** Presses on the same card become one operation, as the server keeps them in one stack. A copy that came and went meanwhile is none. */
+export function joined(some: readonly Step[]): Operation[] {
+  const adds = new Map<string, { kind: Kind; copies: number; operation: Step["operation"] }>();
+  const removes: { kind: Kind; copies: number; operation: Step["operation"] }[] = [];
+  for (const { kind, copies, operation } of some) {
+    if (operation.op !== "add") continue;
     const key = JSON.stringify({ ...operation, quantity: 0 });
-    operations.set(key, { ...operation, quantity: (operations.get(key)?.quantity ?? 0) + operation.quantity });
+    adds.set(key, { kind, copies: (adds.get(key)?.copies ?? 0) + copies, operation });
   }
-  return [...operations.values()];
+  for (const { kind, copies, operation } of some) {
+    if (operation.op !== "remove") continue;
+    let left = -copies;
+    for (const add of adds.values()) {
+      if (!isSame(add.kind, kind)) continue;
+      const both = Math.min(left, add.copies);
+      add.copies -= both;
+      left -= both;
+    }
+    const known = removes.find((one) => isSame(one.kind, kind));
+    if (known) known.copies += left;
+    else removes.push({ kind, copies: left, operation });
+  }
+  return [...adds.values(), ...removes].filter(({ copies }) => copies > 0).map(({ operation, copies }) => ({ ...operation, quantity: copies }) as Operation);
 }
 
 interface Presses {
   file: string;
-  additions: Addition[];
+  additions: Step[];
   text: string;
 }
 
 /**
- * Adds copies as fast as somebody presses: what comes while a change is running waits and goes with the next one, for
- * each collection by itself. `waiting` are the copies that this collection does not have yet, by key; the page shows
- * them at once.
+ * Adds copies and takes them out as fast as somebody presses: what comes while a change is running waits and goes with the next one, for
+ * each collection by itself. `coming` is what this collection does not have yet, or still has; the page shows
+ * it at once.
  */
 export function useAddCopies(file: string) {
   const client = useQueryClient();
   const preferences = usePreferences();
   const remember = useRememberChoice();
-  const [open, setOpen] = useState<readonly Addition[]>([]); // on its way or waiting
-  const queue = useRef<Addition[]>([]);
+  const [open, setOpen] = useState<readonly Step[]>([]); // on its way or waiting
+  const queue = useRef<Step[]>([]);
   const free = useRef(true);
-  const refused = useRef<Addition[]>([]);
+  const refused = useRef<Step[]>([]);
   const awaited = useRef(false); // "Undo last" waits for what is in the queue
   const change = useCollectionChange<Presses>({
+    countsOnTop: true,
     send: ({ file: filename, additions, text }, once) =>
       takeChange(take(api.POST("/api/v1/collections/{filename}/batch", {
         params: { path: { filename }, query: { response: "summary" } },
@@ -62,14 +113,15 @@ export function useAddCopies(file: string) {
     onSaved: (saved: CollectionChange | undefined, { file: filename, additions, text }) => {
       close(additions);
       refused.current = [];
-      if (saved?.complete) rememberAdded(filename, saved.changed, additions.map(({ operation }) => operation));
-      const storage = additions[0]?.operation.storage_location;
+      if (saved?.complete) rememberAdded(filename, saved, additions, new Map(additions.flatMap(({ from }) => (from ? [from] : []))));
+      const storage = additions.find(({ copies }) => copies > 0)?.kind.storage_location;
       if (storage) remember({ recent_storages: withStorage(preferences, storage) });
-      const count = sumOf(additions);
-      sayDone(client, text, saved, { kind: `added to ${filename}`, count, all: (sum) => `${counted(sum, "copy")} added` });
+      const { came, went } = sumsOf(additions);
+      const same = went === 0 ? { kind: `added to ${filename}`, count: came, all: (sum: number) => stepWords(sum, 0) } : { kind: `taken from ${filename}`, count: went, all: (sum: number) => stepWords(0, sum) };
+      sayDone(client, text, saved, came > 0 && went > 0 ? undefined : same);
       goOn();
     },
-    onNotSaved: ({ saved }, { additions }) => {
+    onNotSaved: ({ saved }, { file: filename, additions }) => {
       if (awaited.current) savingEnded(false);
       awaited.current = false;
       if (saved === "unknown") return; // what was pressed since waits until it is known
@@ -79,12 +131,18 @@ export function useAddCopies(file: string) {
       queue.current = [];
       close(some);
       free.current = true;
+      void reload(client, { queryKey: collectionKey(filename) }); // what is shown may be old: another device took the copy
     },
   });
   const { run } = change;
   const many = useBatches();
 
-  const close = (additions: readonly Addition[]) => setOpen((before) => before.filter((one) => !additions.includes(one)));
+  const pressed = useRef<readonly Step[]>([]);
+  const put = (steps: readonly Step[]) => {
+    pressed.current = steps;
+    setOpen(steps);
+  };
+  const close = (additions: readonly Step[]) => put(pressed.current.filter((one) => !additions.includes(one)));
   function goOn(): void {
     free.current = true;
     setTimeout(next); // the change is only finished after this
@@ -98,8 +156,15 @@ export function useAddCopies(file: string) {
       awaited.current = false;
       setTimeout(() => savingEnded(true)); // from here on the change itself says it
     }
+    // One that came and went before it was sent changes nothing.
+    const { came, went } = sumsOf(additions);
+    if (came + went === 0) {
+      close(additions);
+      setTimeout(next);
+      return;
+    }
     free.current = false;
-    run({ file: first.file, additions, text: `${counted(sumOf(additions), "copy")} added` });
+    run({ file: first.file, additions, text: stepWords(came, went) });
   }
 
   const isOpen = open.length > 0;
@@ -110,10 +175,12 @@ export function useAddCopies(file: string) {
     return () => window.removeEventListener("beforeunload", ask);
   }, [isOpen]);
 
-  const waiting = new Map<string, number>();
-  for (const { file: of, key, operation } of open) if (of === file) waiting.set(key, (waiting.get(key) ?? 0) + operation.quantity);
-  const push = (additions: readonly Addition[]) => {
-    setOpen((before) => [...before, ...additions]);
+  const coming = new Map<string, Step[]>();
+  for (const one of open) if (one.file === file) coming.set(one.key, [...(coming.get(one.key) ?? []), one]);
+  /** The same up to the last press, also when nothing has been drawn since. */
+  const latest = (key: string): readonly Step[] => pressed.current.filter((one) => one.file === file && one.key === key);
+  const push = (additions: readonly Step[]) => {
+    put([...pressed.current, ...additions]);
     queue.current.push(...additions);
     if (!free.current && !awaited.current && change.problem?.saved !== "unknown") {
       awaited.current = true;
@@ -129,15 +196,17 @@ export function useAddCopies(file: string) {
       change.dismiss();
       goOn();
     },
-    waiting,
+    /** What is on its way or waits, by the key of the printing. */
+    coming,
+    latest,
     many,
-    /** One more of this printing. */
-    addOne: (addition: Addition) => push([addition]),
+    /** One more, or one less. */
+    step: (one: Step) => push([one]),
     /** Many at once, as a step of their own with this text. */
-    addAll: (additions: Addition[], text: string) =>
+    addAll: (additions: Step[], text: string) =>
       many.add({
         file, operations: joined(additions), text,
-        onPart: (saved) => saved?.complete && rememberAdded(file, saved.changed, additions.map(({ operation }) => operation)),
+        onPart: (saved) => saved?.complete && rememberAdded(file, saved, additions),
       }),
   };
 }

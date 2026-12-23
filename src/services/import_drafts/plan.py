@@ -15,7 +15,7 @@ from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 from src.core.models import Collection, CollectionEntry, StorageDefinition
 from src.core.stack_cost import entry_cost
-from src.services.import_drafts.model import Draft, Row
+from src.services.import_drafts.model import ORDERS, Draft, Row
 from src.services.import_drafts.reader import product_type
 from src.services.import_drafts.stacks import (WORDS, RateBasis, StackKey, UsedRate, differences, fill_in, kept_values, other_values, partly_said, rate_of,
                                                replaced, without_rate)
@@ -42,6 +42,7 @@ class RowPlan:
     products: List[SealedProduct] = field(default_factory=list)  # alternatives
     extras: Optional[int] = None  # this row's share of shipping and fees
     rates: Dict[str, UsedRate] = field(default_factory=dict)  # "unit" and "market", if they are in another currency
+    equal: List[int] = field(default_factory=list)  # other open rows with the very same question
     refund_share: Optional[int] = None  # what the copies that never arrived cost, as a suggestion
 
     @property
@@ -54,8 +55,10 @@ class Money:
     articles: int = 0  # every row with a price, left-out rows included
     unknown_price_rows: int = 0
     other_currency_rows: int = 0  # not in the sums, which are in the currency of the order
-    extras: int = 0
+    extras: int = 0  # shipping and fees
+    others: int = 0  # tips and other amounts
     total: int = 0
+    ordered_total: Optional[int] = None  # before anything was changed; None: a price is missing
     left_out: int = 0
     not_received: int = 0
     refunded: int = 0
@@ -129,6 +132,7 @@ class Plan:
     duplicate_of: Optional[str]
     base: str
     removals: List[Removal] = field(default_factory=list)
+    new_dates: Dict[str, str] = field(default_factory=dict)  # what the order that is there already does not know yet
     # replace and prices_only: what each stack holds afterwards. No entry: it is not touched, or with replace it goes.
     stacks: Dict[StackKey, List[CollectionEntry]] = field(default_factory=dict)
 
@@ -142,6 +146,8 @@ class State:
     products: Dict[str, SealedProduct] = field(default_factory=dict)
     sealed_stock: Dict[Tuple[str, Optional[str]], int] = field(default_factory=dict)  # without copies on their way
     duplicate_of: Optional[str] = None
+    saved_before: bool = False  # the same file was saved by another import
+    new_dates: Dict[str, str] = field(default_factory=dict)
     # Per printing ("card/variant"), for an order whose cards are there already:
     owned: Dict[str, int] = field(default_factory=dict)  # copies in all collections
     bought: Dict[str, int] = field(default_factory=dict)  # those the ledger knows the origin of
@@ -171,6 +177,13 @@ def find_products(row: Row, products: Iterable[SealedProduct]) -> Tuple[Optional
 def proposed_product(row: Row) -> ProductInput:
     """A product to create from the line. Its contents stay open; they are asked for when it is opened."""
     return ProductInput(name=(row.name.strip() or row.source_text.strip() or "Unnamed")[:200], type=product_type(row), set_codes=[row.code] if row.code else [])
+
+
+def question_of(row: Row) -> Optional[Tuple[Any, ...]]:
+    """What is open about the printing of a row: the same for rows that one answer can count for."""
+    if row.kind != "card" or row.printing is not None or not row.alternatives or row.saved or row.excluded:
+        return None
+    return (row.language, row.version_hint, row.code, row.problem, *(p.variant_id for p in row.alternatives))
 
 
 def card_input(row: Row) -> CardInput:
@@ -362,7 +375,7 @@ class _Planner:
         found = [key for key in self.alike[self.key(row, None)[:5]] if row.storage in (None, key[5]) and self.before.get(key)]
         out.storage, out.before = row.storage, sum(self.before[key] for key in found)
         out.after = out.before
-        twice = self.known(row, out.item.key) if bought and out.item is not None else None
+        twice = self.known(row, out.item.identity[2]) if bought and out.item is not None else None
         if twice:
             out.status, out.reason = "needs_decision", twice
         elif not found:
@@ -483,8 +496,6 @@ class _Planner:
         self.stacks[key] = out.after = before + arriving
         out.status = "adds_to_existing" if before else "new"
         out.reason = f"Added to {_count(before)}{where}." if before else f"New{where}."
-        if row.version_hint and len(row.alternatives) > 1:
-            out.reason += f" The document says {row.version_hint}; check the artwork."
         return self.arrival(row, out)
 
 
@@ -497,17 +508,19 @@ def _share(total: int, plans: List[RowPlan]) -> None:
 def _money(draft: Draft, rows: List[RowPlan]) -> Money:
     """Totals, and each row's share of shipping and fees by the ledger's own rule."""
     order, out = draft.order, Money()
+    rows = [p for p in rows if not (p.row.added and p.row.excluded)]  # taken back: the document does not name it either
     foreign = [p for p in rows if p.row.unit_currency not in (None, order.currency)]
     own = [p for p in rows if p.row.kind != "storage" and p.row.unit_currency in (None, order.currency)]
     priced = [p for p in own if p.row.line_amount is not None]
     out.unknown_price_rows, out.other_currency_rows = len(own) - len(priced), len(foreign)
-    out.extras = order.shipping + order.fees
+    out.extras, out.others = order.shipping + order.fees, order.other_costs
     amounts = [p.row.line_amount for p in priced]
     if priced and not out.unknown_price_rows and not foreign:  # the ledger spreads them only once every price is known
+        # Tips and other amounts are about what is kept. A row left out takes only its part of the postage and fees with it.
         _share(out.extras, priced)
         kept, gone = [p for p in priced if not p.row.excluded], [p for p in priced if p.row.excluded]
-        if kept and gone:  # the ledger will not see the rows left out: spread the rest as it will do
-            _share(out.extras - sum(p.extras for p in gone), kept)
+        if kept and (gone or out.others):  # the ledger will not see the rows left out: spread the rest as it will do
+            _share(out.extras + out.others - sum(p.extras for p in gone), kept)
     for plan in priced:
         row = plan.row
         if row.lost and row.quantity:
@@ -517,12 +530,16 @@ def _money(draft: Draft, rows: List[RowPlan]) -> Money:
         if row.excluded:
             out.left_out += plan.cost
     out.articles = sum(amounts)
-    out.total = out.articles + out.extras
-    out.refunded = sum(p.row.refunded or 0 for p in rows if not p.row.excluded)
+    out.total = out.articles + out.extras + out.others
+    out.refunded = sum(p.row.refunded or 0 for p in rows if not p.row.excluded) + order.came_back
+    # The totals of the document are about what had been ordered, not about what came.
+    ordered = [p.row.ordered_amount for p in own]
+    articles = sum(amount or 0 for amount in ordered)
+    out.ordered_total = None if None in ordered or foreign else articles + out.extras
     if order.stated_articles is not None:
-        out.difference = order.stated_articles - out.articles
+        out.difference = order.stated_articles - articles
     if order.stated_total is not None and not out.difference:
-        out.difference = order.stated_total - out.total
+        out.difference = order.stated_total - articles - out.extras
     out.adds_up = None if out.difference is None else out.difference == 0 and not out.unknown_price_rows and not foreign
     return out
 
@@ -541,6 +558,12 @@ def make_plan(draft: Draft, state: State) -> Plan:
     done = {row.id: planner.plan(row) for row in sorted(draft.rows, key=lambda r: r.kind != "storage")}
     rows = [done[row.id] for row in draft.rows]
     planner.settle(rows)
+    questions: Dict[Any, List[int]] = defaultdict(list)
+    for p in rows:
+        if question_of(p.row):
+            questions[question_of(p.row)].append(p.row.id)
+    for p in rows:
+        p.equal = [other for other in questions.get(question_of(p.row), ()) if other != p.row.id]
     for p in rows if draft.state == "ready" else ():
         p.rates = _used(draft, p.row)
     if draft.state == "committed":  # its copies are in the collection already
@@ -552,7 +575,9 @@ def make_plan(draft: Draft, state: State) -> Plan:
     kinds = dict(Counter(p.row.kind for p in rows))
     warnings = list(draft.warnings)
     if money.adds_up is False:
-        warnings.append("The articles do not add up to the totals of the document.")
+        unread = [p.row.source_text for p in rows if p.row.kind == "unread" and not p.row.excluded]
+        warnings.append("The articles do not add up to the totals of the document." + (
+            f" {'This line was' if len(unread) == 1 else f'{len(unread)} lines were'} not read: {'; '.join(text[:120] for text in unread[:3])}" if unread else ""))
     if draft.options.record_purchase and any(p.row.purchase_date not in (None, draft.order.date) for p in rows if not p.row.excluded):
         warnings.append("Some rows name another day; the purchase as a whole gets the date of the order.")
     if draft.csv and draft.state == "needs_columns":
@@ -571,14 +596,14 @@ def make_plan(draft: Draft, state: State) -> Plan:
     saves.removed_stacks = len(removals)
     storages = _new_storages(planner, rows)
     saves.new_storages = len(storages)
-    block = _block_reason(draft, state, planner, counts, saves, rows)
+    block = _block_reason(draft, state, planner, counts, saves, rows, money)
     # First what is saved, then the rates it is converted with, so that a refusal can name what changed.
     digest = "".join(hashlib.sha256(json.dumps(part).encode()).hexdigest()[:BASE_PART] for part in (
         [[p.row.id, p.status, p.reason, p.before, p.after, p.storage, p.product.model_dump(mode="json") if p.product else None]
          for p in rows]
-        + [planner.touched(), total_before, after, block, state.duplicate_of, storages], [[p.row.id, p.rates] for p in _priced(draft, rows) if p.rates]))
+        + [planner.touched(), total_before, after, block, state.duplicate_of, state.saved_before, storages, state.new_dates], [[p.row.id, p.rates] for p in _priced(draft, rows) if p.rates]))
     return Plan(rows, counts, kinds, saves, money, total_before, after, storages, warnings, block, state.duplicate_of, digest, removals,
-                planner.after)
+                state.new_dates, planner.after)
 
 
 # --------------------------------------------------------------------------- what is saved
@@ -656,7 +681,7 @@ def _rates_used(draft: Draft, rows: List[RowPlan]) -> List[RateUse]:
 
 
 def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[str, int],
-                  saves: Saves, rows: List[RowPlan]) -> Optional[str]:
+                  saves: Saves, rows: List[RowPlan], money: Money) -> Optional[str]:
     options, order = draft.options, draft.order
     if draft.state == "committed":
         return "This import was already saved."
@@ -686,17 +711,26 @@ def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[st
         if options.mode == "prices_only" and not options.arrived:
             return "Only copies that have arrived can get their price."
         if state.duplicate_of:
-            return f"The order {order.reference} is already recorded."
+            return f"The order {order.reference} is already recorded." if order.reference else "This order is already recorded."
         if order.date is None:
             return "Enter the date of the purchase."
         if len(draft.rows) - saves.left_out > MAX_PURCHASE_ROWS:
             return f"A purchase can have {MAX_PURCHASE_ROWS} rows at most; leave rows out or split the file."
+        if order.came_back and any(p.row.line_amount is None for p in rows if not p.row.excluded and p.row.kind in ("card", "sealed", "accessory")):
+            return "Enter the missing prices first: nobody can say yet for which cards the money came back."
+        if money.total - money.left_out < money.refunded:
+            return "More money came back than was paid."
+        if any(day and day < order.date for day in (*(one.date for one in order.amounts), *(p.row.refunded_on for p in rows if p.row.refunded))):
+            return "Money came back, or a tip was paid, before the day of the order. Correct one of the dates."
         if order.unclear:
             return f"Enter the {' and the '.join(order.unclear)}: the document cannot be read for certain."
     elif not options.arrived:
         return "Copies on their way can only be recorded as a purchase."
-    if saves.open_rows and (options.record_purchase or draft.kind == "cardmarket_order"):
-        return f"Decide the {saves.open_rows} open {'row' if saves.open_rows == 1 else 'rows'} first: match them or leave them out."
+    if (state.duplicate_of or state.saved_before) and draft.kind in ORDERS and options.mode == "add" and not options.again:
+        return "This order was saved before, so its cards may be there already."
+    if saves.open_rows and (options.record_purchase or draft.kind in ORDERS):
+        return "Decide the open row first: match it or leave it out." if saves.open_rows == 1 else \
+            f"Decide the {saves.open_rows} open rows first: match them or leave them out."
     if not any(counts[s] for s in SAVED) and not saves.removed \
             and not (options.record_purchase and counts["skipped"]):
         return "There is nothing to save."

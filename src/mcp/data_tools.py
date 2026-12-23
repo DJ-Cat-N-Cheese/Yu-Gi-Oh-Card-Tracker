@@ -73,7 +73,8 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         filename: Annotated[str, Field(description="Needed with a file; its ending says what it is")] = "",
         options: Annotated[Optional[Dict[str, Any]], Field(description=(
             "collection (file), mode, default_storage, missing_storages: create|map|unassigned|stop, record_purchase, arrived (false: "
-            "still on its way), overwrite_prices"))] = None,
+            "still on its way), overwrite_prices, again (only if the user says that they really got a saved order "
+            "twice; while it is recorded as a purchase, record_purchase: false is needed too)"))] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """Read an order, list or backup into a draft. Nothing is added yet. Next: import_rows for lines that need a
@@ -81,6 +82,66 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         body = given(text=text, content_base64=content_base64, filename=filename or None, options=options)
         r = await call("POST", "/imports", json=body, request_id=request_id)
         return changed(r, "Read into a draft; nothing is saved yet", draft=_draft(r.data), undo=None)
+
+    @tool(foreign=True, needs=("POST", "/imports/orders", "orders of any shop"))
+    async def import_order(
+        order: Annotated[Dict[str, Any], Field(description=(
+            "{site, seller (on a market place; never an address), reference (order number), moments: {ordered, paid, sent, arrived: 'YYYY-MM-DD' or "
+            "'YYYY-MM-DDTHH:MM', tracking}, currency: 'EUR', shipping ('0' if free), fees, total, lines: [{kind: card|sealed|accessory, name, "
+            "quantity, code: 'TDE-EN001' or only the set, rarity, language, condition, first_edition, price: of one copy as text like '3.50', comment}]}"))],
+        options: Annotated[Optional[Dict[str, Any]], Field(description="As for import_start; arrived: false while it is on its way")] = None,
+        request_id: REQUEST_ID = None,
+    ) -> Dict[str, Any]:
+        """The confirmation of any other shop, read by you, into a draft. Not for Cardmarket: give its PDF or text to import_start.
+        Leave out what the confirmation does not name; never guess. Nothing is saved yet: show the user the draft and what is open, and call
+        import_save only when the user says so. The same order can be sent again: it stays one."""
+        r = await call("POST", "/imports/orders", json=given(order=order, options=options), request_id=request_id)
+        return changed(r, "Read into a draft; nothing is saved yet", draft=_draft(r.data), undo=None)
+
+    @tool(needs=("POST", "/imports/{import_id}/dates", "dates of orders"))
+    async def import_add_dates(
+        import_id: IMPORT_ID,
+        revision: REVISION,
+        base: Annotated[str, Field(description="`base` of the draft the user saw")],
+        request_id: REQUEST_ID = None,
+    ) -> Dict[str, Any]:
+        """The order is recorded already, and this document knows more (`order.new_dates`): when it was paid, sent, arrived, or the tracking code.
+        Adds only that, no cards and no costs."""
+        r = await call("POST", f"/imports/{seg(import_id)}/dates", json={"revision": revision, "base": base}, request_id=request_id)
+        return changed(r, "Added dates to an order that was there", dates=r.data["dates"], entry_id=r.data["entry_id"])
+
+    @tool(destructive=True, foreign=True, needs=("POST", "/money/orders/change", "changing an order"))
+    async def purchases_change(
+        order: Annotated[Dict[str, Any], Field(description="{number} (on Cardmarket the purchase number), or {seller, date: 'YYYY-MM-DD'}, or {id}")],
+        changes: Annotated[List[Dict[str, Any]], Field(min_length=1, description=(
+            "[{do, line, quantity, to, price, refund, amount, date, note}]. do: remove (not sent; refund: what came back for it) | change (to: only what is "
+            "different, such as {language: 'DE'}, {condition: 'EX'}, {first_edition: false}; price) | replace (to: what came instead; the price stays unless "
+            "given) | add (to; price of one copy, '0' if free) | tip | refund | other (amount; of the order, or of `line`). "
+            "line: its id, card name or set code. quantity: default all. to: {name, code: 'TDE-EN001', rarity, language, condition, "
+            "first_edition}, {kind: sealed|accessory, name} or {item: 'card:<card_id>/<variant_id>'}. date: of the money, default today. note: short, why"))],
+        answers: Annotated[Optional[Dict[str, str]], Field(description="To the `questions` before: {question id: choice id}")] = None,
+        token: Annotated[Optional[str], Field(description="Of the preview the user agreed to. Without it nothing is saved")] = None,
+        request_id: REQUEST_ID = None,
+    ) -> Dict[str, Any]:
+        """DESTRUCTIVE with `token` (cards can leave the collection), else a preview: change an order after a message from the seller
+        ("I do not have X any more", "Y is German", "Z instead of X"), with its cards and money. First call without token: what
+        happens, in words, or `questions`; ask the user, never guess. Then the same order, changes and answers with the `token` save exactly this."""
+        body = {"order": order, "changes": changes, **given(answers=answers, token=token)}
+        r = await call("POST", "/money/orders/change", json=body, request_id=request_id if token else None)
+        if not r.data["saved"]:
+            return {"saved": False, **r.data["preview"]}
+        entry, saved = r.data["result"]["entry"], r.data["result"]
+        lines = [{"id": line["id"], "label": line["label"], "quantity": line["quantity"], "amount": line["amount"], "not_sent": line["never_came"]}
+                 for line in entry["line_list"]]
+        return changed(replace(r, data=saved), "Changed the order", entry_id=entry["id"], original_total=entry["original_total"], total=entry["total"],
+                       refunded=entry["refunded"], lines=lines, **given(warnings=saved["warnings"] or None, replayed=saved["replayed"] or None))
+
+    @tool(read_only=True, foreign=True, needs=("GET", "/money/sellers", "sellers"))
+    async def purchases_sellers(limit: LIMIT = 50, offset: OFFSET = 0) -> Dict[str, Any]:
+        """Whom the user ordered from, the last order first: orders, copies, spent, usual days until sent and in transit, copies that did not come.
+        null: not known. `alike`: ids of names that may be the same seller; the user decides that in OpenYuGi."""
+        data = (await call("GET", "/money/sellers")).data
+        return {**page(data["sellers"], "sellers", limit, offset), "alike": data["alike"], "orders_without_seller": data["orders_without_seller"]}
 
     @tool(read_only=True, needs=("GET", "/imports", IMPORTS))
     async def import_get(
@@ -120,7 +181,7 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         import_id: IMPORT_ID,
         revision: REVISION,
         options: Annotated[Optional[Dict[str, Any]], Field(description="As for import_start; also storage_map {name in the file: storage or null}")] = None,
-        order: Annotated[Optional[Dict[str, Any]], Field(description="platform, reference, seller, date, currency, fx_rate, shipping, fees")] = None,
+        order: Annotated[Optional[Dict[str, Any]], Field(description="platform, reference, seller, date, currency, fx_rate, shipping, fees, amounts [{kind: tip|refund|other, amount, date, note}] of the whole order")] = None,
         csv: Annotated[Optional[Dict[str, Any]], Field(description=(
             "column_map {our field: column of the file}, preset, separator, discard_corrections"))] = None,
         request_id: REQUEST_ID = None,
@@ -135,15 +196,19 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         import_id: IMPORT_ID,
         revision: REVISION,
         change: Annotated[Dict[str, Any], Field(description=(
-            "printing {card_id, variant_id}, product_id or new_product, quantity, condition, language, first_edition, storage, unit_amount "
+            "sent: 'changed' or 'replaced' (the line was read rightly, but the seller sent this instead; quantity: of so many copies), note, printing {card_id, variant_id}, product_id or new_product, quantity, condition, language, first_edition, storage, unit_amount "
             "(null: unknown), purchase_date, exclude (leave the line out), missing, not_sent, cancelled, refunded, reset (take back all corrections)"))],
         rows: Annotated[Optional[List[int]], Field(description="Line ids")] = None,
+        add: Annotated[bool, Field(description="`change` is a line of its own that came in addition: also `kind`, `name` of an accessory")] = False,
         filter: Annotated[Optional[Dict[str, Any]], Field(description="Instead of rows: q, status, kind, set, rarity, storage, noted, edited, left_out")] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """Correct lines of a draft, all of them or none. Ask the user if a printing is not certain."""
-        if (rows is None) == (filter is None):
-            raise ToolError("Give either rows or filter")
+        if [rows is not None, filter is not None, add].count(True) != 1:
+            raise ToolError("Give either rows, filter or add")
+        if add:
+            r = await call("POST", f"/imports/{seg(import_id)}/rows", json=change, params={"revision": revision}, request_id=request_id)
+            return changed(r, f"Added a line to draft {import_id}", draft=_draft(r.data["draft"]), row_id=r.data["row"]["id"], undo="import_correct with {'exclude': true}")
         body = {"change": change, **given(rows=rows, filter=filter)}
         r = await call("POST", f"/imports/{seg(import_id)}/rows/batch", json=body, params={"revision": revision}, request_id=request_id)
         return changed(r, f"Corrected lines of draft {import_id}", draft=_draft(r.data), undo="import_correct with {'reset': true}")

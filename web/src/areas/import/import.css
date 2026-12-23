@@ -37,6 +37,7 @@
 .import-asks { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); }
 .import-asks .icon { width: 15px; height: 15px; flex: none; color: var(--warn); }
 .import-actions { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; max-width: 58%; }
+.import-why { flex: 1 0 100%; text-align: right; }
 .import-actions .thumb { width: 22px; height: 32px; margin: -6px 0; }
 .import-set { padding: 18px 0 6px; list-style: none; }
 .import-set h3 { margin: 0; }
@@ -63,9 +64,10 @@
   .import-tools > .chips { grid-row: auto; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--page-x)); padding: 3px var(--page-x); }
   .import-tools > .chips > * { flex: none; }
   .import-tools-end { justify-content: flex-start; }
-  .import-rows .row { flex-wrap: wrap; row-gap: 8px; }
+  .import-rows .row:has(.import-actions) { flex-wrap: wrap; row-gap: 8px; }
   .import-rows .row .txt { flex: 1 1 0; }
   .import-actions { flex: 1 0 100%; max-width: none; }
+  .import-why { text-align: left; }
   .import-foot { bottom: calc(var(--tabbar) + 10px + env(safe-area-inset-bottom)); }
   .import-bar--phone { position: sticky; bottom: calc(var(--tabbar) + 10px + env(safe-area-inset-bottom)); z-index: var(--z-sticky); display: flex; box-shadow: var(--shadow-pop); }
   .import-buttons--order > .btn--wide { display: none; }

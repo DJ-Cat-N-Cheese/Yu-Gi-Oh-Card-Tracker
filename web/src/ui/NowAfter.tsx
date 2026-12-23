@@ -4,10 +4,13 @@ import { cardPicture } from "../data/addresses";
 import { BeforeAfter } from "./BeforeAfter";
 import { changedPart } from "./changedPart";
 
-/** Artworks by their numbers, with a word if something is still to be chosen. */
+/** Artworks by their numbers, or in words if they are not known. */
 export interface Pictures {
   pictures: readonly number[];
   text?: string;
+  /** Further ones that are chosen here, and how many there are to choose from: all have their place from the start, so
+   * that nothing below moves under the finger. */
+  choice?: { chosen: readonly number[]; of: number };
 }
 
 /** One value that changes. Without `from` it is new, without `to` it goes away. */
@@ -63,9 +66,10 @@ function Side({ value, parts }: { value: string | Pictures; parts: readonly [str
   if (typeof value !== "string") {
     return (
       <span className="now-after-pictures">
-        {value.pictures.map((id) => <img key={id} src={cardPicture(id)} alt="" loading="lazy" decoding="async" />)}
+        {value.pictures.map((id) => <SmallCard key={id} id={id} />)}
         {value.pictures.length > 0 && <span className="sr">{value.pictures.length} {value.pictures.length === 1 ? "artwork" : "artworks"} </span>}
         {value.text && <span>{value.text}</span>}
+        {value.choice && <Choice {...value.choice} />}
       </span>
     );
   }
@@ -74,3 +78,18 @@ function Side({ value, parts }: { value: string | Pictures; parts: readonly [str
   return <><span className="sr">{value}</span><span aria-hidden="true">{parts[0]}<mark>{parts[1]}</mark>{parts[2]}</span></>;
 }
 
+
+const SmallCard = ({ id }: { id: number }) => <img src={cardPicture(id)} alt="" loading="lazy" decoding="async" />;
+
+function Choice({ chosen, of }: { chosen: readonly number[]; of: number }) {
+  return (
+    <span className="now-after-choice">
+      <span className="now-after-pictures">
+        {chosen.length > 0 && <span className="sr"> and {chosen.length} more </span>}
+        {chosen.map((id) => <SmallCard key={id} id={id} />)}
+        {Array.from({ length: of - chosen.length }, (_, at) => <span key={`place-${at}`} className="now-after-place" />)}
+      </span>
+      <span className={chosen.length > 0 ? "now-after-hidden" : undefined}>and the one you choose</span>
+    </span>
+  );
+}

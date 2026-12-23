@@ -4,7 +4,7 @@ import { useRef } from "react";
 import type { components } from "../api/schema";
 import { counted } from "../ui/Figures";
 import { type Batch, useBatches } from "./batches";
-import { keyOf, patched } from "./collectionChange";
+import { cardOfKey, keyOf, patched } from "./collectionChange";
 import { collectionKey } from "./keys";
 import { entryOf, type Library } from "./library";
 import { usePreferences, useRememberChoice, withStorage } from "./preferences";
@@ -77,7 +77,9 @@ export function movedHere(collection: Collection, moves: readonly Where[], make?
   const { entries } = collection;
   type Stack = Schemas["CollectionStack"];
   const stacks = new Map<string, Stack>();
-  entries.card_id.forEach((_, stack) => {
+  const cards = new Set(moves.map(({ key }) => cardOfKey(key))); // the others stay as they are
+  entries.card_id.forEach((card, stack) => {
+    if (!cards.has(card)) return;
     const key = keyOf(collection, stack);
     const same = stacks.get(key);
     const at = entries.storage[stack] ?? null;
@@ -146,7 +148,10 @@ export function useMove() {
         refused.current.add(file);
       }
       const own = left.filter(({ batch }) => batch.file === file);
-      for (const { batch, done } of own) show(file, wheres.current.get(batch)!.slice(done), done === 0 ? batch.newStorage : undefined);
+      // All that wait are put in together. If more than one makes a storage, only the kind of the others is not shown yet.
+      const all = own.flatMap(({ batch, done }) => wheres.current.get(batch)!.slice(done));
+      const [first] = own.filter(({ batch, done }) => done === 0 && batch.newStorage);
+      if (own.length > 0) show(file, all, first?.batch.newStorage);
       if (own.length === 0 && refused.current.delete(file)) void reload(client, { queryKey: collectionKey(file) });
     },
   });

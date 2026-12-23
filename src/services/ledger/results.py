@@ -100,7 +100,7 @@ class Month(NamedTuple):
 
 
 def identity(item: ItemRef) -> Key:
-    return item.kind, item.game, item.key
+    return item.identity
 
 
 Span = Tuple[int, int]

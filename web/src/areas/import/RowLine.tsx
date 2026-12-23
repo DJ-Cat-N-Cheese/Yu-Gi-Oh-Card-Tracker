@@ -9,11 +9,12 @@ import { Chip } from "../../ui/Chip";
 import { CopyMarks, StoragePlace } from "../../ui/CopyMarks";
 import { Icon } from "../../ui/Icon";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { Changeable, wasOrdered } from "../../ui/OrderChange";
 import { RarityStamp } from "../../ui/Rarity";
 import { Row, Thumb } from "../../ui/Row";
 import { Stepper } from "../../ui/Stepper";
 import { type Draft, type ImportRow, type RowChange, useDraftChange } from "./data";
-import { amount, askWords, checkWords, isLeftOut, isOpen, isOrder, rowRate, rowWords } from "./words";
+import { amount, askWords, changeWords, checkWords, isLeftOut, isOpen, isOrder, rowRate, rowWords } from "./words";
 
 const FEW = 4;
 
@@ -61,22 +62,24 @@ export function RowLine({ row, draft, library, heading, onOpen }: { row: ImportR
   const { printing, not_received: lost } = row;
   const traits = row.kind === "card" ? traitsOf(row, library) : undefined;
   const rarity = rarityOf(library, printing?.rarity ?? null);
+  const pictures = new Set((printing ? [printing] : row.alternatives).map((one) => cardPicture(one.image_id ?? one.card_id)));
+  const picture = pictures.size === 1 ? [...pictures][0] : undefined; // several stand beside the choices
   const name = printing?.name || row.name || row.source_text;
-  const title = order && row.quantity > 1 ? `${name} ×${row.quantity}` : name;
+  const text = order && row.quantity > 1 ? `${name} ×${row.quantity}` : name;
   const price = row.unit_amount === null ? null : amount(order ? (row.line_amount ?? row.unit_amount) : row.unit_amount, row.currency);
   const gone = lost.missing + lost.not_sent + lost.cancelled;
-  // One press for the usual single copy. With several, how many is a question of its own.
-  const report = (what: "missing" | "not_sent") => (row.quantity === 1 ? send({ missing: 0, not_sent: 0, cancelled: 0, [what]: lost[what] ? 0 : 1 }) : onOpen());
+  const all = order && gone > 0 && row.arrived === 0;
+  const why = order ? changeWords(row) : "";
   const plain = row.kind === "sealed" ? "Sealed" : row.kind === "accessory" ? "Accessory" : row.kind === "storage" ? "Storage" : undefined;
   return (
     <>
       {heading && <li className="import-set"><h3>{heading}</h3></li>}
       <Row
-        title={title}
-        before={<Thumb picture={printing ? cardPicture(printing.image_id ?? printing.card_id) : undefined} icon={row.kind === "sealed" ? "sealed" : row.kind === "storage" ? "storage" : row.kind === "unread" ? "file" : "cards"} />}
+        title={all ? wasOrdered(text) : text}
+        before={<span className={all ? "order-gone" : undefined}><Thumb picture={picture} icon={row.kind === "sealed" ? "sealed" : row.kind === "storage" ? "storage" : row.kind === "unread" ? "file" : "cards"} /></span>}
         {...(row.kind !== "storage" && ready && { onOpen })}
         select={ready && !order ? { name, checked: !out, onChange: (take) => send({ exclude: !take }) } : undefined}
-        state={out || (order && gone > 0 && row.arrived === 0) ? "marked" : undefined}
+        state={out ? "marked" : undefined}
         detail={(
           <span className="import-detail">
             {traits && <CopyMarks traits={traits} />}
@@ -84,25 +87,22 @@ export function RowLine({ row, draft, library, heading, onOpen }: { row: ImportR
             {rarity && printing && <RarityStamp rarity={rarity} />}
             {plain && <span>{plain}</span>}
             {traits && row.target_storage && <StoragePlace traits={traits} />}
-            {open ? <span className="import-asks" data-tip={row.reason}><Icon name="warning" />{askWords(row)}</span> : <span>{rowWords(row)}</span>}
+            {open ? <span className="import-asks" data-tip={row.reason}><Icon name="warning" />{askWords(row)}</span> : !all && <span>{rowWords(row)}</span>}
+            {why && <span className="order-why">{why}</span>}
+            {open && row.version_hint && <span>Cardmarket says {row.version_hint}</span>}
             {ready && !out && row.unit_rate && <span>{rowRate(row.unit_rate, row.currency, rateText(row.unit_rate.eur))}</span>}
             {!open && row.notes.length > 0 && <span className="import-asks" data-tip={row.notes.join("\n")}><Icon name="info" />{checkWords(row)}</span>}
           </span>
         )}
-        figure={price}
-        actions={ready && (
+        figure={all && price !== null ? wasOrdered(price) : price}
+        actions={ready && (order && !out && !open ? <Changeable /> : (
           <span className="import-actions">
-            {open && row.kind === "card" && !printing && <Choices row={row} busy={change.busy} onChoose={(id) => send({ printing: { card_id: id.card_id, variant_id: id.variant_id } })} onOpen={onOpen} />}
+            {open && row.kind === "card" && !printing && <Choices row={row} busy={change.busy} onChoose={(id, for_equal) => send({ printing: { card_id: id.card_id, variant_id: id.variant_id }, for_equal })} onOpen={onOpen} />}
             {open && row.kind === "sealed" && <Products row={row} busy={change.busy} onChoose={send} onOpen={onOpen} />}
             {open && (row.kind === "unread" || (printing && !row.target_storage && row.storage)) && <Button small onClick={onOpen}>Correct</Button>}
-            {order ? !out && !open && (
-              <>
-                <Chip on={lost.missing > 0} onChange={() => report("missing")}>Missing{lost.missing > 0 && row.quantity > 1 && ` ${lost.missing}`}</Chip>
-                <Chip on={lost.not_sent > 0} onChange={() => report("not_sent")}>Not sent{lost.not_sent > 0 && row.quantity > 1 && ` ${lost.not_sent}`}</Chip>
-              </>
-            ) : !out && (row.kind === "card" || row.kind === "sealed") && <Stepper label={`Copies of ${name}`} min={1} max={100_000} value={copies} onChange={choose} />}
+            {!order && !out && (row.kind === "card" || row.kind === "sealed") && <Stepper label={`Copies of ${name}`} min={1} max={100_000} value={copies} onChange={choose} />}
           </span>
-        )}
+        ))}
       />
       {change.problem && <li className="import-row-note"><NotSavedNote change={change} /></li>}
     </>
@@ -110,22 +110,29 @@ export function RowLine({ row, draft, library, heading, onOpen }: { row: ImportR
 }
 
 /** What it can be, one press each. Nothing is chosen before. */
-function Choices({ row, busy, onChoose, onOpen }: { row: ImportRow; busy: boolean; onChoose: (printing: ImportRow["alternatives"][number]) => void; onOpen: () => void }) {
+function Choices({ row, busy, onChoose, onOpen }: { row: ImportRow; busy: boolean; onChoose: (printing: ImportRow["alternatives"][number], forEqual: boolean) => void; onOpen: () => void }) {
+  const [forEqual, setForEqual] = useState(false);
   const { alternatives: all } = row;
   if (all.length === 0) return <Button small onClick={onOpen}>Find the card</Button>;
-  if (all.length > FEW || row.alternatives_total > FEW) return <Button small onClick={onOpen}>Choose the printing</Button>;
+  const why = !row.reason.endsWith("printings fit; choose one.") && <span className="small import-why">{row.reason}</span>;
+  if (all.length > FEW || row.alternatives_total > FEW) return <>{why}<Button small onClick={onOpen}>Choose the printing</Button></>;
+  const equal = row.equal_rows;
   const names = new Set(all.map(({ card_id }) => card_id)).size > 1;
   const codes = new Set(all.map(({ set_code }) => set_code)).size > 1;
+  const sets = new Set(all.map(({ set_name }) => set_name)).size > 1;
+  const isValued = all.some(({ value }) => value !== null);
   const images = [...new Set(all.map(({ image_id }) => image_id))];
   return (
     <>
+      {why}
       {all.map((one) => (
-        <Button key={`${one.card_id}/${one.variant_id}`} small disabled={busy} onClick={() => onChoose(one)}>
+        <Button key={`${one.card_id}/${one.variant_id}`} small disabled={busy} onClick={() => onChoose(one, forEqual)}>
           {images.length > 1 && <Thumb picture={cardPicture(one.image_id ?? one.card_id)} />}
-          {[names && one.name, codes && one.set_code, one.rarity || "No rarity", !names && images.length > 1 && `artwork ${images.indexOf(one.image_id) + 1}`].filter(Boolean).join(", ")}
+          {[names && one.name, (codes || !one.in_catalog) && one.set_code, sets && one.set_name, one.rarity || "No rarity", !names && images.length > 1 && `artwork ${images.indexOf(one.image_id) + 1}`, one.value !== null ? amount(one.value, "EUR") : isValued && "value unknown"].filter(Boolean).join(", ")}
         </Button>
       ))}
       <Button small look="quiet" onClick={onOpen}>Another</Button>
+      {equal > 0 && <Chip on={forEqual} onChange={setForEqual}>Also for {equal === 1 ? "the equal line" : `${equal} equal lines`}</Chip>}
     </>
   );
 }

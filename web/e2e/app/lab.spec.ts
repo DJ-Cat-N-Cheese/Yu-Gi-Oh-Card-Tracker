@@ -209,9 +209,11 @@ const END = /recordings\/[0-9a-f]+\/end$/;
 
 /** The server has one recording and one shared picture at a time, and another browser's tests may hold it: until it is free. */
 async function press(page: Page, name: string, then: string): Promise<void> {
+  const next = page.getByRole("button", { name: then });
   await expect(async () => {
-    await page.getByRole("button", { name, exact: true }).click({ timeout: 1_000 });
-    await expect(page.getByRole("button", { name: then })).toBeVisible({ timeout: 1_000 });
+    // On a busy machine an earlier press may have worked only after its second was over.
+    if (!(await next.isVisible())) await page.getByRole("button", { name, exact: true }).click({ timeout: 1_000 });
+    await expect(next).toBeVisible({ timeout: 1_000 });
   }).toPass({ timeout: 90_000 });
 }
 

@@ -11,14 +11,14 @@ import re
 import sys
 import threading
 import time
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 EXIT_MEMORY = 70
 EXIT_TIME = 71
 
 
-def _limit_time(seconds: float) -> None:
-    """``pdf.py`` stops this process in time, but only while the app itself is alive."""
+def _limit_time(seconds: float, wait: float) -> None:
+    """``seconds`` of the processor, ``wait`` by the clock. ``pdf.py`` stops this process too, but only while the app is alive."""
     try:
         import resource
 
@@ -28,7 +28,9 @@ def _limit_time(seconds: float) -> None:
         pass
 
     def watch() -> None:
-        time.sleep(seconds)
+        end = time.monotonic() + wait
+        while time.process_time() < seconds and time.monotonic() < end:
+            time.sleep(0.05)
         os._exit(EXIT_TIME)
 
     threading.Thread(target=watch, daemon=True).start()
@@ -81,13 +83,39 @@ def _limit_memory(limit: int) -> None:
     threading.Thread(target=watch, daemon=True).start()
 
 
-def main(max_pages: int, max_chars: int, max_memory: int, max_seconds: float) -> dict:
-    _limit_time(max_seconds)
+def _read_fonts_once(pypdf: Any) -> None:
+    """pypdf reads the letters of a font again on every page, which is nearly all of its work. One document, so the
+    number of the table names it. If another pypdf is built differently, it only stays slow."""
+    from pypdf.generic import IndirectObject
+
+    read = getattr(getattr(pypdf, "_cmap", None), "_parse_to_unicode", None)
+    if read is None:
+        return
+    known: dict = {}
+
+    def once(font: Any, *more: Any, **named: Any) -> Any:
+        if more or named:
+            return read(font, *more, **named)
+        table = font.raw_get("/ToUnicode") if "/ToUnicode" in font else None
+        if not isinstance(table, IndirectObject):
+            return read(font)
+        key = (table.idnum, table.generation)
+        if key not in known:
+            known[key] = read(font)
+        letters, numbers = known[key]
+        return dict(letters), list(numbers)
+
+    pypdf._cmap._parse_to_unicode = once
+
+
+def main(max_pages: int, max_chars: int, max_memory: int, max_seconds: float, max_wait: float) -> dict:
+    _limit_time(max_seconds, max_wait)
     _limit_memory(max_memory)
     import logging
 
     import pypdf
 
+    _read_fonts_once(pypdf)
     logging.disable(logging.CRITICAL)
     try:
         reader = pypdf.PdfReader(io.BytesIO(sys.stdin.buffer.read()))
@@ -113,7 +141,7 @@ def main(max_pages: int, max_chars: int, max_memory: int, max_seconds: float) ->
 
 
 def run(arguments: list) -> None:
-    answer = main(*(int(value) for value in arguments[:3]), float(arguments[3]))
+    answer = main(*(int(value) for value in arguments[:3]), *(float(value) for value in arguments[3:5]))
     sys.stdout.buffer.write(json.dumps(answer).encode("ascii"))
     sys.stdout.buffer.flush()
 

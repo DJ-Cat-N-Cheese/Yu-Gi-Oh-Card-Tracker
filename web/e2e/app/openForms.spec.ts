@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, type Request } from "@playwright/test";
 
 import { openDeck, ownDecks } from "../decks/decks";
 import { draftOf, makeImport, order, ownFile, rowsOf, TABLE } from "../import/draft";
@@ -25,12 +25,18 @@ async function changedElsewhere(page: Page, path: RegExp, seen: string, act: () 
 
 /** Another device changes something, and the page does not get to know it before `heard()`. */
 async function changedUnheard(page: Page, path: RegExp, act: () => Promise<void>): Promise<() => void> {
-  await page.waitForLoadState("networkidle"); // what it has asked for already would bring the change along
+  // What it asks for from here on waits: on the server that all tests share, somebody else always changes something.
   const heard = later();
   await page.route((url) => path.test(decodeURIComponent(url.href)), async (route) => {
     if (route.request().method() === "GET") await heard.promise;
     await route.continue();
   });
+  // What it has asked for already would bring the change along, so that has to end first.
+  let last = Date.now();
+  const ended = (request: Request) => { if (path.test(decodeURIComponent(request.url()))) last = Date.now(); };
+  for (const event of ["requestfinished", "requestfailed"] as const) page.on(event as "requestfinished", ended);
+  await expect.poll(() => Date.now() - last).toBeGreaterThan(500);
+  for (const event of ["requestfinished", "requestfailed"] as const) page.off(event as "requestfinished", ended);
   await act();
   return heard.resolve;
 }
@@ -384,9 +390,17 @@ test("an own ban list is replaced only while it is the one that was read", async
   expect(await now()).toEqual({ 1001: "Limited", 1005: "Forbidden" });
   heard();
   await expect(form.locator("select").nth(4)).toHaveValue("Forbidden");
+  let written = 0;
+  page.on("request", (request) => { if (request.method() === "PUT") written++; });
   await save.click();
+  await page.waitForTimeout(500);
+  expect(written).toBe(0); // it asks first
   await expect(form.getByText("Save again to replace it")).toBeVisible();
-  await save.click();
-  await expect(form).toBeHidden();
+  // These words stood there from the first time already. A press before the list has been read again only asks once more.
+  await expect(async () => {
+    await save.click();
+    await expect(form).toBeHidden({ timeout: 2_000 });
+  }).toPass();
+  expect(written).toBe(1);
   expect(await now()).toEqual({ 1001: "Limited", 1002: "Limited", 1005: "Forbidden" });
 });

@@ -15,12 +15,16 @@ from src.api.ledger_views import (
     TransactionChange, TransactionList, TransactionOut, UndoOut, eur,
 )
 from src.api.routes_undo import guarded, undo_entry
+from src.services import purchases_service as purchases
 from src.services import sales
 from src.services.ledger import repair
 from src.services.ledger import service as ledger
+from src.services.ledger.book import Lot
+from src.services.ledger.model import ItemRef
 from src.services.ledger.service import Outcome, TransactionInput
+from src.services.money_entries import MoneyEntries, arrives_in, only_booked
 from src.services.sales import ApplyTo
-from src.services.sealed.items import complete, named_text
+from src.services.sealed.items import complete, known_item, named_text
 
 router = ledger_router("ledger")
 TransactionKind = Literal["buy", "sell", "open", "expense", "adjust"]
@@ -98,15 +102,28 @@ class ReceiveInput(BaseModel):
 @router.post("/ledger/transactions/{transaction_id}/receive", response_model=TransactionChange, dependencies=NAMES)
 async def receive_order(transaction_id: str, data: ReceiveInput,
                         key: Optional[str] = IdempotencyKey) -> TransactionChange:
-    """Confirm that ordered copies arrived. Copies that never come are an ``adjust`` (``missing``, ``not_sent``)."""
-    outcome = await call(ledger.ledger_service.receive, transaction_id, data.lines, request_id=key)
-    return TransactionChange(**change_fields(outcome), transaction=await answer(outcome, _view(transaction_id)))
+    """Confirm that ordered copies arrived. Copies that never come are an ``adjust`` (``missing``, ``not_sent``).
+    Cards of an import go into the collection it chose, as with ``POST /money/entries/{id}/arrived`` today; for others ``warnings`` says how."""
+    tx = await call(ledger.ledger_service.get, transaction_id)
+    into = await call(arrives_in, tx, data.lines)
+    if into:
+        outcome = await guarded(MoneyEntries(purchases.purchases_service).receive, transaction_id, data.lines, max(date.today().isoformat(), tx.date),
+                                request_id=key, collection=into)
+    else:
+        outcome = await call(ledger.ledger_service.receive, transaction_id, data.lines, request_id=key)
+    fields = change_fields(outcome)
+    fields["warnings"] = fields["warnings"] + ([] if into else only_booked(tx, data.lines, outcome.result["copies"]))
+    return TransactionChange(**fields, transaction=await answer(outcome, _view(transaction_id)))
 
 
 @router.get("/ledger/lots", response_model=LotList, dependencies=NAMES)
 async def list_lots(kind: Optional[str] = None, key: Optional[str] = None, only_open: bool = True) -> LotList:
     """Copies from one purchase or opening at one cost, oldest first."""
-    lots = await call(ledger.ledger_service.lots, kind=kind, key=key, only_open=only_open)
+    def find() -> List[Lot]:
+        item = known_item(ItemRef(kind=kind or "card", key=key), ledger.ledger_service) if key else None
+        return ledger.ledger_service.lots(kind=kind, key=key, only_open=only_open, item=item)
+
+    lots = await call(find)
     return LotList(lots=[LotOut.of(lot) for lot in lots])
 
 

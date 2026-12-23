@@ -78,16 +78,18 @@ export const totalOf = (lines: readonly FormLine[]): number | null => (lines.som
 export type { EntryInput };
 
 type Given = string | number | null | undefined;
-type Both = Pick<EntryInput, "currency"> & { date: string | null; platform?: string; counterparty?: string; reference?: string | null; note?: string; received_on?: string | null; fx_rate?: Given; stated_total?: Given; extras?: EntryInput["extras"]; lines: readonly { item?: Item | null; label?: string; quantity: number; amount?: Given }[] };
+type Both = Pick<EntryInput, "currency"> & { date: string | null; platform?: string; counterparty?: string; reference?: string | null; note?: string; received_on?: string | null; fx_rate?: Given; stated_total?: Given; moments?: EntryInput["moments"]; extras?: EntryInput["extras"]; lines: readonly { item?: Item | null; label?: string; quantity: number; amount?: Given }[] };
 
 const day = (value: string | null | undefined): string => (value ? dayWords(value) : "");
 
 function says(one: Both): Record<string, string> {
   const money = (value: Given) => (value === null || value === undefined ? "" : amount(`${value}`, one.currency));
   const costs = costsOf((one.extras ?? []).map(({ kind, amount: of, note = "" }) => ({ kind, amount: `${of}`, note })));
+  const ordered = one.moments?.ordered?.slice(0, 10);
   const cost = (value: number) => (value === 0 ? "" : money(textOf(value)));
   return {
-    Date: day(one.date), Received: day(one.received_on), Where: platformName((one.platform ?? "").toLowerCase()), "Seller or buyer": one.counterparty ?? "", "Order number": one.reference ?? "",
+    Date: day(one.date), Ordered: ordered === one.date ? "" : day(ordered), "Paid on": day(one.moments?.paid?.slice(0, 10)), Sent: day(one.moments?.sent?.slice(0, 10)), Received: day(one.received_on),
+    "Tracking code": one.moments?.tracking ?? "", Where: platformName((one.platform ?? "").toLowerCase()), "Seller or buyer": one.counterparty ?? "", "Order number": one.reference ?? "",
     Items: one.lines.map((line) => `${copies(line.quantity)}, ${lineWords({ item: line.item ?? null, label: line.label ?? "" }).name}, ${money(line.amount) || "price not known"}`).join("; "),
     Postage: cost(costs.postage), Fees: cost(costs.fees), "Other costs": cost(costs.other), Discount: cost(costs.discount), "Postage from the buyer": cost(costs.received),
     Currency: one.currency ?? "EUR", "Exchange rate": rateText(one.fx_rate === undefined || one.fx_rate === null ? null : `${one.fx_rate}`), Total: money(one.stated_total), Notes: one.note ?? "",
@@ -96,8 +98,26 @@ function says(one: Both): Record<string, string> {
 
 /** What the entry says now beside what somebody was about to save, only where the two differ. */
 export function differences(now: EntryDetail, mine: EntryInput): { label: string; now: string; mine: string }[] {
-  // A total that nobody touched is not sent, and then it stays.
+  // A total that nobody touched is not sent, and then it stays. So do the days of the way.
   // The rate of the day is found by the server, so there is nothing to compare unless somebody typed one.
-  const [there, here] = [says({ ...now, lines: now.line_list }), says({ ...mine, fx_rate: mine.fx_rate ?? now.fx_rate, stated_total: mine.stated_total === undefined ? now.stated_total : mine.stated_total })];
+  const [there, here] = [says({ ...now, lines: now.line_list }), says({ ...mine, moments: mine.moments ?? now.moments, fx_rate: mine.fx_rate ?? now.fx_rate, stated_total: mine.stated_total === undefined ? now.stated_total : mine.stated_total })];
   return Object.keys(there).filter((label) => there[label] !== here[label]).map((label) => ({ label, now: there[label]!, mine: here[label]! }));
+}
+
+type Moments = NonNullable<EntryDetail["moments"]>;
+/** As `_step_of` on the server: the day of an import is the one of the payment, if the document names it. */
+export const standsForPaid = ({ paid, ordered }: Pick<Moments, "paid" | "ordered">, date: string | null | undefined): boolean => Boolean(date && paid?.slice(0, 10) === date && ordered?.slice(0, 10) !== date);
+
+const at = (moment: string | null, on: string | null) => (moment?.slice(0, 10) === on ? moment : on);
+
+/** When it was ordered, paid, sent and arrived, only if somebody changed one that is not a day of the entry itself. The time a document names stays with its day. */
+export function momentsOf(before: Moments, date: string | null, { own: mine, beside, sent, received, tracking }: { own: string; beside: string | null; sent: string | null; received: string | null; tracking: string }): Pick<EntryInput, "moments"> {
+  const isPaid = standsForPaid(before, date);
+  const other = isPaid ? "ordered" : "paid";
+  if (at(before[other], beside) === before[other] && at(before.sent, sent) === before.sent && tracking === (before.tracking ?? "")) return {};
+  const own = isPaid ? "paid" : "ordered";
+  return { moments: {
+    // The day of an import can be the one of the payment, so nobody knows when it was ordered, until another day is the one of the payment.
+    [own]: mine !== date ? mine : (before[own] ?? (beside !== null && beside !== mine ? mine : null)), [other]: at(before[other], beside), sent: at(before.sent, sent), arrived: at(before.arrived, received), tracking: tracking || null,
+  } };
 }

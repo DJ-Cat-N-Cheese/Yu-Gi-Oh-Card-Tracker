@@ -12,15 +12,18 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
 from src.core.stack_cost import take_copies
+from src.services.changed_orders import Changed, OrderChanges, later_entry, money_back, money_back_for_all, tip_note
 from src.services.collection_editor import CollectionEditor, remove_entry
-from src.services.import_drafts.model import Draft, Row
-from src.services.import_drafts.plan import SAVED, UNRESOLVED, Plan, RowPlan, definition_of, normal
+from src.services.import_drafts.model import Draft, Ordered, Row
+from src.services.import_drafts.plan import SAVED, UNRESOLVED, Plan, RowPlan, card_input, definition_of, normal
 from src.services.import_drafts.stacks import StackKey, bought_on, entry_of, slot
-from src.services.ledger.model import Source
+from src.services.ledger.model import ItemRef, Source, Transaction
 from src.services.ledger.money import format_amount, split
-from src.services.ledger.service import ExtraInput, LedgerService, LineInput, Outcome, TransactionInput
+from src.services.ledger.service import ORDER_CHANGES, ORDER_TIMES, ExtraInput, LedgerService, LineInput, Outcome, TransactionInput
 from src.services.ledger.service import Draft as LedgerDraft
+from src.services.order_times import OrderTimes
 from src.services.sealed.products import ProductService
+from src.services.sealed.yugioh import GAME
 
 BOUGHT = ("card", "sealed", "accessory")
 LOST = ("missing", "not_sent", "cancelled")
@@ -195,30 +198,46 @@ def ledger_change(draft: Draft, plan: Plan, ledger: LedgerService, products: Pro
                 for day, rows_of_day in sorted(days.items())]
             return {"transaction_id": made[0].id, "products": [p.id for p in created.values()]}
 
-        rows = included(plan)
+        rows, collection = included(plan), options.collection
+
+        def link(p: RowPlan) -> Dict[str, str]:
+            """Where the row is, and for cards on their way where they go once they arrive."""
+            waits = not options.arrived and p.row.kind == "card" and collection
+            return {"import": draft.id, "row": str(p.row.id), **({"into": collection, **({"storage": p.storage} if p.storage else {})} if waits else {})}
+
         head = dict(date=order.date, currency=order.currency, **typed(order.date), platform=order.platform,
                     counterparty=order.seller)
         buy = ledger.prepare(book, TransactionInput(type="buy", reference=order.reference, extras=_extras(draft, plan, amount), lines=[
             LineInput(item=item(p), quantity=p.row.quantity, amount=amount(p.row.line_amount),
                       expected=0 if options.arrived or p.row.kind == "accessory" else p.row.quantity,
-                      link={"import": draft.id, "row": str(p.row.id)}) for p in rows], **head)).model_copy(update={"id": purchase_id})
+                      link=link(p)) for p in rows], **head)).model_copy(update={"id": purchase_id})
         book.put_transaction(buy)
-        lost = []
+        if order.moments.said():
+            book.put(ORDER_TIMES, purchase_id, OrderTimes.at(order.moments, buy.date, None))
+        lost: Dict[Tuple[str, str], List[LineInput]] = {}  # by day and note: an entry has one of each
         for p, line in zip(rows, buy.lines):
+            gone = lost.setdefault((p.row.refunded_on or order.date, p.row.note if p.row.was is None and not p.row.added else ""), [])
             lot, row = f"{buy.id}:{line.id}", p.row
             reasons = [(reason, getattr(row, reason)) for reason in LOST if getattr(row, reason)]
             if not reasons:
                 if row.refunded:
-                    lost.append(LineInput(item=line.item, quantity=0, reason="refund", amount=amount(row.refunded),
-                                          sources=[Source(lot=lot, quantity=0)]))
+                    gone.append(money_back(buy, line, row.refunded))
                 continue
             parts = split(row.refunded, [count for _, count in reasons]) if row.refunded else [None] * len(reasons)
-            lost += [LineInput(item=line.item, quantity=count, reason=reason, amount=amount(part), sources=[Source(lot=lot, quantity=count)])
+            gone += [LineInput(item=line.item, quantity=count, reason=reason, amount=amount(part), sources=[Source(lot=lot, quantity=count)])
                      for (reason, count), part in zip(reasons, parts)]
         out = {"transaction_id": buy.id, "products": [p.id for p in created.values()]}
-        if lost:
-            gone = book.put_transaction(ledger.prepare(book, TransactionInput(type="adjust", lines=lost, **head)))
-            out["not_received_id"] = gone.id
+        for (day, note), lines in sorted(lost.items()):
+            if lines:
+                entry = book.put_transaction(ledger.prepare(book, TransactionInput(type="adjust", lines=lines, **later_entry(ledger, buy, day, note))))
+                out.setdefault("not_received_id", entry.id)
+        for one in order.amounts:
+            if one.kind == "refund":
+                book.put_transaction(ledger.prepare(book, TransactionInput(
+                    type="adjust", lines=money_back_for_all(book, buy, one.amount), **later_entry(ledger, buy, one.date or order.date, one.note))))
+        changes = _changes(draft, plan, rows, buy)
+        if changes is not None:
+            book.put(ORDER_CHANGES, purchase_id, changes)
         return out
 
     return lambda key: ledger.run("import", change, summary=summary(draft, plan), request_id=key, action="create")
@@ -229,7 +248,35 @@ def _extras(draft: Draft, plan: Plan, amount: Callable[[Optional[int]], Optional
     order = draft.order
     total = order.shipping + order.fees - sum(p.extras or 0 for p in plan.rows if p.row.excluded)
     parts = split(total, [order.shipping, order.fees]) if total else [0, 0]
-    return [ExtraInput(kind=kind, amount=amount(part)) for kind, part in zip(("shipping", "fee"), parts) if part]
+    return [ExtraInput(kind=kind, amount=amount(part)) for kind, part in zip(("shipping", "fee"), parts) if part] + [
+        ExtraInput(kind="other", amount=amount(one.amount), date=one.date, note=tip_note(one.kind, one.note) or ("Other costs" if one.amount > 0 else "Price reduced")) for one in order.amounts if one.kind != "refund"]
+
+
+def _changes(draft: Draft, plan: Plan, rows: List[RowPlan], buy: Transaction) -> Optional[OrderChanges]:
+    """What had been ordered, for whoever looks at the order later. ``None``: it came as ordered."""
+    order = draft.order
+    if not order.amounts and not any(p.row.was or p.row.added for p in rows):
+        return None
+    ordered = [p.row.ordered_amount for p in rows]
+    extras = order.shipping + order.fees - sum(p.extras or 0 for p in plan.rows if p.row.excluded)
+    out = OrderChanges(original_total=None if None in ordered else sum(ordered) + extras)  # type: ignore[arg-type]
+    for p, line in zip(rows, buy.lines):
+        row, was = p.row, p.row.was
+        if was is not None:
+            before = row.model_copy(update={name: getattr(was, name) for name in Ordered.model_fields if name != "replaced"})
+            out.changes.append(Changed(kind="replaced" if was.replaced else "changed", line=line.id, date=order.date, quantity=was.quantity,
+                                       was=_item_of(before), was_amount=row.ordered_amount, note=row.note))
+        elif row.added:
+            out.changes.append(Changed(kind="added", line=line.id, date=order.date, quantity=row.quantity, note=row.note))
+    return out
+
+
+def _item_of(row: Row) -> ItemRef:
+    """As far as it is known which one it was: the printing of what never came may still be open."""
+    if row.kind == "card" and row.printing is not None:
+        return card_input(row).item()
+    facets = {name: value for name, value in (("language", row.language), ("condition", row.condition if row.kind == "card" else None)) if value}
+    return ItemRef(kind=row.kind, game=GAME, key=row.product_id or normal(row.name)[:200] or row.kind, label=row.name or row.source_text[:200], facets=facets)
 
 
 # --------------------------------------------------------------------------- the whole

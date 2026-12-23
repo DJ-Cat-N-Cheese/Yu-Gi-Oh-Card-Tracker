@@ -17,6 +17,13 @@ document.addEventListener(
   { capture: true },
 );
 
+let touched = false;
+document.addEventListener("pointerdown", ({ pointerType }) => (touched = pointerType === "touch"), { capture: true });
+document.addEventListener("keydown", () => (touched = false), { capture: true });
+
+/** The last press was by finger. The library only knows that of windows with a trigger of its own, and ours have none. */
+export const isByTouch = (): boolean => touched;
+
 /** A menu is gone when its entry opens a window; the focus belongs to what opened the menu. */
 export function openedFrom(element: HTMLElement): void {
   pressed = element;

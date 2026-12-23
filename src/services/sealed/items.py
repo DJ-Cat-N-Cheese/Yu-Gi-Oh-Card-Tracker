@@ -10,19 +10,28 @@ import logging
 import re
 from typing import Any, Dict, Iterator, Optional
 
+from src.core.models import Collection, CollectionCard, CollectionVariant
 from src.services.import_drafts.plan import normal
-from src.services.ledger.model import ItemRef, Pull, Transaction
-from src.services.ledger.service import Draft, TransactionInput
+from src.services.ledger.model import ItemRef, Pull, Transaction, compare_by
+from src.services.ledger.service import Draft, LedgerService, TransactionInput
+from src.services.printing_ids import printing_ids
 from src.services.purchases_service import CONDITIONS
 from src.services.sealed.products import SealedProduct
 from src.services.sealed.yugioh import GAME, CardInput, check_language
 
 logger = logging.getLogger(__name__)
+compare_by(GAME, printing_ids.printing_key)
 FACETS = {"card": {"language", "condition", "edition"}, "sealed": {"language"}, "accessory": set()}
 
 
 class UnknownItem(ValueError):
     pass
+
+
+def held_as(card: CollectionCard, variant: CollectionVariant) -> ItemRef:
+    """A printing as a collection file has it. Language and condition are of its stacks, not of the printing."""
+    return CardInput.model_construct(card_id=card.card_id, variant_id=variant.variant_id, name=card.name, language=None, condition=None,
+                                     set_code=variant.set_code, rarity=variant.rarity, image_id=variant.image_id, first_edition=None).item()
 
 
 def only_number(label: str, item: ItemRef) -> bool:
@@ -72,6 +81,17 @@ def complete(data: TransactionInput, draft: Draft) -> TransactionInput:
 
 def complete_item(item: ItemRef, draft: Draft) -> ItemRef:
     return _Known(draft).item(item)
+
+
+def known_item(item: ItemRef, ledger: LedgerService, collection: Optional[Collection] = None) -> ItemRef:
+    """An item of which only the id is given, with what an entry or a collection says about that id. The catalog has no
+    German printings, for example, and then the id alone does not say which printing it is."""
+    if item.kind != "card" or "/" not in item.key or item.info or printing_ids.printing_key(item) != item.key:
+        return item
+    held = next((held_as(card, variant) for card in (collection.cards if collection else ()) for variant in card.variants
+                 if f"{card.card_id}/{variant.variant_id}" == item.key), None) or ledger.described(item.kind, item.key)
+    info = held.info if held else _Known(Draft(ledger))._in_collections().get(item.key)
+    return item.model_copy(update={"info": info}) if info else item
 
 
 class _Known:

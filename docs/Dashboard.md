@@ -5,7 +5,7 @@ The first page after signing in.
 ![Home](images/home.jpg)
 
 - **Value**: what your cards are worth today, in euro. Copies without a known price are not counted as 0.
-- **Scan cards, Add by hand, Import**: the three ways to add cards.
+- **Scan cards, Add or remove, Import**: the three ways to add cards.
 - **Added this week**: the newest cards. A click opens the card.
 - **What you own**: monsters, spells and traps, and the spread by rarity, condition or language.
 - **Waiting for you**: cards that Review asks about, products you are opening, unfinished imports, failed updates, and own

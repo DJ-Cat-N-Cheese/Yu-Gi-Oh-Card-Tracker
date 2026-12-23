@@ -20,12 +20,14 @@ from functools import partial
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.core.file_locks import lock_for
-from src.services.ledger.model import ItemRef, Transaction
-from src.services.ledger.service import ConflictError, Draft, LedgerService, Outcome, fingerprint, ledger_service
+from src.services import operations
+from src.services.ledger.model import ItemRef, Line, Transaction
+from src.services.ledger.service import ORDER_CHANGES, ORDER_TIMES, ConflictError, Draft, LedgerService, Outcome, fingerprint, ledger_service
+from src.services.order_copies import Put, is_imported, of_lines, placed
 from src.services.purchase_models import (  # noqa: F401 - names used by callers of this module
     CONDITIONS, PLATFORMS, DuplicateOrderError, PurchaseItem, PurchaseOrder, PurchaseOrderInput, order_fingerprint,
 )
-from src.services.purchase_orders import KIND, MovePlan, OrderRecord, Orders, Shown, move_old, read, release, shown_lines, stated, write
+from src.services.purchase_orders import KIND, MovePlan, OrderRecord, Orders, Shown, card_ref, move_old, read, release, shown_lines, stated, write
 from src.services.sealed.products import ProductService, product_service
 
 PURCHASES_DIR = os.path.join("data", "purchases")
@@ -178,14 +180,19 @@ class PurchasesService:
         since = _moment(new.created_at) - EQUAL_WITHIN
         return next((o for o in orders if o.status != "undone" and _moment(o.created_at) >= since and content(o) == content(new)), None)
 
+    def _printing(self, card_id: int, variant_id: Optional[str]) -> Optional[ItemRef]:
+        from src.services.sealed.items import known_item  # it knows the entries, which know this module
+
+        return known_item(ItemRef(kind="card", key=f"{card_id}/{variant_id}"), self.ledger) if variant_id else None
+
     def purchases_for_variant(self, card_id: int, variant_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """Every purchase of a card (or one printing), newest first, with its order context."""
-        rows = []
+        rows, wanted = [], self._printing(card_id, variant_id)
         for order in self.list_orders(card_id=card_id):
             if order.status == "undone":
                 continue
             for item in order.items:
-                if item.card_id != card_id or (variant_id and item.variant_id != variant_id):
+                if item.card_id != card_id or (wanted and not card_ref(item).same_item(wanted)):
                     continue
                 rows.append({
                     "order_id": order.id, "platform": order.platform, "seller": order.seller,
@@ -194,19 +201,19 @@ class PurchasesService:
                 })
         return rows
 
-    def purchases_in(self, card_id: int, collection: str, lots: Mapping[str, int]) -> List[Dict[str, Any]]:
+    def purchases_in(self, card_id: int, collection: str, lots: Mapping[str, int], variant_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """As :meth:`purchases_for_variant`, with ``here``: how many of the copies lie in this collection now. ``lots`` says
         it for the purchases of the ledger; an order that was not moved there yet names its collection itself."""
-        orders, here = self._all(), []
+        orders, here, wanted = self._all(), [], self._printing(card_id, variant_id)
         for order in self.list_orders(card_id=card_id):
             if order.status == "undone":
                 continue
             _, tx = orders.parts(order.id)
             lines = shown_lines(tx)
             for number, item in enumerate(order.items):
-                if item.card_id == card_id:
+                if item.card_id == card_id and (wanted is None or card_ref(item).same_item(wanted)):
                     here.append(lots.get(f"{tx.id}:{lines[number].id}", 0) if tx else item.quantity if item.collection == collection else 0)
-        return [{**row, "here": copies} for row, copies in zip(self.purchases_for_variant(card_id), here)]
+        return [{**row, "here": copies} for row, copies in zip(self.purchases_for_variant(card_id, variant_id), here)]
 
     def cost_basis(self, card_id: int, variant_id: Optional[str] = None) -> Dict[str, Dict[str, float]]:
         """``{currency: {"quantity", "cost", "average"}}`` over all purchases (shipping not allocated)."""
@@ -308,6 +315,8 @@ class PurchasesService:
 
     def _delete(self, draft: Draft, orders: Orders, order: PurchaseOrder, release_sales: bool = False) -> Dict[str, Any]:
         record, tx = orders.parts(order.id)
+        draft.remove(ORDER_TIMES, order.id)
+        draft.remove(ORDER_CHANGES, order.id)
         if tx is not None:
             if release_sales:
                 release(draft, tx)
@@ -332,6 +341,15 @@ class PurchasesService:
         unknown cost, and only openings refuse. With its cards and prices as one step:
         :func:`src.services.purchase_import.delete_order_with_cards`."""
         return self._change("delete order", order_id, partial(self._delete, release_sales=release_sales), summary=f"Deleted order {order_id}", action="delete", request_id=request_id)
+
+    def brought(self, order_id: str) -> Tuple[Optional[Transaction], List[Tuple[Line, Put, int]]]:
+        """An imported order, and which copies it put into a collection that are neither sold nor lost: ``(line, where, copies)``."""
+        with self.ledger.journal.lock:
+            book, tx = self.ledger.book(), self.ledger.records("tx", Transaction).get(order_id)
+            if tx is None or not is_imported(tx):
+                return None, []
+            lots = {lot.id: lot for lot in book.lots.values() if lot.transaction_id == tx.id}
+        return tx, of_lines(tx, lots, placed(operations.operations, tx, order_id))
 
     def add_attachment(self, order_id: str, filename: str, content: bytes) -> PurchaseOrder:
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(filename or "order.pdf"))[:80] or "order.pdf"

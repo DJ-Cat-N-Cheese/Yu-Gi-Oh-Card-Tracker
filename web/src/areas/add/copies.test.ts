@@ -5,7 +5,7 @@ import { EMPTY_FILTER } from "../../data/query/filter";
 import { evaluate, sortBy } from "../../data/query/evaluate";
 import { testLibrary } from "../../data/testLibrary";
 import { addOperation, changeOperations, changeWords, deckInCatalog, oncePerPrinting, onePerPrinting, stacksInAllLanguages, withoutPrinting } from "./copies";
-import { joined } from "./useAddCopies";
+import { addStep, joined } from "./useAddCopies";
 
 const CARDS = [
   { id: 1, name: "Azure", images: [1, 11], printings: [{ code: "AB-EN001", rarity: "Common" }, { code: "AB-DE001", rarity: "Common" }, { code: "AB-EN001", rarity: "Rare" }, { code: "AB-EN001", rarity: "Common", image: 11 }] },
@@ -40,9 +40,9 @@ test("a new copy has the code of its language", () => {
 
 test("presses on the same card are one operation, other copies are not", () => {
   const library = testLibrary(CARDS, []);
-  const one = { file: "a.json", key: "a", operation: addOperation(library, 4, NEW, 1) };
-  const first = { file: "a.json", key: "a", operation: addOperation(library, 4, { ...NEW, firstEdition: true }, 1) };
-  expect(joined([one, first, one]).map(({ quantity, first_edition }) => [quantity, first_edition])).toEqual([[2, false], [1, true]]);
+  const one = addStep("a.json", "a", addOperation(library, 4, NEW, 1));
+  const first = addStep("a.json", "a", addOperation(library, 4, { ...NEW, firstEdition: true }, 1));
+  expect(joined([one, first, one])).toMatchObject([{ op: "add", quantity: 2, first_edition: false }, { op: "add", quantity: 1, first_edition: true }]);
 });
 
 const line = (set_code: string, rarity: string) => ({ set_code, rarity, name: "x", quantity: 3 });

@@ -150,7 +150,7 @@ Compared line by line with `src/ui/bulk_add.py` and `structure_deck_dialog.py`. 
 | Tile: picture, code, number of cards, name, day; without a picture its rarest cards | Tile; without a picture the code with a fan of the five rarest cards | done, "the newest set is first", "a set without a picture" |
 | Set: name, code, number, day, how complete, owned of all; which cards count as owned | Set page | done, "a set shows what is there", "without a collection", "all collections count together" |
 | Sort, owned only, by card or printing, filters | Set page | done, "a set shows what is there", "by card" |
-| Add a card, with the choice of the collection | The plus opens "Add copy"; "Add cards" opens Add by hand with this set | done, "the plus on a missing card", "all cards of a set" |
+| Add a card, with the choice of the collection | The plus opens "Add copy"; "Add cards" opens Add or remove with this set | done, "the plus on a missing card", "all cards of a set" |
 | Resting the mouse shows the card large | Same | done, `e2e/sets/sets.spec.ts` "the mouse resting" |
 | Import a set by link with a preview | Card catalog, "Add by link"; from Sets by "Import from a link" | builder of prices and catalog, `PARITY-g4.md` |
 

@@ -217,6 +217,36 @@ def test_the_link_to_cardmarket_is_exact_or_says_what_is_possible(world):
     assert world.api.put("/api/v1/prices/links", json=body).json()["cardmarket_url"] == f"{page}?idProduct=3003"
 
 
+@pytest.mark.parametrize("known, code, sure", [
+    ("PLN-EN003", "PLN-DE003", True), ("PLN-EN003", "PLN-G003", True), ("PLN-E003", "PLN-G003", True),  # one page for all languages of Europe
+    ("PLN-ENC41", "PLN-DEC41", True),
+    ("PLN-EN003", "PLN-003", False), ("PLN-003", "PLN-G003", False),  # without letters: the North American print
+    ("PLN-EN003", "PLN-AE003", False), ("PLN-EN003", "PLN-KR003", False), ("PLN-EN003", "PLN-JP003", False),
+    ("PLN-003", "PLN-003", True), ("PLN-AE003", "PLN-AE003", True)])
+def test_only_another_language_of_the_same_print_leads_to_its_page(world, known, code, sure):
+    """The price may still be taken over; the page of another print is only offered to look at."""
+    page = "https://www.cardmarket.com/en/YuGiOh/Products?idProduct=1003"
+    plain = common.ygo_service.get_card(3).card_sets[0]
+    plain.set_code = known
+    run(world)
+    world.files.save_collection(collection((3, code, "Ultra Rare", 1)), "mine.json")
+    link = world.api.get("/api/v1/prices/links", params={"item": "card:3/own3"}).json()
+    assert (link["cardmarket_url"], link["confirmed"]) == ((page, True) if sure else (None, False))
+    assert [one["url"] for one in link["candidates"]] == [page]
+    assert world.book.values([CardRef(3, code, "Ultra Rare")])[0].price.value == 30.0
+    # The same for a page that somebody typed in for the other one; a product of its own comes before that.
+    plain.cardmarket_url = typed = "https://www.cardmarket.com/en/YuGiOh/Products/Singles/Plain-Set/Test-Card-D"
+    assert world.api.get("/api/v1/prices/links", params={"item": "card:3/own3"}).json()["cardmarket_url"] == (page if code == known else typed if sure else None)
+
+
+def test_the_same_print_answers_before_another_with_the_same_number(world):
+    """In Europe the English code, not the one without letters, which is another product."""
+    card = common.ygo_service.get_card(3)
+    card.card_sets.append(card.card_sets[1].model_copy(update={"variant_id": "old3", "set_code": "PLN-003", "set_rarity": "Ultra Rare"}))
+    run(world)
+    assert world.book.products(CardRef(3, "PLN-DE003", "Ultra Rare")).link.products == (1003,)
+
+
 def point(price, day="2026-12-20", source="manual", price_type="market", currency="EUR"):
     return {"subject": {"kind": "variant", "card_id": "3", "variant_id": "secret3"}, "source": source, "currency": currency,
             "price": price, "observed_at": day, "price_type": price_type}

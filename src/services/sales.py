@@ -19,6 +19,7 @@ from src.services.collection_editor import CollectionEditor, remove_entry
 from src.services.ledger.model import ADJUST_OUT, NEVER_ARRIVED, ItemRef
 from src.services.ledger.service import Complete, ConflictError, Draft, LineInput, Outcome, TransactionInput, _describe, with_revision
 from src.services.operations import Operations, Parts
+from src.services.sealed.items import held_as
 from src.services.sealed.yugioh import same_language
 
 Place = Tuple[Any, CollectionVariant, CollectionEntry]
@@ -108,10 +109,10 @@ def _name(line: LineInput) -> str:
 
 
 def _stacks(collection: Collection, item: ItemRef) -> List[Place]:
-    """Every stack that can be what the line names."""
-    facets = item.facets
-    return [(card, variant, entry) for card in collection.cards for variant in card.variants
-            if f"{card.card_id}/{variant.variant_id}" == item.key for entry in variant.entries
+    """Every stack that can be what the line names, also if the file has the printing under another id."""
+    facets, card_id = item.facets, item.key.partition("/")[0]
+    return [(card, variant, entry) for card in collection.cards if str(card.card_id) == card_id for variant in card.variants
+            if held_as(card, variant).same_item(item) for entry in variant.entries
             if (not facets.get("language") or same_language(entry.language) == same_language(facets["language"]))
             and facets.get("condition") in (None, entry.condition)
             and facets.get("edition") in (None, "1st" if entry.first_edition else "unlimited")]
@@ -133,17 +134,21 @@ def _only_choice(collection: Collection, number: int, line: LineInput) -> List[S
 
 def _take(collection: Collection, line: LineInput, choice: StackChoice, name: str) -> None:
     wanted = (choice.condition, choice.language, choice.first_edition, choice.storage or None, choice.position or None)
-    place = next((p for p in _stacks(collection, line.item) if (
-        p[2].condition, p[2].language, p[2].first_edition, p[2].storage_location or None, p[2].storage_position or None) == wanted), None)
-    if place is None or place[2].quantity < choice.quantity:
-        there = place[2].quantity if place else 0
+    alike = [p for p in _stacks(collection, line.item) if (
+        p[2].condition, p[2].language, p[2].first_edition, p[2].storage_location or None, p[2].storage_position or None) == wanted]
+    there, left = sum(entry.quantity for *_, entry in alike), choice.quantity
+    if there < left:
         raise ConflictError(f"{_name(line)}: only {there} of {choice.quantity} copies are in '{name}', {choice.storage or 'no storage'}, now; "
                             "load the card again")
-    card, variant, entry = place
-    take_copies(entry, choice.quantity)
-    if entry.quantity == 0:
-        remove_entry(variant, entry)
-        CollectionEditor.drop_empty(collection, card.card_id)
+    for card, variant, entry in alike:  # several, if the file has the printing under several ids
+        count = min(left, entry.quantity)
+        if count == 0:
+            break
+        left -= count
+        take_copies(entry, count)
+        if entry.quantity == 0:
+            remove_entry(variant, entry)
+            CollectionEditor.drop_empty(collection, card.card_id)
 
 
 sale_service = SaleService()

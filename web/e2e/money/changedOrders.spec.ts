@@ -1,0 +1,184 @@
+import { expect, type Locator, type Page } from "@playwright/test";
+
+import { expectAccessible, expectNoSidewaysScroll, openSignedIn } from "../app/helpers";
+import { draftOf, makeImport, ownFile } from "../import/draft";
+import { test } from "../quiet";
+import { entriesOf, entryOf, line, message, ownName, record, send } from "./helpers";
+
+/** The layout of a downloaded purchase that arrived. Names, numbers and days are invented. */
+const purchase = (reference: string, seller: string) => `Purchase #${reference}
+Arrived 09.11.2026 12:10
+Seller - ${seller}
+Unpaid: 03.11.2026 14:02 Paid: 04.11.2026 09:15 Sent: 06.11.2026 17:30 Arrived: 09.11.2026 12:10
+Contents 4 articles
+Article Value 9,30 EUR
+Shipping 1,45 EUR
+Total 10,75 EUR
+Yugioh Singles:
+2 Crimson Dragon 3 003 EN NM DS13 UR 3,00 EUR
+1 Emerald Dragon 5 005 EN NM DS15 STR 2,20 EUR
+1 Frozen Dragon 6 006 EN NM DS16 C 1,10 EUR
+`;
+let orders = 0;
+const numbered = () => `${1_800_000_000 + (Date.now() % 90_000_000) + orders++}`;
+const button = (place: Page | Locator, name: string | RegExp) => place.getByRole("button", { name, exact: typeof name === "string" });
+const dialog = (page: Page, name: string) => page.getByRole("dialog", { name, exact: true });
+const rows = (page: Page) => page.getByRole("region", { name: "Rows" }).getByRole("listitem");
+const items = (place: Page | Locator) => place.getByRole("list", { name: "Items" }).getByRole("listitem");
+type Copy = { code: string; language: string; quantity: number };
+async function copiesIn(page: Page, file: string): Promise<Copy[]> {
+  const { cards } = await send<{ cards: { variants: { set_code: string; entries: { language: string; quantity: number }[] }[] }[] }>(page, "GET", `/collections/${encodeURIComponent(file)}`);
+  return cards.flatMap(({ variants }) => variants.flatMap(({ set_code: code, entries }) => entries.map(({ language, quantity }) => ({ code, language, quantity })))).toSorted((a, b) => a.code.localeCompare(b.code));
+}
+/** Chooses a card and its first printing. */
+async function choose(page: Page, window: Locator, name: string): Promise<void> {
+  await window.getByRole("combobox", { name: "Card", exact: true }).fill(name);
+  await page.getByRole("option", { name, exact: true }).click();
+  await window.getByLabel("Printing").selectOption({ index: 1 });
+}
+
+test("before saving: German, another card, not available, a gift and a tip", async ({ page }) => {
+  await openSignedIn(page, "/import");
+  const file = await ownFile(page, "Changed");
+  const [reference, seller] = [numbered(), ownName("Kartenhaus Nord")];
+  const id = await makeImport(page, file, purchase(reference, seller));
+  await page.goto(`/import/${id}`);
+  await expect(button(page, "Import 4 copies")).toBeVisible();
+
+  await button(rows(page), "Crimson Dragon 3 ×2").click();
+  const crimson = dialog(page, "Crimson Dragon 3");
+  await expectAccessible(page, "[role=dialog]");
+  await expectNoSidewaysScroll(page);
+  await crimson.getByLabel("Language").selectOption("DE");
+  await button(crimson, "Done").click();
+  await expect(rows(page).filter({ hasText: "Crimson Dragon 3" })).toContainText("German instead of English");
+
+  await button(rows(page), "Emerald Dragon 5").click();
+  const emerald = dialog(page, "Emerald Dragon 5");
+  await emerald.getByRole("radio", { name: "Other card", exact: true }).check();
+  await button(emerald, "Done").click();
+  await expect(emerald.getByRole("alert")).toContainText("Choose the card and its printing.");
+  await choose(page, emerald, "Silent Dragon 2");
+  await emerald.getByLabel("Note").fill("Sold out");
+  await button(emerald, "Done").click();
+  await expect(rows(page).filter({ hasText: "Silent Dragon 2" })).toContainText("Instead of Emerald Dragon 5. Sold out");
+
+  await button(rows(page), "Frozen Dragon 6").click();
+  const frozen = dialog(page, "Frozen Dragon 6");
+  await frozen.getByRole("radio", { name: "Not available", exact: true }).check();
+  await expect(frozen.getByLabel("Money back", { exact: true })).toHaveValue("1.10");
+  await button(frozen, "Done").click();
+  await expect(rows(page).filter({ hasText: "Frozen Dragon 6" })).toContainText("Not available, €1.10 back on 4 November 2026");
+
+  await button(page, "Add an item").click();
+  const add = dialog(page, "Add an item");
+  await choose(page, add, "Gilded Dragon 7");
+  await add.getByLabel("Price per copy").fill("0");
+  await add.getByLabel("Note").fill("A gift");
+  await button(add, "Add").click();
+  await expect(rows(page).filter({ hasText: "Gilded Dragon 7" })).toContainText("Added. A gift");
+
+  await button(page, "Tip or refund").click();
+  const tip = dialog(page, "Tip or refund");
+  await tip.getByLabel("Amount").fill("2");
+  await expect(tip).toContainText("€9.65 €11.65");
+  await button(tip, "Add").click();
+  const order = page.getByRole("region", { name: "Order", exact: true });
+  await expect(order.getByText("€11.65")).toBeVisible();
+  await expect(order.getByText("€10.75")).toBeVisible();
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  expect((await draftOf(page, id)).saves).toMatchObject({ cards: 4 });
+
+  // Everything can be taken back again.
+  await button(rows(page), "Gilded Dragon 7").click();
+  await button(dialog(page, "Gilded Dragon 7"), "Take it out").click();
+  await expect(rows(page).filter({ hasText: "Gilded Dragon 7" })).toHaveCount(0);
+
+  await button(page, "Import 3 copies").click();
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+  expect(await copiesIn(page, file)).toEqual([{ code: "DS12-EN002", language: "EN", quantity: 1 }, { code: "DS13-DE003", language: "DE", quantity: 2 }]);
+  const [entry] = (await entriesOf(page, reference)).entries;
+  await page.goto(`/money/purchases/${entry!.id}`);
+  await expect(items(page).filter({ hasText: "Crimson Dragon 3" })).toContainText("German instead of English");
+  await expect(items(page).filter({ hasText: "Silent Dragon 2" })).toContainText("Instead of Emerald Dragon 5");
+  await expect(items(page).filter({ hasText: "Frozen Dragon 6" })).toContainText("Not available, €1.10 back");
+  await expect(page.locator(".money-facts")).toContainText("€11.65");
+
+  // The same file again brings nothing back.
+  await page.goto(`/import/${await makeImport(page, file, purchase(reference, seller))}`);
+  await expect(page.getByText("This order is recorded already. It is not added again.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Import \d/ })).toHaveCount(0);
+});
+
+test("a saved order: one change of everything, seen before it is saved, and one Undo", async ({ page }) => {
+  await openSignedIn(page, "/import");
+  const file = await ownFile(page, "Saved");
+  const reference = numbered();
+  await page.goto(`/import/${await makeImport(page, file, purchase(reference, ownName("Papierdrache")))}`);
+  await button(page, "Import 4 copies").click();
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+  const before = await copiesIn(page, file);
+  const id = (await entriesOf(page, reference)).entries[0]!.id;
+  await page.goto(`/money/purchases/${id}`);
+  await button(page, "Change order").click();
+  const window = dialog(page, "Change order");
+  await expect(button(window, "Save")).toBeDisabled();
+  await expectAccessible(page, "[role=dialog]");
+
+  await button(items(window), "Crimson Dragon 3 ×2").click();
+  const crimson = dialog(page, "Crimson Dragon 3");
+  await button(crimson, "Done").click(); // nothing is different
+  await button(items(window), "Crimson Dragon 3 ×2").click();
+  await crimson.getByLabel("Language").selectOption("DE");
+  await button(crimson, "One less").click();
+  await button(crimson, "Done").click();
+  await expect(items(window).filter({ hasText: "Crimson Dragon 3" })).toContainText("1 of 2: German instead of English");
+  await expect(button(window, "Save 1 change")).toBeEnabled();
+
+  await button(items(window), "Frozen Dragon 6").click();
+  const frozen = dialog(page, "Frozen Dragon 6");
+  await frozen.getByRole("radio", { name: "Not available", exact: true }).check();
+  await button(frozen, "Done").click();
+  await button(window, "Tip or refund").click();
+  const money = dialog(page, "Tip or refund");
+  await money.getByRole("radio", { name: "Refund", exact: true }).check();
+  await money.getByLabel("Amount").fill("1");
+  await money.getByLabel("Note").fill("Bent sleeve");
+  await button(money, "Add").click();
+  await expect(button(window, "Save 3 changes")).toBeEnabled();
+  await expect(window).toContainText("€10.75 €8.65");
+  await expect(window.locator(".money-bullets")).toContainText("1 copy not sent");
+  await expectAccessible(page, "[role=dialog]");
+  await expectNoSidewaysScroll(page);
+  expect(await copiesIn(page, file)).toEqual(before); // only looked at
+  await button(window, "Save 3 changes").click();
+  await expect(message(page).getByText("Order changed")).toBeVisible();
+  await expect(items(page).filter({ hasText: "Frozen Dragon 6" })).toContainText("Not available");
+  await expect(page.locator(".money-facts")).toContainText("€8.65");
+  await expect(page.locator(".money-large")).toHaveText("−€8.65€10.75 ordered");
+  await expectAccessible(page);
+  expect(await copiesIn(page, file)).toEqual([{ code: "DS13-DE003", language: "DE", quantity: 1 }, { code: "DS13-EN003", language: "EN", quantity: 1 }, { code: "DS15-EN005", language: "EN", quantity: 1 }]);
+  await message(page).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(items(page).filter({ hasText: "Frozen Dragon 6" })).not.toContainText("Not available");
+  expect(await copiesIn(page, file)).toEqual(before);
+});
+
+test("a copy that was sold is asked about, and nothing is guessed", async ({ page }) => {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", counterparty: shop, lines: [line(5, 2, "6.40")] });
+  await record(page, { type: "sell", counterparty: shop, date: "2026-11-20", lines: [line(5, 1, "9.00", { sources: [{ lot: `${id}:1`, quantity: 1 }] })] });
+  await openSignedIn(page, `/money/purchases/${id}`);
+  await button(page, "Change order").click();
+  const window = dialog(page, "Change order");
+  await button(items(window), /^Emerald Dragon 5/).click();
+  const emerald = dialog(page, "Emerald Dragon 5");
+  await emerald.getByRole("radio", { name: "Not available", exact: true }).check();
+  await button(emerald, "Done").click();
+  await expect(button(window, "Save 1 change")).toBeDisabled();
+  await expect(window.locator(".note--warn")).toBeVisible();
+  await expectAccessible(page, "[role=dialog]");
+  await button(window, "Change only the 1, with 3.20 EUR back").click();
+  await expect(button(window, "Save 1 change")).toBeEnabled();
+  expect((await entryOf(page, id)).not_received).toBe(0);
+});

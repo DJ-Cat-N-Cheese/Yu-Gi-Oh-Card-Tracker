@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { type FormEvent, useId, useState } from "react";
 import { useNavigate } from "react-router";
 
+import { productsQuery } from "../../data/products";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Chip, Chips, FilterChip, MenuChip } from "../../ui/Chip";
 import { Dialog } from "../../ui/Dialog";
@@ -18,7 +19,7 @@ import { useAddressText } from "../../ui/useAddressText";
 import { fieldsReady } from "../../ui/useField";
 import { useDay } from "../../ui/useReadField";
 import { Banners } from "./Banners";
-import { entriesQuery, type Entry, type Filter, isTold, productsQuery, reasonOf, type Schemas, type Show, SHOWS } from "./data";
+import { entriesQuery, type Entry, type Filter, isTold, reasonOf, type Schemas, sellersQuery, type Show, SHOWS } from "./data";
 import { EntryForm } from "./EntryForm";
 import { EntryItem } from "./EntryItem";
 import { OldOrdersNote } from "./OldOrders";
@@ -39,7 +40,7 @@ export function Component() {
   const sell = params.get("sell");
   const sold = useQuery({ ...productsQuery, enabled: sell !== null }).data?.find(({ product }) => product.id === sell)?.product;
   const show = SHOWS.find((one) => one === params.get("show")) ?? null;
-  const filter: Filter = { show, platform: params.get("where"), ...timeIn(params.get("from"), params.get("to")), q: params.get("q") ?? "" };
+  const filter: Filter = { show, platform: params.get("where"), seller: params.get("seller"), ...timeIn(params.get("from"), params.get("to")), q: params.get("q") ?? "" };
   const { data, error, refetch, hasNextPage, fetchNextPage, isFetchingNextPage, isPlaceholderData } = useInfiniteQuery(entriesQuery(filter));
   const set = (changes: Record<string, string | null>) => setParams((before) => {
     const next = new URLSearchParams(before);
@@ -57,10 +58,12 @@ export function Component() {
   const isAway = open !== null && hasForm && data !== undefined && !entries.some(({ id }) => id === open.entry.id);
   if (isAway) entries.splice(open.at, 0, open.entry);
   const counts = first?.counts;
-  const isFiltered = show !== null || filter.platform !== null || filter.from !== null || filter.to !== null || filter.q !== "";
+  const isFiltered = show !== null || filter.platform !== null || filter.from !== null || filter.to !== null || filter.seller !== null || filter.q !== "";
   const chips = SHOWS.filter((one) => ["buy", "sell", "expense"].includes(one) || one === show || (counts?.[one] ?? 0) > 0);
   const time: Period = { from: filter.from, to: filter.to };
   const isEmpty = first !== undefined && first.total === 0 && !isAway;
+  const { data: known } = useQuery({ ...sellersQuery, enabled: filter.seller !== null });
+  const seller = known?.sellers.find(({ id }) => id === filter.seller)?.name;
   const add = <Button look="main" onClick={() => setAsks("add")}><Icon name="plus" />Add entry</Button>;
   return (
     <Page
@@ -85,6 +88,7 @@ export function Component() {
                 entries={[{ label: "All platforms", checked: filter.platform === null, onSelect: () => set({ where: null }) }, ...(first?.platforms ?? []).map((one) => ({ label: platformName(one), checked: one === filter.platform, onSelect: () => set({ where: one }) }))]}
               >{filter.platform ? platformName(filter.platform) : "Platform"}</MenuChip>
             )}
+            {filter.seller !== null && <FilterChip label="Seller" value={seller ?? "One seller"} onOpen={() => void navigate("/money/sellers")} onClear={() => set({ seller: null })} />}
             <FilterChip label="Date" value={time.from || time.to ? periodWords(time) : undefined} onOpen={() => setAsks("date")} onClear={() => set({ from: null, to: null })} />
           </Chips>
           <div className="money-search"><SearchInput label="Search seller, order or card" value={typed} onChange={setTyped} /></div>

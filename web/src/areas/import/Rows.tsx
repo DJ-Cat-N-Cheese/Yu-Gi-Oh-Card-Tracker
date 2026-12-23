@@ -14,9 +14,10 @@ import { VirtualList } from "../../ui/Virtual";
 import { useArrived } from "../../ui/useArrived";
 import { ChangeShown } from "./ChangeShown";
 import { countQuery, type Draft, type ImportRow, type Order, type RowFilter, rowsQuery } from "./data";
+import { OrderRowDialog } from "./OrderChanges";
 import { RowDialog } from "./RowDialog";
 import { RowLine } from "./RowLine";
-import { number, PART_FILTER, PART_WORDS, partCounts, PARTS, some } from "./words";
+import { isLeftOut, isOpen, isOrder, number, PART_FILTER, PART_WORDS, partCounts, PARTS, some } from "./words";
 
 const ORDERS: Record<Order, string> = { position: "As in the file", name: "By name", set: "By set", quantity: "By copies", price: "By price", status: "By result" };
 const WAIT_MS = 200;
@@ -36,6 +37,7 @@ const setOf = (row: ImportRow): string => row.printing?.set_name || row.printing
 export function Rows({ draft, library }: { draft: Draft; library: Library | undefined }) {
   const [params, setParams] = useAddress();
   const [open, setOpen] = useState<number>();
+  const [ordered, setOrdered] = useState<ImportRow>();
   const [changing, setChanging] = useState(false);
   const text = params.get("q") ?? "";
   const q = useLater(text).trim();
@@ -86,11 +88,12 @@ export function Rows({ draft, library }: { draft: Draft; library: Library | unde
           render={(index) => {
             const row = rows[index]!;
             const heading = order === "set" && (index === 0 || setOf(rows[index - 1]!) !== setOf(row)) ? setOf(row) : undefined;
-            return <RowLine key={row.id} row={row} draft={draft} library={library} heading={heading} onOpen={() => setOpen(row.id)} />;
+            return <RowLine key={row.id} row={row} draft={draft} library={library} heading={heading} onOpen={() => (isOrder(draft) && !isOpen(row) && !isLeftOut(row) ? setOrdered(row) : setOpen(row.id))} />;
           }}
         />
       )}
       {hasNextPage && rows && <div><Button busy={isFetchingNextPage} onClick={() => void fetchNextPage()}>Show more, {some(total - rows.length, "row")} left</Button></div>}
+      {ordered && <OrderRowDialog key={ordered.id} row={ordered} draft={draft} library={library} onClose={() => setOrdered(undefined)} onCorrect={() => { setOrdered(undefined); setOpen(ordered.id); }} />}
       <RowDialog row={open} pages={data?.pages} draft={draft} library={library} onClose={() => setOpen(undefined)} />
       <ChangeShown open={changing} draft={draft} library={library} filter={filter} count={total} onClose={() => setChanging(false)} />
     </section>

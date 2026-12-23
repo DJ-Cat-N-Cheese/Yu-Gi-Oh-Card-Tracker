@@ -142,7 +142,9 @@ test("the same card again with an open edition: first whether it counts, then th
   await page.goto("/review");
   await expect(page.getByRole("button", { name: "Unlimited" })).toHaveCount(0);
   await page.getByRole("button", { name: "Yes, one more copy" }).click();
-  await page.getByRole("button", { name: "Unlimited" }).click();
+  const unlimited = page.getByRole("button", { name: "Unlimited" });
+  await expect(unlimited).not.toHaveAttribute("aria-busy", "true"); // the answer before is still being saved, and a press does nothing
+  await unlimited.click();
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
   expect(await items(page)).toMatchObject([{ state: "ready" }, { state: "ready", first_edition: false }]);
 });
@@ -255,7 +257,8 @@ test("equal cards get one answer, others are selected and discarded together", a
   await waiting(page).nth(0).getByRole("checkbox").check();
   await page.getByRole("group", { name: "Selection" }).getByRole("button", { name: "Discard" }).click();
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
-  await undo(page).click();
+  // Its own message, which can come a moment later; the one about the two cards still stands there.
+  await page.locator(".toast").filter({ hasText: "discarded" }).getByRole("button", { name: "Undo", exact: true }).click();
   await expect(waiting(page)).toHaveCount(1);
 });
 

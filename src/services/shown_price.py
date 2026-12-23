@@ -46,10 +46,12 @@ def card_prices(cards: Iterable[Any]) -> Dict[int, int]:
 
 def as_in_catalog(card: Optional[Any], ref: CardRef) -> CardRef:
     """The printing of the catalog that a copy in a collection is, chosen as the app does it: same number and rarity, then the
-    same artwork, then the same region. A copy that was saved without a picture number has another id than its printing."""
+    same artwork (without a number the main one), then the same region.
+    A copy that was saved without a picture number has another id than its printing."""
     wanted, best, best_score = (normalize_set_code(ref.set_code.strip().upper()), rarities.key(ref.rarity)), None, -1
+    main = card.card_images[0].id if getattr(card, "card_images", None) else None
     for printing in (card.card_sets or []) if card else []:
-        code, same_art = printing.set_code.strip().upper(), printing.image_id == ref.image_id
+        code, same_art = printing.set_code.strip().upper(), (printing.image_id or main) == (ref.image_id or main)
         if (normalize_set_code(code), rarities.key(printing.set_rarity)) != wanted \
                 or not same_art and None not in (printing.image_id, ref.image_id):
             continue

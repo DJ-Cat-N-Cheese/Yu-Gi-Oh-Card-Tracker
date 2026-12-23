@@ -93,7 +93,7 @@ async def card_purchases(card_id: int, variant_id: Optional[str] = None, collect
     """Purchase history and cost basis of a card or one printing."""
     if collection is not None:
         held = await _call(results.results_service.copies_in, common.safe_collection_filename(collection))
-        rows = [row for row in await _call(purchases_service.purchases_in, card_id, collection, held.lots) if not variant_id or row["variant_id"] == variant_id]
+        rows = await _call(purchases_service.purchases_in, card_id, collection, held.lots, variant_id)
         return {"purchases": rows, "cost_basis": await _call(purchases_service.cost_basis, card_id, variant_id),
                 "assumed": sum(copies for key, copies in held.assumed.items() if key.startswith(f"{card_id}/"))}
     rows = await _call(purchases_service.purchases_for_variant, card_id, variant_id)

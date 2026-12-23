@@ -78,6 +78,7 @@
   .home-band > div:last-child { max-width: none; }
   .home-fan { position: relative; right: auto; top: auto; width: 136px; height: 216px; aspect-ratio: auto; margin: 10px auto 12px; }
   .home-fan > span { height: 198px; }
+  .home-waiting { order: -1; } /* above "Added this week", so that it is on the first screen */
   .home-start-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .home-start-buttons > :first-child { grid-column: 1 / -1; }
   /* Moves sideways up to the edge of the screen. */

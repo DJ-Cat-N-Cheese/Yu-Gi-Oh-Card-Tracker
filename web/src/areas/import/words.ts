@@ -1,6 +1,7 @@
 import type { components } from "../../api/schema";
 import { longDate, money } from "../../data/money";
 import { collectionName } from "../../data/openCollection";
+import { insteadWords, type Thing, withNote } from "../../data/orderWords";
 import { plain } from "../../data/reading";
 
 type Schemas = components["schemas"];
@@ -31,10 +32,17 @@ export const rowRate = ({ basis, day }: NonNullable<ImportRow["unit_rate"]>, cur
   `1 € = ${perEuro} ${currency}${basis === "typed" ? "" : basis === "today" ? " today, no date" : day ? ` on ${longDate(day)}` : ""}`;
 
 export const KINDS: Record<Kind, string> = {
-  cardmarket_order: "Cardmarket order", card_list: "Card list", csv: "Table", collection_backup: "Backup", scan_export: "Scan session",
+  cardmarket_order: "Cardmarket order", shop_order: "Order from another site", card_list: "Card list", csv: "Table", collection_backup: "Backup", scan_export: "Scan session",
 };
-export const isOrder = ({ source }: Pick<Draft, "source">): boolean => source.kind === "cardmarket_order";
-export const titleOf = ({ source: { kind, filename } }: Pick<Draft, "source">): string => (kind === "cardmarket_order" ? "Cardmarket order" : filename || "Pasted text");
+export const isOrder = ({ source }: Pick<Draft, "source">): boolean => source.kind === "cardmarket_order" || source.kind === "shop_order";
+export const titleOf = ({ source: { kind, filename } }: Pick<Draft, "source">): string => (kind === "cardmarket_order" || kind === "shop_order" ? KINDS[kind] : filename || "Pasted text");
+
+const STEPS = { ordered: "Ordered", paid: "Paid", sent: "Sent", arrived: "Arrived" } as const;
+/** What a document says about the way of an order. */
+export function stepWords(moments: Partial<Record<string, string | null>>): (readonly [string, string])[] {
+  return Object.entries(STEPS).flatMap(([step, label]) => (moments[step] ? [[label, `${longDate(moments[step])}${moments[step].includes("T") ? `, ${moments[step].slice(11, 16)}` : ""}`] as const] : []));
+}
+export const AGAIN = "This order was saved before";
 
 /** `price` in the main unit, as text from the server. */
 export const amount = (price: string, currency: string): string => money(Number(price), currency);
@@ -61,7 +69,7 @@ export function savedWords(saves: Saves, mode: Draft["options"]["mode"] = "add")
 }
 
 /** The page asks about these in a place of their own, so the server's sentence is not repeated. */
-export const askedElsewhere = (reason: string): boolean => reason.endsWith(" is already recorded.") || reason.startsWith("Say in which currency") || / (is|are) in [A-Z]{3}.*Enter the rate/.test(reason);
+export const askedElsewhere = (reason: string): boolean => reason.endsWith(" is already recorded.") || reason.startsWith(AGAIN) || reason.startsWith("Say in which currency") || / (is|are) in [A-Z]{3}.*Enter the rate/.test(reason);
 
 /** Parts of a long list. Only those with rows are offered. */
 export const PARTS = ["new", "more", "changed", "decide", "unread", "same", "left", "check", "saved"] as const;
@@ -138,3 +146,20 @@ export const centsOf = (text: string | null): number | undefined => (text === nu
 /** An amount as it is kept, however it was typed; what cannot be read stays as it is. */
 export const typedAmount = ({ value, text }: { value: number | null; text: string }): string => (value === null ? text.trim() : plain(value));
 export const amountOf = (cents: number | null): string | null => (cents === null ? null : (cents / 100).toFixed(2));
+
+type Had = Pick<ImportRow, "name" | "printing" | "language" | "condition" | "first_edition">;
+const thingOf = ({ name, printing, language, condition, first_edition: first }: Had): Thing =>
+  ({ name: printing?.name || name, code: printing?.set_code ?? "", rarity: printing?.rarity ?? "", language: language ?? "", condition: condition ?? "", first: printing ? first : undefined });
+
+/** What came instead of what the order names, what was not there, and the money that came back for it. */
+export function changeWords(row: Had & Pick<ImportRow, "was" | "added" | "note" | "not_received" | "refunded_on" | "quantity" | "unit_amount" | "currency">): string {
+  const { was, not_received: lost, quantity } = row;
+  const part = (count: number, words: string) => count > 0 && (quantity > 1 && count < quantity ? `${number(count)} ${words.toLowerCase()}` : words);
+  const instead = was ? insteadWords(thingOf(was), thingOf(row), was.replaced) : "";
+  const parts = [
+    row.added && "Added", instead, was && !instead && was.unit_amount !== row.unit_amount && was.unit_amount !== null && `${amount(was.unit_amount, row.currency)} on the order`,
+    part(lost.not_sent, "Not available"), part(lost.missing, "Missing"), part(lost.cancelled, "Cancelled"),
+    lost.refunded !== null && Number(lost.refunded) > 0 && `${amount(lost.refunded, row.currency)} back${row.refunded_on ? ` on ${longDate(row.refunded_on)}` : ""}`,
+  ];
+  return withNote(parts.filter(Boolean).join(", "), row.note);
+}

@@ -6,7 +6,7 @@ Amounts are integers in minor units (cents); ``None`` always means "unknown", ne
 from __future__ import annotations
 
 from datetime import date as date_type
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, field_validator, model_serializer
 
@@ -24,8 +24,25 @@ EXTRA_KINDS = ("shipping", "fee", "discount", "other")
 DEFAULT_GAME = "yugioh"
 
 
+def _day_of(value: str) -> str:
+    try:
+        return date_type.fromisoformat(value).isoformat()
+    except ValueError:
+        raise ValueError("date must be YYYY-MM-DD") from None
+
+
 class _Record(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+# By game: what stands for an item when two are compared. The same item can have been recorded under several keys.
+_printing_of: Dict[str, Callable[["ItemRef"], str]] = {}
+
+
+def compare_by(game: str, printing: Callable[["ItemRef"], str]) -> None:
+    """How a game tells that two keys mean the same item. Without it only equal keys do. The part of the key before "/"
+    must be the same for all of them."""
+    _printing_of[game] = printing
 
 
 class ItemRef(_Record):
@@ -48,7 +65,18 @@ class ItemRef(_Record):
         return value or DEFAULT_GAME  # entries saved without a game mean the only one there was
 
     def same_item(self, other: "ItemRef") -> bool:
-        return (self.kind, self.game, self.key) == (other.kind, other.game, other.key)
+        """Equal keys, or the same to the game; see :func:`compare_by`."""
+        return (self.kind, self.game, self.key) == (other.kind, other.game, other.key) or self.identity == other.identity
+
+    @property
+    def identity(self) -> Tuple[str, str, str]:
+        """Equal for equal items; to compare and to group with, never to store."""
+        printing = _printing_of.get(self.game)
+        return self.kind, self.game, printing(self) if printing else self.key
+
+    def can_be(self, other: "ItemRef") -> bool:
+        """What was the same item when it was recorded, also if the game's catalog has changed since."""
+        return (self.kind, self.game, self.key.partition("/")[0]) == (other.kind, other.game, other.key.partition("/")[0])
 
     def accepts(self, other: "ItemRef") -> bool:
         """Whether ``other`` is this item and contradicts none of its facets."""
@@ -69,6 +97,17 @@ class Extra(_Record):
     kind: Literal["shipping", "fee", "discount", "other"]
     amount: int
     note: str = ""
+    date: Optional[str] = None  # if it was not paid with the rest, such as a tip
+
+    @field_validator("date")
+    @classmethod
+    def _day(cls, value: Optional[str]) -> Optional[str]:
+        return value if value is None else _day_of(value)
+
+    @model_serializer(mode="wrap")
+    def _short(self, write: SerializerFunctionWrapHandler) -> Dict[str, Any]:
+        """One without a day looks as before, for the comparison with what is stored."""
+        return {name: value for name, value in write(self).items() if name != "date" or value is not None}
 
 
 class Line(_Record):
@@ -158,10 +197,7 @@ class Transaction(_Record):
     @field_validator("date")
     @classmethod
     def _date(cls, value: str) -> str:
-        try:
-            return date_type.fromisoformat(value).isoformat()
-        except ValueError:
-            raise ValueError("date must be YYYY-MM-DD") from None
+        return _day_of(value)
 
 
 class Hold(_Record):

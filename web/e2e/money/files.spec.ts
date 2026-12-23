@@ -10,7 +10,7 @@ type Schemas = components["schemas"];
 const expect = plain.configure({ timeout: 20_000 });
 test.describe.configure({ timeout: 90_000 });
 const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" }).filter({ visible: true }).first();
-const item = (page: Page, shop: string) => list(page).getByRole("listitem").filter({ hasText: shop });
+const item = (page: Page, shop: string) => list(page).locator("li:not(.money-open)").filter({ hasText: shop });
 const status = (page: Page) => send<Schemas["LedgerStatus"]>(page, "GET", "/ledger/status");
 const buy = (page: Page, shop: string, card: number) => record(page, { type: "buy", counterparty: shop, lines: [line(card, 1, "1.00")] });
 async function three(page: Page): Promise<void> {

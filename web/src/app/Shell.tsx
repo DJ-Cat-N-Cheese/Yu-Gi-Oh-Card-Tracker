@@ -118,12 +118,18 @@ const whileOpen: BlockerFunction = ({ historyAction }) => historyAction === "POP
 
 function useBackCloses(): void {
   const blocker = useBlocker(whileOpen);
+  const { key } = useLocation();
   useEffect(() => {
     if (blocker.state !== "blocked") return;
     blocker.reset();
     // Under the sign-in window everything stays as it is.
-    if (!document.querySelector("dialog:modal")) closeNewest();
-  }, [blocker]);
+    if (document.querySelector("dialog:modal")) return;
+    // The router is still leading the browser back to this page. A window that opens another address when it closes
+    // would write that into the wrong place of the history.
+    const isHere = () => ((window.history.state as { key?: string } | null)?.key ?? "default") === key;
+    if (isHere()) closeNewest();
+    else window.addEventListener("popstate", closeNewest, { once: true });
+  }, [blocker, key]);
 }
 
 /** Menus, windows, messages and the search, while nothing else is going on. */
@@ -220,7 +226,7 @@ function SubTabs({ here, path }: { here: Here; path: string }) {
 
 function BottomBar({ here, path }: { here: Here; path: string }) {
   const [home, cards, , decks] = AREAS;
-  const scan = here.area?.to === "/scan"; // Review, Add by hand and Import belong to it
+  const scan = here.area?.to === "/scan"; // Review, Add or remove and Import belong to it
   const tabs = [home, cards, undefined, decks].map((area) => {
     if (!area) {
       return (

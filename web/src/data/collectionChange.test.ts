@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 
 import type { components } from "../api/schema";
 import { collectionKey } from "./keys";
-import { type CollectionChange, patched, takeCollectionChange } from "./collectionChange";
+import { type CollectionChange, holdingNews, patched, takeCollectionAnswer, takeCollectionChange, takeCollectionNews } from "./collectionChange";
 
 type Schemas = components["schemas"];
 type Compact = Schemas["CompactCollection"];
@@ -141,4 +141,40 @@ test.each(["heard before", "loaded before"])("a late answer after a change back 
   takeCollectionChange(client, own); // as the answer
   await new Promise((done) => setTimeout(done));
   expect([client.getQueryData<Compact>(key)?.entries.quantity, client.getQueryState(key)?.isInvalidated]).toEqual([[2], true]);
+});
+
+test("news waits for the answer to an own change, and also comes if there is none", async () => {
+  const client = new QueryClient();
+  const key = collectionKey("Test.json");
+  const cards = () => client.getQueryData<Compact>(key)?.entries.card_id;
+  client.setQueryData(key, compact([stack(1)], "5"));
+  const own = change("5", "6", { changed: [stack(2)] });
+  const asked = holdingNews(new Promise<CollectionChange>((done) => { setTimeout(() => done(own), 5); }));
+  takeCollectionNews(client, own);
+  takeCollectionNews(client, change("6", "7", { changed: [stack(3)] })); // another device
+  expect(cards()).toEqual([1]);
+  takeCollectionAnswer(client, await asked);
+  expect(cards()).toEqual([1, 2]);
+  await new Promise((done) => setTimeout(done, 5));
+  expect([cards(), client.getQueryState(key)?.isInvalidated]).toEqual([[1, 2, 3], false]);
+
+  const lost = holdingNews(Promise.reject<CollectionChange>(new Error("lost")));
+  takeCollectionNews(client, change("7", "8", { changed: [stack(4)] }));
+  await expect(lost).rejects.toThrow("lost");
+  await new Promise((done) => setTimeout(done, 5));
+  expect(cards()).toEqual([1, 2, 3, 4]);
+});
+
+test("what another device changed before the own change comes in with its answer, and nothing is loaded again", async () => {
+  const client = new QueryClient();
+  const key = collectionKey("Test.json");
+  client.setQueryData(key, compact([stack(1)], "5"));
+  const own = change("6", "7", { changed: [stack(3)] });
+  const asked = holdingNews(Promise.resolve(own));
+  takeCollectionNews(client, change("5", "6", { changed: [stack(2)] })); // another device
+  takeCollectionNews(client, own);
+  takeCollectionAnswer(client, await asked);
+  expect(client.getQueryData<Compact>(key)?.entries.card_id).toEqual([1, 2, 3]);
+  await new Promise((done) => setTimeout(done, 5));
+  expect([client.getQueryData<Compact>(key)?.entries.card_id, client.getQueryState(key)?.isInvalidated]).toEqual([[1, 2, 3], false]);
 });

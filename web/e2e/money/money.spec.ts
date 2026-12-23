@@ -458,12 +458,18 @@ test("deleting a sale says that its card stays out of the collection", async ({ 
   await expect(row(page, /^Sold/)).toBeVisible();
 });
 
+/** The rarer way: what the seller sent stands under Change order. */
+async function editOrder(page: Page, place: Page | Locator): Promise<void> {
+  await button(place, "More for this entry").click();
+  await page.getByRole("menuitem", { name: /^Edit/ }).click();
+}
+
 test("an order is corrected, and never over a change from another device", async ({ page }) => {
   const shop = ownName("Shop");
   const id = await record(page, { type: "buy", counterparty: shop, lines: [line(3, 2, "14.40"), line(4, 1, "28.50")], extras: [{ kind: "fee", amount: "0.40", note: "trustee" }] });
   await open(page, shop);
   await row(page, shop).click();
-  await button(list(page), "Edit").click();
+  await editOrder(page, list(page));
   const window = dialog(page, "Edit order");
   await window.getByRole("button", { name: "Change Hollow Dragon 4" }).click();
   await window.getByLabel("Paid", { exact: true }).fill("20.00");
@@ -496,7 +502,7 @@ test("of two changes to the same order, mine is saved only after both were shown
   const id = await record(page, { type: "buy", counterparty: shop, lines: [line(3, 2, "14.40")] });
   await open(page, shop);
   await row(page, shop).click();
-  await button(list(page), "Edit").click();
+  await editOrder(page, list(page));
   const window = dialog(page, "Edit order");
   await window.getByText("More", { exact: true }).click();
   await window.getByLabel("Notes").fill("Mine");
@@ -521,7 +527,7 @@ test("the choice after a change from another device is free of the bar and has t
   const shop = ownName("Shop");
   const id = await record(page, { type: "buy", counterparty: shop, reference: ownName("no"), lines: [line(3, 2, "14.40"), line(4, 1, "28.50")] });
   await page.goto(`/money/purchases/${id}`);
-  await button(page, "Edit").click();
+  await editOrder(page, page);
   const window = dialog(page, "Edit order");
   await window.getByLabel("Seller").fill("My name for it");
   await window.getByLabel("Ordered").fill("30.10.2026");
@@ -566,7 +572,7 @@ for (const place of ["list", "page"] as const) {
       await open(page, shop);
       await row(page, shop).click();
     }
-    await button(page.getByRole("main"), "Edit").click();
+    await editOrder(page, page.getByRole("main"));
     const window = dialog(page, "Edit order");
     await window.getByLabel("Seller").fill("Mine");
     await send(page, "DELETE", `/purchases/${id}?remove_cards=false&release_sales=true`);
@@ -654,7 +660,7 @@ test("deleting an order: its sales stay, and an opened product is in the way", a
   await send(page, "DELETE", `/openings/${opening.id}`); // or the cards of the scan tests go into this product
 });
 
-test("ordered copies arrive, and one that was not sent brings money back", async ({ page }) => {
+test("ordered copies arrive, and one that got lost on the way brings money back", async ({ page }) => {
   const shop = ownName("Shop"); // cards that no scan test shows: Review asks about cards that are on the way
   const id = await record(page, { type: "buy", counterparty: shop, lines: [line(147, 2, "8.00", { expected: 2 }), line(148, 1, "3.00", { expected: 1 })] });
   await open(page, shop);
@@ -679,7 +685,7 @@ test("ordered copies arrive, and one that was not sent brings money back", async
   const wrong = dialog(page, "Something went wrong");
   await wrong.getByLabel("Money back, if any").fill("3");
   await button(wrong, "Save").click();
-  await expect(message(page).getByText(/^Not sent:/)).toBeVisible();
+  await expect(message(page).getByText(/^Did not arrive:/)).toBeVisible();
   await expect.poll(async () => (await entryOf(page, id)).not_received).toBe(0);
   expect((await entryOf(page, id)).on_the_way).toBe(0);
 });
@@ -714,7 +720,7 @@ test("right after an arrival, what went wrong is asked about the item that is st
   const wrong = await somethingWrong(page);
   await expect(chosen(wrong)).toContainText(/8$/);
   await button(wrong, "Save").click();
-  await expect(message(page).getByText(/^Not sent:/)).toBeVisible();
+  await expect(message(page).getByText(/^Did not arrive:/)).toBeVisible();
   expect(await neverCame(page, id)).toEqual([0, 1]);
 });
 

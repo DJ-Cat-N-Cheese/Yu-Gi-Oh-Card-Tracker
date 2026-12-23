@@ -10,6 +10,18 @@ const dayFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "sho
 /** `18 Dec 2026` */
 export const dayWords = (day: string): string => dayFormat.format(new Date(`${day.slice(0, 10)}T00:00:00Z`));
 
+export const daysBetween = (from: string, to: string): number => dayNumber(to) - dayNumber(from);
+
+/** The four steps of an order. `words`: what to say where the day is missing. Not yet is only said while nothing later is known. */
+export function stepsOf({ moments, on_the_way: way }: Pick<Schemas["EntryDetail"], "moments" | "on_the_way">): { label: string; at: string | null; words: string }[] {
+  const steps = (["ordered", "paid", "sent", "arrived"] as const).map((step) => moments?.[step] ?? null);
+  const isFollowed = steps.some((at) => at?.includes("T")); // a document said it; an entry by hand has only days
+  return ["Ordered", "Paid", "Sent", "Arrived"].map((label, index) => ({
+    label, at: steps[index]!,
+    words: way > 0 && steps.slice(index).every((at) => at === null) && (isFollowed || index === 3) ? "not yet" : "unknown",
+  }));
+}
+
 const PLATFORMS: Record<string, string> = { cardmarket: "Cardmarket", ebay: "eBay", tcgplayer: "TCGplayer", whatnot: "Whatnot" };
 /** The ledger keeps the names of platforms in small letters. `card-market` is Cardmarket, as for the server (`_same`). */
 export const platformName = (platform: string): string => PLATFORMS[platform.toLowerCase().replace(/[\s_-]+/g, "")] ?? `${platform.charAt(0).toUpperCase()}${platform.slice(1)}`.replace(/[-_]+/g, " ");
@@ -86,12 +98,16 @@ export function detailOf(entry: Entry): { facts: string; look: string } {
 
 /** The amount at the end of a row: money that left has a minus. */
 export function figureOf(entry: Entry): { text: string; look: string | undefined; more: string } {
-  const { type, total, known, currency, state } = entry;
+  const { type, total, paid, original_total: original, known, currency, state } = entry;
   if (type === "adjust" && (total === null || isZero(total)) && isZero(known)) return { text: "", look: undefined, more: "" };
   const out = type === "buy" || type === "expense" || entry.first?.reason === "opening_balance";
   if (total === null) return { text: "not known", look: "money-unknown", more: isZero(known) ? "" : `${amount(known, currency)} is known` };
   if (state === "undone") return { text: amount(total, currency), look: "money-unknown", more: "" };
-  return out ? { text: money(-Number(total), currency), look: undefined, more: "" } : { text: signed(total, currency), look: "money-good", more: "" };
+  // What came back stands in the amount of its order already.
+  if (type === "adjust" && ["refund", "not_sent", "missing", "cancelled"].includes(entry.first?.reason ?? "")) return { text: signed(total, currency), look: "money-unknown", more: "in the amount of its order" };
+  const [counts, before] = type === "buy" ? [paid ?? total, original ?? total] : [total, total];
+  if (out) return { text: money(-Number(counts), currency), look: undefined, more: centsOf(counts) === centsOf(before) ? "" : `${amount(before, currency)} ordered` };
+  return { text: signed(total, currency), look: "money-good", more: "" };
 }
 
 /** How the parts of the costs are shown and entered: as positive amounts, each in its own field. */

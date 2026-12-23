@@ -25,7 +25,7 @@ export const slotWords = (position: string): string => position.replace(/^P(\d+)
 export function Place({ storage, position }: { storage: string | null; position?: string | null }) {
   const where = position ? slotWords(position) : null;
   if (!storage && !where) return null;
-  return <StoragePlace traits={{ language: { id: "", label: "" }, condition: { id: "", label: "", short: "" }, firstEdition: false, storage: storage || null, position: where }} />;
+  return <StoragePlace traits={{ storage: storage || null, position: where }} />;
 }
 
 /** Language, condition and edition as far as they are known. An edition that was not read stays open; it is not unlimited. */

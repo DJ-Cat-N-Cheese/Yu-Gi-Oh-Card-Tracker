@@ -1,7 +1,7 @@
 import "./import.css";
 
-import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { useIsMutating, useQuery } from "@tanstack/react-query";
+import { type ReactNode, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
 import type { Library } from "../../data/library";
@@ -17,12 +17,13 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { useArrived } from "../../ui/useArrived";
-import { countQuery, type Draft, type Kind, saveOpenLines, useDiscard, useDraftChange, useSaveImport, useUndoImport } from "./data";
+import { countQuery, type Draft, type Kind, saveOpenLines, useAddDates, useDiscard, useDraftChange, useSaveImport, useUndoImport } from "./data";
 import { OrderDetails, OrderKind, SaveTo, Target, useTargetOf } from "./Options";
+import { amountName, OrderExtras } from "./OrderChanges";
 import { Rows } from "./Rows";
 import { SaveButton, SaveNotes } from "./SaveImport";
 import { WithDraft } from "./useDraft";
-import { amount, isOrder, KINDS, number, readWords, SEPARATORS, some, titleOf, viewRows } from "./words";
+import { AGAIN, amount, isOrder, KINDS, number, readWords, SEPARATORS, some, stepWords, titleOf, viewRows } from "./words";
 
 /** One import before it is saved, and what became of it afterwards. */
 export function Component() {
@@ -107,27 +108,41 @@ function OrderPage({ draft, library, save }: WithSave) {
   const { order, money } = draft;
   const sum = (value: string) => amount(value, money.currency);
   const lost = Number(money.not_received) > 0;
+  const isChanged = money.ordered_total !== null ? money.paid !== money.ordered_total : order.amounts.length > 0 || Number(money.refunded) > 0;
+  const hasNews = order.duplicate_of !== null && Object.keys(order.new_dates).length > 0 && draft.options.record_purchase; // only its dates are added
+  const aside = useRef<HTMLElement>(null);
+  const where = useRef<HTMLDivElement>(null);
+  const goToReason = () => {
+    const field = into ? null : where.current?.querySelector("select");
+    (field ?? aside.current)?.scrollIntoView({ block: field ? "center" : "start" });
+    (field ?? aside.current)?.focus({ preventScroll: true });
+  };
   return (
-    <Page title="Cardmarket order" intro={[order.seller, order.reference && `order ${order.reference}`, order.date && longDate(order.date)].filter(Boolean).join(", ")}>
+    <Page title={titleOf(draft)} intro={[order.seller, order.reference && `order ${order.reference}`, order.date && longDate(order.date)].filter(Boolean).join(", ")}>
       <div className="import-page">
-        <div className="import-main"><Earlier draft={draft} /><Rows draft={draft} library={library} /></div>
-        <section className="import-aside" aria-label="Order">
+        <div className="import-main"><Earlier draft={draft} /><Rows draft={draft} library={library} />{draft.state === "ready" && !hasNews && <OrderExtras draft={draft} library={library} />}</div>
+        <section className="import-aside" aria-label="Order" ref={aside} tabIndex={-1}>
           <h2>Order</h2>
           <Facts label="Order" facts={[
-            ["Articles", sum(money.articles)],
+            ...stepWords(order.moments),
+            Boolean(order.moments.tracking) && ["Tracking", order.moments.tracking],
+            ["Items", sum(money.articles)],
             ["Postage and fees", sum(money.extras)],
-            ["Paid", <b key="paid">{sum(money.total)}</b>],
-            Number(money.refunded) > 0 && ["Money back", sum(money.refunded)],
+            ...order.amounts.filter(({ kind }) => kind !== "refund").map((one) => [`${amountName(one)}${one.date ? `, ${longDate(one.date)}` : ""}`, sum(one.amount)] as const),
+            Number(money.refunded) > 0 && ["Money back", sum(`-${money.refunded}`)],
+            [isChanged ? "You paid" : "Total", <b key="paid">{sum(money.paid)}</b>],
+            isChanged && money.ordered_total !== null && ["On the order", sum(money.ordered_total)],
             money.rows_without_price > 0 && ["Without a price", some(money.rows_without_price, "row")],
           ]} />
-          {order.adds_up === false && <Note kind="warn">The document says {order.difference && `${sum(order.difference.replace("-", ""))} ${order.difference.startsWith("-") ? "less" : "more"}`} than its lines. Check them.</Note>}
-          {order.duplicate_of && draft.options.record_purchase && <Duplicate draft={draft} />}
+          {order.adds_up === false && <Sums draft={draft} />}
+          {draft.block_reason && (order.duplicate_of && draft.options.record_purchase ? <Duplicate draft={draft} /> : draft.block_reason.startsWith(AGAIN) && <Again draft={draft} />)}
+          {draft.options.again && draft.options.mode === "add" && <Note kind="warn">The cards of this order are added a second time.</Note>}
           {lost && <Note kind="warn">Not received: {sum(money.not_received)} to claim back.</Note>}
-          <OrderKind draft={draft} />
+          {!hasNews && <OrderKind draft={draft} />}
           <SaveNotes draft={draft} save={save} />
           <div className="import-buttons import-buttons--order"><SaveButton draft={draft} save={save} wide /><Discard draft={draft} /></div>
           <Fold title={<>Where the cards go<small>{into ? collectionName(into) : "Choose a collection"}</small></>} open={!into}>
-            <div className="import-form"><Target draft={draft} library={library} /><SaveTo draft={draft} library={library} /></div>
+            <div className="import-form" ref={where}><Target draft={draft} library={library} /><SaveTo draft={draft} library={library} /></div>
           </Fold>
           <Fold title={<>Order details<small>Seller, date, postage</small></>} open={order.unclear.length > 0 || order.date === null}>
             <OrderDetails draft={draft} />
@@ -135,12 +150,28 @@ function OrderPage({ draft, library, save }: WithSave) {
           <Remarks draft={draft} />
           <OpenLines draft={draft} />
         </section>
+        {draft.block_reason && <div className="import-bar import-bar--phone">
+          <span>{draft.block_reason}</span>
+          <Button small onClick={goToReason}>Go there</Button>
+        </div>}
         {!draft.block_reason && <div className="import-bar import-bar--phone">
-          <span>{lost ? <><b>{sum(money.not_received)}</b><small>to claim back</small></> : <><b>{sum(money.total)}</b><small>paid</small></>}</span>
+          <span>{lost ? <><b>{sum(money.not_received)}</b><small>to claim back</small></> : <><b>{sum(money.paid)}</b><small>paid{isChanged && money.ordered_total !== null && `, ${sum(money.ordered_total)} on the order`}</small></>}</span>
           <SaveButton draft={draft} save={save} />
         </div>}
       </div>
     </Page>
+  );
+}
+
+/** The lines and the totals of the document do not agree; a line that was not read is the likely reason. */
+function Sums({ draft: { id, order: { difference }, money, counts } }: { draft: Draft }) {
+  const unread = counts.unread ?? 0;
+  const off = Number(difference ?? 0);
+  const why = unread > 0 ? `${some(unread, "line was", "lines were")} not read, so ${unread === 1 ? "its price is" : "their prices are"} missing.` : off === 0 ? "Not every line has a price." : "Check them.";
+  return (
+    <Note kind="warn" action={unread > 0 && <ButtonLink small to={`/import/${id}/rows?part=unread`}>Show {unread === 1 ? "it" : "them"}</ButtonLink>}>
+      {off !== 0 && `The document says ${amount(`${Math.abs(off)}`, money.currency)} ${off < 0 ? "less" : "more"} than its lines. `}{why}
+    </Note>
   );
 }
 
@@ -155,8 +186,33 @@ function Earlier({ draft: { earlier, counts } }: { draft: Draft }) {
   );
 }
 
+/** Saved before without its purchase, or its purchase was deleted since. Its cards are added again only if somebody says so. */
+function Again({ draft }: { draft: Draft }) {
+  const change = useDraftChange(draft.id);
+  return (
+    <>
+      <Note kind="warn" action={<Button small busy={change.busy} onClick={() => change.run({ draft: { options: { again: true } } })}>Add them anyway</Button>}>{AGAIN}, so its cards may be in your collection already. They are not added again.</Note>
+      <NotSavedNote change={change} />
+    </>
+  );
+}
+
 function Duplicate({ draft }: { draft: Draft }) {
   const change = useDraftChange(draft.id);
+  const add = useAddDates(draft.id);
+  const news = stepWords(draft.order.new_dates);
+  const code = draft.order.new_dates["tracking"];
+  const save = useIsMutating() > 0;
+  if (news.length > 0 || code) {
+    return (
+      <>
+        <Note kind="warn" action={<Button small look="main" busy={add.busy || save} onClick={() => add.run({ revision: draft.revision, base: draft.base })}>Add {news.length + (code ? 1 : 0) === 1 ? "it" : "them"} to the order</Button>}>
+          This order is recorded already. New in this document: {[...news.map(([label, at]) => `${label.toLowerCase()} ${at}`), code && `tracking ${code}`].filter(Boolean).join("; ")}. No card and no cost is added again.
+        </Note>
+        <NotSavedNote change={add} />
+      </>
+    );
+  }
   return (
     <>
       <Note kind="warn" action={<Button small busy={change.busy} onClick={() => change.run({ draft: { options: { mode: "prices_only", record_purchase: false } } })}>Only fill in prices</Button>}>This order is recorded already. It is not added again.</Note>
@@ -216,6 +272,21 @@ function Done({ draft, save }: WithSave) {
   const undo = useUndoImport();
   const saved = draft.counts.saved ?? 0;
   const left = draft.saves.left_out;
+  if (draft.dated) {
+    return (
+      <Page title={titleOf(draft)} intro={[draft.order.seller, draft.order.reference && `order ${draft.order.reference}`].filter(Boolean).join(", ")}>
+        <div className="import-start">
+          <Note kind="good">The dates were added to the order. Its cards and costs stay as they were.</Note>
+          <NotSavedNote change={undo} />
+          <div className="import-buttons">
+            <ButtonLink look="main" to={`/money/purchases/${draft.dated}`}>Show the order</ButtonLink>
+            <Button busy={undo.busy} onClick={() => undo.run({ id: draft.id, revision: draft.revision, operation: draft.operation_id })}>Undo</Button>
+            <ButtonLink look="quiet" to="/import">Import another</ButtonLink>
+          </div>
+        </div>
+      </Page>
+    );
+  }
   return (
     <Page title={titleOf(draft)} intro={[isOrder(draft) && draft.order.seller, isOrder(draft) && draft.order.reference && `order ${draft.order.reference}`].filter(Boolean).join(", ")}>
       <div className="import-start">

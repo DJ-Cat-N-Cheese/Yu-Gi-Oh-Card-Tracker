@@ -81,11 +81,6 @@ export function addOperation(library: Library, printing: number, copies: NewCopi
 }
 export type AddOperation = ReturnType<typeof addOperation>;
 
-/** The stack that these copies went to. */
-export const isStackOf = (stack: Schemas["CollectionStack"], one: AddOperation): boolean =>
-  stack.card_id === one.card_id && stack.set_code === one.set_code && stack.rarity === one.rarity && (stack.image_id ?? one.image_id) === one.image_id && stack.language === one.language &&
-  stack.condition === one.condition && stack.first_edition === one.first_edition && (stack.storage_location ?? null) === one.storage_location && !stack.storage_position;
-
 export interface DeckLine {
   set_code: string;
   name: string;

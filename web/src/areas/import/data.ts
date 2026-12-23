@@ -17,7 +17,9 @@ export type ImportRow = Schemas["RowOut"];
 /** Only what is changed. */
 export type RowChange = Partial<Schemas["RowChange"]>;
 export type RowFilter = Schemas["RowFilter"];
+export type RowNew = Schemas["RowNew"];
 export type DraftChange = Schemas["DraftChange"];
+export type Amount = Schemas["AmountOut"];
 export type Order = "position" | "name" | "set" | "quantity" | "price" | "status";
 
 export const listQuery = queryOptions({
@@ -120,10 +122,10 @@ export function useCreate(into: string | null | undefined, onDone: (id: string) 
 }
 
 /**
- * The change of one draft: of its options, of one row, or of every row a filter shows. A form names the `revision` its
+ * The change of one draft: of its options, of one row, of every row a filter shows, or a row that is added by hand or taken back. A form names the `revision` its
  * values are from. A single choice needs none: it holds nothing that could be old.
  */
-export type Step = ({ draft: DraftChange } | { row: number; change: RowChange } | { filter: RowFilter; change: RowChange }) & { revision?: number };
+export type Step = ({ draft: DraftChange } | { row: number; change: RowChange } | { filter: RowFilter; change: RowChange } | { add: RowNew } | { remove: number }) & { revision?: number };
 
 /** Changes from everywhere on the page, one after the other: each is made to what the one before left. */
 const queues = new Map<string, Promise<unknown>>();
@@ -146,8 +148,10 @@ async function changeDraft(client: QueryClient, id: string, step: Step, once: On
   const draft = "draft" in step
     ? await take(api.PATCH("/api/v1/imports/{import_id}", { params: { path, query }, body: step.draft, headers: once }))
     : "row" in step
-      ? (await take(api.PATCH("/api/v1/imports/{import_id}/rows/{row_id}", { params: { path: { ...path, row_id: step.row }, query }, body: { reset: false, ...step.change }, headers: once }))).draft
-      : await take(api.POST("/api/v1/imports/{import_id}/rows/batch", { params: { path, query }, body: { filter: step.filter, change: { reset: false, ...step.change } }, headers: once }));
+      ? (await take(api.PATCH("/api/v1/imports/{import_id}/rows/{row_id}", { params: { path: { ...path, row_id: step.row }, query }, body: { reset: false, for_equal: false, ...step.change }, headers: once }))).draft
+      : "add" in step ? (await take(api.POST("/api/v1/imports/{import_id}/rows", { params: { path, query }, body: step.add, headers: once }))).draft
+        : "remove" in step ? await take(api.DELETE("/api/v1/imports/{import_id}/rows/{row_id}", { params: { path: { ...path, row_id: step.remove }, query }, headers: once }))
+          : await take(api.POST("/api/v1/imports/{import_id}/rows/batch", { params: { path, query }, body: { filter: step.filter, change: { reset: false, for_equal: false, ...step.change } }, headers: once }));
   if (from !== undefined && draft.revision > from) made.set(`${id}/${from}`, draft.revision);
   client.setQueryData<Draft>(draftKey(id), (old) => (old && old.revision > draft.revision ? old : draft));
   return draft;
@@ -188,6 +192,20 @@ export function useSaveImport(id: string, onDone: (left: number) => void) {
         sayDone(client, savedWords(saved.summary, saved.draft.options.mode), { undo_id: saved.operation_id });
       } else say("Import saved");
       onDone(saved?.summary.open_rows ?? 0);
+    },
+  });
+}
+
+/** The order is recorded already: only what this document newly says about its way. */
+export function useAddDates(id: string) {
+  const client = useQueryClient();
+  return useChange({
+    send: ({ revision, base }: Shown, once) => told(take(api.POST("/api/v1/imports/{import_id}/dates", { params: { path: { import_id: id } }, body: { revision, base }, headers: once }))),
+    refreshes: EVERYTHING,
+    onSaved: (saved) => {
+      focusNextPage();
+      if (saved) client.setQueryData(draftKey(id), saved.draft);
+      sayDone(client, "Dates added to the order", { undo_id: saved?.operation_id ?? null });
     },
   });
 }

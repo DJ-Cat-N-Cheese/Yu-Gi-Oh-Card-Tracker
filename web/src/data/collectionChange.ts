@@ -28,6 +28,9 @@ export function keyOf({ entries, conditions, languages, storages }: Collection, 
   ].join("|");
 }
 
+/** The card in the key of a stack. */
+export const cardOfKey = (key: string): number => Number(key.slice(0, key.indexOf("|")));
+
 function numberIn(words: string[], word: string): number {
   const at = words.indexOf(word);
   return at >= 0 ? at : words.push(word) - 1;
@@ -69,22 +72,33 @@ export function patched(collection: Collection, change: CollectionChange): Colle
   });
   type Row = ReturnType<typeof row>;
   const columns = Object.keys(entries) as (keyof Row)[];
-  const rows: Row[] = [];
+  // Only stacks of these cards can be meant. Of the others nothing is looked at: a large collection has thousands.
+  const cards = new Set([...next.keys(), ...removed].map(cardOfKey));
+  /** What stays by its number, what is new as a row. */
+  const rows: (number | Row)[] = [];
   const seen = new Set<string>();
-  entries.card_id.forEach((_, stack) => {
+  entries.card_id.forEach((card, stack) => {
+    if (!cards.has(card)) {
+      rows.push(stack);
+      return;
+    }
     const key = keyOf(collection, stack);
     if (removed.has(key) || (seen.has(key) && next.has(key))) return; // the change adds up what the file lists twice
     seen.add(key);
     const now = next.get(key);
-    if (now) {
-      rows.push(row(now));
-      return;
-    }
-    const kept = Object.fromEntries(columns.map((column) => [column, entries[column][stack]])) as Row;
-    const storage = entries.storage[stack] ?? null;
-    rows.push(change.storages && storage !== null ? { ...kept, storage: storageNumber(collection.storages[storage]!.name) } : kept);
+    rows.push(now ? row(now) : stack);
   });
   for (const stack of next.values()) if (!seen.has(stack.key)) rows.push(row(stack));
+  const columnOf = (column: keyof Row) => {
+    const before = entries[column] as Row[keyof Row][];
+    return rows.map((one) => (typeof one === "number" ? before[one]! : one[column]));
+  };
+  const all = Object.fromEntries(columns.map((column) => [column, columnOf(column)])) as unknown as Collection["entries"];
+  if (change.storages) {
+    const numbers = new Map<number, number>();
+    const numberOf = (old: number) => numbers.get(old) ?? numbers.set(old, storageNumber(collection.storages[old]!.name)).get(old)!;
+    all.storage = rows.map((one) => (typeof one !== "number" ? one.storage : (entries.storage[one] ?? null) === null ? null : numberOf(entries.storage[one]!)));
+  }
   for (const stack of change.changed) names[stack.card_id] = stack.name;
   return {
     ...collection,
@@ -95,7 +109,7 @@ export function patched(collection: Collection, change: CollectionChange): Colle
     languages,
     storages,
     names,
-    entries: Object.fromEntries(columns.map((column) => [column, rows.map((one) => one[column])])) as unknown as Collection["entries"],
+    entries: all,
   };
 }
 
@@ -138,6 +152,43 @@ export function takeCollectionChange(client: QueryClient, change: CollectionChan
   if (!change.complete || change.removed.length > 0) void reload(client, { queryKey: ["images"] });
 }
 
+/** Own changes that hold the news until their answer is here, and the news that came meanwhile. */
+let asking = 0;
+let held: { client: QueryClient; change: CollectionChange }[] = [];
+
+/** `takeCollectionChange` for news. It waits while a change asks for that, see `countsOnTop`. */
+export function takeCollectionNews(client: QueryClient, change: CollectionChange): void {
+  if (asking > 0) held.push({ client, change });
+  else takeCollectionChange(client, change);
+}
+
+/** The answer to an own change. What others changed before it comes first, or the answer would not follow on what is loaded. */
+export function takeCollectionAnswer(client: QueryClient, change: CollectionChange): void {
+  const ofFile = held.filter((one) => one.client === client && one.change.file === change.file);
+  const own = ofFile.findIndex((one) => one.change.revision === change.revision && one.change.previous_revision === change.previous_revision);
+  const before = own < 0 ? ofFile : ofFile.slice(0, own);
+  held = held.filter((one) => !before.includes(one) && one !== ofFile[own]);
+  for (const one of before) takeCollectionChange(client, one.change);
+  takeCollectionChange(client, change);
+}
+
+/** Holds the news until the answer is here, also if there is none in the end. */
+export async function holdingNews<Output>(answer: Promise<Output>): Promise<Output> {
+  asking++;
+  try {
+    return await answer;
+  } finally {
+    // After `apply` and `onSaved`.
+    setTimeout(() => {
+      asking--;
+      if (asking > 0) return;
+      const now = held;
+      held = [];
+      for (const { client, change } of now) takeCollectionChange(client, change);
+    });
+  }
+}
+
 /** Lists and counts that the server makes from collections. The collections themselves are patched. */
 export function refreshAround(client: QueryClient): Promise<void> {
   const areas = new Set<string>([...DEPENDENT, "history"]);
@@ -156,12 +207,21 @@ export function useCollectionChange<Input>(options: {
   send: (input: Input, once: Once) => Promise<CollectionChange>;
   onSaved?: (change: CollectionChange | undefined, input: Input) => void;
   onNotSaved?: (problem: NotSaved, input: Input) => void;
+  /**
+   * The page adds what is on its way to the number that is loaded, until the answer. The server sends an own change as news
+   * too, often before the answer, and then it would count twice. So the news waits for the answer. Everywhere else it
+   * shows at once, also what another device does while an own change waits.
+   */
+  countsOnTop?: boolean;
 }) {
   return useChange<Input, CollectionChange>({
     ...options,
-    send: (input, once) => savingNow(options.send(input, once)),
+    send: (input, once) => {
+      const answer = savingNow(options.send(input, once));
+      return options.countsOnTop ? holdingNews(answer) : answer;
+    },
     refreshes: DEPENDENT,
-    apply: takeCollectionChange,
+    apply: takeCollectionAnswer,
   });
 }
 
