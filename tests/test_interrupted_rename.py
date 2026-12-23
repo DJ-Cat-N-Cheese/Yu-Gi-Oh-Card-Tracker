@@ -148,7 +148,7 @@ class World:
             def call(*args, **kwargs):
                 if writes(*args, **kwargs):
                     count[0] += 1
-                    if count[0] == number:
+                    if count[0] >= number:  # nothing is cleaned up either
                         raise Stopped
                 return real(*args, **kwargs)
             return call
