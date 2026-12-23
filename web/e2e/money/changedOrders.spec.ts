@@ -165,6 +165,55 @@ test("a saved order: one change of everything, seen before it is saved, and one 
   expect(await copiesIn(page, file)).toEqual(before);
 });
 
+for (const [where, isSaved] of [["another order", true], ["the same order", false]] as const) {
+  test(`${where} is changed elsewhere while somebody looks at the preview: Save ${isSaved ? "still saves" : "is refused and says so"}`, async ({ page }) => {
+    const id = await record(page, { type: "buy", counterparty: ownName("Shop"), lines: [line(5, 2, "6.40")] });
+    const changed = isSaved ? await record(page, { type: "buy", counterparty: ownName("Elsewhere"), lines: [line(1, 1, "2.00")] }) : id;
+    await openSignedIn(page, `/money/purchases/${id}`);
+    await button(page, "Change order").click();
+    const window = dialog(page, "Change order");
+    await button(items(window), /^Emerald Dragon 5/).click();
+    const emerald = dialog(page, "Emerald Dragon 5");
+    await emerald.getByRole("radio", { name: "Missing", exact: true }).check();
+    await button(emerald, "One less").click();
+    await button(emerald, "Done").click();
+    const save = button(window, "Save 1 change");
+    await expect(save).toBeEnabled();
+
+    // The preview is asked again because of the other change, and its answer takes long.
+    let [asked, answer] = [0, () => undefined as void];
+    const answered = new Promise<void>((done) => (answer = done));
+    await page.route("**/api/v1/money/orders/change", async (route) => {
+      if (!(route.request().postDataJSON() as { token?: string }).token) {
+        asked++;
+        await answered;
+      }
+      await route.continue();
+    });
+    const refund = { order: { id: changed }, changes: [{ do: "refund", amount: "0.50", date: "2026-12-01", line: null, note: "Elsewhere" }], answers: {} };
+    const { preview } = await send<{ preview: { token: string } }>(page, "POST", "/money/orders/change", refund);
+    await send(page, "POST", "/money/orders/change", { ...refund, token: preview.token });
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    await expect(window.locator(".money-bullets")).toContainText("1 copy not sent");
+    await expect(save).toBeEnabled({ timeout: 1000 });
+    await save.click();
+    if (isSaved) {
+      await expect(message(page).getByText("Order changed")).toBeVisible();
+      await expect(window).toHaveCount(0);
+    } else {
+      await expect(window).toContainText("Something is different from what the preview showed. Nothing was saved");
+      await expect(message(page).getByText("Order changed")).toHaveCount(0);
+    }
+    expect((await entryOf(page, id)).refunded).toBe(isSaved ? "3.20" : "0.50"); // for the missing copy, or only what came back elsewhere
+    answer();
+    if (isSaved) return;
+    await expect(window).toContainText("€5.90 €2.70"); // the preview has the other change
+    await save.click();
+    await expect(message(page).getByText("Order changed")).toBeVisible();
+    expect((await entryOf(page, id)).refunded).toBe("3.70");
+  });
+}
+
 test("a copy that was sold is asked about, and nothing is guessed", async ({ page }) => {
   const shop = ownName("Shop");
   const id = await record(page, { type: "buy", counterparty: shop, lines: [line(5, 2, "6.40")] });
