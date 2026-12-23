@@ -212,7 +212,7 @@ function KnownAgain({ draft }: { draft: Draft }) {
   return (
     <>
       <Note kind="warn" action={isOpen && <Button small busy={change.busy} onClick={() => change.run({ draft: { options: { again: true } } })}>Add them again</Button>}>
-        {text}{options.mode === "prices_only" ? " They are not added a second time." : isOpen && " Add them a second time?"}
+        {text}{isOpen && " Add them a second time?"}
       </Note>
       <NotSavedNote change={change} />
     </>

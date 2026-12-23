@@ -24,6 +24,7 @@ from datetime import date as date_type
 from datetime import datetime, timezone
 from typing import AbstractSet, Annotated, Any, Callable, ContextManager, Dict, Iterator, List, Literal, NamedTuple, Optional, Set, Tuple, Union
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.core import live
@@ -280,6 +281,7 @@ class ImportDraftService:
         self._owned_copies = owned_copies or ResultsService(ledger, store).owned_copies
         self._plans: Dict[str, Tuple[Any, Plan]] = {}
         self._collection: Optional[Tuple[Any, Collection]] = None  # last one compared with, only read
+        self._copies: Dict[str, Tuple[Any, Dict[Tuple[int, str], int]]] = {}  # of each printing, by collection
         self._drafts: Dict[str, Tuple[Any, Draft]] = {}  # recently read, shared: never changed
         self._heads: Dict[str, Tuple[Any, Draft, Tuple[int, int]]] = {}  # every draft without its rows, and :func:`_bulk`
         self._tidied, self._depth = False, 0
@@ -404,18 +406,32 @@ class ImportDraftService:
         given = said.model_fields_set if said is not None else set()
         if draft.kind not in ORDERS or draft.options.again or "mode" in given:
             return
-        with self.ledger.journal.lock:
-            self.ledger.book()  # catches up with the file
-            known = self._known_again(draft)
+        known = self._known_again(draft)
         if known.message:
             draft.options.mode, draft.options.arrived = "prices_only", True
             if "collection" not in given and known.collection in self.store.list_collections():
                 draft.options.collection = known.collection
 
     def _known_again(self, draft: Draft) -> KnownAgain:
+        """Never call it while holding the lock of the journal: saving takes that of the operations first."""
         if draft.kind not in ORDERS or draft.state == "committed" or self._duplicate(draft):
             return KnownAgain()
-        return known_again(draft, _days(draft.order), self.ledger.journal, self.operations)
+        self.ledger.book()  # catches up with the file
+        return known_again(draft, _days(draft.order), self.ledger.journal, self.operations, self._held)
+
+    def _held(self) -> Dict[str, Optional[Dict[Tuple[int, str], int]]]:
+        """Copies of each printing in each collection. ``None``: it cannot be read."""
+        out: Dict[str, Optional[Dict[Tuple[int, str], int]]] = {}
+        for name in self.store.list_collections():
+            try:
+                signature = _signature(os.path.join(self.store.data_dir, name))
+                if name not in self._copies or self._copies[name][0] != signature:
+                    self._copies[name] = signature, {(card.card_id, variant.variant_id): sum(entry.quantity for entry in variant.entries)
+                                                     for card in self.store.load_collection(name).cards for variant in card.variants}
+                out[name] = self._copies[name][1]
+            except (OSError, ValueError, yaml.YAMLError):
+                out[name] = None
+        return out
 
     def _earlier(self, request_id: Optional[str], mark: str) -> Optional[Draft]:
         for head in self.list() if request_id else ():
@@ -483,10 +499,10 @@ class ImportDraftService:
                 owned = self._owned()
             except ConflictError as exc:  # a collection that cannot be read
                 unread = str(exc)
+        again = self._known_again(draft)  # reads the operations, which must never wait for the journal
         with self.ledger.journal.lock:  # one consistent state
             book = self.ledger.book()
             products = self.ledger.records("product", SealedProduct)
-            again = self._known_again(draft)
             saved_before = self._saved_before(draft, again.settled)
             key = (draft.revision, draft.updated_at, signature, self.ledger.path, len(self.ledger.journal.operations),
                    self._duplicate(draft), len(draft.warnings), owned, unread, saved_before, again, exchange_rates.version(), date_type.today())

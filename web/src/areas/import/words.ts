@@ -72,7 +72,7 @@ export function savedWords(saves: Saves, mode: Draft["options"]["mode"] = "add")
 }
 
 /** The page asks about these in a place of their own, so the server's sentence is not repeated. */
-export const askedElsewhere = (reason: string): boolean => reason.endsWith(" is already recorded.") || reason.startsWith(AGAIN) || reason.startsWith("You had this order before") || reason.startsWith("Say in which currency") || / (is|are) in [A-Z]{3}.*Enter the rate/.test(reason);
+export const askedElsewhere = (reason: string): boolean => reason.endsWith(" is already recorded.") || reason.startsWith(AGAIN) || reason.includes("had this order before") || reason.startsWith("Say in which currency") || / (is|are) in [A-Z]{3}.*Enter the rate/.test(reason);
 
 /** Parts of a long list. Only those with rows are offered. */
 export const PARTS = ["new", "more", "changed", "decide", "unread", "same", "left", "check", "saved"] as const;

@@ -110,7 +110,7 @@ test("a deleted order whose cards stayed is known again, and its cards come twic
 
   const second = await read();
   await page.goto(`/import/${second.id}`);
-  await expect(page.getByText("You had this order before and deleted it. Its cards were kept. They are not added a second time.")).toBeVisible();
+  await expect(page.getByText("You had this order before and deleted it. Its cards were kept.")).toBeVisible();
   await expect(page.getByRole("radio", { name: /They are already in my collection/ })).toBeChecked();
   await expectAccessible(page);
   await expectNoSidewaysScroll(page);
