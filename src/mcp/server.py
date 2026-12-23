@@ -187,7 +187,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         set_code: Annotated[str, Field(description="Set code or prefix, e.g. LOB")],
         sealed: bool = False,
     ) -> Dict[str, Any]:
-        """A set with the cards printed in it, or with `sealed` its sealed products and their prices."""
+        """A set with its cards, or with `sealed` its sealed products and prices."""
         if sealed:
             await api.require("GET", "/db/sets/{set_code}/products", SEALED)
             return (await call("GET", f"/db/sets/{seg(set_code)}/products")).data
