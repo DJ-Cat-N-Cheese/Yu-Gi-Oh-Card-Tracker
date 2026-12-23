@@ -3,7 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { api, take } from "../api/client";
 import { checkConnection, isConnectionLost } from "../api/connection";
 import { LiveChannel, type LiveEvent } from "../api/live";
-import { type CollectionChange, refreshAround, takeCollectionChange } from "./collectionChange";
+import { type CollectionChange, refreshAround, takeCollectionNews } from "./collectionChange";
 import { collectionRenamed } from "./collectionNames";
 import { toReviewNow } from "./home";
 import { collectionKey, type QueryArea } from "./keys";
@@ -73,7 +73,7 @@ export function liveChannel(client: QueryClient, heard: (event: LiveEvent) => vo
 }
 
 function collectionNews(client: QueryClient, file: string, { type, data }: LiveEvent): void {
-  if (type === "changed") return takeCollectionChange(client, data as CollectionChange);
+  if (type === "changed") return takeCollectionNews(client, data as CollectionChange);
   // Removed or renamed: whoever has it open goes on with the new name, or with another collection.
   if (type === "renamed") {
     const { file: to } = data as { file: string };

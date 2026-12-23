@@ -152,6 +152,46 @@ export function takeCollectionChange(client: QueryClient, change: CollectionChan
   if (!change.complete || change.removed.length > 0) void reload(client, { queryKey: ["images"] });
 }
 
+/** Own changes whose answer is not here yet, and the news that came meanwhile. */
+let asking = 0;
+let held: { client: QueryClient; change: CollectionChange }[] = [];
+
+/**
+ * `takeCollectionChange` for news. The server sends an own change as news too, often before the answer. A page that shows
+ * a press at once counts it until the answer, so with the news it would count twice. News therefore waits for the answer.
+ */
+export function takeCollectionNews(client: QueryClient, change: CollectionChange): void {
+  if (asking > 0) held.push({ client, change });
+  else takeCollectionChange(client, change);
+}
+
+/** The answer to an own change. What others changed before it comes first, or the answer would not follow on what is loaded. */
+export function takeCollectionAnswer(client: QueryClient, change: CollectionChange): void {
+  const ofFile = held.filter((one) => one.client === client && one.change.file === change.file);
+  const own = ofFile.findIndex((one) => one.change.revision === change.revision && one.change.previous_revision === change.previous_revision);
+  const before = own < 0 ? ofFile : ofFile.slice(0, own);
+  held = held.filter((one) => !before.includes(one) && one !== ofFile[own]);
+  for (const one of before) takeCollectionChange(client, one.change);
+  takeCollectionChange(client, change);
+}
+
+/** Holds the news until the answer is here, also if there is none in the end. */
+export async function holdingNews<Output>(answer: Promise<Output>): Promise<Output> {
+  asking++;
+  try {
+    return await answer;
+  } finally {
+    // After `apply` and `onSaved`.
+    setTimeout(() => {
+      asking--;
+      if (asking > 0) return;
+      const now = held;
+      held = [];
+      for (const { client, change } of now) takeCollectionChange(client, change);
+    });
+  }
+}
+
 /** Lists and counts that the server makes from collections. The collections themselves are patched. */
 export function refreshAround(client: QueryClient): Promise<void> {
   const areas = new Set<string>([...DEPENDENT, "history"]);
@@ -173,9 +213,9 @@ export function useCollectionChange<Input>(options: {
 }) {
   return useChange<Input, CollectionChange>({
     ...options,
-    send: (input, once) => savingNow(options.send(input, once)),
+    send: (input, once) => holdingNews(savingNow(options.send(input, once))),
     refreshes: DEPENDENT,
-    apply: takeCollectionChange,
+    apply: takeCollectionAnswer,
   });
 }
 
