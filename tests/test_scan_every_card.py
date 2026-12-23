@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 
 from src.core import live
-from src.services import scan_session as module
+from src.services import scan_core, scan_session as module
 from src.services.review_desk import Answer
 from src.services.scan_core import Known
 from src.services.scan_session import SessionError
@@ -79,6 +79,26 @@ def test_a_card_that_cannot_be_read_stays_as_a_question_with_its_picture(scanner
     assert (answered.state, answered.name) == ("ready", "Test Dragon")
     scanner.session.remove([answered.id])
     assert lines(scanner) == [("Test Trap", "ready")]
+
+
+@pytest.mark.parametrize("answered", [False, True])
+def test_a_name_that_comes_later_is_a_suggestion_in_its_own_line_and_never_against_a_person(scanner, answered):
+    """From the second look, without a new picture."""
+    for place, answer in (("1", nothing()), ("2", reads(2))):
+        scanner.scan(answer, placement=place, card=True)
+    first = in_order(scanner)[0].id
+    if answered:
+        scanner.session.remove([first])
+    scanner.session.core.on_item(scan_core._card(seen(first, "unconfirmed", card_id=1, name="Test Dragon", set_code=value(None), rarity=value(None))))
+    scanner.work()
+    if answered:
+        assert lines(scanner) == [("Test Trap", "ready")]
+        return
+    item = in_order(scanner)[0]
+    assert (item.id, item.name, item.state, item.question) == (first, "Test Dragon", "needs_review", "card") and not item.unseen
+    choices, _best = scanner.desk.choices(item)
+    done, = scanner.desk.resolve([first], Answer(choice_id=choices[0].id, language="EN", first_edition=False))
+    assert (done.name, done.state) == ("Test Dragon", "ready") and lines(scanner)[1] == ("Test Trap", "ready")
 
 
 def test_several_pictures_of_one_card_make_one_entry_better_in_its_place(scanner, told):

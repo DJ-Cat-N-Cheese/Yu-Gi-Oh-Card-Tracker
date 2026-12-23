@@ -5,6 +5,9 @@ recognised, small misreadings aside, and no other one is nearly as close. Then i
 others that look like it; this can only refuse. Of the edition only "1st Edition" counts, never that there is none.
 Measured on 168 recorded pictures: 12 of 37 open codes, none wrong, nor where the right code was taken away.
 
+Of a card that was not recognised at all it reads name and code off the whole picture. What that is worth the session decides:
+without a second sign the name is only shown for a person to confirm.
+
 Nothing here knows how the model runs: ``ask(picture, question, most_words)`` gives its answer.
 """
 import random
@@ -17,9 +20,15 @@ from .edition import says_first, says_other
 
 Ask = Callable[[bytes, str, int], str]
 
+_READ_NAME = ("The picture shows a Yu-Gi-Oh! card. Write down exactly the name of the card as it is printed at its top, letter by "
+              "letter, in the language of the card. If there is no such card or the name cannot be read, write only UNREADABLE.")
+_READ_CODE_ON_CARD = ("The picture shows a Yu-Gi-Oh! card. Its set code is printed in very small letters below the right corner of the "
+                      "artwork: some letters or digits, a hyphen, then more letters and digits. Write down exactly the set code you "
+                      "see, character by character. If it cannot be read, write only UNREADABLE.")
 _READ_CODE = ("The picture shows the part of a Yu-Gi-Oh! card where its set code is printed in very small letters: some letters or "
               "digits, a hyphen, then more letters and digits. Write down exactly the set code you see, character by character. If it "
               "cannot be read, write only UNREADABLE.")
+LONGEST = 70                            # of a name; what is longer is a sentence from the text of the card
 _CHOOSE_CODE = ("The picture shows the part of a Yu-Gi-Oh! card where its set code is printed in very small letters. Which of these is "
                 "printed there?\n{}\nAnswer with one letter only.")
 _NO_CODE = "none of these, or it cannot be read"
@@ -40,10 +49,11 @@ class Question:
     code: Optional[bytes] = None        # JPEG, or None: the code is not asked
     codes: Tuple[str, ...] = ()         # all that the card can have
     edition: Tuple[bytes, ...] = ()     # both places, or none: the edition is not asked
+    whole: Optional[bytes] = None       # the whole picture, only of a card that was not recognised; then card_id is 0
 
     def __bool__(self) -> bool:
         """False: nothing is open any more."""
-        return bool(self.code or self.edition)
+        return bool(self.code or self.edition or self.whole)
 
 
 @dataclass(frozen=True)
@@ -52,14 +62,23 @@ class Answer:
     card_id: int
     code: Optional[str] = None
     first_edition: bool = False         # False says nothing
+    name: Optional[str] = None          # as read, of a card that was not recognised; then the code is as read, too
 
     def __bool__(self) -> bool:
-        return bool(self.code or self.first_edition)
+        return bool(self.code or self.first_edition or self.name)
 
 
 def answer(question: Question, ask: Ask) -> Answer:
+    if question.whole:
+        name = _line(ask(question.whole, _READ_NAME, 40))
+        return Answer(question.item_id, 0, _line(ask(question.whole, _READ_CODE_ON_CARD, 24)) if name else None, name=name)
     code = _code(question.code, question.codes, ask) if question.code else None
     return Answer(question.item_id, question.card_id, code, _first_edition(question.edition, ask))
+
+
+def _line(text: str) -> Optional[str]:
+    line = next(iter(text.strip().splitlines()), "").strip()
+    return line if line and "UNREADABLE" not in line.upper() and len(line) <= LONGEST else None
 
 
 def _code(picture: bytes, codes: Sequence[str], ask: Ask) -> Optional[str]:

@@ -1265,6 +1265,144 @@ def test_the_edition_of_the_helper_does_not_stand_against_another_line_and_adds_
         assert evidence.first_edition() is first and evidence.language is None and evidence.code() is None
 
 
+@pytest.fixture
+def unknown(table):
+    """The reader sees nothing at all, but the device saw a card being laid down, and somebody answers questions."""
+    session, reader, cards = table
+    session.use_helper(True)
+    return session, reader, cards
+
+
+def put(session, picture, name, number=1, **meta):
+    meta = {"device": "d", "placement": str(number), "item": f"laid-{number}", "card": True, "began": "laid", **meta}
+    session.add_frame(picture, FrameMeta(name, **meta))
+    return [one for one in session.take_questions() if one]
+
+
+def blank_picture(shade=120):
+    return np.full((1920, 1080, 3), shade, np.uint8)
+
+
+def test_a_card_nothing_was_read_of_is_a_question_with_the_whole_picture(unknown):
+    session, _reader, cards = unknown
+    question, = put(session, photo(cards[10000001]), "a")
+    assert (question.item_id, question.card_id, question.code, question.edition) == ("laid-1", 0, None, ())
+    assert cv2.imdecode(np.frombuffer(question.whole, np.uint8), 0).shape == (1024, 576)
+    assert not session._known and put(session, photo(cards[10000001]), "b") == []       # no sharper than the one before
+
+
+@pytest.mark.parametrize("meta", [{"card": False}, {"began": "moved"}, {"item": None}])
+def test_an_empty_table_or_a_moved_card_is_not_asked_about(unknown, meta):
+    session, _reader, cards = unknown
+    assert put(session, photo(cards[10000001]), "a", **meta) == []
+
+
+def test_without_a_helper_nothing_is_asked_kept_or_changed(table):
+    session, _reader, cards = table
+    assert put(session, photo(cards[10000001]), "a") == [] and not session._unread and not session._known
+    assert session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra")) is None
+
+
+@pytest.mark.parametrize("name", ["Lantern Keeper Ondra", "LANTERN KEEPER 0NDRA", "Laternenhüterin Ondra"])
+def test_the_name_of_the_helper_counts_when_the_artwork_fits(unknown, name):
+    session, _reader, cards = unknown
+    put(session, photo(cards[10000001]), "a")
+    item = session.take_help(Answer("laid-1", 0, name=name))
+    assert (item.id, item.name) == ("laid-1", "Lantern Keeper Ondra") and "unconfirmed" not in item.open and "artwork" in item.evidence
+    question, = session.take_questions()                            # now what is printed on it can be asked
+    assert question.card_id == 10000001 and question.code and question.edition
+
+
+@pytest.mark.parametrize("name, code, reason", [
+    ("Lantern Keeper Ondra", None, "unconfirmed"),                  # the name alone
+    ("Lantern Keeper Ondra", "TSTA-FN001", "set_code"),             # and its code, with a small misreading
+    ("Lantern Keeper Ondra", "TSTA-EN002", "unconfirmed"),          # the code of another card
+    ("Lantern Keeper Ondra", "BT-068 SR", "unconfirmed")])          # no code at all
+def test_without_the_artwork_only_its_set_code_confirms_the_name(unknown, name, code, reason):
+    session, _reader, _cards = unknown
+    put(session, blank_picture(), "a")
+    item = session.take_help(Answer("laid-1", 0, code, name=name))
+    assert (item.name, item.reason, item.state) == ("Lantern Keeper Ondra", reason, "needs_review")
+    assert item.set_code.state != "certain"
+
+
+def test_the_code_of_another_card_stands_against_name_and_artwork(unknown):
+    session, _reader, cards = unknown
+    put(session, photo(cards[10000001]), "a")
+    assert session.take_help(Answer("laid-1", 0, "TSTA-EN002", name="Lantern Keeper Ondra")).reason == "unconfirmed"
+
+
+@pytest.mark.parametrize("name", ["Harbour of the Silent Bell", "王の記憶", "SPELLCASTER/FUSION/EFFECT", "Lan"])
+def test_a_name_no_card_has_brings_up_no_card(unknown, name):
+    session, _reader, cards = unknown
+    put(session, photo(cards[10000001]), "a")
+    assert session.take_help(Answer("laid-1", 0, "TSTA-EN001", name=name)) is None and not session._known
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_what_the_scanner_reads_itself_counts_more_than_a_guess(unknown, same):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra" if same else "Clockwork Heron"))
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    for name in "bc":
+        event, *_ = session.add_frame(photo(cards[10000001]), FrameMeta(name, device="d", placement="1", item="laid-1", card=True))
+    shown = session._known["laid-1"].shown
+    assert event.item_id == "laid-1" and len(session._known) == 1 and (shown.name, shown.state) == ("Lantern Keeper Ondra", "ready")
+
+
+@pytest.mark.parametrize("why", ["read meanwhile", "person", "cleared", "switched off"])
+def test_a_name_that_comes_too_late_changes_nothing(unknown, why):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    if why == "read meanwhile":
+        reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+        put(session, photo(cards[10000001]), "b")
+    elif why == "person":
+        session.forget("laid-1")
+    elif why == "cleared":
+        session.clear()
+    else:
+        session.use_helper(False)
+    before = {item_id: placed.shown for item_id, placed in session._known.items()}
+    assert session.take_help(Answer("laid-1", 0, "TSTA-EN002", name="Clockwork Heron")) is None
+    assert {item_id: placed.shown for item_id, placed in session._known.items()} == before
+
+
+def test_a_late_name_goes_to_its_own_card_and_not_to_the_one_that_lies_there_now(unknown):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
+    put(session, photo(cards[10000002]), "b", 2)
+    table = session._table
+    item = session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    assert (item.id, item.name) == ("laid-1", "Lantern Keeper Ondra") and session._table is table and table.shown.name == "Clockwork Heron"
+
+
+@pytest.mark.parametrize("answered", ["before", "after"])
+def test_a_second_card_that_could_not_be_read_keeps_its_own_entry_when_moved(unknown, answered):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    if answered == "before":
+        session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    put(session, blank_picture(), "b", 2)
+    if answered == "after":
+        session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
+    for name in "cd":
+        put(session, photo(cards[10000002]), name, 3, began="moved", item="laid-2")
+    guess = session._known["laid-1"]
+    assert guess.guessed and guess.shown.name == "Lantern Keeper Ondra"
+    assert [one.shown.name for item_id, one in session._known.items() if item_id != "laid-1"] == ["Clockwork Heron"]
+
+
+def test_only_the_newest_pictures_wait_for_the_helper(unknown):
+    session, _reader, _cards = unknown
+    for number in range(1, 10):
+        put(session, blank_picture(), f"{number}", number)
+    assert list(session._unread) == [f"laid-{number}" for number in range(4, 10)]
+
+
 def evidence_of(tmp_path, codes, net, frames=1, lower=(), whole=(), **options):
     card = photo(picture_of(1, tmp_path))
     where = Picture(card).locate([1], str(tmp_path))

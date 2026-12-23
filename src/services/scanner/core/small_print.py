@@ -442,6 +442,13 @@ def _cut(image, matrix, box, scale: float, stretch: bool = False) -> bytes:
     return cv2.imencode(".jpg", view, [cv2.IMWRITE_JPEG_QUALITY, 93])[1].tobytes()
 
 
+def whole_picture(image, side: int = 1024) -> bytes:
+    """All of it, for a card of which nothing is known."""
+    factor = min(1., side / max(image.shape[:2]))
+    small = cv2.resize(image, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA) if factor < 1 else image
+    return cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 93])[1].tobytes()
+
+
 def code_cut(image, matrix, link: bool, pendulum: bool) -> bytes:
     return _cut(image, matrix, _PENDULUM_CODE_CUT if pendulum else _LINK_CODE_CUT if link else _CODE_CUT, 8.)
 
