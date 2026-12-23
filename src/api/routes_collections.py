@@ -30,6 +30,7 @@ from src.api.models import (
     BatchResponse,
     BatchSet,
     CardAddRequest,
+    CardMutationRequest,
     CardSetQuantityRequest,
     CardsListResponse,
     CollectionCreateRequest,
@@ -120,7 +121,7 @@ class _TypedCodes:
     async def of(cls, requests: Iterable[Any]) -> "_TypedCodes":
         requests = list(requests)
         typed = {found[0] for found in map(_typed_code, requests) if found}
-        wanted = typed | {found[0] for found in map(_named_printing, requests) if found}
+        wanted = typed | {found[0] for found in map(_named_printing, requests) if found} | {one.card_id for one in requests if _lacks_picture(one)}
         cards: Dict[int, Dict[str, List[Any]]] = {card_id: {} for card_id in wanted}
         if wanted:
             try:
@@ -145,7 +146,27 @@ class _TypedCodes:
         """The request with the code that is stored."""
         request = self._lettered(collection, request)
         self._refuse_unknown(collection, request)
-        return request
+        return self._with_picture(collection, request) if _lacks_picture(request) else request
+
+    def _with_picture(self, collection: Collection, request: CardMutationRequest) -> CardMutationRequest:
+        """Without a picture number the same copies would be another stack than with it. If there is such a stack
+        already, it is the one that is meant."""
+        code, rarity, first = code_of(request.set_code), _same_rarity(request.rarity), self.standard_image(request.card_id)
+        held = [variant for card in collection.cards if card.card_id == request.card_id for variant in card.variants
+                if code_of(variant.set_code) == code and _same_rarity(variant.rarity) == rarity]
+        if isinstance(request, CardSetQuantityRequest) and len({variant.image_id or first for variant in held}) > 1:
+            # Adding is safe to guess; a new number would replace that of another artwork.
+            which = " or ".join(f"{variant.variant_id} (image_id {variant.image_id or 'none'})" for variant in held)
+            raise ops.OperationError(f"The collection has {code} ({request.rarity}) with more than one artwork, so nothing was changed. "
+                                     f"Send variant_id or image_id to say which one: {which}", status=409)
+        bare = generate_variant_id(request.card_id, request.set_code, request.rarity)
+        if any(variant.variant_id == bare for variant in held):
+            return request
+        lines = [one for one in Printings(lambda: self._cards.get(request.card_id, {})).with_code(request.card_id, code) if _same_rarity(one.rarity) == rarity]
+        every = {one.image_id for one in lines}
+        if every - {None} and first not in ({one.image_id for one in lines if one.source != "region"} or every):
+            first = every.pop() if len(every) == 1 else None  # only printed with another artwork, or not clear
+        return request if first is None else request.model_copy(update={"image_id": first})
 
     def _refuse_unknown(self, collection: Collection, request: Any) -> None:
         found = _named_printing(request)
@@ -200,6 +221,10 @@ class _TypedCodes:
             assert request.printing is not None
             return request.model_copy(update={"printing": request.printing.model_copy(update={"set_code": stored})})
         return request.model_copy(update={"set_code": stored})
+
+
+def _lacks_picture(request: Any) -> bool:
+    return isinstance(request, CardMutationRequest) and request.image_id is None and request.variant_id is None and bool(request.set_code.strip())
 
 
 def _same_rarity(name: str) -> str:
