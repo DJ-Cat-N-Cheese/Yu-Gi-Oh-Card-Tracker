@@ -103,7 +103,7 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
       {add && !select && <Link className="tile-add" to={add.to} aria-label={add.label} data-tip="Add a copy"><Icon name="plus" /></Link>}
       {place && !select && <span className="tile-corner tile-corner--place">{place}</span>}
       {facts && <span className="tile-facts">{facts}</span>}
-      <span className="meta">
+      <span className={isOneLine ? "meta meta--one" : "meta"}>
         {count === 0 && <span className="sr">Not owned</span>}
         {rarity ? <RarityStamp rarity={rarity} /> : isOneLine && <>{flags}{ownScans}</>}
         {showPrice && <Price price={price} narrow />}

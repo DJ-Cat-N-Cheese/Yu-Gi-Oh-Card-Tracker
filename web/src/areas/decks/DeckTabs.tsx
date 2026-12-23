@@ -46,7 +46,7 @@ export function TestHandTab({ main, hand, onHand, look, summary }: { main: reado
               );
             })}
           </ul>
-          <p className="small" role="status">
+          <p className="small decks-hand-state" role="status">
             {hand.drawn} of {hand.order.length} drawn. {hand.mulligans > 0 && `${hand.mulligans} ${hand.mulligans === 1 ? "mulligan" : "mulligans"}. `}Shuffle number {hand.seed}.
           </p>
         </>

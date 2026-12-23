@@ -223,6 +223,8 @@
 .decks-drawn .decks-drawn-traps { padding-left: 14px; border-left: 1px solid var(--line2); }
 .decks-hand-trap { color: var(--act); text-transform: none; }
 .decks-hand-cards small { display: block; margin-top: 4px; color: var(--mute); text-align: center; }
+/* Narrow: always room for two lines, so that no other hand moves what stands below. */
+@media (max-width: 699px) { .decks-hand-cards small, .decks-hand-state { min-height: 2lh; } }
 .decks-hand-cards small::first-letter { text-transform: uppercase; }
 .decks-pull .row .txt small { white-space: normal; }
 .decks-pull { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
