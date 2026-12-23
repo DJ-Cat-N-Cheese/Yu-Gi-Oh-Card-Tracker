@@ -7482,6 +7482,12 @@ export interface components {
              */
             exact_code: boolean;
             /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
+            /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
              */
@@ -7579,7 +7585,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked
              */
             warnings?: string[];
         };
@@ -7620,6 +7626,12 @@ export interface components {
              * @default false
              */
             exact_code: boolean;
+            /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
             /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
@@ -7898,6 +7910,12 @@ export interface components {
              * @default false
              */
             exact_code: boolean;
+            /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
             /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
@@ -8465,6 +8483,12 @@ export interface components {
              * @default false
              */
             exact_code: boolean;
+            /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
             /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
@@ -14983,7 +15007,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked
              */
             warnings?: string[];
         };
@@ -16994,6 +17018,12 @@ export interface components {
              * @default false
              */
             exact_code: boolean;
+            /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
         };
         /** PrintingOut */
         PrintingOut: {
@@ -19933,7 +19963,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked
              */
             warnings?: string[];
             /**

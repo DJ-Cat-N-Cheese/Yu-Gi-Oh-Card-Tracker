@@ -8,7 +8,7 @@ from src.api import common
 from src.core import collection_change, live
 from src.core.audit_snapshots import collection_snapshot
 from src.core.changelog_manager import changelog_manager
-from src.core.models import (ApiCard, Collection, CollectionCard, CollectionEntry, CollectionVariant,
+from src.core.models import (ApiCard, ApiCardSet, Collection, CollectionCard, CollectionEntry, CollectionVariant,
                              StorageDefinition)
 from src.core.persistence import PersistenceManager
 from src.core.utils import generate_variant_id
@@ -29,7 +29,8 @@ def app(server, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(common, "persistence", server.pm)
 
     async def cards():
-        return [ApiCard(id=number, name=name, type="Effect Monster", frameType="effect", desc="")
+        return [ApiCard(id=number, name=name, type="Effect Monster", frameType="effect", desc="",
+                        card_sets=[ApiCardSet(variant_id=generate_variant_id(number, "AAA-EN001", "Common"), set_name="Test Set", set_code="AAA-EN001", set_rarity="Common")])
                 for number, name in CARDS.items()]
 
     monkeypatch.setattr(common, "card_database", cards)

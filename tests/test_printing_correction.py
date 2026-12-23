@@ -17,6 +17,7 @@ from tests.test_ledger_results import results, sell  # noqa: F401
 
 CODE, WRONG, RIGHT = "TDE-EN001", "Common", {"set_code": "ZZZZ-EN999", "rarity": "Ultra Rare", "image_id": 1001}
 OLD, NEW = generate_variant_id(1001, CODE, WRONG, 1001), generate_variant_id(1001, *RIGHT.values())
+MEANT = {**RIGHT, "not_in_catalog": True}
 BOUGHT = CardInput(card_id=1001, variant_id=OLD, name="Test Card 1", set_code=CODE, rarity=WRONG, image_id=1001)
 
 
@@ -37,7 +38,7 @@ def shop(world, results, api, monkeypatch):  # noqa: F811
 
     def correct(name, place="Box", copies=None, status=200, printing=RIGHT, condition="Near Mint", **changes):
         body = {"operations": [{"op": "edit", "entry": {"card_id": 1001, "variant_id": OLD, "condition": condition, "language": "EN", "first_edition": False, "storage_location": place},
-                                "changes": changes, "printing": printing, **({"copies": copies} if copies else {})}]}
+                                "changes": changes, "printing": {"not_in_catalog": True, **printing}, **({"copies": copies} if copies else {})}]}
         return ok(api("POST", f"/collections/{name}/batch", body, response="summary"), status)
 
     def undo(change):
@@ -184,7 +185,7 @@ def test_without_a_purchase_and_without_a_reason_nothing_is_written(shop):
 
 def _edit(shop, entry):
     from fastapi.testclient import TestClient  # noqa: F401 - the client of the fixture sends it
-    return shop.api("PATCH", "/collections/a.json/entries", {"entry": entry, "changes": {}, "printing": RIGHT})
+    return shop.api("PATCH", "/collections/a.json/entries", {"entry": entry, "changes": {}, "printing": MEANT})
 
 
 @pytest.fixture(autouse=True)
@@ -236,7 +237,7 @@ def test_copies_do_not_go_in_the_same_step(shop):
     """They would count as sold or lost by nobody."""
     shop.collection("a.json", ("Box", 2, "Near Mint"))
     at = {"card_id": 1001, "variant_id": OLD, "condition": "Near Mint", "language": "EN", "first_edition": False, "storage_location": "Box"}
-    wrong = [{"op": "edit", "entry": at, "changes": {}, "copies": 1, "printing": RIGHT}, {"op": "remove", "entry": at, "quantity": 1}]
+    wrong = [{"op": "edit", "entry": at, "changes": {}, "copies": 1, "printing": MEANT}, {"op": "remove", "entry": at, "quantity": 1}]
     assert "step of its own" in shop.api("POST", "/collections/a.json/batch", {"operations": wrong}).text
     assert shop.money() == (None, 2)
 
@@ -248,8 +249,8 @@ def test_one_batch_corrects_several_and_one_twice(shop):
     then = {"set_code": "YYYY-EN001", "rarity": "Rare", "image_id": 1001}
     before = _state(shop)
     change = ok(shop.api("POST", "/collections/a.json/batch", {"operations": [
-        {"op": "edit", "entry": at, "changes": {}, "copies": 2, "printing": RIGHT},
-        {"op": "edit", "entry": {**at, "variant_id": NEW}, "changes": {}, "copies": 1, "printing": then}]}, response="summary"))
+        {"op": "edit", "entry": at, "changes": {}, "copies": 2, "printing": MEANT},
+        {"op": "edit", "entry": {**at, "variant_id": NEW}, "changes": {}, "copies": 1, "printing": {**then, "not_in_catalog": True}}]}, response="summary"))
     assert shop.money() == ("12.00", 0)
     assert shop.paid() == [(CODE, WRONG, 1, 4.0), ("YYYY-EN001", "Rare", 1, 4.0), ("ZZZZ-EN999", "Ultra Rare", 1, 4.0)]
     shop.undo(change)

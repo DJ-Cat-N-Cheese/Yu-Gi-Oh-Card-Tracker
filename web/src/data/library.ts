@@ -412,6 +412,9 @@ export function printingName({ printings, rarities }: Library, printing: number)
   return { code: printings.code[printing]!, rarity: rarities[printings.rarity[printing]!]!.label, image: printings.image[printing] ?? null };
 }
 
+/** The catalog does not have it, or not its rarity. The server stores copies of it only if the request says that it is meant. */
+export const isMissing = ({ printings, rarities }: Library, printing: number): boolean => printing >= printings.listed || !rarities[printings.rarity[printing]!]!.known;
+
 /** Names a printing for as long as it exists, whatever its position is by then. */
 export const idOfPrinting = (library: Library, printing: number): string => printingId(printingName(library, printing));
 

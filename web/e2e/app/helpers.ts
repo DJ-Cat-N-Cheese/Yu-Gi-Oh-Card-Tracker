@@ -52,7 +52,7 @@ export async function makeCollection(page: Page, name: string, copies: TestCopy[
   const path = `/collections/${encodeURIComponent(own)}.json`;
   await change(page, "POST", "/collections", { name: own });
   for (const storage of storages) await change(page, "POST", `${path}/storage`, { name: storage, type: "Binder" });
-  if (copies.length > 0) await change(page, "POST", `${path}/batch`, { operations: copies.map((copy) => ({ op: "add", quantity: 1, ...copy })) });
+  if (copies.length > 0) await change(page, "POST", `${path}/batch`, { operations: copies.map((copy) => ({ op: "add", quantity: 1, not_in_catalog: true, ...copy })) });
   return `${own}.json`;
 }
 

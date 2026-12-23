@@ -7,7 +7,7 @@ declare const process: { env: Record<string, string | undefined>; platform: stri
 
 const path = (file: string) => `/collections/${encodeURIComponent(file)}`;
 const copy = (number: number, quantity = 1, storage_location?: string) => ({ card_id: 1000 + number, set_code: `LAN-EN${String(number).padStart(3, "0")}`, rarity: "Common", quantity, ...(storage_location && { storage_location }) });
-const add = (page: Page, file: string, ...copies: ReturnType<typeof copy>[]) => change(page, "POST", `${path(file)}/batch`, { operations: copies.map((one) => ({ op: "add", ...one })) });
+const add = (page: Page, file: string, ...copies: ReturnType<typeof copy>[]) => change(page, "POST", `${path(file)}/batch`, { operations: copies.map((one) => ({ op: "add", not_in_catalog: true, ...one })) });
 const days = (page: Page) => page.getByRole("region", { name: /^Today/ });
 async function shot(page: Page, name: string, fullPage = false): Promise<void> {
   if (fullPage) await page.evaluate(() => window.scrollTo(0, 0)); // else what lies outside at the top is in the picture
@@ -48,7 +48,7 @@ test("the window says what came, went, moved and changed, copy by copy", async (
   await add(page, file, copy(1, 3, "Box"), copy(2, 2, "Box"));
   const second = { ...first, card_id: 1002, set_code: "LAN-EN002" };
   await change(page, "POST", `${path(file)}/batch`, { operations: [
-    { op: "add", ...copy(3, 2), condition: "Good", language: "DE", first_edition: true, storage_location: "Binder" }, { op: "remove", entry: second, quantity: 1 },
+    { op: "add", not_in_catalog: true, ...copy(3, 2), condition: "Good", language: "DE", first_edition: true, storage_location: "Binder" }, { op: "remove", entry: second, quantity: 1 },
     { op: "move", entry: first, to_storage: "Binder", quantity: 1 }, { op: "edit", entry: first, copies: 1, changes: { condition: "Played" } },
   ] });
   await openSignedIn(page, "/history");
@@ -101,7 +101,7 @@ test("what is not about cards comes with the switch, which is remembered", async
 test("an import of 500 cards opens at once", async ({ page }) => {
   const file = await ownCollection(page, "Large", [], ["Box"]);
   const conditions = ["Near Mint", "Good", "Played", "Excellent", "Poor"];
-  const operations = Array.from({ length: 500 }, (_, at) => ({ op: "add", ...copy(1 + (at % 20), 1, "Box"), condition: conditions[at % 5], storage_position: `Row ${at}` }));
+  const operations = Array.from({ length: 500 }, (_, at) => ({ op: "add", not_in_catalog: true, ...copy(1 + (at % 20), 1, "Box"), condition: conditions[at % 5], storage_position: `Row ${at}` }));
   await change(page, "POST", `${path(file)}/batch`, { operations });
   await openSignedIn(page, "/history");
   await page.getByRole("button", { name: "Added 500 cards" }).click();
