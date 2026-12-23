@@ -49,12 +49,12 @@ export function Loading({ lines = 3, label = "Loading" }: { lines?: number; labe
   return <Waiting label={label}>{several(lines, (line) => <span key={line} className="bone" aria-hidden="true" />)}</Waiting>;
 }
 
-/** For a wall of `CardTile`s. */
-export function LoadingWall({ label = "Loading the cards", count = 24 }: { label?: string; count?: number }) {
+/** For a wall of `CardTile`s. `code`: they stand for printings, which have one line more. */
+export function LoadingWall({ label = "Loading the cards", count = 24, code = false }: { label?: string; count?: number; code?: boolean }) {
   return (
     <Waiting label={label}>
       <div className="wall loading-wall" aria-hidden="true">
-        {several(count, (tile) => <div key={tile}><span className="bone bone--card" /><span className="bone" /><span className="bone bone--short" /></div>)}
+        {several(count, (tile) => <div key={tile}><span className="bone bone--card" /><span className="bone" /><span className="bone bone--short" />{code && <span className="bone bone--short" />}</div>)}
       </div>
     </Waiting>
   );
