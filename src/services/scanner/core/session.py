@@ -1128,7 +1128,8 @@ class ScanSession:
         """The same card seen before in this session: lying there still, uncovered again, or one more copy.
 
         Only another printing, certainly read on both, is another card. That holds for every one of them, saved
-        or not: between two copies of one printing no picture can tell.
+        or not: between two copies of one printing no picture can tell. A card of which only the helper read the name asks
+        a person anyway, so no other card asks about it.
         """
         if placed.forced or placed.laid:
             return None
@@ -1141,6 +1142,8 @@ class ScanSession:
                 if one.unnamed and order[-2:] == [one.id, placed.id]:
                     return one.id               # it lay there before the restart, and nobody knows what it was
                 continue
+            if one.guessed and not one.closed:
+                continue                        # it is a question itself; once it counts, the app compares it with its neighbours
             theirs = one.evidence.code() if one.evidence is not None else None
             if None in (code, theirs) or code == theirs:
                 about = self._known.get(one.repeats)

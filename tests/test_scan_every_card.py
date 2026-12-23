@@ -101,6 +101,32 @@ def test_a_name_that_comes_later_is_a_suggestion_in_its_own_line_and_never_again
     assert (done.name, done.state) == ("Test Dragon", "ready") and lines(scanner)[1] == ("Test Trap", "ready")
 
 
+@pytest.mark.parametrize("by", ["person", "scanner"])
+@pytest.mark.parametrize("named", ["before", "after"])
+def test_of_two_lines_of_one_card_the_one_read_well_counts_and_the_other_asks(scanner, named, by):
+    """As recorded: the first picture is unreadable, the second look names it, and half a second later the same card is read well."""
+    scanner.scan(nothing(), placement="1", card=True, began="laid", at=30.48)
+    first = in_order(scanner)[0].id
+
+    def name():
+        scanner.session.core.on_item(scan_core._card(seen(first, "unconfirmed", card_id=1, name="Test Dragon", set_code=value(None), rarity=value(None))))
+        scanner.work()
+    if named == "before":
+        name()
+    scanner.scan(reads(1), placement="2", card=True, began=None, at=30.95)
+    if named == "after":
+        name()
+    assert lines(scanner) == [("Test Dragon", "needs_review"), ("Test Dragon", "ready")]
+    assert in_order(scanner)[0].question == "card"
+    if by == "person":
+        scanner.desk.resolve([first], Answer(card_id=1, set_code="AAA-EN001", rarity="Ultra Rare", language="EN", first_edition=False))
+    else:
+        scanner.session.core.on_item(scan_core._card(seen(first, card_id=1, name="Test Dragon")))
+        scanner.work()
+    asks, counts = in_order(scanner)
+    assert (asks.state, asks.question, asks.copy_of) == ("needs_review", "possible_copy", counts.id) and counts.state == "ready"
+
+
 def test_several_pictures_of_one_card_make_one_entry_better_in_its_place(scanner, told):
     scanner.send(placement="1", card=True)
     scanner.engine.answers += [nothing(), reads(1, "set_code", more=True), reads(1, "edition", more=True, first_edition=value(None)), reads(1)]

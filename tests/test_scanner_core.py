@@ -1396,6 +1396,32 @@ def test_a_second_card_that_could_not_be_read_keeps_its_own_entry_when_moved(unk
     assert [one.shown.name for item_id, one in session._known.items() if item_id != "laid-1"] == ["Clockwork Heron"]
 
 
+@pytest.mark.parametrize("answered", ["before", "after"])
+def test_a_card_read_well_does_not_ask_about_the_line_only_the_helper_named(unknown, answered):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    if answered == "before":
+        session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    for name, began in (("b", None), ("c", "moved"), ("d", "moved")):
+        put(session, photo(cards[10000001]), name, 2, began=began)
+    if answered == "after":
+        session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    guess, good = session._known["laid-1"], session._known["laid-2"]
+    assert (good.shown.state, good.shown.repeats) == ("ready", None) and guess.guessed and guess.shown.state == "needs_review"
+
+
+def test_a_line_named_by_the_helper_and_confirmed_by_a_person_is_asked_about(unknown):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    session.forget("laid-1")
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    for name in "bc":
+        put(session, photo(cards[10000001]), name, 2, began=None)
+    assert [(one.shown.reason, one.shown.repeats) for item_id, one in session._known.items() if item_id != "laid-1"] == [("same_card", "laid-1")]
+
+
 def test_only_the_newest_pictures_wait_for_the_helper(unknown):
     session, _reader, _cards = unknown
     for number in range(1, 10):
