@@ -14,11 +14,14 @@ import logging
 import unicodedata
 from urllib.parse import unquote
 from contextlib import ExitStack, contextmanager
+from dataclasses import asdict
+from datetime import datetime, timezone
 from pydantic import AfterValidator
 from pydantic_core import to_json
 from typing import Annotated, Any, Callable, ContextManager, Dict, Iterable, Iterator, List, Mapping, NamedTuple, Optional, Tuple, Union
 from src.core.models import Collection, Deck
-from src.core.audit import audit
+from src.core.actor_context import Actor, acting_as, get_current_actor
+from src.core.audit import audit, new_correlation_id
 from src.core import audit_snapshots, collection_change, live, stack_origin, ydk
 from src.core.collection_change import SavedChange
 from src.core.file_locks import deck_files_under, lock_for, locks_for
@@ -75,6 +78,7 @@ def _deck_names_locked_if_new(method: Callable[..., Any]) -> Callable[..., Any]:
     return locked
 
 
+_RENAMES = ".renames"  # below the collections: a note for each rename that is under way
 _RENAMING = ".renaming"  # after the file name: a collection on its way to another name
 
 
@@ -803,47 +807,146 @@ class PersistenceManager:
                 collection.name = new_name
             if old_filename == new_filename and collection.name == old_name:
                 return collection
-            data = collection.model_dump(mode='json')
-
-            def _write(f):
-                if new_filename.endswith('.json'):
-                    json.dump(data, f, indent=2)
-                else:
-                    yaml.safe_dump(data, f)
-
-            if same_file and old_filename != new_filename:
-                _rename_in_place(old_path, new_path)
-                try:
-                    self._atomic_write_text(new_path, _write)
-                except Exception:
-                    _rename_in_place(new_path, old_path)
-                    raise
+            before, after = {"filename": old_filename, "name": old_name}, {"filename": new_filename, "name": collection.name}
+            note = {"id": uuid.uuid4().hex, "before": before, "after": after, "revision": old_revision, "log": self._changelog_of(old_filename),
+                    "change": audit.current_correlation_id() or new_correlation_id(), "at": datetime.now(timezone.utc).isoformat(),
+                    "actor": asdict(get_current_actor())}
+            write = self._collection_writer(collection, new_filename)
+            if old_filename == new_filename:
+                self._atomic_write_text(new_path, write)
             else:
-                self._atomic_write_text(new_path, _write, **({"new": True} if old_filename != new_filename else {}))
-                if old_filename != new_filename:
-                    os.remove(old_path)
-            self._remember_collection_snapshot(old_path, None)
-            self._remember_collection_snapshot(new_path, audit_snapshots.collection_snapshot(collection))
-            self._move_changelog(old_filename, new_filename)
-            self._merges("renamed", old_filename, new_filename)
-            self._tell(self.rename_listeners, old_filename, new_filename)
-            before = {"filename": old_filename, "name": old_name}
-            after = {"filename": new_filename, "name": collection.name}
-            summary = f"Renamed collection {old_filename} ({old_name}) to {new_filename} ({collection.name})"
-            with audit.batch("Rename collection"):
-                audit.record("collection", new_filename, "rename", before=before, after=after, summary=summary,
-                             metadata={"renamed_from": old_filename})
-                if old_filename != new_filename:
-                    audit.record("collection", old_filename, "rename", before=before, after=after, summary=summary,
-                                 metadata={"renamed_to": new_filename})
-            self._tell_scans("collection_renamed", old_filename, new_filename, old_revision,
-                             self.collection_revision(new_filename))
-            live.publish(f"collection:{old_filename}", "renamed", {"file": new_filename})
+                self._atomic_write_text(self._rename_note(note["id"]), lambda file: json.dump(note, file, ensure_ascii=False), new=True)
+                try:
+                    self._write_renamed(old_path, new_path, write, same_file)
+                except Exception:
+                    self._forget_rename(note["id"])
+                    raise
+            self._follow_rename(note, collection)
         return collection
 
+    @staticmethod
+    def _collection_writer(collection: Collection, filename: str) -> Callable[[Any], None]:
+        data = collection.model_dump(mode='json')
+        return (lambda file: json.dump(data, file, indent=2)) if filename.endswith('.json') else (lambda file: yaml.safe_dump(data, file))
+
+    def _write_renamed(self, old_path: str, new_path: str, write: Callable[[Any], None], same_file: bool) -> None:
+        """All of it, or everything is as before."""
+        if same_file:
+            _rename_in_place(old_path, new_path)
+            try:
+                self._atomic_write_text(new_path, write)
+            except Exception:
+                _rename_in_place(new_path, old_path)
+                raise
+            return
+        self._atomic_write_text(new_path, write, new=True)
+        try:
+            os.remove(old_path)
+        except Exception:
+            os.remove(new_path)
+            raise
+
+    def _follow_rename(self, note: Dict[str, Any], collection: Collection, again: bool = False) -> None:
+        """Whatever belongs to a collection goes along to its new file, which is written. ``again``: the server was stopped
+        in the middle of this, so a part of it may be done already."""
+        (old_filename, old_name), (new_filename, name) = ((note[side]["filename"], note[side]["name"]) for side in ("before", "after"))
+        self._remember_collection_snapshot(os.path.join(self.data_dir, old_filename), None)
+        self._remember_collection_snapshot(os.path.join(self.data_dir, new_filename), audit_snapshots.collection_snapshot(collection))
+        if not (again and note["log"] and not self._changelog_of(old_filename)):
+            self._move_changelog(old_filename, new_filename)
+        self._merges("renamed", old_filename, new_filename)
+        self._tell(self.rename_listeners, old_filename, new_filename)
+        written = {entry.get("entity_id") for entry in self._recorded(note)} if again else set()
+        summary = f"Renamed collection {old_filename} ({old_name}) to {new_filename} ({name})"
+        with audit.batch("Rename collection", correlation_id=note["change"]):
+            for filename, about in ((new_filename, {"renamed_from": old_filename}), (old_filename, {"renamed_to": new_filename})):
+                if filename not in written:
+                    audit.record("collection", filename, "rename", before=note["before"], after=note["after"], summary=summary, metadata=about)
+                    written.add(filename)
+        self._tell_scans("collection_renamed", old_filename, new_filename, note["revision"], self.collection_revision(new_filename), note["id"])
+        self._forget_rename(note["id"])
+        live.publish(f"collection:{old_filename}", "renamed", {"file": new_filename})
+
+    @staticmethod
+    def _recorded(note: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
+        """What the history has of this rename."""
+        for entry in audit.iter_entries():
+            if datetime.fromisoformat(entry["timestamp"]) < datetime.fromisoformat(note["at"]):
+                return
+            if entry.get("correlation_id") == note["change"] and entry.get("action") == "rename":
+                yield entry
+
+    @staticmethod
+    def _changelog_of(filename: str) -> bool:
+        from src.core.changelog_manager import changelog_manager
+        return os.path.exists(changelog_manager._get_filepath(filename))
+
+    def _rename_note(self, note_id: str) -> str:
+        """Written before a rename and removed after its last step, so that the next start can complete it."""
+        return os.path.join(self.data_dir, _RENAMES, f"{note_id}.json")
+
+    def _forget_rename(self, note_id: str) -> None:
+        try:
+            os.remove(self._rename_note(note_id))
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            logger.warning("The note about a finished rename could not be removed: %s", error)
+
     def finish_renames(self) -> None:
+        """Complete the renames in the middle of which the server was stopped, or take them back, so that each collection
+        is there once. Call it once at the start."""
+        self._give_names_back()
+        folder = os.path.join(self.data_dir, _RENAMES)
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+            if not name.endswith(".json"):
+                continue
+            try:
+                self._finish_rename(os.path.join(folder, name))
+            except Exception:  # one of them must not keep the others from their turn
+                logger.exception("The interrupted rename %s could not be completed", name)
+
+    def _finish_rename(self, path: str) -> None:
+        def read() -> Optional[Dict[str, Any]]:
+            try:
+                with open(path, encoding="utf-8") as file:
+                    return json.load(file)
+            except FileNotFoundError:
+                return None
+
+        note = read()
+        if note is None:
+            return
+        old, new = note["before"]["filename"], note["after"]["filename"]
+        old_path, new_path = os.path.join(self.data_dir, old), os.path.join(self.data_dir, new)
+        with moving_files(old_path, new_path):
+            if read() is None:  # another process was only renaming it, and is done
+                return
+            there = os.listdir(self.data_dir)
+            if new not in there:  # it was not begun
+                self._forget_rename(note["id"])
+                return
+            collection = self._read_collection_file(new, new_path)
+            as_named = collection.model_copy(update={"name": note["after"]["name"]})
+            if old in there:
+                was = self._read_collection_file(old, old_path).model_copy(update={"name": note["after"]["name"]})
+                if was.model_dump(mode="json") != collection.model_dump(mode="json"):
+                    summary = f"The rename of {old} to {new} was interrupted and one of the two changed since, so both were kept"
+                    logger.warning(summary)
+                    audit.record("collection", new, "rename", before=note["before"], after=note["after"], summary=summary, metadata={"interrupted": True})
+                    self._forget_rename(note["id"])
+                    return
+                os.remove(old_path)
+            elif collection.name != as_named.name and self.collection_revision(new) == note["revision"]:  # only its file has the new name yet
+                self._atomic_write_text(new_path, self._collection_writer(as_named, new))
+                collection = as_named
+            with acting_as(Actor(**note["actor"])):
+                self._follow_rename(note, collection, again=True)
+            logger.warning("The rename of %s to %s was interrupted. It is completed now", old, new)
+
+    def _give_names_back(self) -> None:
         """A rename that only changes capitals went via ``<old name>.renaming``. If the server was stopped just then, the
-        collection is there under no name: it gets its old one back. Call it once at the start."""
+        collection is there under no name: it gets its old one back."""
         for left in (os.listdir(self.data_dir) if os.path.isdir(self.data_dir) else ()):
             name = left.removesuffix(_RENAMING)
             if name == left or not name.endswith((".json", ".yaml", ".yml")):

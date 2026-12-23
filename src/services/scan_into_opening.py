@@ -19,14 +19,14 @@ from src.core.models import ApiCard, Collection, CollectionEntry, CollectionVari
 from src.core.stack_cost import take_copies
 from src.core.stack_origin import stack_key
 from src.services.collection_editor import CollectionEditor, remove_entry
-from src.services.collection_merges import CollectionMerges, Merged
+from src.services.collection_merges import CollectionMerges, Leg
 from src.services.ledger.model import Hold, ItemRef, Pull
 from src.services.ledger.service import Amount, ConflictError, Draft, NotFoundError
 from src.services.operations import Done, Operations, Parts, operations
 from src.services.sealed.matching import TICKED
 from src.services.sealed.openings import AssignResult, Assignment, OpeningService, StateChanged, _card_of, opening_service
 from src.services.sealed.yugioh import CardInput, code_language, corrected_to, in_language, same_language
-from src.services.stack_history import FileNames, as_named_now, certain_copies, changes_since, moment_of, own_copies_only, printing_now, renames, without_undone
+from src.services.stack_history import as_named_now, certain_copies, changes_since, moment_of, own_copies_only, printing_now, renames, without_undone
 
 NAMES = ("scan card", "correct scan")
 TICK = "tick contents"
@@ -269,22 +269,23 @@ class OpeningScanner:
             raise ConflictError(why["warnings"][0])
 
     def take_out(self, name: str, *, request_id: Optional[str] = None, follow: Steps = (), undo_follow: Steps = (), locks: Locks = (),
-                 whole: bool = False) -> Tuple[Dict[str, Any], str, bool]:
+                 whole: bool = False, sure: bool = False) -> Tuple[Dict[str, Any], str, bool]:
         """This card should not have been saved, for example because it was scanned twice: it leaves the collection
         and its pack, also after it was corrected or moved to another pack. ``whole``: only the answer about it is
-        taken back, so the next answer saves it again. Refused if its copy is not found."""
+        taken back, so the next answer saves it again. Refused if its copy is not found. ``sure``: also refused if the
+        collection has such cards and nobody can say which one it is; else only its product changes, with a warning."""
         again = self.operations.answered(TAKEN_OUT, name, request_id)
         if again is not None:
             return again.result, again.operation_id, True
-        return self._with_found(name, lambda pull, saved: self._take_out(name, pull, saved, request_id, follow, undo_follow, locks, whole))
+        return self._with_found(name, lambda pull, saved: self._take_out(name, pull, saved, request_id, follow, undo_follow, locks, whole, sure))
 
     def _take_out(self, name: str, pull: Optional[Pull], saved: Dict[str, Any], request_id: Optional[str], follow: Steps, undo_follow: Steps,
-                  locks: Locks, whole: bool) -> Done:
+                  locks: Locks, whole: bool, sure: bool) -> Done:
         change = self.openings.releasing([pull.id], undone=whole) if pull else None
 
         def prepare(collection: Collection) -> Parts:
             self._still(name, pull, saved)
-            taken, why = self._remove(collection, pull, saved)
+            taken, why = self._remove(collection, pull, saved, sure)
             if whole and taken is None:
                 raise ConflictError(why["warnings"][0])
             return Parts({"source_ref": saved["result"]["source_ref"], **({"answer_undone": True} if whole else {}), **why}, f"Took out: {saved['summary']}",
@@ -295,7 +296,7 @@ class OpeningScanner:
         return self.operations.run(TAKEN_OUT, prepare, collection=self._file(saved), request_id=request_id, payload=name, locks=locks)
 
     def _remove(self, collection: Collection, pull: Optional[Pull],
-                saved: Dict[str, Any]) -> Tuple[Optional[Tuple[Dict[str, Any], Optional[str]]], Dict[str, List[str]]]:
+                saved: Dict[str, Any], sure: bool = False) -> Tuple[Optional[Tuple[Dict[str, Any], Optional[str]]], Dict[str, List[str]]]:
         """Take the scanned copy out of the collection: from where it was saved, or where a recorded move put it. If
         it cannot be told from another copy of the same card, neither is touched. Without it, only the opened product changes, and the answer says so."""
         lot = self.ledger.book().lots.get(pull.id) if pull else None
@@ -305,7 +306,7 @@ class OpeningScanner:
         taken = _take(collection, now) if now else None
         if taken is not None:
             return taken, {}
-        if pull is None:
+        if pull is None or sure and not saved["result"]["copy"].get("gone") and _stacks(collection, saved["result"]["copy"]):
             raise ConflictError(f"{saved['summary']}: it is not clear any more where this copy is. Nothing was changed; "
                                 "if you still have it, correct it on its card page")
         return None, {"warnings": ["It is not clear any more where this copy is, so your collection stays as it is. If you still have it, "
@@ -317,35 +318,38 @@ class OpeningScanner:
         if copy.get("gone"):
             return None
         put = (copy["condition"], copy["language"], copy["first_edition"], copy["storage"], copy["position"])
-        now = self._file(saved)
-        merged = self._merged(saved)
-        if merged is not None and merged.file != now:
-            merged = None  # it was brought back
-        names = FileNames(saved["collection"], saved["at"])
-        files = {saved["collection"], now, *((*merged.names, *names.every()) if merged else ())}
+        now, way = self._file(saved), self._way(saved)
+        if way[-1].names.now() != now:
+            return None  # the history does not say how it came there
+        files = {saved["collection"], now, *(name for leg in way for name in leg.names.every())}
         renamed = renames(rows, files)  # the catalog was corrected since
         printing = printing_now((copy["card_id"], copy["variant_id"]), moment_of(saved["at"]), renamed)
         changes = as_named_now(without_undone(changes_since(files, saved["at"]), rows), renamed)
-        if merged is None:
-            there = certain_copies({put: 1}, printing, changes, own_copies_only(rows))
-        else:
-            there = self._through(merged, names, {put: 1}, printing, changes, own_copies_only(rows))
+        there = self._along(way, {put: 1}, printing, changes, own_copies_only(rows))
         return {**copy, "variant_id": printing[1], **dict(zip(("condition", "language", "first_edition", "storage", "position"), next(iter(there))))} if there else None
 
-    def _through(self, merged: Merged, old: FileNames, copies: Dict[Any, int], printing: Tuple[int, str], changes: List[Any], others: Set[Any]) -> Dict[Any, int]:
-        """Where the copy lay when its collection was merged, and from there on in the merged one."""
-        at = moment_of(merged.at)
-        there = certain_copies(copies, printing, [one for one in changes if moment_of(one["timestamp"]) < at and one["entity_id"] == old.at(moment_of(one["timestamp"]))], others)
-        names = [None, *(one.name for one in self.operations.store.load_collection(merged.file).storage_definitions)]
-        moved: Dict[Any, int] = {}
-        for (condition, language, first_edition, storage, position), count in there.items():
-            def key(place: Optional[str]) -> str:
-                return stack_key(*printing, {"condition": condition, "language": language, "first_edition": first_edition,
-                                             "storage_location": place, "storage_position": position})
-            into = merged.moved.get(key(storage))
-            if into is not None:
-                moved.update({(condition, language, first_edition, name, position): count for name in names if key(name) == into})
-        return certain_copies(moved, printing, [one for one in changes if one["entity_id"] in merged.names and moment_of(one["timestamp"]) >= at], others)
+    @staticmethod
+    def _along(way: List[Leg], there: Dict[Any, int], printing: Tuple[int, str], changes: List[Any], others: Set[Any]) -> Dict[Any, int]:
+        """Where the copies lie now that went through these collections. Only what happened to a collection while it had
+        that name counts: another one can have had it before or after."""
+        for leg, after in zip(way, [*way[1:], None]):
+            meant = [one for one in changes if leg.since <= (at := moment_of(one["timestamp"])) and (after is None or at < after.since)
+                     and one["entity_id"] == leg.names.at(at)]
+            there = certain_copies(there, printing, meant, others)
+            if after is None:
+                break
+            merged: Dict[Any, int] = {}
+            for (condition, language, first_edition, storage, position), count in there.items():
+                def key(place: Optional[str]) -> str:
+                    return stack_key(*printing, {"condition": condition, "language": language, "first_edition": first_edition,
+                                                 "storage_location": place, "storage_position": position})
+                into, end = leg.moved.get(key(storage)), f"|{position or ''}"
+                start = key(None).removesuffix(end)  # a merge only changes the storage, which stands between the two
+                if into is not None and into.startswith(start) and into.endswith(end):
+                    put = (condition, language, first_edition, into[len(start):-len(end)] or None, position)
+                    merged[put] = merged.get(put, 0) + count
+            there = merged
+        return there
 
     def saved_by_scan(self, name: str) -> bool:
         """Whether this card of an opened product was put into the collection by its scan."""
@@ -379,14 +383,15 @@ class OpeningScanner:
         try:
             return self.operations.where_now(saved, None)
         except ConflictError:
-            merged = self._merged(saved)
-            if merged is None:
+            way = self._way(saved)
+            now = way[-1].names.now()
+            if len(way) == 1 or now not in self.operations.store.list_collections():
                 raise
-            return merged.file
+            return now
 
-    def _merged(self, saved: Dict[str, Any]) -> Optional[Merged]:
-        """The collection of this scan was merged into another one after it was saved, and deleted since."""
-        return CollectionMerges(self.operations.store).after(FileNames(saved["collection"], saved["at"]), saved["at"])
+    def _way(self, saved: Dict[str, Any]) -> List[Leg]:
+        """The collections this scan went through since it was saved: they were merged, and the old ones deleted."""
+        return CollectionMerges(self.operations.store).way(saved["collection"], saved["at"])
 
 
 # --------------------------------------------------------------------------- one copy in a collection
