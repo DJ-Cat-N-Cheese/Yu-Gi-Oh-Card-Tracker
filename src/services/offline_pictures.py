@@ -9,7 +9,8 @@ The pace: YGOPRODeck allows 20 questions a second to its API, but gives no numbe
 "a very high volume of images per second" is blocked. So it stays at the pause that every request to it has.
 
 After a refusal or no answer it waits some minutes and goes on with the next picture. After several in a row it ends, and
-says why. Its refusals stop nothing else: prices and cards come from other addresses.
+says why. A missing picture is no refusal: YGOPRODeck answers 404 for it (asked on 23 December 2026). After many of these in
+a row it asks for one that is known to be there. Only if that comes are the others really missing, and noted. Its refusals stop nothing else: prices and cards come from other addresses.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from datetime import date, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from src.core.audit import audit
-from src.services import background, image_sync, set_pictures, sources
+from src.services import background, image_sync, set_pictures, sources, ygo_api
 from src.services.image_manager import image_manager
 from src.services.jobs import OPEN, JobRun, jobs
 from src.services.offload import io_bound
@@ -42,6 +43,7 @@ WAITS = {"refused": (300, 600, 1200, 1800), "silent": (10, 60, 300, 600)}  # sec
 LONGEST_WAIT = 3600  # a site that wants to be left alone for longer ends the run
 NOT_THERE = "offline_pictures.json"  # in the folder of the sources: file names that no source has, and when that was seen
 LOOK_AGAIN = timedelta(days=21)
+MOST_MISSING = 20  # in a row, then it is checked whether the source still has any
 
 
 class NotNow(Exception):
@@ -56,6 +58,7 @@ class Wanted:
     size: int  # estimated
     seconds: float  # estimated
     keep: Callable[[bytes], bool]  # False: not good enough
+    sort: str  # those of one sort are in one place at the source, so they can be away together
 
 
 @dataclass(frozen=True)
@@ -79,8 +82,10 @@ def _not_there() -> Dict[str, str]:
     return {name: str(day) for name, day in known.items() if str(day) > since} if isinstance(known, dict) else {}
 
 
-def _note_not_there(name: str) -> None:
-    sources.write_json(os.path.join(sources.SOURCES_DIR, NOT_THERE), {**_not_there(), name: date.today().isoformat()})
+def _note_not_there(names: List[str]) -> None:
+    if names:
+        day = date.today().isoformat()
+        sources.write_json(os.path.join(sources.SOURCES_DIR, NOT_THERE), {**_not_there(), **{name: day for name in names}})
 
 
 def _stored(folder: str) -> set:
@@ -91,8 +96,18 @@ def _stored(folder: str) -> set:
         return set()
 
 
-def _list(cards: List[Any], sets: List[Dict[str, Any]]) -> List[Wanted]:
+@dataclass
+class Missing:
+    todo: List[Wanted]
+    not_available: int  # no source had them lately
+    known: Dict[str, str]  # by sort: the address of a picture that did come from there
+    has_lists: bool = True  # without the list of cards or sets nobody knows what is missing
+
+
+def _list(cards: List[Any], sets: List[Dict[str, Any]]) -> Missing:
     """What is missing, the small pictures first: they are on every page."""
+    known: Dict[str, str] = {}
+    unavailable = set()
     folder, gone = image_manager.images_dir, _not_there()
     here = _stored(folder)
     small, large = {}, {}
@@ -103,27 +118,37 @@ def _list(cards: List[Any], sets: List[Dict[str, Any]]) -> List[Wanted]:
                 if image.id is None or image.id in found or source is None:
                     continue
                 name = image_sync.image_filename(image.id, high)
-                if name not in here and name not in gone:
+                sort = f"{source.key} {'large' if high else 'small'}"
+                if name in here:
+                    known.setdefault(sort, url)
+                elif name in gone:
+                    unavailable.add(name)
+                else:
                     found[image.id] = Wanted(name, os.path.join(folder, name), url, LARGE if high else SMALL, source.pause + ANSWER_SECONDS,
-                                             lambda body, name=name, high=high: image_sync.store_picture(folder, name, body, high))
+                                             lambda body, name=name, high=high: image_sync.store_picture(folder, name, body, high), sort)
     covers = []
     for one in set_pictures.without_picture(sets):
         path = image_manager.get_set_image_path(one.get("id") or one["code"])
         name = f"sets/{os.path.basename(path)}"
         source = _source(one["image"])
-        if source and name not in gone:
-            covers.append(Wanted(name, path, one["image"], SET, source.pause + ANSWER_SECONDS, lambda body, one=one: set_pictures.keep(one, body)))
-    return [*small.values(), *covers, *large.values()]
+        if source and name in gone:
+            unavailable.add(name)
+        elif source:
+            covers.append(Wanted(name, path, one["image"], SET, source.pause + ANSWER_SECONDS, lambda body, one=one: set_pictures.keep(one, body), f"{source.key} sets"))
+    return Missing([*small.values(), *covers, *large.values()], len(unavailable), known)
 
 
-async def _missing() -> List[Wanted]:
-    # The card database itself is never loaded for this.
-    cards = await ygo_service.load_card_database() if await io_bound(os.path.exists, ygo_service._get_db_file("en")) else []
+async def _missing(ask: bool) -> Missing:
+    """``ask``: the list of sets may be loaded if it is not here. The card database itself never is."""
+    has_cards, has_sets = [await io_bound(os.path.exists, path) for path in (ygo_service._get_db_file("en"), ygo_api.SETS_FILE)]
+    cards = await ygo_service.load_card_database() if has_cards else []
     try:
-        sets = await ygo_service.get_all_sets_info()
+        sets = await ygo_service.get_all_sets_info() if ask or has_sets else []
     except (OSError, ValueError, sources.SourceError):  # not here, and there is no connection
         sets = []
-    return await io_bound(_list, cards, sets)
+    missing = await io_bound(_list, cards, sets)
+    missing.has_lists = has_cards and has_sets
+    return missing
 
 
 def _free() -> int:
@@ -143,10 +168,11 @@ class Download:
         self._stop = asyncio.Event()
         self._starting = asyncio.Lock()
 
-    async def size(self) -> Dict[str, int]:
-        todo = await _missing()
+    async def size(self) -> Dict[str, Any]:
+        missing = await _missing(ask=False)
+        todo = missing.todo
         size = sum(one.size for one in todo)
-        return {"pictures": len(todo), "bytes": size, "seconds": round(sum(one.seconds for one in todo)),
+        return {"pictures": len(todo), "not_available": missing.not_available, "has_lists": missing.has_lists, "bytes": size, "seconds": round(sum(one.seconds for one in todo)),
                 "free_bytes": await io_bound(_free), "needed_bytes": size + SPARE if todo else 0}
 
     async def start(self) -> JobRun:
@@ -156,14 +182,15 @@ class Download:
                 return self._run
             if image_sync.sync_job.running:
                 raise NotNow("The card pictures are being looked for at the moment. Try again when that has ended")
-            todo = await _missing()
+            missing = await _missing(ask=True)
+            todo = missing.todo
             needed, free = sum(one.size for one in todo) + SPARE, await io_bound(_free)
             if todo and free < needed:
                 raise NotNow(f"Not enough free space: {_gigabytes(needed)} are needed, {_gigabytes(free)} are free")
             self._stop, loop = asyncio.Event(), asyncio.get_running_loop()
             stop = self._stop
             self._run = run = jobs.begin(KIND, TITLE, cancel=lambda: loop.call_soon_threadsafe(stop.set))
-            self._task = asyncio.create_task(self._work(run, todo))
+            self._task = asyncio.create_task(self._work(run, missing))
             return run
 
     async def close(self) -> None:
@@ -172,11 +199,11 @@ class Download:
             self._task.cancel()
             await asyncio.wait({self._task})
 
-    async def _work(self, run: JobRun, todo: List[Wanted]) -> None:
-        run.total = len(todo)
-        client = image_sync.AiohttpClient(sources.app_user_agent())
+    async def _work(self, run: JobRun, missing: Missing) -> None:
+        run.total = len(missing.todo)
+        client = image_sync.AiohttpClient(sources.app_user_agent(), allowed=lambda url: _source(url) is not None)
         try:
-            await self._load(run, client, todo)
+            await self._load(run, client, missing)
         except asyncio.CancelledError:
             jobs.end(run, "cancelled")
             raise
@@ -191,14 +218,25 @@ class Download:
                 await io_bound(audit.record, "images", KIND, "sync", after=dict(run.counts),
                                summary=f"Loaded {run.counts['loaded']} pictures for offline use")
 
-    async def _load(self, run: JobRun, client: Any, pictures: List[Wanted]) -> None:
-        todo, again, in_a_row = deque(pictures), set(), 0
+    async def _load(self, run: JobRun, client: Any, missing: Missing) -> None:
+        todo, again, in_a_row = deque(missing.todo), set(), 0
+        known = dict(missing.known)
+        without: Dict[str, List[Tuple[str, bool]]] = {}  # by sort, since the last one that came: names, and whether to note them
+
+        async def still_has(sort: str) -> bool:
+            # Rather one of the same sort. Without any, one of the same source.
+            url = known.get(sort) or next((url for other, url in known.items() if other.split()[0] == sort.split()[0]), None)
+            return await self._still_has(client, url)
+
+        async def really_missing(sort: str) -> None:
+            await io_bound(_note_not_there, [name for name, noted in without.pop(sort, []) if noted])
+
         while todo and not self._stop.is_set():
             run.step = None
             one = todo.popleft()
             result = await self._one(client, one)
             if result is None:
-                return
+                break
             if isinstance(result, Trouble):
                 in_a_row += 1
                 if one.name in again:
@@ -212,9 +250,32 @@ class Download:
                 continue
             if result != "there":
                 in_a_row = 0
-            run.counts[result] += 1
+            run.counts["without" if result == "unreadable" else result] += 1
             run.done += 1
+            if result == "loaded":
+                known[one.sort] = one.url
+                await really_missing(one.sort)
+            elif result != "there":
+                row = without.setdefault(one.sort, [])
+                row.append((one.name, result == "without"))
+                if len(row) >= MOST_MISSING:
+                    if not await still_has(one.sort):
+                        if self._stop.is_set():
+                            break
+                        raise RuntimeError(f"{_source(one.url).title} had none of the last {len(row)} pictures. What is loaded stays; try again later")
+                    await really_missing(one.sort)
             jobs.tell(run)
+        for sort in [sort for sort in without if not self._stop.is_set()]:
+            if await still_has(sort):
+                await really_missing(sort)
+
+    async def _still_has(self, client: Any, url: Optional[str]) -> bool:
+        """Whether a picture that came from there before still comes."""
+        if url is None:
+            return False
+        response = await self._ask(client, url)
+        return isinstance(response, image_sync.HttpResponse) and response.status == 200 \
+            and await io_bound(image_sync.image_info, response.body) is not None
 
     async def _wait(self, run: JobRun, trouble: Trouble, in_a_row: int) -> None:
         waits = WAITS[trouble.kind]
@@ -235,32 +296,40 @@ class Download:
             pass
 
     async def _one(self, client: Any, one: Wanted) -> Any:
-        """``there``, ``loaded``, ``without`` (no source has it), or what went wrong. ``None``: stopped."""
+        """``there``, ``loaded``, ``without`` (the source does not have it), ``unreadable`` (what came is no picture, or it
+        is somewhere else: not noted, the next run asks again), or what went wrong. ``None``: stopped."""
         is_here, free = await io_bound(_look, one.path)
         if is_here:  # a page has loaded it meanwhile
             return "there"
         if free < SPARE:
             raise RuntimeError(f"The disk is almost full: {_gigabytes(free)} are free. What is loaded stays")
-        source = _source(one.url)
+        response = await self._ask(client, one.url)
+        if response is None or isinstance(response, (Trouble, str)):
+            return response
+        if response.status == 200 and await io_bound(image_sync.image_info, response.body) is None:
+            return "unreadable"  # for example the sign-in page of a network
+        return "loaded" if response.status == 200 and await io_bound(one.keep, response.body) else "without"
+
+    async def _ask(self, client: Any, url: str) -> Any:
+        """The answer, ``unreadable`` if it is at an address that is not asked, or what went wrong. ``None``: stopped."""
+        source = _source(url)
         await self._pause(sources.SPACING.wait(source))
         if self._stop.is_set():
             return None
         try:
-            response = await client.get(one.url)
+            response = await client.get(url)
+        except image_sync.WrongAddress as error:
+            logger.info("%s", error)
+            return "unreadable"
         except Exception as error:  # whatever it is, the next picture may work
-            logger.info("%s could not be loaded: %s: %s", one.name, type(error).__name__, error)
+            logger.info("%s could not be loaded: %s: %s", url, type(error).__name__, error)
             return Trouble("silent", f"No answer from {source.title}")
         finally:
             sources.SPACING.answered(source)
         status = response.status
         if status in (401, 403, 429) or status >= 500:
             return Trouble("refused", f"{source.title} {'is busy' if status >= 500 else 'refuses at the moment'}", _asked_wait(response))
-        if status == 200 and await io_bound(image_sync.image_info, response.body) is None:
-            return Trouble("silent", f"No picture came from {source.title}")  # for example the sign-in page of a network
-        if status == 200 and await io_bound(one.keep, response.body):
-            return "loaded"
-        await io_bound(_note_not_there, one.name)
-        return "without"
+        return response
 
 
 def _look(path: str) -> Tuple[bool, int]:

@@ -32,12 +32,13 @@ export function Offline() {
       {!isBusy && (
         <>
           <p className="small">
-            {error && !data ? messageOf(error) : !data ? "Counting the pictures" : data.pictures === 0 ? "All pictures are here"
-              : `${counted(data.pictures, "picture")} missing, about ${sizeWords(data.bytes)}. Takes about ${timeNeeded(data.seconds)}.`}
+            {error && !data ? messageOf(error) : !data ? "Counting the pictures" : data.pictures > 0 ? `${counted(data.pictures, "picture")} missing, about ${sizeWords(data.bytes)}. Takes about ${timeNeeded(data.seconds)}.`
+              : !data.has_lists ? "The list of cards or sets is not loaded yet." : data.not_available > 0 ? "Everything available is here." : "All pictures are here"}
+            {data !== undefined && data.not_available > 0 && ` ${counted(data.not_available, "picture")} not available.`}
             {isFull && ` Not enough space: ${sizeWords(data.needed_bytes)} must be free, ${sizeWords(data.free_bytes)} are.`}
           </p>
           <NotSavedNote change={start} />
-          <Button busy={start.busy} disabled={!data || data.pictures === 0 || isFull} onClick={() => start.run(null)}><Icon name="download" />Download everything for offline use</Button>
+          <Button busy={start.busy} disabled={!data || (data.pictures === 0 && data.has_lists) || isFull} onClick={() => start.run(null)}><Icon name="download" />Download everything for offline use</Button>
         </>
       )}
       {job && <JobStatus job={job} results={results} />}

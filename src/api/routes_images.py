@@ -99,6 +99,8 @@ async def load_set_pictures(body: SetPicturesRequest) -> JobOut:
 
 class OfflinePictures(BaseModel):
     pictures: int = Field(..., description="Card pictures, small and large, and set pictures that are not here yet")
+    not_available: int = Field(..., description="Missing too, but no source had them lately; not asked for again for three weeks")
+    has_lists: bool = Field(..., description="False: the list of cards or of sets is not here, so more may be missing")
     bytes: int = Field(..., description="Their size, estimated")
     seconds: int = Field(..., description="How long that takes, estimated")
     free_bytes: int
