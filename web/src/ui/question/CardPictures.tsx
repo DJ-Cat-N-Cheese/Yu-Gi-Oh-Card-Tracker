@@ -4,7 +4,7 @@ import { cardPicture } from "../../data/addresses";
 import type { Item } from "../../data/scan";
 import { Icon } from "../Icon";
 import { PictureButton, useShowPicture } from "../PictureWindow";
-import { picturesOf, type Scanned } from "./pictures";
+import { otherAlt, otherName, picturesOf, type Scanned } from "./pictures";
 
 interface CardPicturesProps {
   item: Scanned & Pick<Item, "name">;
@@ -21,6 +21,7 @@ export function CardPictures({ item, before, image, children }: CardPicturesProp
   const show = useShowPicture(item.name ?? "Your card", picturesOf(item, before, image));
   const own = item.card_url ?? item.frame_url;
   const earlier = before && (before.card_url ?? before.frame_url);
+  const other = before ? otherName(item, before) : "";
   return (
     <div className="review-look">
       <figure>
@@ -28,7 +29,7 @@ export function CardPictures({ item, before, image, children }: CardPicturesProp
         <figcaption>Your card</figcaption>
       </figure>
       {/* Whether it is the same card again is decided between these two, so they stand side by side. */}
-      {before && <figure>{earlier ? <PictureButton name="Scanned before" onOpen={show("Scanned before")}><img src={earlier} alt="The card that was scanned before" /></PictureButton> : <span className="review-none"><Icon name="cards" /></span>}<figcaption>Scanned before</figcaption></figure>}
+      {before && <figure>{earlier ? <PictureButton name={other} onOpen={show(other)}><img src={earlier} alt={otherAlt(item, before)} /></PictureButton> : <span className="review-none"><Icon name="cards" /></span>}<figcaption>{other}</figcaption></figure>}
       <figure>
         {image === null ? <span className="review-none"><Icon name="cards" /></span> : <PictureButton name="Catalog picture" onOpen={show("Catalog")}><img src={cardPicture(image)} alt="The card in the catalog" /></PictureButton>}
         <figcaption>Catalog</figcaption>

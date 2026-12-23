@@ -182,7 +182,7 @@ def test_at_random_moments_every_card_is_saved_once(app, desk):  # noqa: F811
     for number in range(80):
         if time.monotonic() > until:
             break
-        desk.scan(shows(seen(f"k{number}")))
+        desk.scan(shows(seen(f"k{number}")), began="laid")
         new, wait = f"m{number}.json", dice.uniform(0, 0.02)
 
         def rename():

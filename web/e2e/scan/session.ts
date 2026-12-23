@@ -65,18 +65,18 @@ export async function emptySession(page: Page, name: string, storages: string[] 
 
 let sent = 0;
 /**
- * Cards of `demo.py` that are in the session already, sent as another device would. `shows`: see `stand_in.py`. Sent again
+ * Cards of `demo.py` that are in the session already, sent as another device would, each clearly laid down unless `laid` is false. `shows`: see `stand_in.py`. Sent again
  * with the same `placement`, it is a later picture of that card, which is read once more.
  */
-export async function scanned(page: Page, ...cards: { number: number; shows?: Parameters<typeof import("./fakeCamera").pictureFile>[2]; placement?: string }[]): Promise<void> {
+export async function scanned(page: Page, ...cards: { number: number; shows?: Parameters<typeof import("./fakeCamera").pictureFile>[2]; placement?: string; laid?: boolean }[]): Promise<void> {
   const { pictureFile } = await import("./fakeCamera");
   await page.goto("/api/docs-not-there");
-  for (const { number, shows, placement } of cards) {
+  for (const { number, shows, placement, laid = true } of cards) {
     const file = await pictureFile(page, number, shows);
     const id = `test.${Date.now()}.${sent++}`;
     const answer = await page.request.post("/api/v1/scan/captures", {
       headers: { "X-OpenYuGi-Client": "web" },
-      multipart: { frame: file, meta: JSON.stringify({ capture_id: id, device_id: "test", placement: placement ?? id, trigger: "file", sequence: sent }) },
+      multipart: { frame: file, meta: JSON.stringify({ capture_id: id, device_id: "test", placement: placement ?? id, ...(laid && { began: "laid" }), trigger: "file", sequence: sent }) },
     });
     const said = (await answer.json()) as { accepted: boolean; reason?: string | null };
     expect(said, `the server refused the picture: ${said.reason}`).toMatchObject({ accepted: true });

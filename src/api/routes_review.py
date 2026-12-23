@@ -24,9 +24,16 @@ ASKS = {
 }
 
 
+def _asks(item: ScanItem) -> str:
+    other = scanning.scan_session.state.items.get(item.copy_of or "") if item.question == "possible_copy" and item.edited else None
+    if other is None:
+        return ASKS[item.question or "card"]
+    return f"The card {'before' if other.order < item.order else 'after'} it is the same. One more copy?"  # an answer made them equal
+
+
 def _fields(item: ScanItem) -> Dict[str, Any]:
     desk, question = scanning.review_desk, item.question or "card"
-    return dict(item_out(item).model_dump(), status=status_of(item), asks=m.ReviewQuestion(field=question, text=ASKS[question]), note=item.product_note or item.note,
+    return dict(item_out(item).model_dump(), status=status_of(item), asks=m.ReviewQuestion(field=question, text=_asks(item)), note=item.product_note or item.note,
                 read_code=item.read_code, looks_first=item.looks_first, from_import=item.from_import, confidence=desk.confidence(item), can_accept=desk.can_accept(item))
 
 

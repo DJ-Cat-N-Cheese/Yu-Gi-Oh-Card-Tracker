@@ -555,6 +555,10 @@ export class SharpestPicture<Picture> {
     return best.picture;
   }
 
+  get isEmpty(): boolean {
+    return this.waiting.length === 0;
+  }
+
   clear(): void {
     this.waiting.forEach(({ picture }) => this.drop(picture));
     this.waiting = [];

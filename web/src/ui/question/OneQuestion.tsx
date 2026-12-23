@@ -25,7 +25,7 @@ import { type Given, groupsQuery, printingsQuery, useAnswer, useOneMoreCopy } fr
 import { MissingArtwork } from "./MissingArtwork";
 import { Traits } from "./Traits";
 import type { EditionForAll } from "./useQuestion";
-import { picturesOf, type Scanned } from "./pictures";
+import { otherName, picturesOf, type Scanned } from "./pictures";
 
 const FIRST = 6;
 const UNREAD_FIRST = 12; // no code was read, so the order says little
@@ -81,7 +81,13 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onN
   const [pointed, setPointed] = useState<number>();
   const [looked, setLooked] = useState<number>(); // the picture of a choice, large
   const heading = useRef<HTMLHeadingElement>(null);
-  const answer = useAnswer(onDone, (error) => setFollow((now) => neededBy(error) ?? now), inWindow !== undefined);
+  const startAnew = () => {
+    setFollow(undefined);
+    setChosen(undefined);
+    setSaid({});
+    setTogether(false);
+  };
+  const answer = useAnswer(onDone, startAnew, (error) => setFollow((now) => neededBy(error) ?? now), inWindow !== undefined);
   const oneMore = useOneMoreCopy(onDone, inWindow !== undefined);
   const { suggested, pictured } = details;
   const every = useQuery({ ...printingsQuery(details.card_id ?? 0), enabled: details.card_id !== null });
@@ -275,7 +281,7 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onN
       {equalCards}
       <div className="review-compare">
         <OwnPicture details={details} before={pictured} image={chosen?.printing?.image_id ?? details.image_id ?? first?.image_id ?? null}>{closeUp && <CloseUps details={details} part={closeUp} library={library} />}</OwnPicture>
-        {pictured && <Picture picture={picturesOf(details, pictured, null).find(({ name }) => name === "Scanned before")} name="Scanned before" />}
+        {pictured && <Picture picture={picturesOf(details, pictured, null).find(({ name }) => name === otherName(details, pictured))} name={otherName(details, pictured)} />}
         {answers}
       </div>
       {notes}

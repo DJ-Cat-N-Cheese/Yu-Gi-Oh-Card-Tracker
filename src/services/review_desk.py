@@ -303,14 +303,15 @@ class ReviewDesk:
             if for_all is not None:
                 self.session.say_edition(draft, for_all, others)
             for item, fields in planned:
-                fields = {**fields, "state": "ready", "certain": PARTS, "question": item.question, "edited": True, "for_all": ()}
+                fields = {**fields, "state": "ready", "certain": PARTS, "question": item.question, "edited": True, "for_all": (),
+                          **({"is_copy": True} if item.question == "possible_copy" else {})}
                 answered = draft.change(item, **fields, quantity=1)
                 done.append(answered)
                 extra = answered.model_dump(exclude={"id", "order", "revision", "created_at", "changed_at", "position", *OF_ONE_SAVE})
                 for _ in range((quantity or item.quantity) - 1):  # each physical card is an item of its own
                     done.append(draft.add(uuid.uuid4().hex, **{**extra, "source": "copy", "copy_of": item.id, "position": draft.next_position()}))
         self.session.done_with([*own, *(i for i, fields in others.items() if fields.get("state") == "ready")])
-        return done
+        return [self.session.item(item.id) for item in done]  # one of them may be asked about once more
 
     def _complete(self, item: ScanItem, answer: Answer, *, several: bool) -> Dict[str, Any]:
         """Every part of the card from the answer or from a certain reading, or an error that says what is missing."""

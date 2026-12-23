@@ -228,7 +228,7 @@ def test_equal_cards_in_one_stack_do_not_stand_in_the_way(box, answers):
     for ref in ("a", "b"):
         unclear(box, ref)
     answered(box, "a")
-    box.desk.scan(tde("c"))  # the same card in the same stack, later
+    box.desk.scan(tde("c"), began="laid")  # the same card in the same stack, later
     assert copies(box) == 2
     box.session.undo(scope="review")
     box.desk.work()
@@ -635,7 +635,7 @@ def test_a_card_scanned_after_the_merge_is_not_looked_for_in_the_merged_one(box)
     box.desk.scan(tde("a", 1))
     box.store.save_collection(Collection(name="all", cards=box.store.load_collection("main.json").cards), "all.json")
     CollectionMerges(box.store).add("all.json", {"main.json": {}})
-    box.desk.scan(tde("b", 1))
+    box.desk.scan(tde("b", 1), began="laid")
     box.store.delete_collection("main.json")
     with pytest.raises(ValueError):
         box.filer.take_out("b", box.session.item("b").revision)
