@@ -178,6 +178,7 @@ class CollectionMerges:
             if any(place["file"] == old for place in places):
                 if record["file"] == old:
                     record["names"] = [*record.get("names", ()), old]
+                    record.pop("undoing", None)  # it is still there, so that Undo was stopped before it deleted anything
                 for place in places:
                     place["file"] = new if place["file"] == old else place["file"]
                 self._write(record)
@@ -295,6 +296,8 @@ class CollectionMerges:
             if any(source["gone"] or source["file"] not in there for source in record["sources"]):
                 raise ConflictError("one of the old collections was deleted, so its cards are only in the new one")
             if self.store.collection_revision(record["file"]) != record["revision"]:
+                if record.get("names"):  # its name alone makes another revision
+                    raise ConflictError(f"{shown(record['file'])} is still there. It was renamed or changed since the merge")
                 raise ConflictError("the cards were changed since")
             self._write({**record, "undoing": record["file"]})
             with audit.batch(f"Undo: merge into {shown(record['file'])}"):
