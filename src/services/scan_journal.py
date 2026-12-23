@@ -90,9 +90,21 @@ def collection_back(collections: str, filename: str, revision: Optional[str], de
 
 
 def collection_renamed(collections: str, old_name: str, new_name: str, old_revision: Optional[str],
-                       revision: Optional[str]) -> None:
-    if _has_scans(collections):
-        _note(collections, old_name, old_revision, revision, audit.current_correlation_id(), renamed_to=new_name)
+                       revision: Optional[str], line: Optional[str] = None) -> None:
+    """``line``: the id for it. Told a second time after a stop, it is not noted twice."""
+    if _has_scans(collections) and not (line and _is_noted(collections, line)):
+        _note(collections, old_name, old_revision, revision, audit.current_correlation_id(), renamed_to=new_name, **({"id": line} if line else {}))
+
+
+def _is_noted(collections: str, line: str) -> bool:
+    for name in (JOURNAL, _AT_WORK):
+        try:
+            with open(os.path.join(_folder(collections), name), "rb") as file:
+                if line.encode() in file.read():
+                    return True
+        except FileNotFoundError:
+            pass
+    return False
 
 
 def _folder(collections: str) -> str:
