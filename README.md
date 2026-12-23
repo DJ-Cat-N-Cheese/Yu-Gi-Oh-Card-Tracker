@@ -193,7 +193,7 @@ Ready, or a question in Review
 
 This runs in a process of its own, so the app stays quick meanwhile.
 
-**Second look at hard cards** in the scan settings is optional and off at first. A small language model (Qwen3-VL 2B) then reads blurred set codes, "1st Edition" and cards that were not recognised again, also on your own computer. Switching it on downloads 1.6 GB. It runs on Macs with Apple silicon, and more slowly on Windows and Linux with Intel or AMD processors.
+**Second look at hard cards** in the scan settings is optional and off at first. A small language model (Qwen3-VL 2B) then looks again at blurred set codes, "1st Edition" and cards that were not recognised, also on your own computer. Switching it on downloads 1.6 GB. It runs on Macs with Apple silicon, and more slowly on Windows and Linux with Intel or AMD processors.
 
 📖 More in the [Card scanning guide](docs/CardScanning.md) and, for how it decides, in [Scanner core](docs/ScannerCore.md).
 
