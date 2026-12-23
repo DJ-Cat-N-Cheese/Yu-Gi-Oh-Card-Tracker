@@ -90,7 +90,7 @@ class YugipediaService:
             "titles": set_name,
             "prop": "pageimages",
             "format": "json",
-            "pithumbsize": 500 # Request a reasonable size (500px width/height constraint)
+            "piprop": "original",  # Yugipedia makes no scaled pictures for programs
         }
 
         try:
@@ -103,8 +103,8 @@ class YugipediaService:
                 for pid, page in pages.items():
                     if pid == "-1": continue # Not found
 
-                    if "thumbnail" in page:
-                        return page["thumbnail"]["source"]
+                    if "original" in page:
+                        return page["original"]["source"]
 
             return None
 

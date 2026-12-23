@@ -163,10 +163,68 @@ def test_a_question_that_nobody_gets_an_answer_to_stops_nothing_else(make):
     assert asyncio.run(client.json(URL)) == [1]
 
 
-@pytest.mark.parametrize("body", [b"", b"<html>Forbidden", b"{", b"[1]", b'{"error":"no"}', b'{"error":{"code":"autoblocked"}}', b'{"error":{"code":"readapidenied"}}',
-                                  b'{"error":{"code":"ratelimited"}}', b'{"error":{"code":"blocked"}}'])
-def test_a_refusal_that_may_mean_the_app_is_one(body):
-    assert sources.refused_question(403, body) is None
+BLOCKS = ["blocked", "autoblocked", "globalblocking-ipblocked", "globalblocking-ipblocked-range", "systemblocked", "torblocked", "ip-blocked",
+          "useragent-blocked", "bot-blocked", "forbidden", "unauthorized", "throttled", "readapidenied", "ratelimited"]
+
+
+def error(code):
+    return json.dumps({"error": {"code": code, "info": "x"}}).encode()
+
+
+@pytest.mark.parametrize("body", [b"", b"<html>Forbidden", b"{", b"[1]", b'{"error":"no"}', *map(error, [*BLOCKS, "login-required", "something-new"])])
+def test_a_refusal_that_may_mean_the_app_is_one(make, body):
+    client = make(Response(403, {}, body))
+    with pytest.raises(SourceError, match="refused") as exc:
+        asyncio.run(client.get(URL))
+    assert exc.value.retry_at == client.time.now + timedelta(minutes=15)
+
+
+@pytest.mark.parametrize("body", [b"", *map(error, [*BLOCKS, "something-new"])])
+def test_a_refusal_by_hand_that_may_mean_the_app_is_one(asked_by_hand, body):
+    asked_by_hand[0].append((403, body))
+    sources.fetch(URL)
+    assert SourceStore().status()["ygoprodeck"]["refusals"] == 1
+
+
+@pytest.mark.parametrize("code", BLOCKS)
+def test_a_block_that_comes_with_status_200_is_one(make, asked_by_hand, code):
+    with pytest.raises(SourceError, match="refused"):
+        asyncio.run(make(Response(200, {}, error(code))).get(URL))
+    asked_by_hand[0].extend([(403, b""), (200, error(code))])
+    sources.fetch(URL)
+    waits = SourceStore().status()["ygoprodeck"]["not_before"]
+    sources.fetch(URL)
+    assert SourceStore().status()["ygoprodeck"]["not_before"] == waits  # it is no success either
+
+
+def test_questions_that_were_on_their_way_together_count_as_one_refusal(make):
+    client = make()
+    untils = [client.note_failure("ygoprodeck", f"{sources.REFUSED} (HTTP 403)", refused=True) for _ in range(3)]
+    assert set(untils) == {client.time.now + timedelta(minutes=15)} and client.store.status()["ygoprodeck"]["refusals"] == 1
+
+
+@pytest.mark.parametrize("answer", [(503, b""), (429, b""), (404, b""), (400, b"{}"), (302, b""), (200, b'{"error":{"code":"maxlag"}}')])
+def test_nothing_but_a_real_answer_ends_or_shortens_the_wait(asked_by_hand, monkeypatch, answer):
+    answers, _ = asked_by_hand
+    client = SourceClient()
+    with client.store.edit_status("ygoprodeck") as entry:
+        entry.update(refusals=2)
+    until = client.note_failure("ygoprodeck", f"{sources.REFUSED} (HTTP 403)", refused=True)
+    answers.append(answer)
+    assert sources.fetch(URL).status_code == answer[0]
+    status = SourceStore().status()["ygoprodeck"]
+    assert sources.parse_iso(status["not_before"]) >= until.replace(microsecond=0) and status["refusals"] == 3
+    with pytest.raises(SourceError, match="waiting"):  # and it was the only early question
+        sources.fetch(URL)
+
+
+def test_an_answer_that_was_on_its_way_before_a_refusal_does_not_end_the_wait(asked_by_hand):
+    client = SourceClient()
+    with client.store.edit_status("ygoprodeck") as entry:
+        entry.update(refusals=1, not_before="2020-01-01T00:00:00+00:00")
+    client.note_failure("ygoprodeck", f"{sources.REFUSED} (HTTP 403)", refused=True)
+    client.answers_again("ygoprodeck", "2020-01-01T00:00:00+00:00")
+    assert client.blocked_until("ygoprodeck")
 
 
 @pytest.fixture
