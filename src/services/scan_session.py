@@ -973,14 +973,17 @@ class ScanSession:
         """No card counts twice, whoever made it ready: the scanner, a person, an API client. Its neighbour in the list has the
         same printing, and nobody saw it being put down: then it is asked first whether it is one more copy."""
         now = draft.state.items
-        for item in [item for item in now.values() if item.state == "ready" and old.items.get(item.id) is not item]:
+        changed = [item for item in now.values() if item.state == "ready" and old.items.get(item.id) is not item]
+        cards = sorted((one for one in now.values() if one.source == "camera" and one.state != "removed" and _is_new(one)), key=lambda one: one.order) if changed else []
+        for item in changed:
             before = old.items.get(item.id)
             if (item.source != "camera" or item.card_id is None or item.is_copy or not _is_new(item) or before and before.state == "saved"
                     or before and before.state == "ready" and _printing(before) == _printing(item)):
                 continue
-            twin = _twin(sorted((one for one in now.values() if one.source == "camera" and one.state != "removed" and _is_new(one)), key=lambda one: one.order), item)
+            twin = _twin(cards, item)
             if twin:  # nobody has seen the revision in between, so it keeps its number
                 now[item.id] = item.model_copy(update={"state": "needs_review", "question": "possible_copy", "copy_of": twin.id, "asked": True})
+                cards[next(at for at, one in enumerate(cards) if one is item)] = now[item.id]
 
     def _under_way(self, state: SessionState) -> bool:
         return any(item.state in ("reading", "needs_review", "ready") and not item.skipped and _is_new(item) for item in state.items.values()) or (
