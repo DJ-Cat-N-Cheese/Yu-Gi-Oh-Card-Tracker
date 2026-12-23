@@ -375,6 +375,17 @@ for (const place of ["wall", "page"] as const) {
   });
 }
 
+/** The names stand in the catalog, the prices come with an answer of their own. */
+async function withSealed(page: Page, code: string, products: { id: string; name: string; type: string }[]): Promise<void> {
+  await page.route("**/api/v1/app/catalog/*/printings", async (route) => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const catalog = (await response.json()) as { sets: { code: string }[] };
+    const listed = products.map(({ id, name, type }) => ({ id, name, type }));
+    return route.fulfill({ response, json: { ...catalog, sets: catalog.sets.map((one) => (one.code === code ? { ...one, products: listed } : one)) } });
+  });
+}
+
 /** What the server says about the sealed products of a set. All invented. */
 const sealedOf = (more: number) => [
   { id: "cm-901", name: "Demo Set Booster Box", type: "booster_box", price: { amount: "74.50", currency: "EUR", state: "normal", date: "2026-12-03" }, url: "https://example.test/901", own: { id: "sp-901", picture: null } },
@@ -387,6 +398,7 @@ test("the sealed products of a set stand above its cards, and a press shows how 
   const { code } = await start(page);
   const asked: string[] = [];
   let names: string | null = null;
+  await withSealed(page, code, sealedOf(2));
   await page.route(`**/api/v1/db/sets/${code}/products?**`, (route) => {
     names = new URL(route.request().url()).searchParams.get("name");
     return route.fulfill({ json: { ready: true, products: sealedOf(2) } });
@@ -424,18 +436,46 @@ test("the sealed products of a set stand above its cards, and a press shows how 
   await expect(second).toHaveAttribute("aria-expanded", "false");
 });
 
-test("a set without known sealed products says nothing, and a failed answer does not hide the cards", async ({ page }) => {
+test("the cards of a set do not wait for the prices of its sealed products, and nothing jumps when they come", async ({ page }) => {
   const { code } = await start(page);
+  const answer = later();
+  await withSealed(page, code, sealedOf(2));
+  await page.route(`**/api/v1/db/sets/${code}/products?**`, async (route) => {
+    await answer.promise;
+    return route.fulfill({ json: { ready: true, products: sealedOf(2) } });
+  });
+  await page.goto(`/sets/${code}`);
+  const rows = page.getByRole("list", { name: "Sealed products" }).locator(".row");
+  await expect(wall(page).first()).toBeVisible();
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText("Loading price");
+  const places = async () => Promise.all([page.getByRole("group", { name: "Show" }), wall(page).first(), rows.nth(1), rows.nth(2)].map((one) => one.boundingBox()));
+  const before = await places();
+  answer.resolve();
+  await expect(rows.first()).toContainText("€74.50");
+  await expect(rows.nth(2)).toContainText("€3.10");
+  expect(await places()).toEqual(before);
+});
+
+test("a set without known sealed products asks for none, and a failed answer says so in its place", async ({ page }) => {
+  const { code } = await start(page);
+  let [asked, fails] = [0, true];
+  await page.route(`**/api/v1/db/sets/${code}/products?**`, (route) => {
+    asked++;
+    return fails ? route.fulfill({ status: 500, json: { detail: "x", code: "internal_error" } }) : route.fulfill({ json: { ready: true, products: sealedOf(0) } });
+  });
   await page.goto(`/sets/${code}`); // the server of the tests knows no products
   await expect(wall(page).first()).toBeVisible();
   await expect(page.getByRole("list", { name: "Sealed products" })).toHaveCount(0);
-  let fails = true;
-  await page.route(`**/api/v1/db/sets/${code}/products?**`, (route) => fails ? route.fulfill({ status: 500, json: { detail: "x", code: "internal_error" } }) : route.fulfill({ json: { ready: true, products: sealedOf(0) } }));
+  expect(asked).toBe(0);
+  await withSealed(page, code, sealedOf(0));
   await page.reload();
+  const list = page.getByRole("list", { name: "Sealed products" });
+  await expect(list.locator(".row").first()).toContainText("Not loaded");
   await expect(wall(page).first()).toBeVisible();
-  const note = page.locator(".note").filter({ hasText: "The sealed products could not be loaded" });
+  await list.getByRole("button", { name: /^Demo Set Booster Box/ }).first().click();
   fails = false;
-  await note.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByRole("list", { name: "Sealed products" }).locator(".row")).toHaveCount(3);
-  await expect(note).toHaveCount(0);
+  await list.getByRole("button", { name: "Try again" }).click();
+  await expect(list.locator(".row").first()).toContainText("€74.50");
+  await expect(list).not.toContainText("could not be loaded.");
 });

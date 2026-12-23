@@ -65,6 +65,10 @@
 .sets-sealed .row { margin: 0; padding-inline: 6px; border-top: 0; border-bottom: 1px solid var(--line); }
 /* The end of the name often is what tells two of them apart. */
 .sets-sealed .row b { display: block; }
+/* As wide before the price is there as with it, so that no name breaks into another line then. */
+.sets-sealed .num { width: 92px; }
+.sets-sealed .price { white-space: normal; }
+.sets-product .sets-actions { min-height: 36px; }
 .sets-product { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); padding: var(--s4) 0; }
 .sets-bone { height: 300px; }
 

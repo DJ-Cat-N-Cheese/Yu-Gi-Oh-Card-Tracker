@@ -1,5 +1,6 @@
 """Which sealed products belong to a set, and what the page of a set gets of them. All sets, products and prices are invented."""
 
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -159,3 +160,16 @@ def test_another_list_of_sets_is_a_reason_to_work_it_out_again(shop):
     before = shop.job.signature()
     (shop.tmp / "set_catalog.json").write_text("{}")
     assert shop.job.signature() != before
+
+
+def test_the_catalog_names_the_products_of_each_set(shop):
+    from src.services import app_data
+
+    data = app_data.AppData(shop.job.catalog(), ShownPrices(None, shop.book))
+    shop.job.catalog().times_shown = {}
+    sets = lambda: {one["name"]: one for one in json.loads(asyncio.run(data.catalog()).printings)["sets"]}  # noqa: E731
+    assert not any("products" in one for one in sets().values())
+    run(shop)  # the updates work it out, and the catalog follows
+    assert sets()["Plain Set"]["products"] == [{"id": "cm-9001", "name": "Plain Set Booster Box", "type": "booster_box"},
+                                               {"id": "cm-9002", "name": "Plain Set Case (12 Booster Boxes)", "type": "case"}]
+    assert [one["id"] for one in shop.get(PLAIN).json()["products"]] == ["cm-9001", "cm-9002"]

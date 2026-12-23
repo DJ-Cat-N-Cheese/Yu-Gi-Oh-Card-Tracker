@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 
 from src.services import market_links
 from src.services.catalog_sets import name_key
+from src.services.market_values import PriceBook
 from src.services.sealed.products import SealedProduct, closed_quote, product_service, type_from_text
 from src.services.shown_price import Shown, ShownPrices
 from src.services.sources import SourceStore
@@ -101,6 +102,18 @@ def search(products: Iterable[ShopProduct], text: str = "", set_code: Optional[s
 ORDER = ("booster_box", "booster_pack", "structure_deck", "starter_deck", "tin", "special_edition", "bundle", "other", "case")
 
 
+def _in_order(rows: Iterable[Mapping[str, Any]]) -> List[Tuple[Mapping[str, Any], str]]:
+    """The products of a set with their kinds."""
+    kinds = [(row, _kind(row["name"], row["category"])) for row in rows]
+    return sorted(kinds, key=lambda one: (ORDER.index(one[1]), len(one[0]["name"]), one[0]["name"]))
+
+
+def names_by_set(book: Optional[PriceBook]) -> Dict[str, List[Dict[str, str]]]:
+    """What the catalog says about the sealed products of each set: all but what changes with the day."""
+    return {ref: [{"id": f"cm-{row['id']}", "name": row["name"], "type": kind} for row, kind in _in_order(rows)]
+            for ref, rows in (book.products_of_sets() if book else {}).items()}
+
+
 @dataclass(frozen=True)
 class SetProduct:
     id: str
@@ -121,14 +134,14 @@ def of_set(shown: ShownPrices, set_id: str) -> Optional[List[SetProduct]]:
     mine = product_service.ledger.records("product", SealedProduct)
     own = {one.external_ids.get("cardmarket"): one for one in mine.values()}
     table, day, found = shown.table({}), date.today().isoformat(), []
-    for row in rows:
+    for row, kind in _in_order(rows):
         product, price = own.get(str(row["id"])), table.of_sealed(row["id"])
         if price.cents is None and product:  # a price that was entered by hand, as on the page of the own products
             said = closed_quote(mine, product.item(), day)
             if said.amount is not None:
                 price = Shown(said.amount, {"high": "normal", "medium": "medium"}.get(said.confidence, "low"), date=said.price_date)
-        found.append(SetProduct(f"cm-{row['id']}", row["name"], _kind(row["name"], row["category"]), price, market_links.product_page(row["id"]), product))
-    return sorted(found, key=lambda one: (ORDER.index(one.type), len(one.name), one.name))
+        found.append(SetProduct(f"cm-{row['id']}", row["name"], kind, price, market_links.product_page(row["id"]), product))
+    return found
 
 
 class ShopProducts:

@@ -15,7 +15,8 @@ import os
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, Generic, Iterable, List, Optional, Tuple, TypeVar
+from types import MappingProxyType
+from typing import Any, Dict, Generic, Iterable, List, Mapping, Optional, Tuple, TypeVar
 
 from src.core import vocabulary
 from src.core.audit_snapshots import entry_rows
@@ -25,6 +26,7 @@ from src.services.async_utils import io_bound
 from src.services.catalog_sets import belongs_to, image_key
 from src.services.market_values import CardRef, references
 from src.services.price_rule import cents
+from src.services.sealed.shop_products import names_by_set
 from src.services.shown_price import STATES, ShownPrices, card_prices
 
 logger = logging.getLogger(__name__)
@@ -122,7 +124,8 @@ def catalog_columns(cards: List[ApiCard]) -> Dict[str, Any]:
     }
 
 
-def printing_columns(cards: List[ApiCard], set_list: List[Dict[str, Any]]) -> Dict[str, Any]:
+def printing_columns(cards: List[ApiCard], set_list: List[Dict[str, Any]], products: Mapping[str, List[Dict[str, str]]] = MappingProxyType({})) -> Dict[str, Any]:
+    """``products``: the sealed products by the id of their set."""
     exact = {(str(entry.get("code", "")).upper(), html.unescape(name or "")): entry for entry in set_list if isinstance(entry, dict)
              for name in [*(entry.get("names") or []), entry.get("name")]}
     mains = {code: entry for (code, _), entry in exact.items() if entry.get("primary", True)}
@@ -147,13 +150,14 @@ def printing_columns(cards: List[ApiCard], set_list: List[Dict[str, Any]]) -> Di
         entry = mains.get(code) or {}
         this = exact.get((code, html.unescape(name))) or {}
         return {"code": code, "name": name, "released": this.get("date") or None, "code_released": entry.get("date") or None,
-                "picture": this.get("picture"), "cover": cover(code, name), "source_name": this.get("source_name")}
+                "picture": this.get("picture"), "cover": cover(code, name), "source_name": this.get("source_name"),
+                **({"products": products[this["id"]]} if this.get("id") in products else {})}
 
     return {"sets": [described(*names) for names in sets.list], "rarities": rarities.list, **columns}
 
 
-def build_catalog(cards: List[ApiCard], set_list: List[Dict[str, Any]]) -> CatalogData:
-    columns, printings = catalog_columns(cards), printing_columns(cards, set_list)
+def build_catalog(cards: List[ApiCard], set_list: List[Dict[str, Any]], products: Mapping[str, List[Dict[str, str]]] = MappingProxyType({})) -> CatalogData:
+    columns, printings = catalog_columns(cards), printing_columns(cards, set_list, products)
     version = _versioned({"cards": columns, "printings": printings, "texts": [card.desc for card in cards]})
     return CatalogData(
         version=version, cards=to_json({"version": version, **columns}),
@@ -219,13 +223,15 @@ class AppData:
     async def catalog(self) -> CatalogData:
         cards = await self._ygo.load_card_database("en")
         async with self._catalog.lock:
+            book = getattr(self._shown, "book", None)
             # An edit is in the overlay file a moment before it is in the cards. Who asks in between gets the cards of
             # before, so the time of the file alone would keep those for good.
             stamp = (id(cards), len(cards), self._ygo.times_shown.get("en"), _changed_at(self._ygo._get_db_file("en")),
-                     _changed_at(ygo_api.overlay_path()), _changed_at(ygo_api.SETS_FILE))
+                     _changed_at(ygo_api.overlay_path()), _changed_at(ygo_api.SETS_FILE), _changed_at(book.links_path) if book else None)
             if self._catalog.value is None or self._catalog.stamp != stamp or self._set_list_is_due():
                 set_list = await self._set_list()
-                self._catalog.value = await io_bound(build_catalog, cards, set_list)
+                products = await io_bound(names_by_set, book)
+                self._catalog.value = await io_bound(build_catalog, cards, set_list, products)
                 self._catalog.stamp = stamp
             return self._catalog.value
 

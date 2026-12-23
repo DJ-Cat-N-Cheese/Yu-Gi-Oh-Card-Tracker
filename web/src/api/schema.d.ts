@@ -8757,6 +8757,21 @@ export interface components {
              */
             image: (number | null)[];
         };
+        /** CatalogProduct */
+        CatalogProduct: {
+            /**
+             * Id
+             * @description As in `/db/sets/{set_code}/products`, which has the price
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "booster_box" | "booster_pack" | "case" | "structure_deck" | "starter_deck" | "tin" | "special_edition" | "bundle" | "other";
+        };
         /**
          * CatalogQuestion
          * @description Something the sources disagree on or do not say. Nothing was changed; the answer becomes a local edit.
@@ -8873,6 +8888,11 @@ export interface components {
              * @description What the sources call it, if somebody gave it another name
              */
             source_name?: string | null;
+            /**
+             * Products
+             * @description Its sealed products, so that a page can lay them out before their prices are there. Only where some are known
+             */
+            products?: components["schemas"]["CatalogProduct"][] | null;
         };
         /** CatalogStatus */
         CatalogStatus: {

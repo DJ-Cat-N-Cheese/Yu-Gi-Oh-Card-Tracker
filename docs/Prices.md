@@ -100,6 +100,9 @@ kept in `links.json.gz`). A wrong product under a set is worse than a missing on
 A product of "Alpha Set: Special Edition" is also shown under "Alpha Set" if both have the same code. Asian editions,
 opened products, value boxes, tickets and lots are left out.
 
+The names are part of the catalog the browser keeps, so the page of a set can lay the products out at once. Their prices
+follow in an answer of their own.
+
 ## Files in `data/prices/`
 
 | File | Can be built again |

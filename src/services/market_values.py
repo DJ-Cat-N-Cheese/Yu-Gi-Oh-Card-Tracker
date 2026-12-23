@@ -391,6 +391,10 @@ class PriceBook:
         found = self._link_index()["of_set"]
         return None if found is None else found.get(ref, [])
 
+    def products_of_sets(self) -> Dict[str, List[Dict[str, Any]]]:
+        """The same for every set that has some."""
+        return self._link_index()["of_set"] or {}
+
     def _products(self, ref: CardRef) -> Optional[Products]:
         rows = self._link_index()["cards"].get(ref.card_id, ())
         found = next((entry for code, rarity, entry in rows if code == ref.set_code and rarity == ref.rarity), None)
