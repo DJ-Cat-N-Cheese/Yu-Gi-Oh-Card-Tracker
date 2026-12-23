@@ -114,12 +114,14 @@ interface Saving {
   overwrite: string | null;
 }
 
+const UNANSWERED: Saving = { maybe_saved: false, overwrite: null };
+
 function KeptEditsDialog({ edits, onClose }: { edits: KeptEdits; onClose: () => void }) {
   const client = useQueryClient();
   const path = { params: { path: { name: edits.name } } };
   const title = edits.collection ? `Edits of ${collectionName(edits.collection)}` : "Edits that cannot be read";
   const [question, setQuestion] = useState<Question>();
-  const [answers, setAnswers] = useState<Saving>({ maybe_saved: false, overwrite: null });
+  const [answers, setAnswers] = useState(UNANSWERED);
   const save = useChange({
     send: (body: Saving, once) => take(api.POST("/api/v1/recovery/{name}/restore", { ...path, body, headers: once })),
     refreshes: ["collections"],
@@ -128,10 +130,11 @@ function KeptEditsDialog({ edits, onClose }: { edits: KeptEdits; onClose: () => 
       else sayDone(client, "The edits are saved", saved);
       onClose();
     },
-    onNotSaved: ({ error }) => {
+    onNotSaved: ({ error, saved }, { maybe_saved }) => {
       const asked = error instanceof ApiError ? asks(error) : undefined;
-      if (asked) setQuestion(asked);
-      else void refresh(client, ["collections"]); // its name or state may be another one now
+      if (asked) return setQuestion(asked);
+      void refresh(client, ["collections"]); // its name or state may be another one now
+      if (maybe_saved && saved !== "unknown" && error instanceof ApiError && error.status === 503) askAnew();
     },
   });
   const discard = useChange({
@@ -143,6 +146,12 @@ function KeptEditsDialog({ edits, onClose }: { edits: KeptEdits; onClose: () => 
     },
     onNotSaved: () => void refresh(client, ["collections"]),
   });
+  /** Another program had the collection: whether these edits are in it already is a new question. */
+  function askAnew() {
+    setAnswers(UNANSWERED);
+    setQuestion({ about: "maybe_saved" });
+    save.dismiss();
+  }
   const busy = save.busy || discard.busy;
   const waits = isWaiting(edits) && !busy;
   const [waited, setWaited] = useState(waits);
@@ -150,6 +159,7 @@ function KeptEditsDialog({ edits, onClose }: { edits: KeptEdits; onClose: () => 
     setWaited(waits);
     if (waits) { // "Try again" means to look again now, and what was asked before is asked anew
       setQuestion(undefined);
+      setAnswers(UNANSWERED);
       save.dismiss();
       discard.dismiss();
     }
