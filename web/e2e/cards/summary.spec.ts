@@ -120,15 +120,14 @@ test("moving quickly over the cards opens nothing, resting does, then the next c
     isQuick = Date.now() - start < 350; // a busy computer takes longer, and then the mouse did rest
     await page.waitForTimeout(600);
   }
-  test.skip(!isQuick, "this machine is too busy to move the mouse quickly");
-  expect(await page.evaluate(() => (window as unknown as { opened: number }).opened)).toBe(0);
+  if (isQuick) expect(await page.evaluate(() => (window as unknown as { opened: number }).opened)).toBe(0);
   await tiles(page).nth(1).hover();
   await expect(summary(page)).toBeVisible();
   // It opens to the right; the way back to the left is free.
   await page.waitForTimeout(400);
   const code = (await tiles(page).nth(0).locator(".code > span").last().textContent())!;
   await tiles(page).nth(0).hover();
-  await expect(summary(page)).toContainText(code, { timeout: 390 }); // sooner than the first
+  await expect(summary(page)).toContainText(code, { timeout: isQuick ? 390 : 5000 }); // sooner than the first
   expect(asked).toBe(1);
 });
 
