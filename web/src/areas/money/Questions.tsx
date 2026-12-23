@@ -18,7 +18,7 @@ import { MoneyNotSaved } from "./MoneyNotSaved";
 import { copies, lineWords, number, REASONS, textOf } from "./words";
 
 type Asked = { open: boolean; entry: EntryDetail; onClose: () => void };
-type Removal = Pick<ReturnType<typeof useChange<{ cards: boolean }, unknown>>, "run" | "busy" | "problem" | "again" | "settle" | "dismiss">;
+type Removal = Pick<ReturnType<typeof useChange<{ cards: boolean; prices?: boolean }, unknown>>, "run" | "busy" | "problem" | "again" | "settle" | "dismiss">;
 
 /** Takes the note of a refusal with it, or it would stand there the next time. One that may be saved stays, with its "Try again". */
 const closing = (change: { dismiss: () => void }, onClose: () => void) => () => {
@@ -30,6 +30,8 @@ const closing = (change: { dismiss: () => void }, onClose: () => void) => () => 
 export function Remove({ open, entry, change, onClose: onClosed }: Asked & { change: Removal }) {
   const onClose = closing(change, onClosed);
   const [cards, setCards] = useState(false);
+  const [prices, setPrices] = useState(false);
+  const { prices_given: given, prices_changed: changed } = entry;
   const all = entry.line_list.reduce((sum, { quantity }) => sum + quantity, 0);
   const added = entry.line_list.reduce((sum, { removable }) => sum + removable, 0);
   const gone = entry.used_by.filter(({ type }) => type !== "open").reduce((sum, { copies: some }) => sum + some, 0);
@@ -42,7 +44,7 @@ export function Remove({ open, entry, change, onClose: onClosed }: Asked & { cha
       open={open} onClose={onClose} title="Delete this order?"
       actions={<>
         <Button onClick={onClose}>{blocked ? "Close" : "Cancel"}</Button>
-        {!blocked && <Button look="confirm" busy={change.busy} onClick={() => change.run({ cards: cards && added > 0 })}>Delete order</Button>}
+        {!blocked && <Button look="confirm" busy={change.busy} onClick={() => change.run({ cards: cards && added > 0, prices: prices && given > 0 })}>Delete order</Button>}
       </>}
     >
       {blocked ? (
@@ -60,6 +62,10 @@ export function Remove({ open, entry, change, onClose: onClosed }: Asked & { cha
           ]}
         /></div>
       )}
+      {!blocked && given > 0 && (
+        <Switch label={`Take back the price it gave to ${copies(given)} you had before`} checked={prices} onChange={({ target }) => setPrices(target.checked)} />
+      )}
+      {!blocked && changed > 0 && <p className="small">The price of {copies(changed)} you had before was changed since, so it stays.</p>}
       <MoneyNotSaved change={change} onClose={onClose} />
     </Dialog>
   );

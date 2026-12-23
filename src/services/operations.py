@@ -236,6 +236,10 @@ class Operations:
             return json.loads(handle.read(size))
 
     # ------------------------------------------------------------------ looking
+    def reading(self) -> ContextManager[Any]:
+        """For whoever looks at the operations while holding a lock that comes after theirs: taken before it."""
+        return lock_for(os.path.join(self.directory, ".lock"))
+
     def list(self, collection: Optional[str] = None, limit: int = 50) -> List[Record]:
         """Newest first, without stacks; with ``undone``."""
         with lock_for(os.path.join(self.directory, ".lock")):

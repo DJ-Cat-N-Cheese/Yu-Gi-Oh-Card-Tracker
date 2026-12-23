@@ -32,6 +32,7 @@ export interface TestCopy {
   language?: string;
   first_edition?: boolean;
   storage_location?: string;
+  storage_position?: string;
   purchase_price?: number;
 }
 

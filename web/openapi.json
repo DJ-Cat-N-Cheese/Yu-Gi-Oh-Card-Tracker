@@ -20946,6 +20946,18 @@
             "description": "Also if copies were sold or lost: those sales stay, their cost becomes unknown, and losses reported for this order go. Default: 409"
           },
           {
+            "name": "restore_prices",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Also take back the price and day that its import gave to copies which were there before. One that was changed since stays; `warnings` names it",
+              "default": false,
+              "title": "Restore Prices"
+            },
+            "description": "Also take back the price and day that its import gave to copies which were there before. One that was changed since stays; `warnings` names it"
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": false,
@@ -45495,6 +45507,16 @@
             "title": "Documents",
             "description": "Names of the PDFs, in the order of `GET /money/entries/{id}/documents/{number}`, counted from 0"
           },
+          "prices_given": {
+            "type": "integer",
+            "title": "Prices Given",
+            "description": "Purchases: copies that were in the collection before its import and still have the price it gave them; `DELETE /purchases/{id}?restore_prices=true` takes it back"
+          },
+          "prices_changed": {
+            "type": "integer",
+            "title": "Prices Changed",
+            "description": "Purchases: the same, but their price was changed since, so it stays"
+          },
           "used_by": {
             "items": {
               "$ref": "#/components/schemas/UseOut"
@@ -45562,6 +45584,8 @@
           "line_list",
           "collections",
           "documents",
+          "prices_given",
+          "prices_changed",
           "used_by",
           "taken_from"
         ],
@@ -56567,6 +56591,17 @@
             ],
             "title": "Duplicate Day"
           },
+          "known_again": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Known Again"
+          },
           "new_dates": {
             "additionalProperties": {
               "type": "string"
@@ -56598,6 +56633,7 @@
           "duplicate_of",
           "moments",
           "duplicate_day",
+          "known_again",
           "new_dates"
         ],
         "title": "OrderOut"
@@ -57579,6 +57615,82 @@
           "image_id"
         ],
         "title": "PictureStored"
+      },
+      "PlaceChoice": {
+        "properties": {
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position",
+            "description": "The slot, '': without one. null: any"
+          },
+          "copies": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copies"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PlaceChoice",
+        "description": "One of `choose` or `others`; `copies` may stay in it."
+      },
+      "PlaceChosen": {
+        "properties": {
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          }
+        },
+        "type": "object",
+        "required": [
+          "storage",
+          "position"
+        ],
+        "title": "PlaceChosen"
       },
       "PlaceOut": {
         "properties": {
@@ -60570,6 +60682,16 @@
           "price_points_removed": {
             "type": "integer",
             "title": "Price Points Removed"
+          },
+          "prices_restored": {
+            "type": "integer",
+            "title": "Prices Restored",
+            "description": "Copies that cost again what they cost before the import"
+          },
+          "prices_kept": {
+            "type": "integer",
+            "title": "Prices Kept",
+            "description": "Copies that were there before the import and keep the price it gave them"
           }
         },
         "type": "object",
@@ -60578,7 +60700,9 @@
           "deleted",
           "cards_removed",
           "kept_cards",
-          "price_points_removed"
+          "price_points_removed",
+          "prices_restored",
+          "prices_kept"
         ],
         "title": "PurchaseDeleted"
       },
@@ -65690,11 +65814,30 @@
                 "maxLength": 200
               },
               {
+                "items": {
+                  "$ref": "#/components/schemas/PlaceChoice"
+                },
+                "type": "array",
+                "maxItems": 20,
+                "minItems": 1
+              },
+              {
                 "type": "null"
               }
             ],
             "title": "Place",
-            "description": "Which of the copies that have a price are meant, if `choose` names several: those of this storage, '': those in none"
+            "description": "Which of the copies that have a price are meant, if `choose` or `others` names several: the entries of these, the first one's copies first. Or the name of one storage, '': those in none"
+          },
+          "place_too": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaceChoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One more place, after those that `place` named"
           },
           "refunded": {
             "anyOf": [
@@ -66467,15 +66610,25 @@
           },
           "choose": {
             "items": {
-              "$ref": "#/components/schemas/PlaceOut"
+              "$ref": "#/components/schemas/SpotOut"
             },
             "type": "array",
             "title": "Choose"
           },
+          "others": {
+            "items": {
+              "$ref": "#/components/schemas/SpotOut"
+            },
+            "type": "array",
+            "title": "Others"
+          },
           "place": {
             "anyOf": [
               {
-                "type": "string"
+                "items": {
+                  "$ref": "#/components/schemas/PlaceChosen"
+                },
+                "type": "array"
               },
               {
                 "type": "null"
@@ -66602,6 +66755,7 @@
           "unpriced",
           "places",
           "choose",
+          "others",
           "place",
           "similar",
           "added_copies",
@@ -71802,6 +71956,43 @@
           "player"
         ],
         "title": "SpawnToken"
+      },
+      "SpotOut": {
+        "properties": {
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          }
+        },
+        "type": "object",
+        "required": [
+          "storage",
+          "copies",
+          "position"
+        ],
+        "title": "SpotOut"
       },
       "StackChoice": {
         "properties": {

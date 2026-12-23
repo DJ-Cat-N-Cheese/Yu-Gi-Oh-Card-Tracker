@@ -72,7 +72,7 @@ export function savedWords(saves: Saves, mode: Draft["options"]["mode"] = "add")
 }
 
 /** The page asks about these in a place of their own, so the server's sentence is not repeated. */
-export const askedElsewhere = (reason: string): boolean => reason.endsWith(" is already recorded.") || reason.startsWith(AGAIN) || reason.startsWith("Say in which currency") || / (is|are) in [A-Z]{3}.*Enter the rate/.test(reason);
+export const askedElsewhere = (reason: string): boolean => reason.endsWith(" is already recorded.") || reason.startsWith(AGAIN) || reason.includes("had this order before") || reason.startsWith("Say in which currency") || / (is|are) in [A-Z]{3}.*Enter the rate/.test(reason);
 
 /** Parts of a long list. Only those with rows are offered. */
 export const PARTS = ["new", "more", "changed", "decide", "unread", "same", "left", "check", "saved"] as const;
@@ -170,6 +170,10 @@ export function foundWords(row: Pick<ImportRow, "there" | "found" | "places" | "
   if (isUnclear && over) return `${found}. Which ones are they?`;
   return row.similar > 0 ? `${found}, but ${number(row.similar)} with another condition, language or edition` : found;
 }
+
+/** Where one stack of a card lies. The slot is only named where the storage holds several. */
+export const spotWords = ({ storage, position }: Pick<ImportRow["choose"][number], "storage" | "position">): string =>
+  `${storage ?? "no storage"}${position === null ? "" : position === "" ? ", no slot" : `, slot ${position}`}`;
 
 /** What came instead of what the order names, what was not there, and the money that came back. For copies that are missing the money stands beside the row. */
 export function changeWords(row: Had & Pick<ImportRow, "was" | "added" | "note" | "not_received" | "refunded_on" | "quantity" | "unit_amount" | "currency">): string {

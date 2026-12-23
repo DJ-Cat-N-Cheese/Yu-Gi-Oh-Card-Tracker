@@ -57,7 +57,7 @@ def change_collection(collection: Collection, draft: Draft, plan: Plan) -> None:
     if mode in ("add", "prices_only"):  # first the copies that are there, so that what is added does not count among them
         for key, wanted in plan.stacks.items():
             _become(collection, stacks[key], wanted)
-        _add(collection, draft, [replace(p, row=p.row.part(p.added)) for p in rows if p.status in SAVED and p.added])
+        _add(collection, draft, [replace(p, row=p.row.part(p.added, p.there)) for p in rows if p.status in SAVED and p.added])
         return
     if mode == "subtract":
         for plan_row in rows:

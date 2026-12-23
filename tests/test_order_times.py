@@ -241,7 +241,9 @@ def test_an_order_whose_purchase_was_deleted_is_still_known(imports):  # noqa: F
     first = save(imports, read(imports, SENT, collection="main.json", arrived=True))
     imports.ledger.void(first.result["transaction_id"])
     view = read(imports, ARRIVED, collection="main.json", arrived=True)
-    assert view.plan.duplicate_of is None and "saved before" in view.plan.block_reason
+    assert view.plan.duplicate_of is None and view.draft.options.mode == "prices_only" and view.plan.saves.cards == 0
+    adds = imports.change(view.draft.id, DraftChange(options=OptionsInput(mode="add")))
+    assert "Its cards were kept. Say whether" in adds.plan.block_reason
 
 
 def test_an_order_saved_without_its_number_and_a_line_is_known_by_its_document(imports):  # noqa: F811
