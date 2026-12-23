@@ -404,6 +404,10 @@ test("copies from two slots can both be named for the new price", async ({ page 
   const first = rows(page).first();
   await expect(first).toContainText("Which ones are they?");
   await expectNoSidewaysScroll(page);
+  await page.route(`**/api/v1/imports/${id}/rows/*`, async (route) => { // the second press comes while the first is on its way
+    if (route.request().method() === "PATCH") await new Promise((done) => { setTimeout(done, 600); });
+    await route.fallback();
+  });
   await first.getByRole("button", { name: /those in Blue Binder, slot 1\/1/ }).click();
   await first.getByRole("button", { name: /those in Blue Binder, no slot/ }).click();
   await saveButton(page, "Fill in prices for 2 cards").click();
