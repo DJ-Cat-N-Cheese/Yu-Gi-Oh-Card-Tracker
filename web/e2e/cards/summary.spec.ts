@@ -110,10 +110,16 @@ test("moving quickly over the cards opens nothing, resting does, then the next c
   const boxes = await Promise.all([0, 1, 2].map(async (at) => (await tiles(page).nth(at).boundingBox())!));
   const [first, , last] = boxes.map(({ x, width }) => x + width / 2);
   const y = boxes[0]!.y + 80;
-  await page.mouse.move(first!, y);
-  await page.mouse.move(last!, y, { steps: 6 });
-  await page.mouse.move(2, 2);
-  await page.waitForTimeout(600);
+  await expect(async () => {
+    await page.evaluate(() => { (window as unknown as { opened: number }).opened = 0; });
+    const start = Date.now();
+    await page.mouse.move(first!, y);
+    await page.mouse.move(last!, y, { steps: 6 });
+    await page.mouse.move(2, 2);
+    const isQuick = Date.now() - start < 350; // a busy computer takes longer, and then the mouse did rest
+    await page.waitForTimeout(600);
+    expect(isQuick).toBe(true);
+  }).toPass();
   expect(await page.evaluate(() => (window as unknown as { opened: number }).opened)).toBe(0);
   await tiles(page).nth(1).hover();
   await expect(summary(page)).toBeVisible();
