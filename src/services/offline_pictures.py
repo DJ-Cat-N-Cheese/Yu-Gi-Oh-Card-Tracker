@@ -10,7 +10,7 @@ The pace: YGOPRODeck allows 20 questions a second to its API, but gives no numbe
 
 After a refusal or no answer it waits some minutes and goes on with the next picture. After several in a row it ends, and
 says why. A missing picture is no refusal: YGOPRODeck answers 404 for it (asked on 23 December 2026). After many of these in
-a row it asks for one that is known to be there. Only if that comes are the others really missing, and noted. Its refusals stop nothing else: prices and cards come from other addresses.
+a row it asks for up to three that did come before. Only if one comes are the others really missing, and noted. Its refusals stop nothing else: prices and cards come from other addresses.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import random
 import shutil
 from collections import deque
 from dataclasses import dataclass
@@ -44,6 +45,7 @@ LONGEST_WAIT = 3600  # a site that wants to be left alone for longer ends the ru
 NOT_THERE = "offline_pictures.json"  # in the folder of the sources: file names that no source has, and when that was seen
 LOOK_AGAIN = timedelta(days=21)
 MOST_MISSING = 20  # in a row, then it is checked whether the source still has any
+CONTROLS = 3  # so many that are known to have been there are asked for, until one comes
 
 
 class NotNow(Exception):
@@ -100,13 +102,13 @@ def _stored(folder: str) -> set:
 class Missing:
     todo: List[Wanted]
     not_available: int  # no source had them lately
-    known: Dict[str, str]  # by sort: the address of a picture that did come from there
+    known: Dict[str, List[str]]  # by sort: the addresses of pictures that did come from there
     has_lists: bool = True  # without the list of cards or sets nobody knows what is missing
 
 
 def _list(cards: List[Any], sets: List[Dict[str, Any]]) -> Missing:
     """What is missing, the small pictures first: they are on every page."""
-    known: Dict[str, str] = {}
+    known: Dict[str, List[str]] = {}
     unavailable = set()
     folder, gone = image_manager.images_dir, _not_there()
     here = _stored(folder)
@@ -120,12 +122,12 @@ def _list(cards: List[Any], sets: List[Dict[str, Any]]) -> Missing:
                 name = image_sync.image_filename(image.id, high)
                 sort = f"{source.key} {'large' if high else 'small'}"
                 if name in here:
-                    known.setdefault(sort, url)
+                    known.setdefault(sort, []).append(url)
                 elif name in gone:
                     unavailable.add(name)
                 else:
                     found[image.id] = Wanted(name, os.path.join(folder, name), url, LARGE if high else SMALL, source.pause + ANSWER_SECONDS,
-                                             lambda body, name=name, high=high: image_sync.store_picture(folder, name, body, high), sort)
+                                             lambda body, name=name, high=high, url=url: image_sync.store_picture(folder, name, body, high, url), sort)
     covers = []
     for one in set_pictures.without_picture(sets):
         path = image_manager.get_set_image_path(one.get("id") or one["code"])
@@ -220,13 +222,25 @@ class Download:
 
     async def _load(self, run: JobRun, client: Any, missing: Missing) -> None:
         todo, again, in_a_row = deque(missing.todo), set(), 0
-        known = dict(missing.known)
+        known = missing.known
         without: Dict[str, List[Tuple[str, bool]]] = {}  # by sort, since the last one that came: names, and whether to note them
 
         async def still_has(sort: str) -> bool:
-            # Rather one of the same sort. Without any, one of the same source.
-            url = known.get(sort) or next((url for other, url in known.items() if other.split()[0] == sort.split()[0]), None)
-            return await self._still_has(client, url)
+            """Whether one of some pictures that came from there before still comes. It waits after a refusal, as always."""
+            nonlocal in_a_row
+            # Rather those of the same sort. Without any, those of the same source.
+            urls = known.get(sort) or [url for other, some in known.items() if other.split()[0] == sort.split()[0] for url in some]
+            for url in random.sample(urls, min(CONTROLS, len(urls))):  # others each time: one of them may be gone for good
+                while isinstance(response := await self._ask(client, url), Trouble):
+                    in_a_row += 1
+                    await self._wait(run, response, in_a_row)
+                if response is None:
+                    return False
+                in_a_row = 0
+                if isinstance(response, image_sync.HttpResponse) and response.status == 200 \
+                        and await io_bound(image_sync.image_info, response.body) is not None:
+                    return True
+            return False
 
         async def really_missing(sort: str) -> None:
             await io_bound(_note_not_there, [name for name, noted in without.pop(sort, []) if noted])
@@ -253,7 +267,7 @@ class Download:
             run.counts["without" if result == "unreadable" else result] += 1
             run.done += 1
             if result == "loaded":
-                known[one.sort] = one.url
+                known.setdefault(one.sort, []).append(one.url)
                 await really_missing(one.sort)
             elif result != "there":
                 row = without.setdefault(one.sort, [])
@@ -268,14 +282,6 @@ class Download:
         for sort in [sort for sort in without if not self._stop.is_set()]:
             if await still_has(sort):
                 await really_missing(sort)
-
-    async def _still_has(self, client: Any, url: Optional[str]) -> bool:
-        """Whether a picture that came from there before still comes."""
-        if url is None:
-            return False
-        response = await self._ask(client, url)
-        return isinstance(response, image_sync.HttpResponse) and response.status == 200 \
-            and await io_bound(image_sync.image_info, response.body) is not None
 
     async def _wait(self, run: JobRun, trouble: Trouble, in_a_row: int) -> None:
         waits = WAITS[trouble.kind]

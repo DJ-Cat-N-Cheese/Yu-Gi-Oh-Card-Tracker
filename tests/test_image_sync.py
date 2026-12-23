@@ -926,6 +926,19 @@ def test_views_on_demand_downloads_are_checked_and_polite(tmp_path, monkeypatch)
     assert asyncio.run(manager.ensure_image(6, "https://example.org/broken.jpg")) is None
 
 
+def test_only_a_picture_that_the_owner_linked_may_be_tiny(tmp_path, monkeypatch):
+    from src.services.ygo_api import ygo_service
+
+    own = {"id": 900000001, "card_images": [{"id": 900000002}]}
+    doc = {"languages": {"en": {"cards": {"900000001": {"card": own}, "5": {"fields": {"name": "Changed"}}}}}}
+    monkeypatch.setattr(ygo_service, "overlay", SimpleNamespace(load_with_fallback=lambda: (doc, None)))
+    tiny = picture(size=(40, 58))
+    keep = lambda number, url: image_sync.store_picture(str(tmp_path), f"{number}.jpg", tiny, False, url)  # noqa: E731
+    assert not keep(5, f"{YGO}/cards_small/5.jpg") and not keep(6, "https://ms.yugipedia.com/a.png")
+    assert keep(900000001, "https://example.org/a.jpg") and keep(900000002, "https://ms.yugipedia.com/a.png")
+    assert sorted(one.name for one in tmp_path.iterdir()) == ["900000001.jpg", "900000002.jpg"]
+
+
 def test_a_picture_without_a_number_does_not_stop_the_others(tmp_path, monkeypatch, caplog):
     """An old scan had no picture number; the whole page of pictures was given up."""
     from src.services.image_manager import ImageManager

@@ -168,6 +168,29 @@ for (const [width, height] of [[460, 360], [700, 480], [720, 700]] as const) {
   }
 }
 
+test("while selecting, a press on the summary over the card ticks it once", async ({ page }) => {
+  test.skip(isPhone(page), "a mouse");
+  await ownCollection(page, "Press ticks", [WIZARD]);
+  await openSignedIn(page, "/cards");
+  await page.locator("main").getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Select several" }).click();
+  await page.setViewportSize({ width: 460, height: 360 });
+  const card = tiles(page).first();
+  await expect(async () => {
+    await page.mouse.move(2, 2);
+    await card.evaluate((one) => one.scrollIntoView({ block: "center", behavior: "instant" }));
+    const box = (await card.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await expect(summary(page)).toBeVisible({ timeout: 1500 });
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(([left, top]) => !!document.elementFromPoint(left!, top!)?.closest(".card-summary"), [x, y])).toBe(true);
+  }).toPass({ timeout: 15_000 });
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(card.locator("input").first()).toBeChecked();
+});
+
 test("moving quickly over the cards opens nothing, resting does, then the next comes at once; the texts are asked for once", async ({ page }) => {
   test.skip(isPhone(page), "a mouse");
   let asked = 0;

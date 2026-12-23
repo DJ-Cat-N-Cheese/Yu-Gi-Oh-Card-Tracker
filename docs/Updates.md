@@ -60,8 +60,8 @@ that was missed cannot be fetched again: the files only exist for one day.
   1 GB more free space than that, and asks for one picture at a time with the usual pause, so it takes hours. After a refusal it
   waits 5 to 30 minutes, and ends after the fifth in a row. Stopped or interrupted, also by a restart, it goes on with
   the next press. What a source does not have is counted as not available and asked for again after three weeks
-  (`data/sources/offline_pictures.json`). After 20 of these in a row it asks for a picture that did come before; if that
-  does not come either, it ends and notes nothing.
+  (`data/sources/offline_pictures.json`). After 20 of these in a row it asks for up to three pictures that did come before; if
+  none of them comes either, it ends and notes nothing.
 - **Structure and starter decks** and what is in each opened one are kept in `data/sources/decks.json`. They show at once,
   also without a connection, and are asked for again in the background when somebody opens them after a week.
 - **A site that does not answer holds no page.** A missing picture is waited for 2.5 seconds; its download goes on. After two

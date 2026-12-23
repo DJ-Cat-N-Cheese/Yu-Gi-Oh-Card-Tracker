@@ -17,6 +17,9 @@ const NEXT_MS = 100;
 const LEAVE_MS = 250;
 const PRESS_PX = 6; // a hand is never quite still
 
+/** The card itself: it opens the card, or ticks it. Never what adds, takes out or moves copies. */
+const OPENS = "a.tile-open, label.tile-open, a[data-card], [data-opens]";
+
 /** What a page of the collection says about a card. */
 const inCollection = loadLater(() => import("./CollectionWords"));
 
@@ -108,7 +111,10 @@ export function CardSummaries({ library, renderWords, prices = true, copiesOf, c
     done.current = near.current?.element;
     hide();
   };
-  /** A plain press where the summary lies over its own card is meant for the card. Marking text, or ending that, is not. */
+  /**
+   * A plain press where the summary lies over its own card is meant for the card, never for a small button that nobody
+   * sees there. Marking text, or ending that, is not.
+   */
   const through = (event: ReactMouseEvent<HTMLElement>) => {
     event.stopPropagation();
     const { clientX: x, clientY: y, currentTarget: summary } = event;
@@ -116,12 +122,13 @@ export function CardSummaries({ library, renderWords, prices = true, copiesOf, c
     const card = open.current?.closest("li") ?? open.current;
     if (!card || !from || from.hadMarks || !getSelection()!.isCollapsed || Math.hypot(x - from.x, y - from.y) > PRESS_PX) return;
     const below = document.elementsFromPoint(x, y).find((one) => !summary.contains(one));
-    if (!below || !card.contains(below)) return;
+    const opens = card.matches(OPENS) ? card : card.querySelector(OPENS);
+    if (!below || !card.contains(below) || !opens) return;
     done.current = open.current;
     near.current = undefined;
     hide();
     const { ctrlKey, metaKey, shiftKey, altKey } = event;
-    below.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window, detail: 1, clientX: x, clientY: y, ctrlKey, metaKey, shiftKey, altKey }));
+    opens.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window, detail: 1, clientX: x, clientY: y, ctrlKey, metaKey, shiftKey, altKey }));
   };
   const focus = ({ target }: FocusEvent) => {
     // Closing the window of a card puts the keyboard back on it, which is not asking for the same again.

@@ -344,14 +344,28 @@ def write_image(images_dir: str, filename: str, data: bytes, replace: bool = Fal
     return True
 
 
-LEAST_WIDTH = 100  # the smallest picture a source has is 168 wide
+LEAST_WIDTH = 100  # the pictures that the sources of the catalog have are wider
 
 
-def store_picture(images_dir: str, filename: str, body: bytes, high: bool) -> bool:
+def _is_linked(image_id: int, url: str) -> bool:
+    """The owner chose this address, for a card of their own: any size is right."""
+    from src.services.sources import SourceClient
+    from src.services.ygo_api import ygo_service
+
+    try:
+        SourceClient.source_for(url)
+    except ValueError:
+        return True
+    doc, _ = ygo_service.overlay.load_with_fallback()
+    own = (entry.get("card") for cards in doc["languages"].values() for entry in (cards.get("cards") or {}).values())
+    return any(image_id in (card.get("id"), *(image.get("id") for image in card.get("card_images") or [])) for card in own if card)
+
+
+def store_picture(images_dir: str, filename: str, body: bytes, high: bool, url: str) -> bool:
     """Keep a downloaded card picture as the pages show it: JPEG, the small one not too wide. False: it is not a
-    complete picture, or too small to be a card."""
+    complete picture, or too small to be a card of the catalog."""
     info = image_info(body) if len(body) <= MAX_IMAGE_BYTES else None
-    if info is None or info[1] < LEAST_WIDTH:
+    if info is None or info[1] < LEAST_WIDTH and not _is_linked(validate_image_filename(filename)[0], url):
         return False
     width = None if high else NORMAL_WIDTH  # some sources only have the original
     fits = info[0] == "JPEG" and (width is None or info[1] <= width)
@@ -382,7 +396,7 @@ async def fetch_images(images_dir: str, url_map: Mapping[int, str], high: bool,
         try:
             filename = image_filename(image_id, high)
             response = await fetcher.get(url)
-            ok = response.status == 200 and await io_bound(store_picture, images_dir, filename, response.body, high)
+            ok = response.status == 200 and await io_bound(store_picture, images_dir, filename, response.body, high, url)
             if not ok:
                 logger.warning("Image %s from %s: HTTP %s, not a complete image of a card", image_id, url, response.status)
         except Exception as exc:  # one bad image must not stop the page

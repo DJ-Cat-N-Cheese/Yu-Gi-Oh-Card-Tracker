@@ -201,7 +201,7 @@ def test_a_source_that_has_nothing_any_more_ends_it_and_nothing_is_noted(world, 
     world.on_ask = lambda url: world.answers.update({name: nothing for name in [*ALL, *world.answers]}) if len(world.asked) > 3 else None
     job = run(world)
     assert job.state == "failed" and "YGOPRODeck had none of the last 5 pictures" in job.error and world.waits == []
-    assert len(world.asked) == 3 + 5 + 1  # that one more is a picture that came before
+    assert len(world.asked) == 3 + 5 + 3  # the last ones are pictures that came before
     assert (size()["pictures"], size()["not_available"]) == (before - 3, 0)
 
 
@@ -211,6 +211,26 @@ def test_many_that_are_really_missing_do_not_stop_it(world, monkeypatch):
     job = run(world)
     assert (job.state, dict(job.counts)) == ("done", {"loaded": 6, "without": 13}), job.error
     assert (size()["pictures"], size()["not_available"]) == (0, 13)
+
+
+def test_one_known_picture_that_is_gone_does_not_stop_every_run(world, monkeypatch):
+    many(world, monkeypatch, 12)
+    for number in (1, 2, 3):
+        (world.tmp / "images" / f"{number}.jpg").write_bytes(b"here")
+    world.answers.update({"cards_small/1.jpg": status(404), "cards_small/2.jpg": status(404)})
+    job = run(world)
+    assert (job.state, job.counts["without"], size()["not_available"]) == ("done", 12, 12), job.error
+
+
+@pytest.mark.parametrize("number", [12, 3])  # after many in a row, and at the end
+def test_a_refusal_of_the_known_picture_is_a_refusal(world, monkeypatch, number):
+    many(world, monkeypatch, number)
+    monkeypatch.setattr(offline_pictures, "CONTROLS", 1)
+    refused = {name: [picture(), status(503), *[picture()] * 9] for name in ALL}
+    world.answers.update(refused)
+    job = run(world)
+    assert (job.state, job.counts["without"], size()["not_available"]) == ("done", number, number), job.error
+    assert world.waits and set(world.waits) == {300}
 
 
 def test_a_picture_that_is_somewhere_else_is_left_out_without_waiting(world):
