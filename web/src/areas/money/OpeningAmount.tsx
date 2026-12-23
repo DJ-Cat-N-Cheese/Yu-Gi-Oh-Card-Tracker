@@ -13,6 +13,7 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { fieldsReady } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
+import { useTellBusy } from "../../ui/useTellBusy";
 import { reasonOf, type ResultLine, sayMoney, type Schemas } from "./data";
 import { amount, copies, lineWords, textOf } from "./words";
 
@@ -68,7 +69,7 @@ function Form({ id, totals: now, collection: opened, onBusy, onDone }: { id: str
     onNotSaved: () => void refetch(),
   });
   const { busy } = change;
-  useEffect(() => onBusy(busy), [busy, onBusy]);
+  useTellBusy(busy, onBusy);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!fieldsReady(event.currentTarget, [paid, since])) return;

@@ -274,6 +274,8 @@ class EntryDetail(EntryRow):
     line_list: List[LineDetail]
     collections: List[str]
     documents: List[str] = Field(description="Names of the PDFs, in the order of `GET /money/entries/{id}/documents/{number}`, counted from 0")
+    prices_given: int = Field(description="Purchases: copies that were in the collection before its import and still have the price it gave them; `DELETE /purchases/{id}?restore_prices=true` takes it back")
+    prices_changed: int = Field(description="Purchases: the same, but their price was changed since, so it stays")
     used_by: List[UseOut] = Field(description="Sales, losses and openings with copies of this purchase")
     taken_from: List[str] = Field(description="Sales and losses: what stays as it is if only this entry is changed or deleted")
 
@@ -297,7 +299,7 @@ class EntryDetail(EntryRow):
             stated_total=money(entry.stated), stated_difference=None if entry.stated is None else money(entry.stated - entry.known),
             refunded=money(entry.refunded),
             line_list=[LineDetail.of(line, entry.currency, entry.changes) for line in entry.lines], collections=entry.collections,
-            documents=[shown_name(name, entry.id) for name in entry.documents], used_by=[UseOut.of(use) for use in uses], taken_from=taken_from)
+            documents=[shown_name(name, entry.id) for name in entry.documents], prices_given=entry.prices_given, prices_changed=entry.prices_changed, used_by=[UseOut.of(use) for use in uses], taken_from=taken_from)
 
 
 class EntryChange(ChangeOut):

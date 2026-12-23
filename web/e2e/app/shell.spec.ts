@@ -20,13 +20,17 @@ test("every place opens at its address, without errors or requests to other site
   page.on("response", (answer) => answer.status() >= 400 && !(answer.status() === 404 && noPicture.test(answer.url())) && problems.push(`${answer.status()} ${answer.url()}`));
   page.on("pageerror", (error) => !cutOff.test(String(error)) && problems.push(String(error)));
   page.on("request", (request) => !/^(data|blob):/.test(request.url()) && !request.url().startsWith(baseURL ?? "?") && problems.push(request.url()));
+  // The same of a file: only if the browser itself broke it off, and not if the server gave no file.
+  const brokenOff = new Set<string>();
+  page.on("requestfailed", (request) => /cancell?ed|aborted/i.test(request.failure()?.errorText ?? "") && brokenOff.add(request.url()));
+  const isBrokenOff = (problem: string) => brokenOff.has(/Unable to preload CSS for (\S+)$/.exec(problem)?.[1] ?? "");
   await openSignedIn(page, "/");
   for (const [address, title] of PLACES) {
     await page.goto(address);
     await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
     await expect(page).toHaveTitle(`${title} - OpenYuGi`);
   }
-  expect(problems).toEqual([]);
+  expect(problems.filter((problem) => !isBrokenOff(problem))).toEqual([]);
 });
 
 test("the menu leads everywhere", async ({ page }) => {

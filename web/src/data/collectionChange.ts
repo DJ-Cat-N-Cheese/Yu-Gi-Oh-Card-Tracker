@@ -119,6 +119,16 @@ export function patched(collection: Collection, change: CollectionChange): Colle
  */
 const taken = new WeakMap<QueryClient, Map<string, { steps: Set<string>; at: string; heard: Set<string> }>>();
 
+/** What a page shows on top of what is loaded until its own changes are answered. It has to be off while a change is put in. */
+export interface OnTop {
+  file: string;
+  off: (change: CollectionChange) => void;
+  on: () => void;
+}
+const onTop = new Set<OnTop>();
+export const showOnTop = (top: OnTop): void => void onTop.add(top);
+export const nothingOnTop = (top: OnTop): void => void onTop.delete(top);
+
 /**
  * Brings what is loaded to the state after `change`, whoever made it. The same change may arrive twice, as the answer
  * and as news, and the second time others may already have come after it.
@@ -127,6 +137,13 @@ const taken = new WeakMap<QueryClient, Map<string, { steps: Set<string>; at: str
  * once more. Only the server knows whether it is that or the same change made again, so the collection is loaded.
  */
 export function takeCollectionChange(client: QueryClient, change: CollectionChange): void {
+  const tops = [...onTop].filter(({ file }) => file === change.file);
+  for (const top of tops.toReversed()) top.off(change);
+  putIn(client, change);
+  for (const top of tops) top.on();
+}
+
+function putIn(client: QueryClient, change: CollectionChange): void {
   const queryKey = collectionKey(change.file);
   const loaded = client.getQueryState<Collection>(queryKey);
   const files = taken.get(client) ?? new Map<string, { steps: Set<string>; at: string; heard: Set<string> }>();

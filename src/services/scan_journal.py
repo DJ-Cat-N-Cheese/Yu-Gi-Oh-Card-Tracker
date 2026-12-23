@@ -14,7 +14,7 @@ import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from src.core import stack_origin
 from src.core.actor_context import get_current_actor
@@ -37,6 +37,8 @@ class Undo:
 
 
 _PRINTING = ("variant_id", "set_code", "rarity", "language", "first_edition", "image_id")
+Moves = Tuple[Dict[str, Optional[str]], List[str]]
+_known: ContextVar[Optional[Tuple[str, Moves]]] = ContextVar("known_moves", default=None)
 _undoing: ContextVar[Optional[Undo]] = ContextVar("undoing_scans", default=None)
 _unwritten: Dict[str, List[str]] = {}  # lines a journal could not take, for the next try
 
@@ -57,11 +59,23 @@ def undoing(change: Optional[str], failed: Optional[Undo] = None) -> Iterator[Un
         _undoing.reset(token)
 
 
+@contextmanager
+def known(filename: str, moves: Optional[Moves]) -> Iterator[None]:
+    """A save of this file in the block does a recorded change again: ``moves`` is what :func:`stack_origin.moves` said when it was
+    recorded. From the save itself it cannot be told any more. ``None``: it was not recorded."""
+    token = _known.set((filename, moves) if moves else None)
+    try:
+        yield
+    finally:
+        _known.reset(token)
+
+
 def collection_changed(collections: str, filename: str, collection: Any, base: Optional[dict], saved: SavedChange) -> None:
     if not _has_scans(collections):
         return
     before, after = (saved.before or {}).get("entries", {}), saved.after["entries"]
-    moved, unclear = stack_origin.moves(collection, base and base["entries"], before, after)
+    said = _known.get()
+    moved, unclear = said[1] if said and said[0] == filename else stack_origin.moves(collection, base and base["entries"], before, after)
     undo = _undoing.get()
     if saved.revision == saved.previous_revision and not moved and not unclear and undo is None:
         return
@@ -90,9 +104,21 @@ def collection_back(collections: str, filename: str, revision: Optional[str], de
 
 
 def collection_renamed(collections: str, old_name: str, new_name: str, old_revision: Optional[str],
-                       revision: Optional[str]) -> None:
-    if _has_scans(collections):
-        _note(collections, old_name, old_revision, revision, audit.current_correlation_id(), renamed_to=new_name)
+                       revision: Optional[str], line: Optional[str] = None) -> None:
+    """``line``: the id for it. Told a second time after a stop, it is not noted twice."""
+    if _has_scans(collections) and not (line and _is_noted(collections, line)):
+        _note(collections, old_name, old_revision, revision, audit.current_correlation_id(), renamed_to=new_name, **({"id": line} if line else {}))
+
+
+def _is_noted(collections: str, line: str) -> bool:
+    for name in (JOURNAL, _AT_WORK):
+        try:
+            with open(os.path.join(_folder(collections), name), "rb") as file:
+                if line.encode() in file.read():
+                    return True
+        except FileNotFoundError:
+            pass
+    return False
 
 
 def _folder(collections: str) -> str:

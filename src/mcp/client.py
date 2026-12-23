@@ -91,6 +91,7 @@ NEXT = {
     "busy": "nothing was saved; try again in a few seconds.",
     "stack_changed": "the number of copies changed meanwhile. Read it again (collection_list_cards), then decide.",
     "unreadable_source": "ask for the file in another form, for example CSV or the order as text.",
+    "unknown_printing": "take one of current.printings, or ask the user. Only if the user has this card in hand, send not_in_catalog = true.",
     "validation_failed": "correct the named field; info_describe_route shows what the route takes.",
     "not_saved": "nothing was saved. Tell the user the reason, for example a full disk.",
     "save_conflict": "show the user both sides; to keep the edits, answer with overwrite = current.answer.",

@@ -175,13 +175,13 @@ def test_what_is_said_for_all_completes_a_card_only_if_its_picture_supports_it(s
 
 def test_one_answer_about_the_edition_settles_every_card_that_waits_for_it(scanner):
     for card in (seen("a", card_id=2, **HINT), seen("b", card_id=2, **HINT), seen("c", card_id=2, reason="rarity", rarity=value(None), first_edition=HINT["first_edition"])):
-        scanner.scan(shows(card))
+        scanner.scan(shows(card), began="laid")
     assert scanner.session.counts()["asks_edition"] == 3
     scanner.session.update_settings(FIRST)
     assert waiting(scanner) == {"a": ("ready", "edition", True), "b": ("ready", "edition", True), "c": ("needs_review", "rarity", True)}
     assert scanner.session.item("c").open_parts == ["rarity"]
     assert scanner.session.counts()["asks_edition"] == 0
-    scanner.scan(shows(seen("d", card_id=2, **HINT)))
+    scanner.scan(shows(seen("d", card_id=2, **HINT)), began="laid")
     assert waiting(scanner)["d"] == ("ready", None, True)
 
 
@@ -742,7 +742,7 @@ def test_clearing_can_be_undone_however_many_cards_follow(scanner, monkeypatch):
     scanner.scan(shows(seen("a")))
     _, undo_id = session.clear()
     for number in range(6):
-        scanner.scan(shows(seen(f"b{number}")))
+        scanner.scan(shows(seen(f"b{number}")), began="laid")
     assert [step["summary"].split()[0] for step in session.undo_list()] == ["Scanned"] * 3 + ["Cleared"]
     session.undo(undo_id)
     assert session.item("a").state == "ready"
@@ -767,13 +767,13 @@ def test_no_picture_stays_when_its_card_has_left(scanner, monkeypatch):
     monkeypatch.setattr(module, "KEPT_FINISHED_CARDS", 3)
     session = scanner.session
     for number in range(8):
-        scanner.scan(shows(seen(f"a{number}")))
+        scanner.scan(shows(seen(f"a{number}")), began="laid")
     session.mark_saved([i.id for i in session.ready()], "op", "main.json")
     session.pictures_stored({i.id: PictureKept() for i in session.pictures_due()}, session.pictures_due())
     session.clear()
     monkeypatch.setattr(module, "KEPT_UNDO", 2)
     for number in range(2):
-        scanner.scan(shows(seen(f"b{number}")))
+        scanner.scan(shows(seen(f"b{number}")), began="laid")
     left = ["a5.card.jpg", "a6.card.jpg", "a7.card.jpg", "b0.card.jpg", "b0.jpg", "b1.card.jpg", "b1.jpg"]
     assert sorted(os.listdir(session.frames)) == left
     session.remove(["b0"])
@@ -902,7 +902,7 @@ def test_after_a_restart_the_scanner_knows_the_card_on_the_table(scanner, then):
 def test_undo_in_a_message_means_its_own_change(scanner):
     scanner.scan(shows(seen("a")))
     removed, undo_id = scanner.session.clear()
-    scanner.scan(shows(seen("b")))  # scanned while the message still stands there
+    scanner.scan(shows(seen("b")), began="laid")  # scanned while the message still stands there
     scanner.session.undo(undo_id)
     assert removed == 1 and [i.id for i in scanner.items("ready")] == ["b", "a"]
     assert scanner.session.clear()[1] and scanner.session.clear() == (0, None)

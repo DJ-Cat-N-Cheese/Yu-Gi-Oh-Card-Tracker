@@ -41,8 +41,11 @@ export interface Given {
   forAll?: boolean;
 }
 
-/** Answers one card, or several equal ones with the same words: then all or none. `inWindow`: that says it once nothing more is open. */
-export function useAnswer(onDone: (ids: string[], given: Given) => void, onNotSaved?: (error: unknown) => void, inWindow = false) {
+/**
+ * Answers one card, or several equal ones with the same words: then all or none. `inWindow`: that says it once nothing more is open.
+ * `onAsked`: the answer made it the same as the card beside it, so now it is asked whether it is one more copy.
+ */
+export function useAnswer(onDone: (ids: string[], given: Given) => void, onAsked: () => void, onNotSaved?: (error: unknown) => void, inWindow = false) {
   const client = useQueryClient();
   return useStep({
     send: async ({ items, answer: { quantity, ...answer }, forAll = false }: Given, once) => {
@@ -60,7 +63,10 @@ export function useAnswer(onDone: (ids: string[], given: Given) => void, onNotSa
       const answered = saved?.items[0];
       const what = items.length > 1 ? `${cardsOf(items.length)} answered` : [nameOf(answered ?? items[0]!), answered?.set_code, answered?.rarity, typeof first === "boolean" && `${first ? "1st Edition" : "Unlimited"}${forAll ? " for all" : ""}`].filter(Boolean).join(", ");
       sayStep(client, what, answered?.undo_id, inWindow && answered?.state === "ready");
-      onDone(items.map(({ id }) => id), given);
+      const open = new Set(saved?.items.filter(({ state }) => state === "needs_review").map(({ id }) => id));
+      const done = items.map(({ id }) => id).filter((id) => !open.has(id));
+      if (open.size > 0) onAsked();
+      if (done.length > 0) onDone(done, given);
     },
   });
 }

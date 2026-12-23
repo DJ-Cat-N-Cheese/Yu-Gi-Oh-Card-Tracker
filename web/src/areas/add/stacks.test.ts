@@ -4,9 +4,9 @@ import type { components } from "../../api/schema";
 import { idOfPrinting } from "../../data/library";
 import { EMPTY_FILTER } from "../../data/query/filter";
 import { type TestStack, testLibrary } from "../../data/testLibrary";
-import { addedOf, forgetAdded, rememberAdded } from "./added";
+import { addedOf, forgetAdded, noteOut, rememberAdded, takeOuts } from "./added";
 import { addOperation, onePerPrinting } from "./copies";
-import { type Coming, onItsWay, passes, sourcesOf, sourceToTake } from "./stacks";
+import { type Coming, kindOfStack, onItsWay, passes, printingOfKind, sourcesOf, sourceToTake } from "./stacks";
 import { addStep, joined, stepWords, takeStep } from "./useAddCopies";
 
 const CARDS = [{ id: 1, name: "Azure", images: [1], printings: [{ code: "AB-EN001", rarity: "Common" }, { code: "AB-EN001", rarity: "Rare" }] }];
@@ -79,4 +79,29 @@ test("the filters for copies say which kinds the minus means; the empty name is 
   }
   expect([passes(loose!, { ...EMPTY_FILTER, storages: [""] }), passes(blue!, { ...EMPTY_FILTER, languages: ["DE"] })]).toEqual([true, false]);
   expect(onItsWay([{ kind: blue!, copies: 2 }, { kind: loose!, copies: 5 }, { kind: blue!, copies: -1 }], blue!)).toBe(1);
+});
+
+test("two artworks with the same code and rarity are two printings", () => {
+  const cards = [{ id: 1, name: "Azure", images: [1, 9], printings: [{ code: "AB-EN001", rarity: "Common", image: 1 }, { code: "AB-EN001", rarity: "Common", image: 9 }] }];
+  const library = testLibrary(cards, [stack({ image: 9 }), stack({ image: 1 }), stack({ image: null, condition: "Played" })]);
+  const found = [0, 1, 2].map((one) => library.printings.image[printingOfKind(library, kindOfStack(library, one))!]);
+  expect(found).toEqual([9, 1, 1]);
+  expect(printingOfKind(library, { ...kindOfStack(library, 0), set_code: "XX-EN001" })).toBeUndefined();
+});
+
+test("a language in small letters, as older files have it, is the same for a filter and for the new copies", () => {
+  const { source } = ask([stack({ language: "en" }), stack({ condition: "Played" })]);
+  expect(source).toMatchObject({ kind: { language: "en" }, fits: true });
+  expect(passes(source!.kind, { ...EMPTY_FILTER, languages: ["EN"] })).toBe(true);
+  expect(passes(source!.kind, { ...EMPTY_FILTER, languages: ["DE"] })).toBe(false);
+});
+
+test("putting copies back undoes the changes that took out just those", () => {
+  // The first was undone since: there were three again.
+  for (const [id, from, to] of [["a", 1, 0], ["b", 3, 1], ["c", 1, 0]] as const) noteOut("a.json", "s", { id, from, to });
+  expect(takeOuts("a.json", "s", 2)).toBeUndefined();
+  expect(takeOuts("a.json", "s", 4)).toBeUndefined();
+  expect(takeOuts("b.json", "s", 1)).toBeUndefined();
+  expect(takeOuts("a.json", "s", 3)?.map(({ id }) => id)).toEqual(["b", "c"]);
+  expect(takeOuts("a.json", "s", 3)).toBeUndefined(); // only once
 });

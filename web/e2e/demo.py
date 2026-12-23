@@ -49,8 +49,18 @@ def _picture(path: Path, number: int) -> None:
     picture.save(path, quality=80)
 
 
+def _card_back(path: Path) -> None:
+    """An invented one. Without it the app fetches the real one, which belongs neither into a test nor into a guide."""
+    picture = Image.new("RGB", (536, 782), (48, 36, 84))
+    draw = ImageDraw.Draw(picture)
+    for ring in range(9, 0, -1):
+        draw.ellipse((268 - ring * 28, 391 - ring * 38, 268 + ring * 28, 391 + ring * 38), fill=(92, 70, 150) if ring % 2 else (62, 47, 108))
+    draw.rounded_rectangle((10, 10, 525, 771), 22, outline=(244, 236, 214), width=12)
+    picture.save(path, quality=82)
+
+
 def write_demo_data(data: Path, cards: int) -> None:
-    for folder in ("db", "collections", "prices", "images"):
+    for folder in ("db", "collections", "prices", "images", "img"):
         (data / folder).mkdir(parents=True, exist_ok=True)
     catalog = [_card(number) for number in range(1, cards + 1)]
 
@@ -73,6 +83,7 @@ def write_demo_data(data: Path, cards: int) -> None:
     start = date(2026, 10, 1)
     days = [day.isoformat() for number in range((date.today() - start).days + 1) if (day := start + timedelta(days=number)).weekday() < 5]
     write("prices/rates.json", {"schema_version": 2, "complete": True, "days": days, "per_eur": {name: [value] * len(days) for name, value in RATES.items()}})
+    _card_back(data / "img" / "card_back.jpg")
     for number in range(1, PICTURES + 1):
         _picture(data / "images" / f"{1000 + number}.jpg", number)
     # The rest shares these pictures. A card without one shows its name, which the tests also need: every 40th.

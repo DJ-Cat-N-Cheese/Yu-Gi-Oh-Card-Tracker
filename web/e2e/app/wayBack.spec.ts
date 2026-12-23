@@ -48,9 +48,12 @@ test("from a set to a card, copies added, another printing: one press leads back
   await page.locator("#content a[href^='/sets/']").first().click();
   await expect(page.getByRole("searchbox", { name: "Search this set" })).toBeVisible();
   const set = (await page.locator("#content h1").textContent())!;
+  const first = tiles(page).first().locator("a.tile-open");
+  const firstByCode = (await first.getAttribute("href"))!;
   await page.getByRole("button", { name: "Sort: Set code" }).click();
   await page.getByRole("menu").getByText("Name", { exact: true }).click();
   await expect(page).toHaveURL(/sort=name/);
+  await expect(first).not.toHaveAttribute("href", firstByCode); // the wall itself may follow later than the address
   await expect(tiles(page).nth(5)).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 700));
   await expect.poll(() => scrolled(page)).toBeGreaterThan(300);
@@ -76,6 +79,7 @@ test("from a set to a card, copies added, another printing: one press leads back
 });
 
 test("from the collection with many cards: the same place, search and choice are there at once", async ({ page }) => {
+  test.slow();
   await ownCollection(page, "Way of cards", [WIZARD]);
   await openSignedIn(page, "/cards?owned=all&view=printings");
   await expect(tiles(page).first()).toBeVisible();
@@ -100,7 +104,7 @@ test("from the collection with many cards: the same place, search and choice are
   await way.click();
   await expect(page).toHaveURL(address);
   await expect(page.locator(`#content a[href="${href}"]`).first()).toBeInViewport();
-  await expect.poll(() => page.evaluate(() => (window as unknown as { seenPlaces: number[] }).seenPlaces.length)).toBe(20);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { seenPlaces: number[] }).seenPlaces.length), { timeout: 60_000 }).toBe(20); // WebKit on a busy computer may draw one a second
   const places = await page.evaluate(() => (window as unknown as { seenPlaces: number[] }).seenPlaces);
   expect(Math.max(...places.map((one) => Math.abs(one - place)))).toBeLessThan(5);
   await expect(tiles(page).filter({ has: page.locator(`a[href="${href}"]`) })).toContainText("1 copy");

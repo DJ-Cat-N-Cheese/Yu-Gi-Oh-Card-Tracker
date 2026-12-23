@@ -12,11 +12,13 @@ import re
 import statistics
 import unicodedata
 from collections import defaultdict
+from contextlib import nullcontext
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from pydantic import BaseModel, ConfigDict
 
+from src.services import operations
 from src.services.ledger.service import ConflictError, Draft, LedgerService, NotFoundError, Outcome
 from src.services.order_times import days_in_transit, days_until_sent
 
@@ -194,8 +196,8 @@ class Sellers:
             draft.put(KIND, seller_id(platform, name), Said(platform=platform, names=sorted(names), same=True, shown=name))
             return {"id": seller_id(platform, name), "name": name}
 
-        return self.ledger.run("join sellers", change, summary=lambda r: f"Joined the names of the seller {r['name']}", request_id=request_id,
-                               payload=[sorted(ids), shown], entity="seller")
+        return self._say("join sellers", change, summary=lambda r: f"Joined the names of the seller {r['name']}", request_id=request_id,
+                         payload=[sorted(ids), shown], entity="seller")
 
     def apart(self, ids: Sequence[str], *, request_id: Optional[str] = None) -> Outcome:
         """These are not the same, although they are written alike: they are not offered again."""
@@ -205,8 +207,8 @@ class Sellers:
             draft.put(KIND, "not-" + seller_id(platform, "\0".join(names)), Said(platform=platform, names=names, same=False))
             return {"id": sellers[0].id, "name": sellers[0].name}
 
-        return self.ledger.run("different sellers", change, summary=lambda r: f"{r['name']} and another name are different sellers",
-                               request_id=request_id, payload=sorted(ids), entity="seller")
+        return self._say("different sellers", change, summary=lambda r: f"{r['name']} and another name are different sellers",
+                         request_id=request_id, payload=sorted(ids), entity="seller")
 
     def separate(self, wanted: str, *, request_id: Optional[str] = None) -> Outcome:
         """Take a join apart again. Its names are then offered once more."""
@@ -220,8 +222,14 @@ class Sellers:
                 draft.remove(KIND, key)
             return {"id": seller.id, "name": seller.name}
 
-        return self.ledger.run("separate sellers", change, summary=lambda r: f"Separated the names of the seller {r['name']}",
-                               request_id=request_id, payload=wanted, entity="seller")
+        return self._say("separate sellers", change, summary=lambda r: f"Separated the names of the seller {r['name']}",
+                         request_id=request_id, payload=wanted, entity="seller")
+
+    def _say(self, action: str, change: Callable[[Draft], Dict[str, Any]], **more: Any) -> Outcome:
+        """The orders read the operations: their lock comes before that of the journal, see ``file_locks.py``."""
+        combined = operations.operations
+        with combined.reading() if combined.ledger is self.ledger else nullcontext():
+            return self.ledger.run(action, change, **more)
 
     def _several(self, ids: Sequence[str]) -> List[Seller]:
         sellers = list({seller.id: seller for seller in map(self.get, ids)}.values())

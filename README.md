@@ -30,11 +30,11 @@ It is built for both **players** and **collectors**. Player-oriented views conso
 - 🗃️ **Cards**: every copy with its set code, rarity, artwork, condition, language, edition, price and place. Look at cards or at exact printings, search, filter, and change many at once.
 - 📦 **Storage**: your real boxes and binders, with pages and slots. Drag cards from slot to slot.
 - 🎁 **Sealed**: displays, packs and decks. Open one pack by pack while you scan, and see whether it was worth it.
-- 💶 **Money**: what you paid and sold, and what is left of it. Other currencies are converted at the rate of the day.
+- 💶 **Money**: what you paid and sold, and what is left of it. Every order with its seller, and when it was bought, sent and arrived. What the seller changed, a tip or a refund can be entered later. Other currencies are converted at the rate of the day.
 - 🔍 **Sets**: how much of each set you have and what is missing.
 - 🃏 **Decks**: build, check against ban lists (TCG, OCG, Goat, Genesys and your own), see what you own, draw test hands and playtest. Import and export `.ydk`, CSV, JSON and Cardmarket wants lists.
-- 📷 **Scan**: card after card with the camera. What is certain is entered; the rest is asked in Review. Everything is recognised on your own computer.
-- 📥 **Import**: Cardmarket orders, tables, lists and backups. You see what happens before anything is saved.
+- 📷 **Scan**: card after card with the camera. Every card gets its line in the list: what is certain is ready to save, the rest is asked. Everything is recognised on your own computer.
+- 📥 **Import**: Cardmarket orders (PDF, read without AI), tables, lists and backups. An assistant can enter orders from other shops. You see what happens before anything is saved.
 - 📈 **Prices**: fetched every night in the background, with a history.
 - ↩️ **History**: every change, who made it, and undo.
 - 🤖 **Assistants**: an API and an MCP server with keys that can do only what you allow.
@@ -105,20 +105,23 @@ Run the application from the repository root so its relative data paths resolve 
 python main.py
 ```
 
-The pages are a separate build. If OpenYuGi says that the web app has not been built, install [Node.js](https://nodejs.org) 22.12 or newer and run once, and again after each update:
+`--host`, `--port` (or `OPENYUGI_HOST`, `OPENYUGI_PORT`) change the address; the default is `0.0.0.0:8080`, reachable from your home network. `--no-browser` keeps the browser closed. OpenYuGi normally opens it by itself. Otherwise, visit <http://localhost:8080>, sign in with `admin` / `admin`, and choose your own password when OpenYuGi asks for it. Stop the server with `Ctrl+C` in the terminal. It first finishes changes that are still being saved, and says so in the log; a second `Ctrl+C` stops it at once and names what is lost. Services and containers end it by force after a time of their own (systemd 90 seconds, Docker 10 seconds); allow it more, with `TimeoutStopSec=300` or `docker run --stop-timeout 300`.
+
+### Updating
+
+Stop OpenYuGi with `Ctrl+C`, then run in its folder, with the environment active:
 
 ```bash
-cd web
-npm ci --ignore-scripts
-npm run build
+git pull
+python -m pip install -r requirements.txt
 ```
 
-`--host`, `--port` (or `OPENYUGI_HOST`, `OPENYUGI_PORT`) change the address; the default is `0.0.0.0:8080`, reachable from your home network. `--no-browser` keeps the browser closed. OpenYuGi normally opens it by itself. Otherwise, visit <http://localhost:8080>, sign in with `admin` / `admin`, and choose your own password when OpenYuGi asks for it. Stop the server with `Ctrl+C` in the terminal. It first finishes changes that are still being saved, and says so in the log; a second `Ctrl+C` stops it at once and names what is lost. Services and containers end it by force after a time of their own (systemd 90 seconds, Docker 10 seconds); allow it more, with `TimeoutStopSec=300` or `docker run --stop-timeout 300`.
+Then start it again. Your data stays in `data/`; see [Backing up](#-backing-up).
 
 ### Updating from a version before December 2026
 
 1. Stop OpenYuGi and **copy `data/` and `config.json`** to another disk. That is your way back.
-2. Get the new version, run `python -m pip install -r requirements.txt` again with Python 3.11, and build the pages as above. The ready-made builds for Windows and Linux have everything in them; on a Mac, run it from the source.
+2. Get the new version, and run `python -m pip install -r requirements.txt` again with Python 3.11. There are no ready-made builds of the new version for now, so run it from the source.
 3. Start it. Before anything is changed, OpenYuGi makes a backup in `data/backups/` by itself. With a few GB this takes minutes, and the pages open only afterwards; the console says so. Please do not stop it.
 
 - Everybody signs in once more. Collections, decks and API keys stay as they are. Your last choices are taken over, once; [Settings](docs/Settings.md#coming-from-a-version-before-the-web-app) lists which.
@@ -133,7 +136,9 @@ npm run build
 2. Wait until the card database is there. OpenYuGi fetches it by itself at the first start; **System → Updates** shows how far it is.
 3. Make a collection, then scan, add or import your first cards.
 
-Card pictures are fetched when you first see them. To have all of them at once, use **Updates → Do it by hand → Card pictures**. With cards and pictures on your disk, collection and decks also work **offline**.
+Card pictures are fetched when you first see them. To have all of them at once, use **Updates → Do it by hand → Card pictures**.
+
+What is on your disk also works **offline**: collection, decks, orders and purchases. What has to be fetched, such as a picture you have never seen, comes when the connection is back, and no page waits for it.
 
 ## 🖥️ Using the application
 
@@ -151,7 +156,7 @@ Card pictures are fetched when you first see them. To have all of them at once, 
 | [Decks](docs/DeckBuilder.md) | Build, check and playtest |
 | [Money](docs/Ledger.md#on-the-pages) | Purchases, sales, profit and loss |
 | [History](docs/History.md) | Every change, and undo |
-| [Updates](docs/Updates.md) | What OpenYuGi fetches by itself |
+| [Updates](docs/Updates.md) | What OpenYuGi fetches by itself, exchange rates, and **Do it by hand** |
 | [Card catalog](docs/DBEditor.md) | Correct cards, printings and sets |
 | [Settings](docs/Settings.md) | Account, keys, backup, a sample collection |
 
@@ -188,6 +193,8 @@ Ready, or a question in Review
 
 This runs in a process of its own, so the app stays quick meanwhile.
 
+**Second look at hard cards** in the scan settings is optional and off at first. A small language model (Qwen3-VL 2B) then looks again at blurred set codes, "1st Edition" and cards that were not recognised, also on your own computer. Switching it on downloads 1.6 GB. It runs on Macs with Apple silicon, and more slowly on Windows and Linux with Intel or AMD processors.
+
 📖 More in the [Card scanning guide](docs/CardScanning.md) and, for how it decides, in [Scanner core](docs/ScannerCore.md).
 
 ## 💾 Local data, backups, and offline use
@@ -203,6 +210,7 @@ There is no SQL or NoSQL database. Persistent application state is stored in ord
 | `data/sets/` | Cached set artwork |
 | `data/banlists/` | Downloaded and custom banlists |
 | `data/prices/` | Prices of every day, exchange rates. A missed day cannot be fetched again |
+| `data/sources/`, `data/models/` | Files of the automatic updates; models of the scanner, with the second look if you switched it on. OpenYuGi fetches or makes them again |
 | `data/ledger/`, `data/imports/` | Purchases, sales, sealed products and openings; imports and their source files |
 | `data/audit/`, `data/changelogs/`, `data/operations/` | History of every change, and what undo needs |
 | `data/scans/`, `data/scan_frames/` | Cards that wait to be saved, and their pictures |
@@ -239,7 +247,7 @@ This structure is what lets OpenYuGi keep alternate artworks distinct for collec
 
 ## 🤖 Agents (MCP server)
 
-OpenYuGi ships an [MCP](https://modelcontextprotocol.io) server so AI agents such as Claude Code and Claude Desktop can search the catalog, manage collections, storage and decks, and query the history. It calls the REST API with an API key, so the key's scope applies and every change appears in **History** under the key's name with source `mcp`. Full tool list and details: **[MCP server](docs/MCP.md)**.
+OpenYuGi ships an [MCP](https://modelcontextprotocol.io) server so AI agents such as Claude Code and Claude Desktop can search the catalog, manage collections, storage and decks, enter and correct orders, and query the history. It calls the REST API with an API key, so the key's scope applies and every change appears in **History** under the key's name with source `mcp`. Full tool list and details: **[MCP server](docs/MCP.md)**.
 
 1. Install the MCP package into OpenYuGi's environment: `pip install -r requirements-mcp.txt`. It is optional, so app builds stay lean.
 2. Create a key in **Settings → Assistants and API**: scope `write` for collections and decks, `admin` for catalog changes, settings and backups.
@@ -299,7 +307,7 @@ OpenYuGi uses a single local account and session-based authentication. The pages
 | `OPENYUGI_ENABLE_DEBUG_STATIC` | Expose the local `debug/` directory at `/media/debug`; use only for controlled debugging |
 | `OPENYUGI_AUTO_UPDATES` | Set to `off` to stop everything that OpenYuGi fetches by itself, for example in a second copy; see `docs/Updates.md` |
 
-The local-first model keeps collection data on your machine, but some actions intentionally contact external services, including YGOPRODeck, YGOResources, Yugipedia, Konami's ban list page, Cardmarket's price files, TCGCSV and the European Central Bank. [Updates](docs/Updates.md) lists what is fetched when, and each source can be switched off. OpenYuGi does not pretend stale data is current just to stay offline.
+The local-first model keeps collection data on your machine, but some actions intentionally contact external services, including YGOPRODeck, YGOResources, Yugipedia, Konami's ban list page, Cardmarket's price files, TCGCSV and the European Central Bank. [Updates](docs/Updates.md) lists what is fetched by itself and when; each of these sources can be switched off there. The scanner's files are not part of that: docTR comes with the first scan (GitHub), and the second look only if you switch it on (Hugging Face and GitHub). OpenYuGi does not pretend stale data is current just to stay offline.
 
 ## 🏗️ Architecture
 
@@ -313,13 +321,15 @@ OpenYuGi has a **FastAPI** server in Python with **Pydantic** models and local f
 | `src/web/` | The server around the API: start, sessions, protection against other sites, card pictures, the built web app |
 | `web/` | The web app in TypeScript and React |
 | `src/api/` | Authenticated FastAPI request models and `/api/v1` routes |
+| `src/mcp/`, `src/cli.py` | The MCP server for assistants, and the command line |
+| `tools/` | Checks of a finished package |
 | `tests/` | Automated test suite |
 | `docs/` | Feature guides and screenshots |
 | `data/` | Runtime user data and caches; ignored by Git |
 
-At a high level, every inventory change loads a `Collection` Pydantic model, goes through `CollectionEditor`, records a changelog operation, and is written back as a full replacement file before the UI refreshes. Background work — network calls, heavy computation, the scanner pipeline — is kept off the event loop.
+At a high level, every inventory change loads a `Collection` Pydantic model, goes through `CollectionEditor`, records a changelog operation, and is written back as a full replacement file; open pages then load what changed. A change that also touches purchases, imports or scans happens completely or not at all (`src/services/operations.py`). Background work — network calls, heavy computation, the scanner pipeline — is kept off the event loop.
 
-📐 The full technical deep dive — the six core implementation rules, the collection transaction flow, drag-and-drop internals, the authenticated `/api/v1` surface, the scanner threading model, and the complete on-disk data model — lives in **[Architecture & Data Model](docs/Architecture.md)**.
+📐 The full technical deep dive — the core implementation rules, the collection transaction flow, drag-and-drop internals, the authenticated `/api/v1` surface, the scanner threading model, and the complete on-disk data model — lives in **[Architecture & Data Model](docs/Architecture.md)**.
 
 > [`AGENTS.md`](AGENTS.md) is the authoritative architectural manual for contributors and coding assistants. Read it before changing implementation code.
 
@@ -335,25 +345,43 @@ Always run commands from the repository root. Relative paths such as `data/colle
 
 ### Run tests
 
-Install pytest if your development environment does not already provide it:
+Into the environment that already has `requirements.txt`:
 
 ```bash
-python -m pip install pytest
+python -m pip install -r requirements-test.txt
 python -m pytest tests/
 ```
 
-The web app has its own checks, run in `web/`: `npm run types`, `npm run lint`, `npm test`, `npm run build`, and `npm run e2e` for the browser tests (they need `npx playwright install chromium webkit` once, and the Python environment active). For development, start the server with `python main.py --port 8110 --no-browser` and `npm run dev`. After a change to the API run `python -m src.cli openapi > web/openapi.json` and `npm run api`.
+`requirements-test.txt` alone is enough for everything but the scanner; tests that need OpenCV are then skipped.
+
+The web app needs [Node.js](https://nodejs.org) 22.12 or newer and has its own checks, run in `web/` after `npm ci --ignore-scripts`:
+
+| Command | What it does |
+| --- | --- |
+| `npm run types`, `npm run lint`, `npm test` | Types, rules for the code, unit tests |
+| `npm run build` | Builds the pages into `src/web/dist` and checks their size. After a change to the pages, commit the result too, built with Node 22 |
+| `npm run e2e` | Browser tests against a server of their own with invented data |
+| `npm run e2e -- e2e/money --project=chromium-390` | Only one folder, in one browser and width |
+
+The browser tests need `npx playwright install chromium webkit` once, and the Python environment active (or `PYTHON` with the path of its Python). They use port 8110; `WEB_TEST_PORT` changes it.
+
+To work on the pages, start the server with `python main.py --port 8110 --no-browser`, and beside it `npm run dev` in `web/`. OpenYuGi keeps its data in the folder you start it from, so try things out in a separate checkout, never in the one with your collection.
+
+After a change to the API, run `python -m src.cli openapi > web/openapi.json`, and then `npm run api` in `web/`.
 
 Tests must isolate user data in temporary directories. Mock OpenCV, network requests, and other optional or heavyweight integrations where the test does not specifically exercise them. Never write test fixtures into the real `data/` directory.
 
 ### Build a distributable application
 
-The repository's cross-platform workflows package OpenYuGi with PyInstaller. To make the same one-directory build locally:
+The repository's cross-platform workflows package OpenYuGi with PyInstaller. To make the same one-directory build locally, run:
 
 ```bash
 python -m pip install pyinstaller
 python build.py
+python tools/check_build.py
 ```
+
+The last command starts the finished app once in an empty folder and looks whether it works.
 
 Build output is written beneath `dist/OpenYuGi/`. Platform-specific binaries should be built on their target operating system.
 
@@ -363,7 +391,7 @@ Build output is written beneath `dist/OpenYuGi/`. Platform-specific binaries sho
 2. Read [`AGENTS.md`](AGENTS.md) and the [`docs/`](docs/Home.md) guide for the subsystem you intend to change.
 3. Keep domain logic in `src/core/` or `src/services/`; keep presentation in `web/`.
 4. Add or update isolated tests for behavioral changes.
-5. Run `python -m pytest tests/` from the repository root.
+5. Run `python -m pytest tests/` from the repository root and, after a change to the pages, the checks in `web/`.
 6. Check `git diff` for generated images, logs, caches, local data, and credentials before committing.
 7. Open a pull request that explains the problem, solution, verification, and any new dependencies or migration concerns.
 

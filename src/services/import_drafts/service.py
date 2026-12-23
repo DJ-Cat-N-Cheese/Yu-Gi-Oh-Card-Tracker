@@ -22,8 +22,9 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import date as date_type
 from datetime import datetime, timezone
-from typing import Any, Callable, ContextManager, Dict, Iterator, List, Literal, NamedTuple, Optional, Set, Tuple
+from typing import AbstractSet, Annotated, Any, Callable, ContextManager, Dict, Iterator, List, Literal, NamedTuple, Optional, Set, Tuple, Union
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.core import live
@@ -35,8 +36,9 @@ from src.core.persistence import PersistenceManager, locks_before_moving, persis
 from src.services.changed_orders import is_to_come
 from src.services.exchange_rates import exchange_rates, is_close
 from src.services.import_drafts import prices_paid
+from src.services.import_drafts.deleted_orders import KnownAgain, Printed, known_again, printed
 from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
-from src.services.import_drafts.model import ORDERS, Draft, Kind, Mode, Options, Order, OrderAmount, Ordered, Printing, Row, RowKind
+from src.services.import_drafts.model import ORDERS, Draft, Kind, Mode, Options, Order, OrderAmount, Ordered, Place, Printing, Row, RowKind
 from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, card_input, make_plan, only_rates_differ, question_of
 from src.services.import_drafts.reader import UnreadableSource, printings, read_source, table_lines
 from src.services.importers.resolver import VariantResolver
@@ -128,6 +130,16 @@ class PrintingChoice(_Input):
     variant_id: str
 
 
+class PlaceChoice(BaseModel):
+    """One of `choose` or `others`; `copies` may stay in it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    storage: Optional[str] = Field(None, max_length=200)
+    position: Optional[str] = Field(None, max_length=200, description="The slot, '': without one. null: any")
+    copies: Optional[int] = None
+
+
 class RowChange(_Input):
     """Correct a row. Fields left out stay as they are."""
 
@@ -151,7 +163,9 @@ class RowChange(_Input):
     cancelled: Optional[int] = Field(None, ge=0)
     there: Optional[int] = Field(None, ge=0, description="Of an order whose cards are partly in the collection already: so many copies of this row are there and only get "
                                                        "price and date; the others are added. null: as `mode` says (add: none, prices_only: all)")
-    place: Optional[str] = Field(None, max_length=200, description="Which of the copies that have a price are meant, if `choose` names several: those of this storage, '': those in none")
+    place: Union[None, Annotated[str, Field(max_length=200)], Annotated[List[PlaceChoice], Field(min_length=1, max_length=20)]] = Field(None, description=(
+        "Which of the copies that have a price are meant, if `choose` or `others` names several: the entries of these, the first one's copies first. Or the name of one storage, '': those in none"))
+    place_too: Optional[PlaceChoice] = Field(None, description="One more place, after those that `place` named")
     refunded: Optional[Amount] = Field(None, description="Money back for this row; null: none")
     refunded_on: Optional[date_type] = Field(None, description="The day it came back; null: the day of the order")
     sent: Optional[Literal["changed", "replaced"]] = Field(None, description="The other values say what the seller sent, and the row was read rightly. changed: the "
@@ -267,6 +281,7 @@ class ImportDraftService:
         self._owned_copies = owned_copies or ResultsService(ledger, store).owned_copies
         self._plans: Dict[str, Tuple[Any, Plan]] = {}
         self._collection: Optional[Tuple[Any, Collection]] = None  # last one compared with, only read
+        self._copies: Dict[str, Tuple[Any, Dict[Printed, int]]] = {}  # of each printing, by collection
         self._drafts: Dict[str, Tuple[Any, Draft]] = {}  # recently read, shared: never changed
         self._heads: Dict[str, Tuple[Any, Draft, Tuple[int, int]]] = {}  # every draft without its rows, and :func:`_bulk`
         self._tidied, self._depth = False, 0
@@ -368,22 +383,59 @@ class ImportDraftService:
             self._set_options(draft, options)
         if draft.options.collection is None and (options is None or "collection" not in options.model_fields_set):  # named as null: ask
             draft.options.collection = where_cards_go(files=self.store.list_collections()).collection
+        self._as_known(draft, options)
         if request_id:
             draft.requests[request_id] = mark
         self._view(draft)  # before saving, so that nothing impossible is stored
         with self._writing():
             earlier = self._earlier(request_id, mark)
-            if earlier is not None:
-                return self._view(earlier), True
             try:
-                self._write(self._folder(draft.id), "source.bin", kept)
-                self._save(draft)
+                if earlier is None:
+                    self._write(self._folder(draft.id), "source.bin", kept)
+                    self._save(draft)
             except BaseException:  # nothing of the document stays behind that nobody can see or delete
                 shutil.rmtree(self._folder(draft.id), ignore_errors=True)
                 raise
+        if earlier is not None:
+            return self._view(earlier), True
         audit.record("import_draft", draft.id, "create", summary=f"Read {draft.filename or 'pasted text'} for import",
                      metadata={"kind": draft.kind, "rows": len(draft.rows)})
         return self._view(draft), False
+
+    def _as_known(self, draft: Draft, said: Optional[OptionsInput]) -> None:
+        """An order that was deleted while its cards stayed: they are taken as there, unless somebody says otherwise."""
+        given = said.model_fields_set if said is not None else set()
+        if draft.kind not in ORDERS or draft.options.again or "mode" in given:
+            return
+        known = self._known_again(draft)
+        if known.message:
+            draft.options.mode, draft.options.arrived = "prices_only", True
+            if "collection" not in given and known.collection in self.store.list_collections():
+                draft.options.collection = known.collection
+
+    def _known_again(self, draft: Draft) -> KnownAgain:
+        """Reads the operations. Whoever holds the lock of the drafts or of the journal must hold theirs already, as saving takes it first."""
+        if draft.kind not in ORDERS or draft.state == "committed" or self._duplicate(draft):
+            return KnownAgain()
+        self.ledger.book()  # catches up with the file
+        return known_again(draft, _days(draft.order), self.ledger.journal, self.operations, self._held)
+
+    def _held(self) -> Dict[str, Optional[Dict[Printed, int]]]:
+        """Copies of each printing in each collection. ``None``: it cannot be read."""
+        out: Dict[str, Optional[Dict[Printed, int]]] = {}
+        for name in self.store.list_collections():
+            try:
+                signature = _signature(os.path.join(self.store.data_dir, name))
+                if name not in self._copies or self._copies[name][0] != signature:
+                    copies: Dict[Printed, int] = Counter()
+                    for card in self.store.load_collection(name).cards:
+                        for variant in card.variants:
+                            copies[printed(card.card_id, variant.set_code, variant.rarity)] += sum(entry.quantity for entry in variant.entries)
+                    self._copies[name] = signature, copies
+                out[name] = self._copies[name][1]
+            except (OSError, ValueError, yaml.YAMLError):
+                out[name] = None
+        return out
 
     def _earlier(self, request_id: Optional[str], mark: str) -> Optional[Draft]:
         for head in self.list() if request_id else ():
@@ -446,17 +498,18 @@ class ImportDraftService:
             path = os.path.join(self.store.data_dir, name)
             signature = (path, *_signature(path)) if os.path.exists(path) else (path,)
         owned, unread = (), None
-        saved_before = self._saved_before(draft)
         if draft.options.mode == "prices_only" and draft.options.record_purchase:
             try:
                 owned = self._owned()
             except ConflictError as exc:  # a collection that cannot be read
                 unread = str(exc)
+        again = self._known_again(draft)  # reads the operations, which must never wait for the journal
         with self.ledger.journal.lock:  # one consistent state
             book = self.ledger.book()
             products = self.ledger.records("product", SealedProduct)
+            saved_before = self._saved_before(draft, again.settled)
             key = (draft.revision, draft.updated_at, signature, self.ledger.path, len(self.ledger.journal.operations),
-                   self._duplicate(draft), len(draft.warnings), owned, unread, saved_before, exchange_rates.version(), date_type.today())
+                   self._duplicate(draft), len(draft.warnings), owned, unread, saved_before, again, exchange_rates.version(), date_type.today())
             known = self._plans.get(draft.id)
             if known is not None and known[0] == key:
                 return known[1]
@@ -470,7 +523,7 @@ class ImportDraftService:
                 if lot.item.kind == "card" and lot.on_hand > 0:
                     bought[lot.item.identity[2]] = bought.get(lot.item.identity[2], 0) + lot.on_hand
         day, new_dates = self._new_dates(draft, key[5])
-        state = State(products=products, sealed_stock=stock, duplicate_of=key[5], saved_before=saved_before, duplicate_day=day, new_dates=new_dates, owned=dict(owned), bought=bought, collection_problem=unread)
+        state = State(products=products, sealed_stock=stock, duplicate_of=key[5], saved_before=saved_before, known_again=again.message, duplicate_day=day, new_dates=new_dates, owned=dict(owned), bought=bought, collection_problem=unread)
         if name:
             try:
                 if self._collection is None or self._collection[0] != signature:
@@ -509,13 +562,13 @@ class ImportDraftService:
             writer.writerow([*line, *[""] * (len(draft.csv.headers) - len(line)), plan.row.line, plan.reason])
         return f"{name}-open.csv", out.getvalue()
 
-    def _saved_before(self, draft: Draft) -> bool:
+    def _saved_before(self, draft: Draft, settled: AbstractSet[str] = frozenset()) -> bool:
         """Another import saved this order: the same file, or the same order in another state or form. The ledger does not
-        always know it: the purchase was not recorded, or was deleted since."""
+        always know it: the purchase was not recorded, or was deleted since. ``settled``: imports of which nothing is left."""
         if draft.kind not in ORDERS or draft.state == "committed":
             return False
         for head in self.list():
-            if head.id == draft.id or not head.operation_id or head.dated:
+            if head.id == draft.id or head.id in settled or not head.operation_id or head.dated:
                 continue
             if draft.sha256 and head.sha256 == draft.sha256:
                 return True
@@ -630,7 +683,7 @@ class ImportDraftService:
     def _change(self, draft_id: str, revision: Optional[int], change: Callable[[Draft], str], action: str,
                 request_id: Optional[str], payload: Any) -> DraftView:
         mark = fingerprint([action, revision, payload])
-        with self._writing():
+        with self.operations.reading(), self._writing():  # the plan reads the operations: their lock comes first, see ``file_locks.py``
             before = self._load(draft_id)
             if request_id and request_id in before.requests:
                 if before.requests[request_id] != mark:
@@ -915,7 +968,10 @@ class ImportDraftService:
                 raise ValueError(f"row {row.id}: only of cards it can be said that they are there already")
             row.there = data.there
         if "place" in given:
-            row.place = data.place
+            row.place = [Place(storage=data.place or None)] if isinstance(data.place, str) else data.place and [Place(storage=one.storage or None, position=one.position) for one in data.place]
+        if data.place_too is not None:
+            one = Place(storage=data.place_too.storage or None, position=data.place_too.position)
+            row.place = [*(place for place in row.place or () if place != one), one]
         values: Dict[str, Any] = {}
         for name in ("kind", "name", "quantity"):
             if getattr(data, name) is not None:

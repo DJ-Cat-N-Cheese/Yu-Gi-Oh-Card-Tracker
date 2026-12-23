@@ -7482,6 +7482,12 @@ export interface components {
              */
             exact_code: boolean;
             /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
+            /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
              */
@@ -7579,7 +7585,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked
              */
             warnings?: string[];
         };
@@ -7620,6 +7626,12 @@ export interface components {
              * @default false
              */
             exact_code: boolean;
+            /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
             /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
@@ -7898,6 +7910,12 @@ export interface components {
              * @default false
              */
             exact_code: boolean;
+            /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
             /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
@@ -8465,6 +8483,12 @@ export interface components {
              * @default false
              */
             exact_code: boolean;
+            /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
             /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
@@ -11789,6 +11813,16 @@ export interface components {
              */
             documents: string[];
             /**
+             * Prices Given
+             * @description Purchases: copies that were in the collection before its import and still have the price it gave them; `DELETE /purchases/{id}?restore_prices=true` takes it back
+             */
+            prices_given: number;
+            /**
+             * Prices Changed
+             * @description Purchases: the same, but their price was changed since, so it stays
+             */
+            prices_changed: number;
+            /**
              * Used By
              * @description Sales, losses and openings with copies of this purchase
              */
@@ -13624,14 +13658,15 @@ export interface components {
             name: string;
             /**
              * Collection
-             * @description Null if the file cannot be read
+             * @description Null if the file is damaged
              */
             collection?: string | null;
             /**
              * State
+             * @description busy: the collection is in use elsewhere. not_opened: the disk refuses the file. Both pass: ask again later
              * @enum {string}
              */
-            state: "not_saved" | "maybe_saved" | "damaged";
+            state: "not_saved" | "maybe_saved" | "busy" | "not_opened" | "damaged";
             /** Kept At */
             kept_at?: string | null;
             /**
@@ -14982,7 +15017,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked
              */
             warnings?: string[];
         };
@@ -15321,6 +15356,11 @@ export interface components {
              * @description Those of them that were changed since the merge; then ``delete-sources`` refuses
              */
             changed: string[];
+            /**
+             * Back
+             * @description Old collections that ``restore-sources`` can bring back, because deleting them or bringing them back was interrupted
+             */
+            back: string[];
         };
         /** OpenMerges */
         OpenMerges: {
@@ -16000,6 +16040,8 @@ export interface components {
             moments: components["schemas"]["Moments"];
             /** Duplicate Day */
             duplicate_day: string | null;
+            /** Known Again */
+            known_again: string | null;
             /** New Dates */
             new_dates: {
                 [key: string]: string;
@@ -16350,6 +16392,28 @@ export interface components {
              * @description Give it to a printing; before that nothing shows it
              */
             image_id: number;
+        };
+        /**
+         * PlaceChoice
+         * @description One of `choose` or `others`; `copies` may stay in it.
+         */
+        PlaceChoice: {
+            /** Storage */
+            storage?: string | null;
+            /**
+             * Position
+             * @description The slot, '': without one. null: any
+             */
+            position?: string | null;
+            /** Copies */
+            copies?: number | null;
+        };
+        /** PlaceChosen */
+        PlaceChosen: {
+            /** Storage */
+            storage: string | null;
+            /** Position */
+            position: string | null;
         };
         /** PlaceOut */
         PlaceOut: {
@@ -16993,6 +17057,12 @@ export interface components {
              * @default false
              */
             exact_code: boolean;
+            /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
         };
         /** PrintingOut */
         PrintingOut: {
@@ -17418,6 +17488,16 @@ export interface components {
             kept_cards: boolean;
             /** Price Points Removed */
             price_points_removed: number;
+            /**
+             * Prices Restored
+             * @description Copies that cost again what they cost before the import
+             */
+            prices_restored: number;
+            /**
+             * Prices Kept
+             * @description Copies that were there before the import and keep the price it gave them
+             */
+            prices_kept: number;
         };
         /** PurchaseItem */
         PurchaseItem: {
@@ -19320,9 +19400,11 @@ export interface components {
             there?: number | null;
             /**
              * Place
-             * @description Which of the copies that have a price are meant, if `choose` names several: those of this storage, '': those in none
+             * @description Which of the copies that have a price are meant, if `choose` or `others` names several: the entries of these, the first one's copies first. Or the name of one storage, '': those in none
              */
-            place?: string | null;
+            place?: string | components["schemas"]["PlaceChoice"][] | null;
+            /** @description One more place, after those that `place` named */
+            place_too?: components["schemas"]["PlaceChoice"] | null;
             /**
              * Refunded
              * @description Money back for this row; null: none
@@ -19542,9 +19624,11 @@ export interface components {
             /** Places */
             places: components["schemas"]["PlaceOut"][];
             /** Choose */
-            choose: components["schemas"]["PlaceOut"][];
+            choose: components["schemas"]["SpotOut"][];
+            /** Others */
+            others: components["schemas"]["SpotOut"][];
             /** Place */
-            place: string | null;
+            place: components["schemas"]["PlaceChosen"][] | null;
             /** Similar */
             similar: number;
             /** Added Copies */
@@ -19932,7 +20016,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked
              */
             warnings?: string[];
             /**
@@ -21555,6 +21639,15 @@ export interface components {
             defense: number;
             /** Slot */
             slot?: number | null;
+        };
+        /** SpotOut */
+        SpotOut: {
+            /** Storage */
+            storage: string | null;
+            /** Copies */
+            copies: number;
+            /** Position */
+            position: string | null;
         };
         /**
          * StackChoice
@@ -34461,6 +34554,8 @@ export interface operations {
                 remove_cards: boolean;
                 /** @description Also if copies were sold or lost: those sales stay, their cost becomes unknown, and losses reported for this order go. Default: 409 */
                 release_sales?: boolean;
+                /** @description Also take back the price and day that its import gave to copies which were there before. One that was changed since stays; `warnings` names it */
+                restore_prices?: boolean;
             };
             header?: {
                 /** @description Send the same key again to repeat a request safely */

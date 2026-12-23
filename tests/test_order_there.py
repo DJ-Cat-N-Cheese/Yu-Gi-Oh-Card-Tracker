@@ -147,7 +147,7 @@ def test_replacing_prices_reaches_only_the_copies_of_the_order(imports, there): 
     view, label = look(missing)
     row = view.plan.rows[0]
     assert (label, view.plan.saves.new_prices, view.plan.present.unclear) == (0, 0, 1) and "choose which ones are meant" in row.reason
-    assert sorted(row.choose) == [("Binder A", 5), ("Box", 2)]
+    assert sorted(row.choose) == [("Binder A", None, 5), ("Box", None, 2)]
     assert saved(missing)[2] == {"Box": (2, 1.0, None), "Binder A": (5, 9.0, None)}
     assert saved(RowChange(not_sent=1, place="Box")) == (1, 1, {"Box": (2, 2.1, None), "Binder A": (5, 9.0, None)})
     held((10, "Box", 1.0))  # one stack with more than were ordered: the others keep what they cost
@@ -178,3 +178,122 @@ def test_two_lines_replace_two_copies_each_only_once(imports, there):  # noqa: F
     assert (view.plan.present.replaces, view.plan.saves.new_prices) == (2, 2)  # the other two cost 1.00 already
     commit(imports, view)
     assert there()["TDE-EN001", "Box"][:3] == (4, 2.1, None)
+
+
+@pytest.fixture
+def dragons(imports, there):  # noqa: F811
+    """Only Test Dragons, as ``(copies, storage, slot, price)``; and what they cost afterwards."""
+    def hold(*stacks):
+        imports.store.save_collection(Collection(name="Main", cards=[CollectionCard(card_id=1001, name="Test Dragon", variants=[
+            CollectionVariant(variant_id="v1001-0", set_code="TDE-EN001", rarity="Ultra Rare", image_id=1001, entries=[
+                CollectionEntry(quantity=n, storage_location=name, storage_position=at, purchase_price=price) for n, name, at, price in stacks])])]), "main.json")
+
+    def costs():
+        return {(e.storage_location, e.storage_position): (e.quantity, e.purchase_price, e.priced_quantity)
+                for c in imports.store.load_collection("main.json").cards for v in c.variants for e in v.entries}
+    return hold, costs
+
+
+TWO_DRAGONS = ORDER.replace("2 Lonely Knight 004 EN NM TLK R 1,00 EUR\n", "").replace("8,40", "6,40").replace("9,40", "7,40")
+
+
+def test_a_list_without_a_purchase_prices_only_the_copies_that_were_named(imports, dragons):  # noqa: F811
+    hold, costs = dragons
+    text = "name,set code,rarity,quantity,price\nTest Dragon,TDE-EN001,Ultra Rare,2,3.20\n"
+
+    def saved(there_=None, over=False):
+        view = read(imports, text, "list.csv", collection="main.json", mode="prices_only", overwrite_prices=over)
+        assert not view.draft.options.record_purchase and view.plan.rows[0].status == "changes", view.plan.rows[0].reason
+        if there_ is not None:
+            view = imports.change_rows(view.draft.id, RowChange(there=there_), row_ids=[view.plan.rows[0].row.id])
+        number, before = view.plan.saves.new_prices, costs()
+        done = commit(imports, view)
+        after = costs()
+        imports.operations.undo(done.operation_id)
+        assert costs() == before
+        return number, after
+
+    hold((3, "Box", None, None))
+    assert saved() == (3, {("Box", None): (3, 3.2, None)})  # nobody named copies: it is the price of the card
+    assert saved(1) == (1, {("Box", None): (3, 3.2, 1), (None, None): (1, 3.2, None)})  # one is there, the other is added
+    assert saved(2) == (2, {("Box", None): (3, 3.2, 2)})
+    hold((3, "Box", None, 1.0))
+    assert saved(2, over=True) == (2, {("Box", None): (3, pytest.approx(7.4 / 3), None)})
+
+
+def test_a_price_for_some_of_the_copies_counts_once(imports, dragons):  # noqa: F811
+    """Two copies of which one has a price: together with the one that is there already, one price, not two."""
+    hold, costs = dragons
+    text = "name,set code,rarity,quantity,price,priced\nTest Dragon,TDE-EN001,Ultra Rare,{},3.20,1\n"
+    columns = {"name": "name", "set code": "set_code", "rarity": "rarity", "quantity": "quantity", "price": "purchase_price", "priced": "priced_quantity"}
+
+    def saved(quantity, **change):
+        view = read(imports, text.format(quantity), "list.csv", collection="main.json", mode="prices_only")
+        view = imports.change(view.draft.id, DraftChange(csv={"column_map": {field: column for column, field in columns.items()}}))
+        [row] = view.plan.rows
+        assert row.row.priced_quantity == 1
+        if change:
+            view = imports.change_rows(view.draft.id, RowChange(**change), row_ids=[row.row.id])
+        done = commit(imports, view)
+        after = costs()
+        imports.operations.undo(done.operation_id)
+        return after
+
+    hold((1, "Box", None, None))
+    assert saved(2, there=1) == {("Box", None): (1, 3.2, None), (None, None): (1, None, None)}
+    hold((1, "Box", None, 2.0))  # that one has a price: it is the one with a price, and the other has none
+    assert saved(2, there=1) == {("Box", None): (1, 2.0, None), (None, None): (1, None, None)}
+    hold((3, "Box", None, None))
+    assert saved(3) == {("Box", None): (3, 3.2, 1)}
+
+
+def test_copies_from_two_places_and_two_stacks_in_one_storage_can_be_named(imports, dragons):  # noqa: F811
+    hold, costs = dragons
+
+    def look(*places):
+        view = read(imports, TWO_DRAGONS, record_purchase=True, collection="main.json", mode="prices_only", overwrite_prices=True)
+        if places:
+            view = imports.change_rows(view.draft.id, RowChange(place=[{"storage": name, "position": at} for name, at in places]), row_ids=[1])
+        return view
+
+    def saved(*places):
+        done, after = commit(imports, look(*places)), costs()
+        imports.operations.undo(done.operation_id)
+        return after
+
+    hold((1, "Box", None, 1.0), (1, "Case", None, 9.0), (3, "Shelf", None, 5.0))
+    assert sorted(look().plan.rows[0].choose) == [("Box", None, 1), ("Case", None, 1), ("Shelf", None, 3)]
+    one = look(("Box", None)).plan.rows[0]  # one copy is still open; the place that has just as many is taken, the other one offered
+    assert (one.places, one.others) == ([("Box", 1), ("Case", 1)], [("Shelf", None, 3)])
+    assert saved(("Box", None), ("Case", None)) == {("Box", None): (1, 3.2, None), ("Case", None): (1, 3.2, None), ("Shelf", None): (3, 5.0, None)}
+    assert saved(("Box", None), ("Shelf", None)) == {("Box", None): (1, 3.2, None), ("Case", None): (1, 9.0, None), ("Shelf", None): (3, pytest.approx(4.4), None)}
+
+    hold((3, "Box", "1/1", 1.0), (3, "Box", "1/2", 9.0), (3, "Box", None, 5.0))
+    row = look().plan.rows[0]
+    assert sorted(row.choose) == [("Box", "", 3), ("Box", "1/1", 3), ("Box", "1/2", 3)]
+    kept = {("Box", "1/1"): (3, 1.0, None), ("Box", "1/2"): (3, 9.0, None), ("Box", None): (3, 5.0, None)}
+    assert saved() == kept
+    assert saved(("Box", "1/2")) == {**kept, ("Box", "1/2"): (3, pytest.approx(15.4 / 3), None)}
+    assert saved(("Box", "")) == {**kept, ("Box", None): (3, pytest.approx(11.4 / 3), None)}
+
+    hold((2, "Box", None, 1.0), (3, "Shelf", None, 5.0))  # taken by its number, and another place can still be named
+    assert look().plan.rows[0].others == [("Shelf", None, 3)]
+    assert saved(("Shelf", None)) == {("Box", None): (2, 1.0, None), ("Shelf", None): (3, pytest.approx(11.4 / 3), None)}
+
+
+def test_places_named_one_after_the_other_add_up(imports, dragons):  # noqa: F811
+    hold, costs = dragons
+    hold((1, "Box", None, 1.0), (1, "Case", None, 9.0), (1, "Shelf", None, 5.0))
+    view = read(imports, TWO_DRAGONS, record_purchase=True, collection="main.json", mode="prices_only", overwrite_prices=True)
+    for name in ("Shelf", "Box", "Shelf", "Box"):  # pressed twice, or sent again
+        view = imports.change_rows(view.draft.id, RowChange(place_too={"storage": name}), row_ids=[1])
+    assert [place.storage for place in view.draft.rows[0].place] == ["Shelf", "Box"]
+    commit(imports, view)
+    assert costs() == {("Box", None): (1, 3.2, None), ("Case", None): (1, 9.0, None), ("Shelf", None): (1, 3.2, None)}
+
+
+def test_a_draft_from_before_with_one_place_still_opens():
+    from src.services.import_drafts.model import Place, Row
+    row = {"id": 1, "kind": "card", "source_text": ""}
+    assert Row(**row, place="Box").place == [Place(storage="Box")] and Row(**row, place="").place == [Place()]
+    assert Row.model_validate(Row(**row, place="Box").model_dump(mode="json")).place == [Place(storage="Box")]

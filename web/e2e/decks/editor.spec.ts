@@ -441,3 +441,17 @@ test("between phone and desktop: a problem of the deck is said once", async ({ p
   await expect(page.getByText("3 cards in the Main Deck, at least 40").filter({ visible: true })).toHaveCount(1);
   await shot(page, "problem-820");
 });
+
+test("a card picture that came too late shows without a reload", async ({ page }) => {
+  await page.clock.install();
+  let here = false;
+  await page.route("**/media/cards/1003*", (route) => here
+    ? route.fulfill({ contentType: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg' width='268' height='391'/>" })
+    : route.fulfill({ status: 404, body: "" }));
+  await openDeck(page, "Lantern");
+  await expect(card(page, 2).locator("img")).toBeVisible();
+  await expect(card(page, 3).locator("img")).toHaveCount(0);
+  here = true;
+  await page.clock.runFor(2500);
+  await expect(card(page, 3).locator("img")).toBeVisible();
+});

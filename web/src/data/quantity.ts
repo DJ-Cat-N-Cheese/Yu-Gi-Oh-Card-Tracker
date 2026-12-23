@@ -32,9 +32,9 @@ const UNDO_MS = 8000;
 /**
  * The quantity of a stack, for a `Stepper`. Shown at once; several presses are saved together as one change. `entry`
  * is the stack as the page has it now, see `entryOf`; `name` is what it is called when the last copy goes. The
- * component needs a key that belongs to this stack.
+ * component needs a key that belongs to this stack. `onStep`: a change was saved, `id` is its `undo_id`.
  */
-export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name: string) {
+export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name: string, onStep?: (step: { id: string; from: number; to: number }) => void) {
   const client = useQueryClient();
   const shown = entry.expected_quantity!;
   const [wanted, setWanted] = useState<Wanted>();
@@ -83,6 +83,7 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
     onSaved: (saved, { changes }) => {
       sending.current = false;
       remember(saved?.undo_id);
+      if (saved?.undo_id && sent.current) onStep?.({ id: saved.undo_id, from: sent.current.from, to: changes.quantity! });
       const wish = latest.current;
       if (changes.quantity === 0 && saved?.undo_id && wish && wish.to > 0) {
         void bringBack(saved.undo_id, wish);

@@ -2,6 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
 import { change, expectAccessible, expectNoSidewaysScroll, later, openSignedIn } from "../app/helpers";
+import { addScan } from "../card/helpers";
 import { demoCopies, places, remembered, stored } from "../storage/helpers";
 
 declare const process: { platform: string };
@@ -576,9 +577,113 @@ test("a copy that was taken out comes back once, also with two quick presses; a 
   const more = line.getByRole("button", { name: "One more" });
   await more.click();
   await expect(more).toBeDisabled(); // nothing is out any more
+  await expect(line.getByRole("textbox")).toHaveValue("0");
   await expect.poll(() => places(page, file), { timeout: 10_000 }).toEqual([expect.stringMatching(/x3$/)]);
   await page.waitForTimeout(1500);
   expect(await places(page, file)).toEqual([expect.stringMatching(/x3$/)]);
+});
+
+test("while a copy is on its way back, its line counts it: a further press adds none too many", async ({ page }) => {
+  const [copy] = await demoCopies(page, 1);
+  const file = await stored(page, "On its way", []);
+  // Three from the page itself, so that a fourth press on the tile means the same kind.
+  await openSignedIn(page, `/add?q=${copy!.set_code}`);
+  const plus = tileOf(page, copy!.set_code).getByRole("button", { name: /^Add / });
+  for (let time = 0; time < 3; time++) await plus.click();
+  await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x3$/)]);
+  await page.goto("/add?owned=owned");
+  await tileOf(page, copy!.set_code).getByRole("button", { name: /^Remove one / }).click();
+  await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x2$/)]);
+  await slow(page, 2500);
+  await tileOf(page, copy!.set_code).getByRole("button", { name: /^Add / }).click();
+  const line = (await added(page)).getByRole("listitem").filter({ hasText: copy!.set_code });
+  await expect(line).toHaveCount(1);
+  const more = line.getByRole("button", { name: "One more" });
+  if (await more.isEnabled()) await more.click(); // as somebody does who sees that one is still out
+  await page.waitForTimeout(4000);
+  expect(await places(page, file)).toEqual([expect.stringMatching(/x3$/)]);
+});
+
+test("a card that was taken out and is put back has its scan again", async ({ page }) => {
+  const [first] = await demoCopies(page, 1);
+  const file = await stored(page, "Scan back", [], [{ copy: { ...first!, quantity: 2 }, storage: null }]);
+  await openSignedIn(page, "/add?owned=owned");
+  const scan = await addScan(page, { ...first!, colour: "#a33" });
+  const { entries } = (await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json()) as { entries: { variant_id: string[] } };
+  await change(page, "PUT", `/card-scans/${scan}/link`, { file, key: `${first!.card_id}|${entries.variant_id[0]}|Near Mint|EN|unl||` });
+  type Scan = { scan_id: string; link: { gone_at: string | null } | null };
+  const isGone = async () => {
+    const { items } = (await (await page.request.get(`/api/v1/card-scans?card_id=${first!.card_id}`)).json()) as { items: Scan[] };
+    const link = items.find((one) => one.scan_id === scan)!.link;
+    return link ? link.gone_at !== null : "no link";
+  };
+  // One goes with the minus on the card, the last one in the list.
+  await tileOf(page, first!.set_code).getByRole("button", { name: /^Remove one / }).click();
+  await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x1$/)]);
+  const list = await added(page);
+  const line = list.getByRole("listitem").filter({ hasText: first!.set_code });
+  await line.getByRole("button", { name: "One less" }).click();
+  await expect.poll(() => places(page, file)).toEqual([]);
+  await expect.poll(isGone).toBe(true);
+  await expect(line.locator("[data-line]")).toHaveCount(0);
+  await expect(line.getByRole("textbox")).toHaveValue("−2");
+  await line.getByRole("button", { name: "One more" }).click();
+  await expect(line.getByRole("textbox")).toHaveValue("−1");
+  await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x1$/)]);
+  await expect.poll(isGone).toBe(false);
+  // Ctrl+Z goes on with the copy that is still out.
+  await expect(toast(page, "1 copy put back")).toBeVisible();
+  await closeAdded(page);
+  await expect(dialog(page, "Changed now")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x2$/)]);
+  expect(await isGone()).toBe(false);
+});
+
+test("a copy whose removal was undone, and that went another way since, is put back all the same", async ({ page }) => {
+  const [copy] = await demoCopies(page, 1);
+  const file = await stored(page, "Went twice", [], [{ copy: copy!, storage: null }]);
+  await openSignedIn(page, "/add?owned=owned");
+  await tileOf(page, copy!.set_code).getByRole("button", { name: /^Remove one / }).click();
+  await expect.poll(() => places(page, file)).toEqual([]);
+  await expect(toast(page, "1 copy removed")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x1$/)]);
+  await expect(toast(page, "Undone")).toBeVisible();
+  const { card_id, set_code, rarity } = copy!;
+  await change(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "remove", entry: { card_id, set_code, rarity } }] });
+  const list = await added(page);
+  const line = list.getByRole("listitem").filter({ hasText: set_code });
+  await expect(line.locator("[data-line]")).toHaveCount(0);
+  await expect(line.getByRole("textbox")).toHaveValue("−1");
+  await line.getByRole("button", { name: "One more" }).click();
+  await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x1$/)]);
+});
+
+test("Ctrl+Z and One more at nearly the same moment bring the copy back once", async ({ page }) => {
+  const [copy] = await demoCopies(page, 1);
+  const file = await stored(page, "Same moment", [], [{ copy: copy!, storage: null }]);
+  await page.routeWebSocket("**/api/v1/live", () => undefined); // the news comes late
+  await openSignedIn(page, "/add?owned=owned");
+  await tileOf(page, copy!.set_code).getByRole("button", { name: /^Remove one / }).click();
+  await expect.poll(() => places(page, file)).toEqual([]);
+  const list = await added(page);
+  const line = list.getByRole("listitem").filter({ hasText: copy!.set_code });
+  await expect(line.locator("[data-line]")).toHaveCount(0);
+  await expect(line.getByRole("textbox")).toHaveValue("−1");
+  let answered = 0;
+  await page.route("**/api/v1/undo", async (route) => {
+    const answer = await route.fetch();
+    await new Promise((done) => setTimeout(done, 800));
+    await route.fulfill({ response: answer });
+    answered++;
+  });
+  await toast(page, "1 copy removed").getByRole("button", { name: "Undo" }).click(); // the same as Ctrl+Z, which is not heard in a window
+  await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x1$/)]);
+  await line.getByRole("button", { name: "One more" }).click();
+  await expect.poll(() => answered).toBe(2);
+  await page.waitForTimeout(1000);
+  expect(await places(page, file)).toEqual([expect.stringMatching(/x1$/)]);
 });
 
 test("with a finger no hint lies over the cards, and the list opens without a keyboard", async ({ page }) => {

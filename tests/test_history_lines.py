@@ -118,7 +118,7 @@ def test_a_changed_copy_and_its_undo_are_about_cards_and_a_new_price_is_not(web)
 def test_a_corrected_printing_is_a_change_and_so_is_its_undo(web):
     assert history_events._CORRECTIONS == {printing_correction.NAME, catalog_repair.NAME, scan_into_opening.NAMES[1]}
     add(web, (1, 2))
-    was, now = {"card_id": 1, "set_code": "LOB-001", "rarity": "Ultra Rare"}, {"set_code": "SDK-001", "rarity": "Ultra Rare"}
+    was, now = {"card_id": 1, "set_code": "LOB-001", "rarity": "Ultra Rare"}, {"set_code": "SDK-001", "rarity": "Ultra Rare", "not_in_catalog": True}
     send = lambda *operations: web("POST", "/collections/Main.json/batch", {"operations": operations})  # noqa: E731
     figures = lambda: [newest(web)[key] for key in ("added", "removed", "changed")]  # noqa: E731
     send({"op": "edit", "entry": was, "changes": {}, "printing": now})

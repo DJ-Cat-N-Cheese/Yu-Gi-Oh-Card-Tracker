@@ -76,6 +76,12 @@ EXACT_CODE = Field(False, description=(
     "(DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy"))
 
 
+NOT_IN_CATALOG = Field(False, description=(
+    "This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and "
+    "`rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of "
+    "the card in `current.printings`"))
+
+
 class CardMutationRequest(CollectionInput):
     card_id: int
     set_code: str = Field(..., min_length=1)
@@ -88,6 +94,7 @@ class CardMutationRequest(CollectionInput):
     image_id: Optional[int] = None
     variant_id: Optional[str] = None
     exact_code: bool = EXACT_CODE
+    not_in_catalog: bool = NOT_IN_CATALOG
     expected_quantity: Optional[int] = EXPECTED_QUANTITY
 
     _language = field_validator("language")(classmethod(lambda cls, v: check_language(v)))
@@ -126,7 +133,7 @@ class MessageResponse(BaseModel):
 class MutationResponse(BaseModel):
     modified: bool
     collection: Collection
-    warnings: List[str] = Field(default_factory=list, description="Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have")
+    warnings: List[str] = Field(default_factory=list, description="Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked")
 
 
 class EditedCollection(Collection):
@@ -254,6 +261,7 @@ class PrintingModel(BaseModel):
     rarity: str = Field(..., min_length=1, max_length=80)
     image_id: Optional[int] = None
     exact_code: bool = EXACT_CODE
+    not_in_catalog: bool = NOT_IN_CATALOG
 
 
 class EntryEditRequest(CollectionInput):
@@ -335,7 +343,7 @@ class LastChanges(BaseModel):
 class BatchResponse(BaseModel):
     applied: int
     collection: Collection
-    warnings: List[str] = Field(default_factory=list, description="Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have")
+    warnings: List[str] = Field(default_factory=list, description="Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked")
 
 
 class CollectionExport(BaseModel):

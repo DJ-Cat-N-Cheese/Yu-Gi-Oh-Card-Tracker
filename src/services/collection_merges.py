@@ -14,7 +14,7 @@ import os
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Dict, List, Mapping, NamedTuple, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 from src.core.audit import audit, new_correlation_id
 from src.core.audit_snapshots import entry_rows
@@ -40,11 +40,12 @@ class Into(NamedTuple):
     unclear: List[str]  # their printing is there, but nobody can say in which stack
 
 
-class Merged(NamedTuple):
-    file: str
-    at: str
-    moved: Dict[str, str]  # stack at that moment: the one in ``file``
-    names: Set[str]  # what ``file`` was called since
+class Leg(NamedTuple):
+    """The time that a copy was in one collection, from ``since`` until that one was merged into the next."""
+
+    names: FileNames
+    since: datetime
+    moved: Dict[str, str]  # where the next collection got the stacks of this one; empty: there is none
 
 
 def shown(filename: str) -> str:
@@ -118,17 +119,25 @@ class CollectionMerges:
             return Into(record["file"], revision, moved, unclear)
         return None
 
-    def after(self, names: FileNames, since: str) -> Optional[Merged]:
-        """Where the copies of a collection are that was merged after ``since`` and then deleted, if that one is there."""
-        there = self.store.list_collections()
-        for record in reversed(self._all()):
-            if moment_of(record["at"]) <= moment_of(since):
-                break
-            name = names.at(moment_of(record["at"]))
+    def way(self, filename: str, since: str) -> List[Leg]:
+        """Through which collections the copies went that were in ``filename`` at that moment: each was merged into the next
+        and then deleted. Collections and names that came to be later are not taken for them."""
+        names, start, out = FileNames(filename, since), moment_of(since), []
+        for record in self._all():
+            at = moment_of(record["at"])
+            if at <= start:
+                continue
+            name = names.at(at)
             source = next((one for one in record["sources"] if one.get("was", one["file"]) == name and one["gone"]), None)
-            if source is not None and record["file"] in there:
-                return Merged(record["file"], record["at"], dict(source["moved"]), {record["file"], *record.get("names", ())})
-        return None
+            if source is None:
+                continue
+            if record.get("before") and "first" not in source:  # by an earlier version, which did not keep it
+                moved: Dict[str, str] = {}
+            else:
+                moved = source.get("first", source["moved"])
+            out.append(Leg(names, start, dict(moved)))
+            names, start = FileNames(record.get("as") or [*record.get("names", ()), record["file"]][0], record["at"]), at
+        return [*out, Leg(names, start, {})]
 
     def deleted(self, filename: str, into: Optional[Into], change: Optional[str]) -> None:
         for record in self._all():
@@ -138,6 +147,9 @@ class CollectionMerges:
                     source["gone"] = change or "deleted"
                     changed = True
             if record["file"] == filename:  # it may have been merged again itself
+                record.setdefault("as", [*record.get("names", ()), filename][0])  # its name when it was made
+                for source in record["sources"] if not record.get("before") else ():
+                    source.setdefault("first", source["moved"])
                 record["before"] = {"change": change, "moved": [dict(source["moved"]) for source in record["sources"]]}
                 record["file"], changed = into and into.file, True
                 for source in record["sources"] if into else ():
@@ -166,17 +178,22 @@ class CollectionMerges:
             if any(place["file"] == old for place in places):
                 if record["file"] == old:
                     record["names"] = [*record.get("names", ()), old]
+                    record.pop("undoing", None)  # it is still there, so that Undo was stopped before it deleted anything
                 for place in places:
                     place["file"] = new if place["file"] == old else place["file"]
                 self._write(record)
 
     def still_there(self) -> List[Dict[str, Any]]:
-        """Merges of which an old collection still exists beside the merged one, the newest first."""
+        """Merges of which an old collection still exists beside the merged one, the newest first. ``back``: those that
+        :meth:`restore_sources` can bring back, because deleting them or bringing them back was interrupted."""
         there, out = set(self.store.list_collections()), []
         for record in reversed(self._all()):
             left = [source for source in record["sources"] if not source["gone"] and source["file"] in there]
-            if left and record["file"] in there:
-                out.append({"merge_id": record["id"], "file": record["file"], "left": [source["file"] for source in left],
+            back = [source["file"] for source in record["sources"] if source["content"] is not None
+                    and (source["gone"] or record.get("deleting") and source["file"] not in there)
+                    and (source["file"] not in there or self.store.holds(source["file"], source["content"]))]
+            if (left or there & set(back)) and record["file"] in there:
+                out.append({"merge_id": record["id"], "file": record["file"], "left": [source["file"] for source in left], "back": back,
                             "changed": [source["file"] for source in left if self.store.collection_revision(source["file"]) != source["revision"]]})
         return out
 
@@ -279,6 +296,8 @@ class CollectionMerges:
             if any(source["gone"] or source["file"] not in there for source in record["sources"]):
                 raise ConflictError("one of the old collections was deleted, so its cards are only in the new one")
             if self.store.collection_revision(record["file"]) != record["revision"]:
+                if record.get("names"):  # its name alone makes another revision
+                    raise ConflictError(f"{shown(record['file'])} is still there. It was renamed or changed since the merge")
                 raise ConflictError("the cards were changed since")
             self._write({**record, "undoing": record["file"]})
             with audit.batch(f"Undo: merge into {shown(record['file'])}"):

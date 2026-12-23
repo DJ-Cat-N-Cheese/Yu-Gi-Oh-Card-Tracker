@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from typing import Any, Callable, Dict, List, Literal, Optional, TypeVar
+from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, TypeVar
 
 from fastapi import Query, Request, Response
 from fastapi.routing import APIRoute
@@ -18,7 +18,7 @@ from src.api.ledger_common import IdempotencyKey, _error, call, ledger_router, n
 from src.api.routes_undo import guarded
 from src.services.import_drafts import service as drafts
 from src.services.import_drafts.model import Csv, Draft, Kind, Options, Printing, RowKind
-from src.services.import_drafts.plan import RowPlan, Status, proposed_product
+from src.services.import_drafts.plan import RowPlan, Spot, Status, proposed_product
 from src.services.import_drafts.service import DraftChange, DraftView, OptionsInput, RowChange, RowFilter, RowNew
 from src.services.import_drafts.stacks import RateBasis
 from src.services.ledger.model import ItemRef
@@ -121,6 +121,7 @@ class OrderOut(BaseModel):
     duplicate_of: Optional[str]  # this purchase is recorded already: the same number, or without one the same day, seller, copies and prices
     moments: Moments  # when it was ordered, paid, sent and arrived, as the source says it
     duplicate_day: Optional[str]  # it was saved without its number and is only very likely the same: its day. Options `again`: it is another order
+    known_again: Optional[str]  # it was here before and was deleted, but its cards are still there: in words. Then `mode` starts as prices_only, and add needs `again`
     new_dates: Dict[str, str]  # of these, and its number (`reference`), what the recorded order does not know yet: ``POST /imports/{id}/dates`` adds them
 
 
@@ -262,7 +263,7 @@ class ImportOut(ImportHead):
                 fx_day=listed and listed.day, rates=order.rates, missing_rates=order.missing_rates, shipping=text(order.shipping), fees=text(order.fees),
                 amounts=[AmountOut(kind=one.kind, amount=text(one.amount), date=one.date, note=one.note) for one in order.amounts],
                 stated_articles=text(order.stated_articles), stated_total=text(order.stated_total), adds_up=money.adds_up,
-                difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of, duplicate_day=plan.duplicate_day, moments=order.moments, new_dates=plan.new_dates),
+                difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of, duplicate_day=plan.duplicate_day, known_again=plan.known_again, moments=order.moments, new_dates=plan.new_dates),
             saves=SavesOut.model_validate(plan.saves),
             money=MoneyOut(currency=order.currency, articles=text(money.articles), extras=text(money.extras), others=text(money.others), total=text(money.total),
                            ordered_total=text(money.ordered_total), paid=text(money.total - money.refunded),
@@ -277,6 +278,19 @@ class ImportOut(ImportHead):
 class PlaceOut(BaseModel):
     storage: Optional[str]
     copies: int
+
+
+class SpotOut(PlaceOut):
+    position: Optional[str]  # the slot, "": without one; null: the storage has only one stack of it
+
+
+def _spots(spots: Iterable[Spot]) -> List[SpotOut]:
+    return [SpotOut(storage=storage, position=position, copies=copies) for storage, position, copies in spots]
+
+
+class PlaceChosen(BaseModel):
+    storage: Optional[str]
+    position: Optional[str]
 
 
 class NotReceivedOut(BaseModel):
@@ -361,8 +375,9 @@ class RowOut(BaseModel):
     found: int  # of the copies that came (of ``there``, if that is given), so many are in the collection already, in ``places``
     unpriced: int  # of ``found``, without a price
     places: List[PlaceOut]
-    choose: List[PlaceOut]  # the copies that have a price could be in one of these: say which with `place`, or their price is kept
-    place: Optional[str]  # what was said
+    choose: List[SpotOut]  # the copies that have a price could be in one of these: say which with `place`, or their price is kept
+    others: List[SpotOut]  # one place was taken because it has just as many copies; `place` can name one of these instead
+    place: Optional[List[PlaceChosen]]  # what was said
     similar: int  # if some were not found: copies of the same printing in another condition, language, edition or storage
     added_copies: int  # saving puts so many into the collection
     before_quantity: Optional[int]
@@ -394,7 +409,8 @@ class RowOut(BaseModel):
             target_storage=plan.storage, unit_amount=text(row.unit_amount), line_amount=text(row.line_amount),
             extras=text(plan.extras), cost=text(plan.cost), market_amount=text(row.market_amount, market_currency), currency=currency, market_currency=market_currency,
             priced_copies=row.priced, unit_rate=plan.rates.get("unit"), market_rate=plan.rates.get("market"),
-            there=row.there, found=plan.found, unpriced=plan.unpriced, choose=[PlaceOut(storage=name, copies=count) for name, count in plan.choose], place=row.place, similar=plan.similar, places=[PlaceOut(storage=name, copies=count) for name, count in plan.places], added_copies=plan.added,
+            there=row.there, found=plan.found, unpriced=plan.unpriced, choose=_spots(plan.choose), others=_spots(plan.others),
+            place=row.place and [PlaceChosen(storage=one.storage, position=one.position) for one in row.place], similar=plan.similar, places=[PlaceOut(storage=name, copies=count) for name, count in plan.places], added_copies=plan.added,
             before_quantity=plan.before, after_quantity=plan.after,
             was=row.was and OrderedOut(**row.was.model_dump(include={"replaced", "kind", "name", "language", "condition", "first_edition", "quantity"}),
                                        printing=row.was.printing, unit_amount=text(row.was.unit_amount)),

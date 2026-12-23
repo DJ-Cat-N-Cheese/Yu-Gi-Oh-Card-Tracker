@@ -10,10 +10,11 @@ from typing import Any, List
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.exceptions import HTTPException
 
 from src.api import common, routes
 from src.api.auth import Principal, get_principal
-from src.api.errors import _changed_meanwhile
+from src.api.errors import _changed_meanwhile, _http_error
 from src.core.audit import audit
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet
 from src.core.persistence import PersistenceManager
@@ -71,6 +72,7 @@ def client(env) -> Any:
     app = FastAPI()
     app.include_router(routes.router)
     app.add_exception_handler(ChangedMeanwhile, _changed_meanwhile)
+    app.add_exception_handler(HTTPException, _http_error)
     app.dependency_overrides[get_principal] = lambda: Principal(kind="user", name="admin", scope="admin")
     with TestClient(app) as test_client:
         yield test_client

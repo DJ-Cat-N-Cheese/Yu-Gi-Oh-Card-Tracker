@@ -1,0 +1,1 @@
+.product-picture{aspect-ratio:5/8;border-radius:var(--r-s);background:var(--up3);width:52px;color:var(--soft);font-size:var(--t-tiny);text-align:center;overflow-wrap:anywhere;flex:none;place-items:center;font-weight:700;display:grid;overflow:hidden}.product-picture img{object-fit:contain;width:100%;height:100%}.row .product-picture{width:34px}

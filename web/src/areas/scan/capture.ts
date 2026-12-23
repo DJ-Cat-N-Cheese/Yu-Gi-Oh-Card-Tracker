@@ -134,6 +134,9 @@ interface Laid {
 export class Capturer {
   private follower = new PlacementFollower();
   private pictures: SharpestPicture<Taken>;
+  /** Of the last look. The camera may have gone on between the look and the picture, so it belongs to the card only if
+   * the next look shows that card too. */
+  private fresh: (Taken & { sharp: number; isPress?: boolean }) | undefined;
   /** Goes into the name of a placement: after a restart the counter begins again, the names do not. */
   private round = 1;
   private sequence = 0;
@@ -202,6 +205,7 @@ export class Capturer {
     if (this.laid && now - this.now > GAP) this.laid.gap = true;
     this.now = now;
     const step = this.follower.add(view.gray);
+    this.settleFresh(!step.isNew && !step.gone);
     if (step.isNew) {
       const { gap = true } = this.laid ?? {};
       this.finish(now);
@@ -222,10 +226,12 @@ export class Capturer {
       this.pressed = undefined;
       if (!this.tools.outbox.full) {
         this.wanted = !step.gone;
-        this.post({ shot: view.shot(), card: printed(view.gray) >= CARD_FROM, at: now }, "button", now, step.gone ? undefined : this.laid);
+        const taken = { shot: view.shot(), card: printed(view.gray) >= CARD_FROM, at: now };
+        if (step.gone) this.post(taken, "button", now, undefined);
+        else this.fresh = { ...taken, sharp: 0, isPress: true };
       }
     } else {
-      if (this.wanted && step.steady && !step.gone) this.pictures.add({ shot: view.shot(), card: printed(view.gray) >= CARD_FROM, at: now }, view.sharp(), now);
+      if (this.wanted && step.steady && !step.gone) this.fresh = { shot: view.shot(), card: printed(view.gray) >= CARD_FROM, at: now, sharp: view.sharp() };
       this.next(now);
     }
     this.lookAfter(now);
@@ -284,6 +290,20 @@ export class Capturer {
     this.change({ reading: false, placement: 0, taken: false, item: undefined, lamp: undefined });
   }
 
+  /**
+   * `isSame`: the look after it shows the same card. Otherwise the picture may show the next one, and nobody knows. It goes
+   * only if there is no other one of this card: every card gets its line, and the server asks about two equal ones.
+   */
+  private settleFresh(isSame: boolean): void {
+    const { fresh } = this;
+    this.fresh = undefined;
+    if (!fresh) return;
+    if (isSame && fresh.isPress) return this.post(fresh, "button", this.now);
+    if (isSame || (!fresh.isPress && this.latest.size === 0 && this.pictures.isEmpty)) return this.pictures.add(fresh, fresh.sharp, fresh.at);
+    fresh.shot.free();
+    if (fresh.isPress) this.pressed ??= this.now; // of what lies there now
+  }
+
   /** One more picture before the server has said anything about this card. */
   private isMoreUseful(): boolean {
     return this.latest.size < this.unasked && (this.tools.isRead?.() ?? true);
@@ -291,6 +311,7 @@ export class Capturer {
 
   /** The card is gone or covered. If another picture of it was wanted, the best one there is goes now; there is no later. */
   private finish(now: number): void {
+    this.settleFresh(true); // only when the page is left or turned: then no later look will come
     const card = this.laid;
     if (!card) return;
     // Nobody has said yet whether the first picture was enough, and in it the hand was perhaps still over the card. A
@@ -368,6 +389,8 @@ export class Capturer {
     };
     this.asked = id;
     this.postedAt = now;
+    this.fresh?.shot.free();
+    this.fresh = undefined;
     this.pictures.clear(); // from now on only later ones
     card?.open.add(id);
     this.latest.add(id);

@@ -1,5 +1,5 @@
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useId, useState } from "react";
 
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
@@ -22,6 +22,7 @@ import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useDay } from "../../ui/useReadField";
+import { useTellBusy } from "../../ui/useTellBusy";
 import { rateRows, seemsWrong } from "./rateRows";
 
 type Place = { currency: string; day: string };
@@ -152,7 +153,7 @@ function RateForm({ id, start, known, onBusy, onDone }: { id: string; start: Par
   const value = typed ?? found?.rate?.per_eur ?? "";
   const change = useSetRate(onDone);
   const { busy } = change;
-  useEffect(() => onBusy(busy), [busy, onBusy]);
+  useTellBusy(busy, onBusy);
   const run = (next: string | null) => {
     change.run({ currency, day: day.value!, value: next });
   };

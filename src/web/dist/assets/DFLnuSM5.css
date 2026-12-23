@@ -1,0 +1,1 @@
+.move{gap:var(--s5);grid-template-columns:minmax(0,1fr);justify-items:start;display:grid}.move>section,.move>form{width:100%}.move-new{gap:var(--s3);justify-items:start;display:grid}.move-new>.field{width:100%}.move h3{margin:0 0 var(--s2);font-size:var(--t-ui)}

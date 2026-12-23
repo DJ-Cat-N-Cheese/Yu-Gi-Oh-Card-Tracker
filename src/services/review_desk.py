@@ -175,12 +175,21 @@ class ReviewDesk:
         rows = [row for row in review_options(entry, self._cards()) if concrete_rarity(row["rarity"])]
         if rows:
             best = recommended_index(entry, rows)
-            found = [Printing(row["card_id"], row["name"], code_of(row["set_code"]), row["rarity"], row["image_id"], row["variant_id"],
-                              row.get("set_name") or "", row.get("provenance") or "saved") for row in rows]
+            found = [self._sourced(Printing(row["card_id"], row["name"], code_of(row["set_code"]), row["rarity"], row["image_id"], row["variant_id"],
+                                            row.get("set_name") or "", row.get("provenance") or "saved")) for row in rows]
             return found[:MAX_CHOICES], found[best] if best is not None and best < MAX_CHOICES else None
         found = [Printing(c.card_id, c.name, code_of(c.set_code), c.rarity, c.image_id, c.variant_id, "", "saved")
                  for c in entry.candidates if c.card_id and c.set_code and concrete_rarity(c.rarity)]
         return found, found[0] if self.safe(entry) else None
+
+    def _sourced(self, printing: Printing) -> Printing:
+        """The older scanner calls a rarity of a German card that it only knows from the English printing a ``reference``. That is a
+        ``region``, unless the catalog has the German printing by now."""
+        if printing.source != "reference":
+            return printing
+        listed = any(p.set_code == printing.set_code and p.rarity.casefold() == printing.rarity.casefold() and (printing.image_id is None or p.image_id in (None, printing.image_id))
+                     for p in self.printings.of(printing.card_id))
+        return replace(printing, source="saved" if listed else "region")
 
     def offered(self, item: ScanItem, best: Optional[Printing]) -> Dict[str, Any]:
         """Language and edition to show first. ``complete``: the scanner has an answer for everything, so one press on
@@ -193,8 +202,10 @@ class ReviewDesk:
         if item.first_edition is None and not (item.looks_first or item.looks_other or item.from_import):
             first = self.session.state.settings.same_for_all.first_edition
         if entry is not None and entry.raw_metadata.get("hybrid"):
-            edition = recommended_edition(entry, {"card_id": best.card_id, "set_code": best.set_code} if best else None)
-            first = None if edition is None else edition == "1st Edition"
+            # It was read on the card itself, so it holds whichever printing is chosen.
+            edition = recommended_edition(entry, {"card_id": entry.card_id, "set_code": entry.set_code})
+            if edition or item.first_edition is not None:
+                first = None if edition is None else edition == "1st Edition"
         return {"language": language_of_code((best.set_code if best else item.set_code) or "") or item.language, "first_edition": first, "complete": False}
 
     def confidence(self, item: ScanItem) -> Optional[float]:
@@ -303,14 +314,15 @@ class ReviewDesk:
             if for_all is not None:
                 self.session.say_edition(draft, for_all, others)
             for item, fields in planned:
-                fields = {**fields, "state": "ready", "certain": PARTS, "question": item.question, "edited": True, "for_all": ()}
+                fields = {**fields, "state": "ready", "certain": PARTS, "question": item.question, "edited": True, "for_all": (),
+                          **({"is_copy": True} if item.question == "possible_copy" else {})}
                 answered = draft.change(item, **fields, quantity=1)
                 done.append(answered)
                 extra = answered.model_dump(exclude={"id", "order", "revision", "created_at", "changed_at", "position", *OF_ONE_SAVE})
                 for _ in range((quantity or item.quantity) - 1):  # each physical card is an item of its own
                     done.append(draft.add(uuid.uuid4().hex, **{**extra, "source": "copy", "copy_of": item.id, "position": draft.next_position()}))
         self.session.done_with([*own, *(i for i, fields in others.items() if fields.get("state") == "ready")])
-        return done
+        return [self.session.item(item.id) for item in done]  # one of them may be asked about once more
 
     def _complete(self, item: ScanItem, answer: Answer, *, several: bool) -> Dict[str, Any]:
         """Every part of the card from the answer or from a certain reading, or an error that says what is missing."""

@@ -7,6 +7,7 @@ from src.core.models import Collection, StorageDefinition
 from src.core import persistence
 from src.services import scanning
 from src.services.preferences import where_cards_go
+from src.services.collection_editor import CollectionEditor
 from src.services.collection_merges import CollectionMerges
 from src.services.importers.merger import CollectionMerger
 from src.services.importers.models import MergeStorageConflictPolicy
@@ -228,7 +229,7 @@ def test_equal_cards_in_one_stack_do_not_stand_in_the_way(box, answers):
     for ref in ("a", "b"):
         unclear(box, ref)
     answered(box, "a")
-    box.desk.scan(tde("c"))  # the same card in the same stack, later
+    box.desk.scan(tde("c"), began="laid")  # the same card in the same stack, later
     assert copies(box) == 2
     box.session.undo(scope="review")
     box.desk.work()
@@ -629,13 +630,79 @@ def test_a_card_can_be_taken_out_if_its_collection_was_renamed_before_the_merge(
         assert in_file(box, "wrong.json") == in_file(box, "main.json") == [("TDE-EN001", None, 1)]
 
 
+def rename_storage(box, name, old, new):
+    def rename(collection):
+        for storage in collection.storage_definitions:
+            storage.name = new if storage.name == old else storage.name
+        return CollectionEditor.rename_storage_location(collection, old, new) or True
+    box.store.update_collection(name, rename)
+
+
+def equal_card(box, name, storage):
+    """Somebody else's copy of the same printing lies there now."""
+    def add(collection):
+        if storage not in {one.name for one in collection.storage_definitions}:
+            collection.storage_definitions.append(StorageDefinition(name=storage))
+        entries = collection.cards[0].variants[0].entries
+        entries.append(entries[0].model_copy(update={"storage_location": storage}))
+        return True
+    box.store.update_collection(name, add)
+
+
+def merged_with_nothing(box, name, into):
+    moved = {}
+    box.store.save_collection(CollectionMerger.merge(Collection(name="none"), box.store.load_collection(name), name=into, moved=({}, moved)), into)
+    merges = CollectionMerges(box.store)
+    merges.delete_sources(merges.add(into, {name: moved}))
+
+
+@pytest.mark.parametrize("way", ["renamed twice", "merged twice", "merged twice by an earlier version"])
+def test_no_equal_card_is_taken_out_instead_whatever_had_its_name(box, monkeypatch, way):
+    """The storage of the copy is called ``Box B`` by now, and an equal card lies in a new ``Box A``."""
+    monkeypatch.setattr("src.core.changelog_manager.changelog_manager", box.operations.changelog)
+    opening = box.running_box()
+    box.session.update_settings({"defaults": {"storage": "Box A"}})
+    box.desk.scan(tde("a", 1))
+    step = box.store.rename_collection if way == "renamed twice" else lambda old, new: merged_with_nothing(box, old, new)
+    step("main.json", "between.json")
+    rename_storage(box, "between.json", "Box A", "Box B")
+    equal_card(box, "between.json", "Box A")
+    step("between.json", "last.json")
+    both = [("TDE-EN001", "Box A", 1), ("TDE-EN001", "Box B", 1)]
+    assert sorted(in_file(box, "last.json")) == both
+    if "earlier" in way:  # it did not keep where the copies lay after the first merge, so nobody can say which one it is
+        merges = CollectionMerges(box.store)
+        for record in merges._all():
+            merges._write({**{key: value for key, value in record.items() if key != "as"},
+                           "sources": [{key: value for key, value in one.items() if key != "first"} for one in record["sources"]]})
+        with pytest.raises(ValueError, match="not clear any more where this copy is. Nothing was changed"):
+            box.filer.take_out("a", box.session.item("a").revision)
+        assert sorted(in_file(box, "last.json")) == both and packs(box, opening) == {"a": 1} and box.session.item("a").state == "saved"
+        return
+    box.filer.take_out("a", box.session.item("a").revision)
+    assert in_file(box, "last.json") == both[:1] and packs(box, opening) == {}
+    undo_last(box)
+    assert sorted(in_file(box, "last.json")) == both and packs(box, opening) == {"a": 1}
+
+
+def test_a_card_can_be_taken_out_if_its_storage_was_renamed_after_the_merge(box, monkeypatch):
+    monkeypatch.setattr("src.core.changelog_manager.changelog_manager", box.operations.changelog)
+    box.running_box()
+    box.session.update_settings({"defaults": {"storage": "Box A"}})
+    box.desk.scan(tde("a", 1))
+    merged_with_nothing(box, "main.json", "all.json")
+    rename_storage(box, "all.json", "Box A", "Box B")
+    box.filer.take_out("a", box.session.item("a").revision)
+    assert in_file(box, "all.json") == []
+
+
 def test_a_card_scanned_after_the_merge_is_not_looked_for_in_the_merged_one(box):
     """It was never copied there, so an equal card in it is another one."""
     box.running_box()
     box.desk.scan(tde("a", 1))
     box.store.save_collection(Collection(name="all", cards=box.store.load_collection("main.json").cards), "all.json")
     CollectionMerges(box.store).add("all.json", {"main.json": {}})
-    box.desk.scan(tde("b", 1))
+    box.desk.scan(tde("b", 1), began="laid")
     box.store.delete_collection("main.json")
     with pytest.raises(ValueError):
         box.filer.take_out("b", box.session.item("b").revision)

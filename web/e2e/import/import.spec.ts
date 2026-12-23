@@ -395,6 +395,26 @@ test("replacing prices stays with the copies of the order, and the page asks whi
   expect((await entriesIn(page, file)).map(({ quantity, purchase_price: price }) => [quantity, price])).toEqual([[3, 5], [4, 1]]); // (9 + 3 + 3) / 3
 });
 
+test("copies from two slots can both be named for the new price", async ({ page }) => {
+  const own = { card_id: 1003, set_code: "DS13-EN003", rarity: "Ultra Rare", variant_id: "v3-0", image_id: 1003, first_edition: true, storage_location: "Blue Binder" };
+  const file = await ownFile(page, "Slots", [{ ...own, quantity: 1, storage_position: "1/1", purchase_price: 9 }, { ...own, quantity: 1, storage_position: "1/2", purchase_price: 1 }, { ...own, quantity: 1, purchase_price: 2 }], ["Blue Binder"]);
+  const id = await makeImport(page, file, order(reference()), { mode: "prices_only", overwrite_prices: true });
+  for (const row of [2, 3, 4, 5]) await change(page, "PATCH", `/imports/${id}/rows/${row}`, { exclude: true });
+  await page.goto(`/import/${id}`);
+  const first = rows(page).first();
+  await expect(first).toContainText("Which ones are they?");
+  await expectNoSidewaysScroll(page);
+  await page.route(`**/api/v1/imports/${id}/rows/*`, async (route) => { // the second press comes while the first is on its way
+    if (route.request().method() === "PATCH") await new Promise((done) => { setTimeout(done, 600); });
+    await route.fallback();
+  });
+  await first.getByRole("button", { name: /those in Blue Binder, slot 1\/1/ }).click();
+  await first.getByRole("button", { name: /those in Blue Binder, no slot/ }).click();
+  await saveButton(page, "Fill in prices for 2 cards").click();
+  await expect(message(page).getByText("prices for 2 cards filled in")).toBeVisible();
+  expect((await entriesIn(page, file)).map(({ purchase_price: price }) => price).toSorted()).toEqual([1, 3, 3]);
+});
+
 test("prices in another currency are not lost without a word", async ({ page }) => {
   const file = await ownFile(page, "Currency");
   const id = await makeImport(page, file, 'Name,Set code,Rarity,Quantity,Price\nCrimson Dragon 3,DS13-EN003,Ultra Rare,1,"1,50"\nEmerald Dragon 5,DS15-EN005,Starlight Rare,1,$3.00\n');

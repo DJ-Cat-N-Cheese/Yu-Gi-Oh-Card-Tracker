@@ -1,4 +1,4 @@
-import { type CopyTraits, type Library, traitsOf } from "../../data/library";
+import { type CopyTraits, isMissing, type Library, traitsOf } from "../../data/library";
 import { codeForLanguage } from "../../data/setCodes";
 import { type Schemas } from "./queries";
 
@@ -69,7 +69,7 @@ export function operationOf(library: Library, stack: number, form: CopyForm, ent
     ...(form.quantity < before.quantity && { copies: form.quantity }),
     ...(reprinted && {
       printing: {
-        set_code: code, exact_code: true, rarity: rarityOf(library, form),
+        set_code: code, exact_code: true, not_in_catalog: form.typed !== undefined || isMissing(library, form.printing), rarity: rarityOf(library, form),
         image_id: imageOf(library, form.printing), // a typed one keeps the artwork that the copy has
       },
     }),

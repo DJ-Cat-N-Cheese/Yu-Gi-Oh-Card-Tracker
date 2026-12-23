@@ -14,7 +14,7 @@ import { RarityStamp } from "../../ui/Rarity";
 import { Row, Thumb } from "../../ui/Row";
 import { Stepper } from "../../ui/Stepper";
 import { type Draft, type ImportRow, type RowChange, useDraftChange } from "./data";
-import { amount, askWords, changeWords, checkWords, foundWords, goneOf, isLeftOut, isOpen, isOrder, rowRate, rowWords } from "./words";
+import { amount, askWords, changeWords, checkWords, foundWords, goneOf, isLeftOut, isOpen, isOrder, rowRate, rowWords, spotWords } from "./words";
 
 const FEW = 4;
 
@@ -70,7 +70,8 @@ export function RowLine({ row, draft, library, heading, onOpen, onRefund }: { ro
   const gone = goneOf(row);
   const found = order ? foundWords(row, draft.options) : "";
   const lacking = row.arrived - row.found;
-  const asksPlace = found !== "" && draft.options.record_purchase && draft.options.overwrite_prices && (row.place !== null || row.choose.length > 0);
+  const spots = [...row.choose, ...row.others];
+  const asksPlace = found !== "" && draft.options.record_purchase && draft.options.overwrite_prices && (row.place !== null || spots.length > 0);
   const all = order && gone > 0 && row.arrived === 0;
   const why = order ? changeWords(row) : "";
   const plain = row.kind === "sealed" ? "Sealed" : row.kind === "accessory" ? "Accessory" : row.kind === "storage" ? "Storage" : undefined;
@@ -102,7 +103,7 @@ export function RowLine({ row, draft, library, heading, onOpen, onRefund }: { ro
           <>
             {(gone > 0 || (found && lacking > 0) || asksPlace) && (
               <span className="import-actions">
-                {asksPlace && row.choose.slice(0, FEW).map(({ storage, copies: there }) => <Button key={storage ?? ""} small busy={change.busy} aria-label={`${name}: those in ${storage ?? "no storage"}`} onClick={() => send({ place: storage ?? "" })}>{storage ?? "No storage"}, {there}</Button>)}
+                {asksPlace && spots.slice(0, FEW).map((spot) => <PlaceButton key={`${spot.storage ?? ""}\n${spot.position ?? ""}`} draft={draft} row={row} spot={spot} name={name} />)}
                 {asksPlace && row.place !== null && <Button small look="quiet" busy={change.busy} aria-label={`${name}: another place`} onClick={() => send({ place: null })}>Another place</Button>}
                 {gone > 0 && <Button small aria-label={refunded === null ? `Create refund for ${name}` : `${amount(refunded, row.currency)} back for ${name}, change`} onClick={onRefund}>{refunded === null ? "Create refund" : `${amount(refunded, row.currency)} back`}</Button>}
                 {found && lacking > 0 && (row.added_copies === 0
@@ -125,6 +126,23 @@ export function RowLine({ row, draft, library, heading, onOpen, onRefund }: { ro
     </>
   );
 }
+
+/** One of the places a card can be in. Each has a change of its own, so another one pressed while the first is being saved counts too. */
+function PlaceButton({ draft, row, spot, name }: { draft: Draft; row: ImportRow; spot: ImportRow["choose"][number]; name: string }) {
+  const change = useDraftChange(draft.id);
+  const isAsked = row.choose.length > 0;
+  return (
+    <>
+      <Button
+        small {...(!isAsked && { look: "quiet" as const })} busy={change.busy} aria-label={`${name}: those in ${spotWords(spot)}`}
+        onClick={() => change.run({ row: row.id, change: { place_too: { storage: spot.storage, position: spot.position } } })}
+      >{isAsked ? capital(spotWords(spot)) : `Rather ${spotWords(spot)}`}, {spot.copies}</Button>
+      <NotSavedNote change={change} />
+    </>
+  );
+}
+
+const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
 
 /** What it can be, one press each. Nothing is chosen before. */
 function Choices({ row, busy, onChoose, onOpen }: { row: ImportRow; busy: boolean; onChoose: (printing: ImportRow["alternatives"][number], forEqual: boolean) => void; onOpen: () => void }) {

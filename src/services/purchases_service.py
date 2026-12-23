@@ -3,7 +3,7 @@
 ``purchase_orders.py`` turns orders into ledger transactions and back. Every purchase of the ledger is shown here,
 whoever recorded it. Orders of the old file ``data/purchases/purchases.json`` are shown too until they are moved
 (``plan_move``/``move``); the file itself is never written again. Changing or deleting one moves that one.
-Order PDFs stay in ``data/purchases/attachments/``.
+PDFs of older orders stay in ``data/purchases/attachments/``; nothing is added there.
 
 Every change is one ledger operation with its own undo, and is recorded in the history (entity type ``purchase``).
 """
@@ -12,18 +12,16 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import uuid
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
-from src.core.file_locks import lock_for
 from src.services import operations
 from src.services.ledger.model import ItemRef, Line, Transaction
 from src.services.ledger.service import ORDER_CHANGES, ORDER_TIMES, ConflictError, Draft, LedgerService, Outcome, fingerprint, ledger_service
-from src.services.order_copies import Put, is_imported, of_lines, placed
+from src.services.order_copies import Given, Put, given, is_imported, of_lines, placed
 from src.services.purchase_models import (  # noqa: F401 - names used by callers of this module
     CONDITIONS, PLATFORMS, DuplicateOrderError, PurchaseItem, PurchaseOrder, PurchaseOrderInput, order_fingerprint,
 )
@@ -354,33 +352,10 @@ class PurchasesService:
             lots = {lot.id: lot for lot in book.lots.values() if lot.transaction_id == tx.id}
         return tx, of_lines(tx, lots, placed(operations.operations, tx, order_id))
 
-    def add_attachment(self, order_id: str, filename: str, content: bytes) -> PurchaseOrder:
-        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(filename or "order.pdf"))[:80] or "order.pdf"
-        if not safe.lower().endswith(".pdf"):
-            raise ValueError("Only PDF attachments are supported")
-        order_id = self.get_order(order_id).id
-        stored = f"{order_id}-{safe}"
-        with lock_for(os.path.join(self.attachments_dir, stored)):
-            os.makedirs(self.attachments_dir, exist_ok=True)
-            with open(os.path.join(self.attachments_dir, stored), "wb") as handle:
-                handle.write(content)
-
-            def change(draft: Draft, orders: Orders, order: PurchaseOrder) -> Dict[str, Any]:
-                record, tx = orders.parts(order.id)
-                if stored not in order.attachments:
-                    order.attachments.append(stored)
-                if record is None and tx is None:  # still in the old file
-                    order.updated_at = draft.now
-                    write(draft, self.products, order, None, None)
-                else:
-                    record = record.model_copy(deep=True) if record else OrderRecord(
-                        id=order.id, transaction_id=tx.id, source="ledger", created_at=tx.created_at)
-                    record.attachments, record.updated_at = order.attachments, draft.now
-                    draft.put(KIND, order.id, record)
-                return {"id": order.id}
-
-            self._change("attach to order", order_id, change, summary=f"Attached {safe}")
-        return self.get_order(order_id)
+    def prices_given(self, order_id: str) -> List[Given]:
+        """Prices that the import of this order gave to copies which were in the collection before."""
+        tx = self.ledger.records("tx", Transaction).get(order_id)
+        return given(operations.operations, tx) if tx is not None and is_imported(tx) else []
 
     # ---------------------------------------------------------------- the old file
     def waiting(self) -> int:

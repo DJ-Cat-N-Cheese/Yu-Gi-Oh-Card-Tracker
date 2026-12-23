@@ -1,0 +1,1 @@
+.where-from{grid-template-columns:minmax(0,1fr);gap:14px;display:grid}.where-from .row small{white-space:normal}.where-from>div[role=alert]:empty{display:none}.where-from form{gap:14px;display:grid}.where-from form>div{flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;display:flex}.where-from kbd{flex:none}

@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from src.api import common
 from src.api.common import make_router
+from src.services import deck_lists
 
 router = make_router("add")
 
@@ -40,7 +41,7 @@ KINDS = {"STRUCTURE": "structure", "STARTER": "starter"}
 @router.get("/add/decks", response_model=PreconstructedDecks)
 async def list_preconstructed_decks() -> PreconstructedDecks:
     """The structure and starter decks that Yugipedia has a list of."""
-    decks = await common.yugipedia_service.get_all_decks()
+    decks = await deck_lists.decks(common.yugipedia_service)
     if not decks:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=NO_ANSWER)
     return PreconstructedDecks(decks=[PreconstructedDeck(title=deck.title, kind=KINDS.get(deck.deck_type, "other"))
@@ -50,9 +51,9 @@ async def list_preconstructed_decks() -> PreconstructedDecks:
 @router.get("/add/decks/cards", response_model=PreconstructedList)
 async def list_preconstructed_cards(title: str = Query(..., min_length=1, max_length=200)) -> PreconstructedList:
     """What is in one of them, without its promo and bonus cards."""
-    found = await common.yugipedia_service.get_deck_list(title)
-    if not found["main"]:
+    found = await deck_lists.cards(common.yugipedia_service, title)
+    if not found:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=NO_ANSWER)
     return PreconstructedList(title=title, cards=[
         PreconstructedCard(set_code=card.code, name=card.name, rarity=card.rarity, quantity=card.quantity)
-        for card in found["main"] if card.quantity > 0])
+        for card in found if card.quantity > 0])

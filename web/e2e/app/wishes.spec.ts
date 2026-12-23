@@ -137,7 +137,10 @@ test("without a connection a change says so at once and nothing is sent", async 
   const copies = page.getByRole("list", { name: "My copies" });
   const more = copies.getByRole("button", { name: "One more" });
   await expect(more).toBeVisible();
+  // One request without an answer already says "Connection lost". Nothing more is sent once the question after it had none either.
+  const asked = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/api/v1/session"));
   await context.setOffline(true);
+  await asked;
   await expect(page.getByText("Connection lost, trying again")).toBeVisible();
   await more.click();
   await expect(page.getByText("No connection. Nothing was changed.").first()).toBeVisible();

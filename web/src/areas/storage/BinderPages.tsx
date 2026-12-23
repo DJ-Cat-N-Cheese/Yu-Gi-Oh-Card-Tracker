@@ -19,6 +19,7 @@ import { RarityStamp } from "../../ui/Rarity";
 import { useMedia } from "../../ui/useMedia";
 import { cardOfAddress } from "../../ui/summary/card";
 import { type Binder, freeSlots } from "./layout";
+import { useFailedPictures } from "../../ui/failedPicture";
 
 /** On the cards: language, edition, condition and code, as on every tile. */
 export interface Signs {
@@ -181,12 +182,12 @@ const signsOf = (library: Library, stacks: number[], signs: Signs | undefined): 
 
 /** `labelled`: what is around it says the code and language itself. */
 function Face({ address, name, quantity, signs, labelled = false }: { address: string | undefined; name: string; quantity: number; signs: FaceSigns | undefined; labelled?: boolean }) {
-  const [failed, setFailed] = useState<string>();
-  const shown = address !== undefined && address !== failed;
+  const [failed, fail] = useFailedPictures();
+  const shown = address !== undefined && !failed.has(address);
   return (
     <>
       <span className={shown ? "art" : "art art--none"}>
-        {shown ? <img src={address} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(address)} /> : <span aria-hidden="true">{name}</span>}
+        {shown ? <img src={address} alt="" loading="lazy" decoding="async" draggable={false} onError={() => fail(address)} /> : <span aria-hidden="true">{name}</span>}
         {signs && <span aria-hidden={labelled || undefined}><SharedMarks marks={signs.copies.marks} /></span>}
       </span>
       {quantity > 1 && <span className="count" aria-hidden="true">{quantity}</span>}

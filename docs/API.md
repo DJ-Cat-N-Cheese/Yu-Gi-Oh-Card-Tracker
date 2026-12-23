@@ -197,16 +197,16 @@ collection (`file#number`) has no record: a second time it says 409 `already_und
 - `DELETE /collections/{f}` (**admin**; `copies` and `deleted_id`)
 - `GET /collections/deleted` (the latest 20 that can come back)
 - `POST /collections/deleted/{id}/restore` (**admin**; `{"name"}` for a new name if its own is taken; brings it back unchanged with its undo log, scans and purchases find it again; the latest 20)
-- `POST /collections/{f}/rename` (`new_name`, `display_name`)
+- `POST /collections/{f}/rename` (`new_name`, `display_name`; if the server stops in between, its next start completes it)
 - `GET /collections/{f}/export` (full JSON, `schema_version: 1`; `download=true` for a file)
 - `POST /collections/merge` (`first`, `second`, `name`, `same_storage`, `same_copies`: makes a new one, both old ones stay; answers with `merge_id`)
-- `GET /collections/merges` (merges whose old collections are still there)
+- `GET /collections/merges` (merges whose old collections are still there; `back`: those that `restore-sources` can bring back after an interruption)
 - `POST /collections/merges/{id}/undo`
 - `POST /collections/merges/{id}/delete-sources` and `/restore-sources` (**admin**; the two old ones, both or none; their scans and purchases follow the copies)
 
 ### Cards and entries
 
-A `set_code` without letters that neither the catalog nor the collection has, but whose sister the catalog lists (`DS11-012`, there `DS11-EN012`), means that sister, written in the language of the copy (`DS11-DE012`). This holds for adding, setting and correcting copies, alone and in a batch; `warnings` says it, also in the summary. If the collection has that sister already, setting is refused (`409`), so that its number is not replaced by mistake. `exact_code: true` stores the code as written. A printing (`set_code` and `rarity`) that the catalog does not have for the card is stored too, and `warnings` names the ones it has.
+A `set_code` without letters that neither the catalog nor the collection has, but whose sister the catalog lists (`DS11-012`, there `DS11-EN012`), means that sister, written in the language of the copy (`DS11-DE012`). This holds for adding, setting and correcting copies, alone and in a batch; `warnings` says it, also in the summary. If the collection has that sister already, setting is refused (`409`), so that its number is not replaced by mistake. `exact_code: true` stores the code as written. A printing (`set_code` and `rarity`) that neither the catalog nor the collection has for the card is refused with `422` and `code: unknown_printing`; `current.printings` names the ones the catalog has. Send `not_in_catalog: true` (for a correction inside `printing`) if there is such a card all the same. If the card database cannot be read, the copies are stored and `warnings` says that nobody checked.
 
 - `GET/POST /collections/{f}/cards`
 - `GET/PATCH/DELETE /collections/{f}/cards/{card_id}`

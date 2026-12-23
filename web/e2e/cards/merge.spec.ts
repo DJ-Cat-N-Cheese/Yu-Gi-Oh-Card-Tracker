@@ -126,6 +126,33 @@ test("the old ones can be deleted later too, and a lost answer is not called a f
   await expect(later).toHaveCount(0);
 });
 
+test("after an interruption the page offers to bring back the old ones, and does nothing by itself", async ({ page }) => {
+  const { first, second, together } = await start(page);
+  await page.getByLabel("Second collection", { exact: true }).selectOption(second);
+  await field(page).fill(together);
+  await page.getByRole("button", { name: "Merge", exact: true }).click();
+  await toast(page, "made").getByRole("button", { name: "Delete the two old ones" }).click();
+  await expect(toast(page, "Deleted")).toBeVisible();
+  // What the server says if it was stopped while the second one was still away.
+  let sent = 0;
+  await page.route("**/api/v1/collections/merges", (route) => (sent > 0 ? route.continue() : route.fulfill({ json: { merges: [{ merge_id: "a", file: `${together}.json`, left: [first], back: [second], changed: [] }] } })));
+  await page.route("**/collections/merges/a/restore-sources", async (route) => {
+    if (++sent === 1) await new Promise((done) => setTimeout(done, 400));
+    await route.fulfill({ json: { files: [second] } });
+  });
+  await page.goto("/collections/merge");
+  await expect(page.getByText(`${nameOf(first)} is still there, ${nameOf(second)} is missing`)).toBeVisible();
+  await expect(page.getByRole("button", { name: `Delete the old one: ${nameOf(first)}, merged into ${together}` })).toBeVisible();
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  expect(sent).toBe(0);
+  const back = page.getByRole("button", { name: `Bring back the old collections: ${nameOf(second)}` });
+  await back.dblclick();
+  await expect(toast(page, `Brought back ${nameOf(second)}`)).toBeVisible();
+  await expect(back).toHaveCount(0);
+  expect(sent).toBe(1);
+});
+
 test("Merge after a lost answer finds out what became of the first", async ({ page }) => {
   const { second, together } = await start(page);
   await page.getByLabel("Second collection", { exact: true }).selectOption(second);

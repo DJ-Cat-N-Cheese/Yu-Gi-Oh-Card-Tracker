@@ -1,0 +1,1 @@
+.cards-merge{gap:var(--s5);grid-template-columns:minmax(0,1fr);max-width:520px;display:grid}.cards-merge p{margin:0}.cards-merge-actions{justify-content:flex-end;gap:var(--s2);display:flex}.cards-merged{max-width:720px;margin-top:var(--s6)}.cards-merged .txt small{white-space:normal}.cards-merged .row{flex-wrap:wrap}.cards-merged .txt{flex-basis:160px}

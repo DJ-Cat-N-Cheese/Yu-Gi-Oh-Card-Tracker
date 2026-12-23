@@ -21,6 +21,7 @@ from src.api import common
 from src.api.common import ADMIN, _io_bound, make_router
 from src.api.errors import ApiError
 from src.core.audit import audit
+from src.core.persistence import CollectionBusyError
 from src.core.save_merge import SaveConflictError
 from src.services import unsaved_edits
 
@@ -49,8 +50,9 @@ class KeptStack(BaseModel):
 
 class KeptEdits(BaseModel):
     name: str = Field(..., description="Of the recovery file")
-    collection: Optional[str] = Field(None, description="Null if the file cannot be read")
-    state: Literal["not_saved", "maybe_saved", "damaged"]
+    collection: Optional[str] = Field(None, description="Null if the file is damaged")
+    state: Literal["not_saved", "maybe_saved", "busy", "not_opened", "damaged"] = Field(
+        ..., description="busy: the collection is in use elsewhere. not_opened: the disk refuses the file. Both pass: ask again later")
     kept_at: Optional[str] = None
     stacks: List[KeptStack] = Field(..., description=f"At most {SHOWN_STACKS}")
     stack_count: int
@@ -87,8 +89,8 @@ def _time(seconds: Optional[float]) -> Optional[str]:
 
 def _describe(kept: Dict[str, Any]) -> KeptEdits:
     known = {"name": kept["name"], "collection": kept["collection"], "stacks": [], "stack_count": 0, "other_changes": False}
-    if kept["collection"] is None:
-        return KeptEdits(**known, state="damaged")
+    if kept["problem"]:
+        return KeptEdits(**known, state=kept["problem"])
     known["state"] = "maybe_saved" if kept["interrupted"] else "not_saved"
     try:
         found = unsaved_edits.changes(common.persistence_manager(), kept["name"])
@@ -105,6 +107,16 @@ def _known(name: str) -> Dict[str, Any]:
         if kept["name"] == name:
             return kept
     raise _gone()
+
+
+def _readable(name: str) -> Dict[str, Any]:
+    """To save or discard them: not while nobody can say what they are, only because something is in the way."""
+    kept = _known(name)
+    if kept["problem"] == "busy":
+        raise CollectionBusyError(kept["collection"] or name)
+    if kept["problem"] == "not_opened":
+        raise ApiError(409, "The file with these edits cannot be opened right now, so nothing was changed. Try again in a moment.", "kept_edits_not_opened")
+    return kept
 
 
 def _gone() -> ApiError:
@@ -131,7 +143,7 @@ def _save(name: str, request: RestoreRequest, logged: List[int]) -> str:
 
 
 def _restore(name: str, request: RestoreRequest) -> Restored:
-    kept = _known(name)
+    kept = _readable(name)
     only_copies, logged = not _describe(kept).other_changes, []
 
     def undo_id() -> Optional[str]:
@@ -181,7 +193,7 @@ async def restore_kept_edits(name: str, body: RestoreRequest = RestoreRequest())
 async def discard_kept_edits(name: str) -> Discarded:
     """Removes them for good. The history keeps what they would have changed."""
     def discard() -> Discarded:
-        known = _describe(_known(name))
+        known = _describe(_readable(name))
         try:
             unsaved_edits.discard(common.persistence_manager(), name)
         except FileNotFoundError:

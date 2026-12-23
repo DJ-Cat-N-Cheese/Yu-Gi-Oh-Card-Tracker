@@ -182,10 +182,10 @@ async def update_purchase(order_id: str, data: PurchaseOrderInput) -> Dict[str, 
         raise _duplicate(error) from None
 
 
-def _delete(order_id: str, remove_cards: bool, release_sales: bool, key: Optional[str]) -> Dict[str, Any]:
+def _delete(order_id: str, remove_cards: bool, release_sales: bool, restore_prices: bool, key: Optional[str]) -> Dict[str, Any]:
     try:
         return delete_order_with_cards(purchases_service, order_id, remove_cards=remove_cards, history=pricing_service.history, request_id=key,
-                                       release_sales=release_sales)
+                                       release_sales=release_sales, restore_prices=restore_prices)
     except KeyError:
         raise _not_found(order_id) from None
 
@@ -195,14 +195,18 @@ class PurchaseDeleted(ChangeOut):
     cards_removed: Dict[str, int] = Field(description="Copies per collection file")
     kept_cards: bool
     price_points_removed: int
+    prices_restored: int = Field(description="Copies that cost again what they cost before the import")
+    prices_kept: int = Field(description="Copies that were there before the import and keep the price it gave them")
 
 
 @router.delete("/purchases/{order_id}", response_model=PurchaseDeleted)
 async def delete_purchase(order_id: str, remove_cards: bool = Query(..., description="Also remove the order's cards from their collections"),
                           release_sales: bool = Query(False, description="Also if copies were sold or lost: those sales stay, their cost becomes "
                                                                          "unknown, and losses reported for this order go. Default: 409"),
+                          restore_prices: bool = Query(False, description="Also take back the price and day that its import gave to copies which were there before. "
+                                                                          "One that was changed since stays; `warnings` names it"),
                           key: Optional[str] = IdempotencyKey) -> Dict[str, Any]:
     """Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them. Only copies that are
     certainly of this order are removed; ``warnings`` names the others. ``POST /undo`` with the ``operation_id`` of the answer
     brings back all of it: order, cards and price points."""
-    return await guarded(_delete, order_id, remove_cards, release_sales, key)
+    return await guarded(_delete, order_id, remove_cards, release_sales, restore_prices, key)

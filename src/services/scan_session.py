@@ -142,6 +142,7 @@ class ScanItem(BaseModel):
     for_all: Tuple[str, ...] = ()  # of ``certain``: not read on this card, but said about all of them
     device: Optional[str] = None  # whose camera saw it
     laid_at: Optional[float] = None  # on the clock of that device
+    laid_clearly: bool = False  # its device saw it being put down on the card before
     unseen: bool = False  # it was laid down, and nothing could be read on it yet
     slot_due: bool = False  # it gets the next free slot as soon as it is known to be a card of its own
     derived: Tuple[str, ...] = ()  # of ``certain``: not printed on the card, but it follows from what was read
@@ -354,14 +355,35 @@ class SessionState(BaseModel):
     hide_scans: Dict[str, List[str]] = Field(default_factory=dict)  # undone save -> its cards, whose kept scans are still to be hidden
 
 
-def _in_storages(document: Any, names: Container[str], file: str, is_target: bool, owner: str = "") -> Iterator[Tuple[str, Dict[str, Any]]]:
-    """Every place in the stored session that names one of these storages of ``file``, with the id of its card or picture."""
+def _in_storages(document: Any, names: Container[str], file: str, is_target: bool, path: str = "") -> Iterator[Tuple[str, Dict[str, Any]]]:
+    """Every place in the stored session that names one of these storages of ``file``, with its path, such as ``items/<id>``
+    or ``undo/<id of the step>/before/<id>``."""
     if isinstance(document, dict):
-        owner = document.get("id") or owner
         if document.get("storage") in names and (document["collection"] == file if document.get("collection") else is_target):
-            yield owner, document
-    for part in document if isinstance(document, list) else document.values() if isinstance(document, dict) else ():
-        yield from _in_storages(part, names, file, is_target, owner)
+            yield path, document
+        parts: Iterable[Tuple[Any, Any]] = document.items()
+    else:
+        parts = ((part.get("id", at) if isinstance(part, dict) else at, part) for at, part in enumerate(document))
+    for name, part in parts:
+        if isinstance(part, (dict, list)):
+            yield from _in_storages(part, names, file, is_target, f"{path}/{name}" if path else str(name))
+
+
+def _coming_back(places: Mapping[str, Sequence[str]], steps: Container[str]) -> Callable[[str], bool]:
+    """Whether what now is at a path was in the storage when :meth:`ScanSession.in_storage` said ``places``. ``steps``: those
+    that can be undone now. A card whose steps were undone since is as it was before the first of them."""
+    was = set(places["scans"])
+    ids = was if any("/" not in one for one in was) else set()  # from an earlier version; "" for the settings
+    undone: Dict[str, bool] = {}
+    for path in places.get("steps", ()):
+        _, step, kind, item = path.split("/", 3)
+        if kind == "before" and step not in steps:
+            undone.setdefault(f"items/{item}", path in was)
+
+    def comes_back(path: str) -> bool:
+        return undone.get(path, path in was or not ids.isdisjoint(path.split("/")) or "" in ids and path.startswith("settings"))
+
+    return comes_back
 
 
 @dataclass(frozen=True)
@@ -714,7 +736,8 @@ class _Draft:
             return
         place = {**_place_now(self.state.settings), **capture.meta["place"]}
         self.add(item_id, order=capture.order, state="reading", question="card", unseen=True, slot_due=bool(place["slot"]),
-                 condition=place["condition"], storage=place["storage"], device=capture.meta["device"], laid_at=capture.meta.get("at"))
+                 condition=place["condition"], storage=place["storage"], device=capture.meta["device"], laid_at=capture.meta.get("at"),
+                 laid_clearly=capture.meta.get("began") == "laid")
 
 
 def _place_now(settings: SessionSettings) -> Dict[str, Any]:
@@ -736,6 +759,40 @@ def edition_words(first: bool, count: int) -> str:
 def _is_new(item: ScanItem) -> bool:
     """A card of this session, not an old question that was taken over."""
     return item.review_entry is None and not item.from_import
+
+
+def _printing(item: ScanItem) -> Tuple[Optional[int], str, str]:
+    return item.card_id, (item.set_code or "").casefold(), (item.rarity or "").casefold()
+
+
+def _twin(cards: Sequence[ScanItem], item: ScanItem) -> Optional[ScanItem]:
+    """The neighbour of ``item`` that counts already and may be the same card. A line without a name between them is no other
+    card. A card that was clearly laid down on the one before is one more copy, unless it came faster than anybody lays one down."""
+    def clearly(at: int) -> bool:
+        one, before = cards[at], cards[at - 1] if at else None
+        at_once = (before is not None and one.device == before.device and one.laid_at is not None and before.laid_at is not None
+                   and 0 <= one.laid_at - before.laid_at < ARRIVING)
+        return one.laid_clearly and not at_once
+
+    def is_other(one: ScanItem) -> bool:
+        """As far as it is known: a line that is still open says nothing about what is open."""
+        return one.card_id not in (None, item.card_id) or any(
+            part in one.certain and mine != theirs for part, mine, theirs in zip(("printing", "rarity"), _printing(item)[1:], _printing(one)[1:]))
+
+    place = next(at for at, one in enumerate(cards) if one.id == item.id)
+    at = place
+    while at > 0 and not clearly(at):
+        at -= 1
+        if is_other(cards[at]):
+            break
+        if cards[at].state in ("ready", "saved"):
+            return cards[at]
+    for at in range(place + 1, len(cards)):
+        if clearly(at) or cards[at].is_copy or is_other(cards[at]):
+            break
+        if cards[at].state in ("ready", "saved"):
+            return cards[at]
+    return None
 
 
 class ScanSession:
@@ -901,6 +958,7 @@ class ScanSession:
             yield draft
             if not draft.touched:
                 return
+            self._ask_doubled(old, draft)
             new = draft.state
             ids = [i for i in {**old.items, **new.items} if old.items.get(i) is not new.items.get(i)]
             if by_person:
@@ -937,6 +995,23 @@ class ScanSession:
             self._tell(old, new, ids, draft.joins)
             self._wake.notify_all()
 
+    @staticmethod
+    def _ask_doubled(old: SessionState, draft: _Draft) -> None:
+        """No card counts twice, whoever made it ready: the scanner, a person, an API client. Its neighbour in the list has the
+        same printing, and nobody saw it being put down: then it is asked first whether it is one more copy."""
+        now = draft.state.items
+        changed = [item for item in now.values() if item.state == "ready" and old.items.get(item.id) is not item]
+        cards = sorted((one for one in now.values() if one.source == "camera" and one.state != "removed" and _is_new(one)), key=lambda one: one.order) if changed else []
+        for item in changed:
+            before = old.items.get(item.id)
+            if (item.source != "camera" or item.card_id is None or item.is_copy or not _is_new(item) or before and before.state == "saved"
+                    or before and before.state == "ready" and _printing(before) == _printing(item)):
+                continue
+            twin = _twin(cards, item)
+            if twin:  # nobody has seen the revision in between, so it keeps its number
+                now[item.id] = item.model_copy(update={"state": "needs_review", "question": "possible_copy", "copy_of": twin.id, "asked": True})
+                cards[next(at for at, one in enumerate(cards) if one is item)] = now[item.id]
+
     def _under_way(self, state: SessionState) -> bool:
         return any(item.state in ("reading", "needs_review", "ready") and _is_new(item) for item in state.items.values()) or (
             state.settings.kept_for is not None and state.settings.kept_for == self._product())
@@ -970,20 +1045,24 @@ class ScanSession:
         self._rename(edit, before_write, ("set_code", "rarity", "variant_id"))
         return True
 
-    def rename_storages(self, file: str, renamed: Mapping[str, str], is_target: bool, only: Optional[Sequence[str]] = None) -> None:
+    def rename_storages(self, file: str, renamed: Mapping[str, str], is_target: bool, only: Optional[Mapping[str, Sequence[str]]] = None) -> None:
         """Cards that lie in a storage of this collection, or are to go there, follow its new name; also what Undo brings
         back. ``is_target``: the cards that wait go to this collection. ``only``: an answer of :meth:`in_storage`."""
         def edit(document: Any) -> bool:
-            found = [part for owner, part in _in_storages(document, renamed, file, is_target) if only is None or owner in only]
+            comes_back = None if only is None else _coming_back(only, {step["id"] for step in document["undo"]})
+            found = [part for path, part in _in_storages(document, renamed, file, is_target) if comes_back is None or comes_back(path)]
             for part in found:
                 part["storage"] = renamed[part["storage"]]
             return bool(found)
 
         self._rename(edit, lambda: None, ("storage",))
 
-    def in_storage(self, file: str, name: str, is_target: bool) -> List[str]:
-        """What :meth:`rename_storages` would change: the ids of cards and pictures, and "" for the settings."""
-        return sorted({owner for owner, _ in _in_storages(self.state.model_dump(mode="json"), (name,), file, is_target)})
+    def in_storage(self, file: str, name: str, moved_to: str, is_target: bool) -> Dict[str, List[str]]:
+        """``scans``: what :meth:`rename_storages` would change. ``steps``: how cards were before a step that can be undone, if
+        in this storage or in ``moved_to``, the oldest first."""
+        document = self.state.model_dump(mode="json")
+        return {"scans": [path for path, _ in _in_storages(document, (name,), file, is_target)],
+                "steps": [path for path, _ in _in_storages({"undo": document["undo"]}, (name, moved_to), file, is_target)]}
 
     def _rename(self, edit: Callable[[Any], bool], before_write: Callable[[], None], fields: Sequence[str]) -> None:
         with self.change(by_person=False) as draft:
@@ -1527,6 +1606,7 @@ class ScanSession:
                 return False  # only a picture brings a new card
             taken = any(item.order == capture.order for item in draft.state.items.values())
             draft.add(card.id, **fields, **draft.place(capture), device=capture.meta.get("device"), laid_at=capture.meta.get("at"),
+                      laid_clearly=capture.meta.get("began") == "laid", is_copy=bool(capture.meta.get("force")),
                       order=draft.order() if taken else capture.order)
         else:
             if old.unseen and card.card_id is not None:

@@ -69,9 +69,9 @@ def stacks(desk):
 
 
 def test_ready_cards_are_saved_and_questions_stay(desk):
-    desk.scan(shows(seen("a")))
-    desk.scan(shows(seen("b")))
-    desk.scan(shows(seen("c", reason="rarity")))
+    desk.scan(shows(seen("a")), began="laid")
+    desk.scan(shows(seen("b")), began="laid")
+    desk.scan(shows(seen("c", reason="rarity")), began="laid")
     done = desk.saver.save("main.json", seen={i.id: i.revision for i in desk.session.ready()})
     key = stack_key(desk.session.item("a"))
     assert stacks(desk) == {key: 2} and done.result["cards"] == 2
@@ -82,14 +82,14 @@ def test_ready_cards_are_saved_and_questions_stay(desk):
 
 
 def test_two_people_saving_at_once_count_every_card_once(desk):
-    desk.scan(shows(seen("a")))
+    desk.scan(shows(seen("a")), began="laid")
     results = in_threads(*[lambda: desk.saver.save("main.json")] * 2)
     assert sum(stacks(desk).values()) == 1
     assert sorted(isinstance(result, SessionError) for result in results) == [False, True]
 
 
 def test_the_slower_of_two_pages_hears_that_the_cards_are_saved(desk):
-    desk.scan(shows(seen("a")))
+    desk.scan(shows(seen("a")), began="laid")
     shown = {"a": desk.session.item("a").revision}
     desk.saver.save("main.json", seen=shown)
     with pytest.raises(SessionError) as error:
@@ -99,7 +99,7 @@ def test_the_slower_of_two_pages_hears_that_the_cards_are_saved(desk):
 
 def test_undoing_a_save_brings_back_what_was_said_about_its_cards(desk):
     desk.session.update_settings({"same_for_all": {"first_edition": True}})
-    desk.scan(shows(seen("a", first_edition=value(True))))
+    desk.scan(shows(seen("a", first_edition=value(True))), began="laid")
     done = desk.saver.save("main.json")
     assert desk.session.state.settings.same_for_all.first_edition is None and desk.session.undo_list()[0]["operation_id"] == done.operation_id
     desk.operations.undo(done.operation_id)
@@ -108,7 +108,7 @@ def test_undoing_a_save_brings_back_what_was_said_about_its_cards(desk):
 
 
 def test_a_changed_list_or_a_missing_storage_saves_nothing(desk):
-    desk.scan(shows(seen("a")))
+    desk.scan(shows(seen("a")), began="laid")
     shown = {"a": desk.session.item("a").revision}
     desk.session.edit(["a"], {"condition": "Good"})
     with pytest.raises(SessionError, match="changed meanwhile"):
@@ -121,9 +121,9 @@ def test_a_changed_list_or_a_missing_storage_saves_nothing(desk):
 
 def test_a_save_takes_exactly_the_cards_that_were_shown(desk):
     for name in "ab":
-        desk.scan(shows(seen(name)))
+        desk.scan(shows(seen(name)), began="laid")
     shown = {i.id: i.revision for i in desk.session.ready()}
-    desk.scan(shows(seen("c")))
+    desk.scan(shows(seen("c")), began="laid")
     desk.session.remove(["b"])  # the number is still right, the cards are not
     with pytest.raises(SessionError) as error:
         desk.saver.save("main.json", seen=shown)
@@ -133,7 +133,7 @@ def test_a_save_takes_exactly_the_cards_that_were_shown(desk):
 
 
 def test_a_failure_after_the_collection_was_saved_is_finished_later(desk, monkeypatch):
-    desk.scan(shows(seen("a")))
+    desk.scan(shows(seen("a")), began="laid")
     monkeypatch.setattr(desk.session, "mark_saved", lambda *_: (_ for _ in ()).throw(OSError("disk")))
     desk.saver.save("main.json")
     assert desk.items()[0].state == "ready" and sum(stacks(desk).values()) == 1
@@ -146,7 +146,7 @@ def test_a_failure_after_the_collection_was_saved_is_finished_later(desk, monkey
 
 
 def test_a_restart_in_between_finishes_the_save(desk, monkeypatch):
-    desk.scan(shows(seen("a")))
+    desk.scan(shows(seen("a")), began="laid")
     monkeypatch.setattr(desk.session, "mark_saved", lambda *_: (_ for _ in ()).throw(OSError("disk")))
     desk.saver.save("main.json")
     desk.start()
@@ -157,7 +157,7 @@ def test_a_restart_in_between_finishes_the_save(desk, monkeypatch):
 
 
 def test_undoing_a_save_brings_the_cards_back(desk):
-    desk.scan(shows(seen("a")))
+    desk.scan(shows(seen("a")), began="laid")
     done = desk.saver.save("main.json")
     desk.work()
     desk.operations.undo(done.operation_id)
@@ -175,7 +175,7 @@ def put_in(desk, count):
     with desk.session.change(by_person=False) as draft:
         for number in range(count):
             draft.add(f"x{number}", state="ready", card_id=1, name="Test Dragon", set_code="AAA-EN001", rarity="Ultra Rare", image_id=1,
-                      language="EN", first_edition=False, certain=PARTS)
+                      language="EN", first_edition=False, certain=PARTS, laid_clearly=True)
     for number in range(count):
         write_private(desk.session.picture_path(f"x{number}", card=True), b"\xff\xd8\xff%d" % number)
 
@@ -186,7 +186,7 @@ def test_saving_many_cards_keeps_every_picture_also_over_a_restart(desk):
     assert desk.session.counts()["pictures_due"] == 420 and not desk.scans.kept
     for _ in range(3):
         desk.session.step()
-    desk.scan(shows(seen("later")))  # the list may shrink now, but not by a card whose picture is still due
+    desk.scan(shows(seen("later")), began="laid")  # the list may shrink now, but not by a card whose picture is still due
     desk.start()
     ScanSaver(desk.session, desk.operations, desk.scans)
     desk.work()
@@ -249,7 +249,7 @@ def test_scans_that_could_not_be_hidden_are_hidden_later(desk, monkeypatch):
 
 def pictured(desk, *names):
     for name in names:
-        desk.scan(shows(seen(name)))
+        desk.scan(shows(seen(name)), began="laid")
         write_private(desk.session.picture_path(name, card=True), jpeg(len(name)))
 
 
@@ -321,7 +321,7 @@ def test_a_scan_shows_one_card_and_a_copy_has_none(desk):
 
 @pytest.mark.parametrize("saved_in_between", [False, True])
 def test_answering_an_opened_card_again_keeps_its_earlier_copies(desk, saved_in_between):
-    desk.scan(shows(seen("a", reason="rarity", rarity=value(None))))
+    desk.scan(shows(seen("a", reason="rarity", rarity=value(None))), began="laid")
     desk.desk.resolve(["a"], Answer(rarity="Common", image_id=1, quantity=3))
     desk.session.remove(["a"])
     first = desk.saver.save("main.json") if saved_in_between else None
@@ -356,7 +356,7 @@ def test_a_printing_the_catalog_does_not_have_is_added_once_its_card_is_saved(de
         asyncio.run(scanning.add_new_printings(desk.session, Catalog()))
 
     for name in "abc":
-        desk.scan(shows(seen(name, reason="rarity", rarity=value(None))))
+        desk.scan(shows(seen(name, reason="rarity", rarity=value(None))), began="laid")
     answer = dict(rarity="Rare", image_id=1, set_code="AAA-EN001")
     desk.desk.resolve(["a", "b"], Answer(**answer, not_in_catalog=True))
     desk.desk.resolve(["c"], Answer(rarity="Common", image_id=1))  # the catalog has this one
@@ -376,7 +376,7 @@ def test_a_printing_the_catalog_does_not_have_is_added_once_its_card_is_saved(de
 
 def test_a_position_and_a_storage_go_along(desk):
     desk.session.update_settings({"auto_slot": {"enabled": True}, "defaults": {"storage": "Box"}})
-    desk.scan(shows(seen("a")))
+    desk.scan(shows(seen("a")), began="laid")
     desk.saver.save("main.json")
     assert list(stacks(desk)) == [stack_key(desk.items()[0])] and "|Box|P1-S1" in stack_key(desk.items()[0])
 
@@ -384,7 +384,7 @@ def test_a_position_and_a_storage_go_along(desk):
 def test_without_the_service_nothing_is_saved(desk, monkeypatch):
     monkeypatch.setattr("src.services.scan_saving._module", lambda _name: None)
     saver = ScanSaver(desk.session)
-    desk.scan(shows(seen("a")))
+    desk.scan(shows(seen("a")), began="laid")
     with pytest.raises(SessionError) as error:
         saver.save("main.json")
     assert (error.value.code, error.value.status, saver.available()) == ("saving_not_ready", 503, False)

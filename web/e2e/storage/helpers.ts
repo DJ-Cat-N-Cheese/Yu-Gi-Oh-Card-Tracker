@@ -23,7 +23,7 @@ export async function stored(page: Page, name: string, storages: Record<string, 
   const file = await ownCollection(page, name);
   const path = `/collections/${encodeURIComponent(file)}`;
   for (const storage of storages) await change(page, "POST", `${path}/storage`, storage);
-  if (placed.length > 0) await change(page, "POST", `${path}/batch`, { operations: placed.map(({ copy, storage }) => ({ op: "add", quantity: 1, ...copy, storage_location: storage })) });
+  if (placed.length > 0) await change(page, "POST", `${path}/batch`, { operations: placed.map(({ copy, storage }) => ({ op: "add", quantity: 1, not_in_catalog: true, ...copy, storage_location: storage })) });
   const compact = (await (await page.request.get(`/api/v1${path}/compact`)).json()) as { entries: { card_id: number[]; variant_id: string[]; set_code: string[] } };
   const moves = placed.filter(({ position }) => position).map(({ copy, storage, position }) => {
     const at = compact.entries.card_id.findIndex((id, stack) => id === copy.card_id && compact.entries.set_code[stack] === copy.set_code);

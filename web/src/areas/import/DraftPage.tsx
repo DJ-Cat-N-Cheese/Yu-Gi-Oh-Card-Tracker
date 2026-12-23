@@ -122,6 +122,7 @@ function OrderPage({ draft, library, save }: WithSave) {
       <div className="import-page">
         <div className="import-main">
           <Earlier draft={draft} />
+          <KnownAgain draft={draft} />
           <OrderNumber draft={draft} />
           {draft.state === "ready" && !hasNews && <><OrderKind draft={draft} /><OrderExtras draft={draft} library={library} /></>}
           <Rows draft={draft} library={library} />
@@ -202,6 +203,22 @@ function Again({ draft }: { draft: Draft }) {
   );
 }
 
+/** It was here and was deleted, but its cards stayed. They are taken as there; whoever wants them twice says so. */
+function KnownAgain({ draft }: { draft: Draft }) {
+  const change = useDraftChange(draft.id);
+  const { order: { known_again: text }, options, state } = draft;
+  if (!text || state !== "ready") return null;
+  const isOpen = options.mode === "add" && !options.again;
+  return (
+    <>
+      <Note kind="warn" action={isOpen && <Button small busy={change.busy} onClick={() => change.run({ draft: { options: { again: true } } })}>Add them again</Button>}>
+        {text}{isOpen && " Add them a second time?"}
+      </Note>
+      <NotSavedNote change={change} />
+    </>
+  );
+}
+
 function Duplicate({ draft }: { draft: Draft }) {
   const change = useDraftChange(draft.id);
   const add = useAddDates(draft.id);
@@ -238,7 +255,8 @@ function Duplicate({ draft }: { draft: Draft }) {
 }
 
 /** What was noticed while reading, and lines that are no articles. Nothing of a document is left out without a word. */
-function Remarks({ draft: { warnings, ignored_lines: lines } }: { draft: Draft }) {
+function Remarks({ draft: { warnings: all, order, ignored_lines: lines } }: { draft: Draft }) {
+  const warnings = all.filter((text) => text !== order.known_again); // said at the top
   if (warnings.length === 0 && lines.length === 0) return null;
   return (
     <div>

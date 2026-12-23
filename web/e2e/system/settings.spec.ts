@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { change, expectAccessible, expectNoSidewaysScroll, isPhone, later, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
@@ -7,6 +7,8 @@ declare const process: { env: Record<string, string | undefined> }; // no Node t
 
 const WEB = { "X-OpenYuGi-Client": "web" };
 const part = (page: Page) => page.locator(".settings-part:visible");
+/** As a person does: on what is seen of the switch, once it stands still. The field itself is one pixel that nobody sees. */
+const press = (one: Locator) => one.locator("xpath=..").click();
 const done = (page: Page, text: string | RegExp) => expect(page.locator(".toast-text").first()).toHaveText(text);
 const shot = async (page: Page, name: string) => {
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/settings-${name}-${test.info().project.name}.png` });
@@ -61,10 +63,10 @@ test("Cardmadillo stays away when it is switched off", async ({ page }) => {
   const saved = page.waitForResponse((answer) => answer.url().endsWith("/preferences") && answer.request().method() === "PATCH");
   await expect(visits).toBeEnabled();
   await expect(visits).toBeChecked();
-  await visits.click({ force: true });
+  await press(visits);
   expect((await saved).request().postDataJSON()).toEqual({ guest: false });
   await expect(visits).not.toBeChecked();
-  await visits.click({ force: true });
+  await press(visits);
   await expect.poll(async () => (await (await page.request.get("/api/v1/preferences")).json()).guest).toBe(true);
 });
 
@@ -85,13 +87,13 @@ test("the switch for Cardmadillo works at once, without loading the page anew", 
     await expect(visits).toBeVisible();
   };
   await expect(visits).toBeEnabled();
-  await visits.click({ force: true });
+  await press(visits);
   await expect(visits).not.toBeChecked();
   await call();
   await page.waitForTimeout(700);
   await expect(page.locator(".cm-run")).toHaveCount(0);
   await back();
-  await visits.click({ force: true });
+  await press(visits);
   await expect(visits).toBeChecked();
   await expect(async () => {
     await call();

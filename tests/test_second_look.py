@@ -392,6 +392,19 @@ def question(item_id, picture=b"p"):
     return Question(item_id, 1, edition=(picture,))
 
 
+@pytest.mark.parametrize("read, code, found", [
+    ("Lantern Keeper Ondra\nEffect Monster", "TSTA-EN018", ("Lantern Keeper Ondra", "TSTA-EN018")),
+    ("Lantern Keeper Ondra", "UNREADABLE", ("Lantern Keeper Ondra", None)), ("UNREADABLE.", "TSTA-EN018", (None, None)), ("", "TSTA-EN018", (None, None))])
+def test_name_and_code_of_an_unknown_card_are_read_off_the_whole_picture(read, code, found):
+    asked = []
+
+    def ask(picture, question, most_words):
+        asked.append(picture)
+        return code if "set code" in question else read
+    one = answer(Question("a", 0, whole=b"all"), ask)
+    assert (one.name, one.code) == found and bool(one) is bool(found[0]) and asked == [b"all"] * (2 if found[0] else 1)
+
+
 def test_the_model_is_loaded_with_the_first_question_and_given_back_after_a_while(look, monkeypatch):
     monkeypatch.setattr(look, "IDLE", 0.2)
     assert look.helps and not look.models

@@ -1,0 +1,1 @@
+.large-picture{z-index:var(--z-pop);aspect-ratio:59/86;object-fit:cover;border-radius:var(--r-card);box-shadow:var(--shadow-card);pointer-events:none;animation:large-picture var(--d-hover) linear;background-size:cover;position:fixed}@keyframes large-picture{0%{opacity:0}}

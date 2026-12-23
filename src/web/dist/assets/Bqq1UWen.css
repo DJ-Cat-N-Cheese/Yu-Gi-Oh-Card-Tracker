@@ -1,0 +1,1 @@
+.set-form{gap:var(--s4);min-width:0;display:grid}.set-new{max-height:46vh;overflow-y:auto}.picture-preview{align-items:center;gap:var(--s4);display:flex}.picture-preview>img{width:84px;box-shadow:var(--shadow-card);border-radius:4px}.picture-missing{color:var(--bad);font-size:var(--t-small)}

@@ -287,7 +287,7 @@ CARDS_URL = "/api/v1/collections/main.json/cards"
 
 @pytest.mark.parametrize("typed, language, more, stored", [
     ("DS11-012", "DE", {}, "DS11-DE012"), ("DS11-012", "EN", {}, "DS11-EN012"), ("ds11-012", "DE", {}, "DS11-DE012"),
-    ("DS11-012", "DE", {"exact_code": True}, "DS11-012"), ("OLD-012", "DE", {}, "OLD-012"), ("ZZ99-012", "DE", {}, "ZZ99-012"),
+    ("DS11-012", "DE", {"exact_code": True}, "DS11-012"), ("OLD-012", "DE", {}, "OLD-012"), ("ZZ99-012", "DE", {"not_in_catalog": True}, "ZZ99-012"),
     ("DS11-FR012", "DE", {}, "DS11-FR012")])
 @pytest.mark.parametrize("way", ["add", "set", "batch"])
 def test_a_code_without_letters_means_the_printing_the_catalog_has_with_them(lettered, env, way, typed, language, more, stored):
@@ -298,27 +298,51 @@ def test_a_code_without_letters_means_the_printing_the_catalog_has_with_them(let
         answer = lettered.post(CARDS_URL, json=body) if way == "add" else lettered.patch(f"{CARDS_URL}/1", json=body)
     assert answer.status_code in (200, 201), answer.text
     assert _codes(env) == [(stored, language, 1)]
-    assert [stored in text for text in answer.json()["warnings"]] == ([True] if stored != typed or typed == "ZZ99-012" else [])
+    assert [stored in text for text in answer.json()["warnings"]] == ([True] if stored != typed else [])
 
 
-@pytest.mark.parametrize("way", ["add", "set", "batch"])
-def test_a_printing_the_catalog_does_not_have_is_stored_with_a_warning(lettered, env, way):
+def _send(client, way, body):
+    if way.startswith("batch"):
+        return client.post("/api/v1/collections/main.json/batch", json={"operations": [{"op": way.split()[1], **body}]})
+    return client.post(CARDS_URL, json=body) if way == "add" else client.patch(f"{CARDS_URL}/1", json=body)
+
+
+@pytest.mark.parametrize("way", ["add", "set", "batch add", "batch set"])
+def test_a_printing_nobody_knows_is_refused_unless_it_is_meant(lettered, env, way):
     """#609"""
-    def send(code, rarity, quantity=1):
-        body = {**NEW, "set_code": code, "rarity": rarity, "quantity": quantity}
-        if way == "batch":
-            answer = lettered.post("/api/v1/collections/main.json/batch", json={"operations": [{"op": "set", **body}] * 2})
-        else:
-            answer = lettered.post(CARDS_URL, json=body) if way == "add" else lettered.patch(f"{CARDS_URL}/1", json=body)
-        assert answer.status_code in (200, 201), answer.text
-        return answer.json()["warnings"]
+    for code, rarity in (("NOPE-EN999", "Ultra Rare"), ("DS11-EN012", "Starlight Rare"), ("DS11-EN021", "Ultra Rare")):
+        body = {**NEW, "set_code": code, "rarity": rarity}
+        refused = _send(lettered, way, body)
+        assert refused.status_code == 422 and refused.json()["code"] == "unknown_printing", refused.text
+        assert refused.json()["field"] == ("operations.0" if "batch" in way else "set_code")
+        assert f"no {code} ({rarity})" in refused.json()["detail"] and "DS11-EN012 (Ultra Rare)" in refused.json()["detail"]
+        assert {"set_code": "OLD-012", "rarity": "Ultra Rare"} in refused.json()["current"]["printings"]
+        assert _codes(env) == []
+    for known in ({"set_code": "DS11-EN012"}, {"set_code": "ds11-fr012", "rarity": "ultra rare"}, {"set_code": "OLD-012", "rarity": "UR"}):
+        answer = _send(lettered, way, {**NEW, **known})
+        assert answer.status_code in (200, 201) and answer.json()["warnings"] == [], answer.text
+    meant = _send(lettered, way, {**NEW, "set_code": "NOPE-EN999", "not_in_catalog": True})
+    assert meant.status_code in (200, 201) and ("NOPE-EN999", "EN", 1) in _codes(env)
 
-    assert send("DS11-EN012", "Ultra Rare") == [] and send("ds11-fr012", "ultra rare") == []  # a sister in another language
-    unlisted = send("NOPE-EN999", "Ultra Rare")
-    assert len(unlisted) == 1 and "no NOPE-EN999 (Ultra Rare)" in unlisted[0] and "DS11-EN012 (Ultra Rare)" in unlisted[0]
-    assert send("NOPE-EN999", "Ultra Rare", 2) == []  # the collection has it by now
-    assert "no DS11-EN012 (Starlight Rare)" in send("DS11-EN012", "Starlight Rare")[0]
-    assert ("NOPE-EN999", "EN", 3 if way == "add" else 2) in _codes(env)
+
+def test_copies_of_an_unknown_printing_can_still_be_changed(lettered, env):
+    url, odd = "/api/v1/collections/main.json", {**NEW, "set_code": "NOPE-EN999", "language": "EN"}
+    assert _send(lettered, "add", {**odd, "quantity": 5, "not_in_catalog": True}).status_code == 201
+    entry = {"card_id": 1, "set_code": "NOPE-EN999", "rarity": "Ultra Rare"}
+    for answer in (_send(lettered, "add", odd), _send(lettered, "set", {**odd, "quantity": 7}),  # more of the same
+                   lettered.patch(f"{url}/entries", json={"entry": entry, "changes": {"condition": "Played"}, "copies": 1}),
+                   lettered.post(f"{url}/entries/move", json={"entry": entry, "to_storage": "Box B", "quantity": 1}),
+                   lettered.patch(f"{url}/entries", json={"entry": entry, "changes": {"language": "DE"}, "copies": 1, "printing": {"set_code": "NOPE-DE999", "rarity": "Ultra Rare"}}),
+                   lettered.post(f"{url}/batch", json={"operations": [{"op": "remove", "entry": entry, "quantity": 1}]}),
+                   _send(lettered, "set", {**odd, "quantity": 0})):
+        assert answer.status_code in (200, 201), answer.text
+    assert sorted(_codes(env)) == [("NOPE-DE999", "DE", 1), ("NOPE-EN999", "EN", 1), ("NOPE-EN999", "EN", 1)]
+
+
+def test_a_batch_with_one_unknown_printing_saves_nothing_and_names_it(lettered, env):
+    known, nope = ({"op": "add", **NEW, "set_code": code} for code in ("DS11-EN012", "NOPE-EN999"))
+    answer = lettered.post("/api/v1/collections/main.json/batch", json={"operations": [known, {**nope, "not_in_catalog": True}, nope]})
+    assert answer.status_code == 422 and answer.json()["field"] == "operations.2" and _codes(env) == []
 
 
 @pytest.mark.parametrize("quantity", [0, 5])
@@ -353,15 +377,23 @@ def test_a_correction_works_without_the_card_database(lettered, env, monkeypatch
 
     monkeypatch.setattr(common.ygo_service, "load_card_database", offline)
     edit = {"entry": {"card_id": 1, "set_code": "OLD-012", "rarity": "Ultra Rare"}, "changes": {}, "printing": {"set_code": "DS11-EN012", "rarity": "Ultra Rare"}}
-    assert lettered.patch("/api/v1/collections/main.json/entries", json=edit).status_code == 200
+    answer = lettered.patch("/api/v1/collections/main.json/entries", json=edit)
+    assert answer.status_code == 200 and "could not be read" in answer.json()["warnings"][0]
     assert _codes(env) == [("DS11-EN012", "EN", 1)]
 
 
-def test_correcting_copies_to_a_printing_the_catalog_does_not_have_warns(lettered):
+@pytest.mark.parametrize("batch", [False, True])
+def test_correcting_copies_to_an_unknown_printing_is_refused_unless_it_is_meant(lettered, env, batch):
     assert lettered.post(CARDS_URL, json={**NEW, "set_code": "OLD-012"}).json()["warnings"] == []
-    edit = {"op": "edit", "entry": {"card_id": 1, "set_code": "OLD-012", "rarity": "Ultra Rare"}, "changes": {}, "printing": {"set_code": "NOPE-EN999", "rarity": "Rare"}}
-    answer = lettered.post("/api/v1/collections/main.json/batch", json={"operations": [edit]})
-    assert answer.status_code == 200 and "NOPE-EN999 (Rare)" in answer.json()["warnings"][0]
+
+    def correct(**more):
+        edit = {"entry": {"card_id": 1, "set_code": "OLD-012", "rarity": "Ultra Rare"}, "changes": {}, "printing": {"set_code": "NOPE-EN999", "rarity": "Rare", **more}}
+        url = "/api/v1/collections/main.json"
+        return lettered.post(f"{url}/batch", json={"operations": [{"op": "edit", **edit}]}) if batch else lettered.patch(f"{url}/entries", json=edit)
+
+    refused = correct()
+    assert refused.status_code == 422 and refused.json()["code"] == "unknown_printing" and _codes(env) == [("OLD-012", "EN", 1)]
+    assert correct(not_in_catalog=True).status_code == 200 and _codes(env) == [("NOPE-EN999", "EN", 1)]
 
 
 @pytest.mark.parametrize("batch", [False, True])

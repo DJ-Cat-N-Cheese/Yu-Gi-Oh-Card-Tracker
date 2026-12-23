@@ -180,5 +180,7 @@ button.scan-from { position: relative; z-index: 1; max-width: 100%; min-height: 
 /* The list pack by pack. A pack that is out of view costs nothing. */
 .scan-packs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .scan-pack { min-width: 0; }
+/* The browser holds on to the packs, not to what is in them: WebKit jumps some packs further when several get their cards at once. */
+.scan-pack-cards { overflow-anchor: none; }
 .scan-pack > :is(h2, h3) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 4px 0; font-size: var(--t-body); }
 .scan-pack > :is(h2, h3) small { color: var(--mute); font-weight: var(--w-text); overflow-wrap: anywhere; }

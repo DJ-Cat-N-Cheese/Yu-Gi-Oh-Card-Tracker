@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 
 import { cardAddress } from "../../data/addresses";
 import { copyWords } from "../../data/copies";
-import { type CopyTraits, entryOf, groupOf, type Library, printingName, type Rarity, traitsOf } from "../../data/library";
+import { type CopyTraits, entryOf, type Library, printingName, type Rarity, traitsOf } from "../../data/library";
 import type { PictureOverview } from "../../data/query/pictures";
 import { useQuantity } from "../../data/quantity";
 import { rowPicture } from "../../data/rowPicture";
@@ -13,9 +13,9 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { RarityStamp } from "../../ui/Rarity";
 import { Row, Thumb } from "../../ui/Row";
 import { Stepper, UndoPlace } from "../../ui/Stepper";
-import type { Touched } from "./added";
+import { noteOut, type Touched } from "./added";
 import type { Lines } from "./lines";
-import { traitsOfKind } from "./stacks";
+import { printingOfKind, traitsOfKind } from "./stacks";
 
 interface StackLineProps {
   library: Library;
@@ -28,8 +28,8 @@ interface StackLineProps {
   lines: Lines;
   /** The mouse can drag it away. */
   lifts?: boolean;
-  /** Not the number of copies, but how many more or fewer there are than `before`. */
-  since?: { before: number; kind: "added" | "removed" };
+  /** Not the number of copies, but how many more or fewer there are than `before`. `coming`: so many are on their way; until they are there the number cannot be changed. */
+  since?: { before: number; kind: "added" | "removed"; coming: number };
 }
 
 interface Lift {
@@ -46,12 +46,13 @@ export function StackLine({ library, overview, file, stack, line, lines, lifts =
   const traits = traitsOf(library, stack);
   const name = cards.name[card]!;
   const code = stacks.code[stack]!;
-  const { quantity, set, undo, hold, locked, refused, isOpen, change } = useQuantity(file, entryOf(library, stack), name);
+  const { quantity, set, undo, hold, locked: isLocked, refused, isOpen, change } = useQuantity(file, entryOf(library, stack), name, (step) => noteOut(file, line, step));
+  const locked = isLocked || (since?.coming ?? 0) !== 0;
   useStay(line, isOpen);
   const words = `${name}, ${code}, ${copyWords(traits)}`;
   const before = since?.before ?? 0;
   // A line stays in its part until it says 0.
-  const count = since?.kind === "removed" ? Math.min(0, quantity - before) : Math.max(0, quantity - before);
+  const count = since?.kind === "removed" ? Math.min(0, quantity + since.coming - before) : Math.max(0, quantity - before);
   const takeOne = useEffectEvent(() => {
     if (quantity > (since?.kind === "added" ? before : 0) && !locked) set(quantity - 1);
   });
@@ -110,7 +111,7 @@ export function GoneLine({ library, overview, was: { kind }, out, onBack }: { li
   if (card < 0) return <></>;
   const name = library.cards.name[card]!;
   const traits = traitsOfKind(library, kind);
-  const printing = [...groupOf(library.printingsOfCard, card)].find((one) => library.printings.code[one] === kind.set_code && library.rarities[library.printings.rarity[one]!]!.label === kind.rarity) ?? -1;
+  const printing = printingOfKind(library, kind) ?? -1;
   const { address } = rowPicture(library, overview, card, printing, [], { asCard: printing < 0, ownScans: false });
   const words = `${name}, ${kind.set_code}, ${copyWords(traits)}`;
   return (

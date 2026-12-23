@@ -16,6 +16,7 @@ __pycache__/
 .reference-files/
 venv/
 dist/
+!src/web/dist/
 build/
 *.spec
 *.patch

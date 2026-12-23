@@ -1,0 +1,1 @@
+.rate{grid-template-columns:minmax(0,1fr);align-content:start;gap:8px;min-width:0;display:grid}.rate .btn{justify-self:start}.rate-doubt{align-items:start;gap:6px;display:flex}.rate-doubt .icon{color:var(--warn);flex:none}

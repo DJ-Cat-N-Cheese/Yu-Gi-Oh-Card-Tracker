@@ -15,6 +15,7 @@ import { Price } from "./Price";
 import { RarityStamp } from "./Rarity";
 import { useSharpPicture } from "./sharpPicture";
 import { useHold } from "./useHold";
+import { useFailedPictures } from "./failedPicture";
 
 /** Tiles side by side, as many as fit; three on a phone. */
 export function Wall({ label, children }: { label: string; children: ReactNode }) {
@@ -57,8 +58,8 @@ export interface CardTileProps {
 
 /** A card. The card itself is the tile; there is no box around it. */
 export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, press, take, add, facts, place, onHold, drag, first = false }: CardTileProps) {
-  const [failed, setFailed] = useState<string>();
-  const shown = picture !== undefined && picture !== failed;
+  const [failed, fail] = useFailedPictures();
+  const shown = picture !== undefined && !failed.has(picture);
   const image = useRef<HTMLImageElement>(null);
   const address = useSharpPicture(shown ? picture : undefined, image);
   const hold = useHold(onHold);
@@ -74,7 +75,7 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
   const inside = (
     <>
       <span className={shown ? "art" : "art art--none"}>
-        {shown ? <img ref={image} src={address} alt="" loading={first ? "eager" : "lazy"} decoding="async" draggable={false} onError={() => setFailed(picture)} /> : <span aria-hidden="true">{name}</span>}
+        {shown ? <img ref={image} src={address} alt="" loading={first ? "eager" : "lazy"} decoding="async" draggable={false} onError={() => fail(picture)} /> : <span aria-hidden="true">{name}</span>}
         {copies && <SharedMarks marks={copies.marks} />}
       </span>
       {count !== undefined && (count > 0 || takes) && (

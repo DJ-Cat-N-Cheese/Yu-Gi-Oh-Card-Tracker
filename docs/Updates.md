@@ -55,6 +55,11 @@ that was missed cannot be fetched again: the files only exist for one day.
   answering altogether, the app can hang when it is closed and has to be ended by force.
 - **One name and one spacing.** The first download of a card database, the set list and the pages of precon decks go through the same
   place as the daily jobs (`src/services/sources.py`), so they share the name, the pauses and a refusal.
+- **Structure and starter decks** and what is in each opened one are kept in `data/sources/decks.json`. They show at once,
+  also without a connection, and are asked for again in the background when somebody opens them after a week.
+- **A site that does not answer holds no page.** A missing picture is waited for 2.5 seconds; its download goes on, and for a minute
+  nothing new is asked of that site. The page asks again by itself, after 2 seconds, after 6 more
+  and then four times every 65.
 - **Pages fetched on request** (a deck from YGOPRODeck, a price page) use the same honest name. A site that
   refuses it is not asked again for a day, and the app says so.
 - **Currencies are never mixed.** Every file has one currency. Rates are kept by day; for a weekend the last rate
