@@ -8,7 +8,7 @@ import { collectionQuery } from "../../data/catalog";
 import { takeChange, useCollectionChange } from "../../data/collectionChange";
 import { BEST_KNOWN } from "../../data/copies";
 import { useChosenStorage } from "../../data/chosenStorage";
-import { groupOf, idOfPrinting, type Library, printingName, printingWithId } from "../../data/library";
+import { groupOf, idOfPrinting, isMissing, type Library, printingName, printingWithId } from "../../data/library";
 import { collectionName, useOpenCollection } from "../../data/openCollection";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
 import { fileNow } from "../../data/renames";
@@ -101,7 +101,8 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
     event.preventDefault();
     if (!fieldsReady(event.currentTarget, [into, chosen, ...byHand.fields]) || collection.isPending) return;
     // A typed code is taken as the form shows it; the one of the catalog may be of another language.
-    const known = other ? undefined : printingName(library, printingWithId(library, card, chosen.value)!);
+    const listed = other ? undefined : printingWithId(library, card, chosen.value)!;
+    const known = listed === undefined ? undefined : printingName(library, listed);
     const { code, rarity, image } = known ? { ...known, code: codeForLanguage(known.code, language, vocabulary.regions) } : { ...byHand.typed!, image: null };
     onBusy(true);
     setFile(into.value);
@@ -109,7 +110,7 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
     add.run({
       file: into.value,
       body: {
-        card_id: cards.id[card]!, set_code: code, exact_code: true, rarity, image_id: image ?? cards.images[card]![0] ?? null,
+        card_id: cards.id[card]!, set_code: code, exact_code: true, not_in_catalog: listed === undefined || isMissing(library, listed), rarity, image_id: image ?? cards.images[card]![0] ?? null,
         quantity, language, condition, first_edition: first, storage_location: storage,
       },
     });

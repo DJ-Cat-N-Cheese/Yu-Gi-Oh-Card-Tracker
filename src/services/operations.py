@@ -37,6 +37,7 @@ from typing import Any, Callable, ContextManager, Dict, Iterator, List, Optional
 
 import yaml
 
+from src.core import stack_origin
 from src.core.actor_context import get_current_actor
 from src.core.audit import _fsync_directory, audit
 from src.core.collection_change import SavedChange
@@ -235,6 +236,10 @@ class Operations:
             return json.loads(handle.read(size))
 
     # ------------------------------------------------------------------ looking
+    def reading(self) -> ContextManager[Any]:
+        """For whoever looks at the operations while holding a lock that comes after theirs: taken before it."""
+        return lock_for(os.path.join(self.directory, ".lock"))
+
     def list(self, collection: Optional[str] = None, limit: int = 50) -> List[Record]:
         """Newest first, without stacks; with ``undone``."""
         with lock_for(os.path.join(self.directory, ".lock")):
@@ -368,6 +373,7 @@ class Operations:
                     raise ConflictError(f"{file} was changed by another program meanwhile; nothing was saved, try again")
             os.makedirs(self.directory, exist_ok=True)
             record["staged"] = staged and os.path.basename(staged)
+            record["revisions"] = staged and [self.store.collection_revision(filename), self.store._file_revision(staged)]
             self._write_note(record)
             noted = True
             if parts.ledger is not None:
@@ -488,7 +494,8 @@ class Operations:
         """Bring the collection to the state after the operation, if it is not there yet. ``part``: one of ``more``."""
         filename, mark = (part or record)["collection"], (record["id"], part["collection"]) if part else record["id"]
         done = record.get("applied") if part is None else filename in record.get("applied_more", ())
-        record = {**record, **(part or {})}
+        note, own = record, part or record
+        record = {**record, **own}
         if not filename or mark in self._applied or done or not _touches_collection(record):
             return
         with self.store.collection_lock(filename), audit.batch(record["name"], correlation_id=record["group"]):
@@ -501,12 +508,29 @@ class Operations:
                 raise NeedsOwner(f"cards of this operation were changed in {filename} by something else before it was finished")
             if state == "before":
                 _change(collection, record)
-                with self._undoing(record):
-                    self.store.save_collection(collection, filename)
-            elif not audit.query(correlation_id=record["group"], entity_type="collection", entity_id=filename, limit=1)["items"]:
-                earlier = collection.working_copy()  # the crash came between the file and its history
+
+                def expect(staged: str) -> None:
+                    """So that the next start can tell the scans, if this one ends before it does."""
+                    own["revisions"] = [self.store.collection_revision(filename), self.store._file_revision(staged)]
+                    self._write_note(note)
+
+                with self._undoing(record), scan_journal.known(filename, record.get("moves")):
+                    self.store.save_collection(collection, filename, before_replace=expect)
+                self._applied.add(mark)
+                return
+            # It ended after the file was written, perhaps before the history and the scans were told.
+            in_history = audit.query(correlation_id=record["group"], entity_type="collection", entity_id=filename, limit=1)["items"]
+            revisions, moves = record.get("revisions"), record.get("moves")
+            tells = moves and revisions and self.store.collection_revision(filename) == revisions[1]
+            if tells or not in_history:
+                earlier = collection.working_copy()
                 _change(earlier, _inverse(record))
-                record_collection_change(filename, collection_snapshot(earlier), collection_snapshot(collection))
+                before, after = collection_snapshot(earlier), collection_snapshot(collection)
+            if not in_history:
+                record_collection_change(filename, before, after)
+            if tells:  # scans that know it already skip it
+                with self._undoing(record), scan_journal.known(filename, moves):
+                    self.store._tell_scans("collection_changed", filename, collection, None, SavedChange(before, after, *revisions, record["group"]))
         self._applied.add(mark)
 
     def _undoing(self, record: Record) -> ContextManager[None]:
@@ -538,7 +562,7 @@ class Operations:
                 record["result"]["warnings"] = [w for w in record["result"].get("warnings") or [] if w not in said] + said
         self._refresh_log()
         if record["id"] not in self._index:
-            self._log({k: v for k, v in record.items() if k not in ("applied", "problem")})
+            self._log({**_logged_part(record), "more": [_logged_part(part) for part in more]})
         self._refresh_log()
         self._discard(record)
 
@@ -897,6 +921,11 @@ def _moves(record: Record) -> Optional[Moves]:
     return next((Moves.load(step["data"]["moves"]) for step in record["follow"] if step["data"].get("moves")), None)
 
 
+def _logged_part(record: Record) -> Record:
+    """Without what only matters until the operation is finished."""
+    return {k: v for k, v in record.items() if k not in ("applied", "problem", "moves", "revisions")}
+
+
 def _files(record: Record) -> set:
     return {record["collection"], *(part["collection"] for part in record.get("more") or ())}
 
@@ -909,8 +938,11 @@ def _difference(file: Optional[str], now: Optional[Collection], before: Record) 
     """What an operation changed in one collection."""
     if now is None:
         return {"collection": file, "stacks": [], "new_storages": [], "gone_storages": [], "changed_storages": []}
-    storages = before["storages"]
-    return {"collection": file, "stacks": touched_stacks(before["rows"], stack_rows(now)),
+    storages, base = before["storages"], now._base_snapshot and now._base_snapshot["entries"]
+    stacks = touched_stacks(before["rows"], stack_rows(now))
+    # Which stack became which: the scans need it if this has to be done again after a crash.
+    moves = stack_origin.moves(now, base, base, {}) if stacks and base and now._stack_keys is not None else None
+    return {"collection": file, "stacks": stacks, "moves": moves,
             "new_storages": [s.model_dump(mode="json") for s in now.storage_definitions if s.name not in storages],
             "gone_storages": sorted(set(storages) - {s.name for s in now.storage_definitions}),
             "changed_storages": _changed_storages(storages, now.storage_definitions)}

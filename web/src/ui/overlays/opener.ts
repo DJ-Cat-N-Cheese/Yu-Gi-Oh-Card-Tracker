@@ -17,6 +17,13 @@ document.addEventListener(
   { capture: true },
 );
 
+let touched = false;
+document.addEventListener("pointerdown", ({ pointerType }) => (touched = pointerType === "touch"), { capture: true });
+document.addEventListener("keydown", () => (touched = false), { capture: true });
+
+/** The last press was by finger. The library only knows that of windows with a trigger of its own, and ours have none. */
+export const isByTouch = (): boolean => touched;
+
 /** A menu is gone when its entry opens a window; the focus belongs to what opened the menu. */
 export function openedFrom(element: HTMLElement): void {
   pressed = element;
@@ -28,7 +35,11 @@ export function currentOpener(): HTMLElement | null {
   return document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
 }
 
+/** What was made anew meanwhile still has the same name. */
+const sameAs = (opener: HTMLElement | null): HTMLElement | undefined =>
+  opener?.ariaLabel && !opener.isConnected ? [...document.querySelectorAll<HTMLElement>(`.dialog ${opener.localName}`)].find((one) => one.ariaLabel === opener.ariaLabel) : undefined;
+
 /** The opener, or the heading of the page if it is gone. */
 export function focusAfter(opener: HTMLElement | null): HTMLElement | null {
-  return opener?.isConnected && opener.offsetParent !== null ? opener : document.querySelector<HTMLElement>("#content h1");
+  return opener?.isConnected && opener.offsetParent !== null ? opener : sameAs(opener) ?? document.querySelector<HTMLElement>("#content h1");
 }

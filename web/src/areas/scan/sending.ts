@@ -4,6 +4,7 @@ import { api, take } from "../../api/client";
 import { ApiError } from "../../api/errors";
 import { collectionIsSaved } from "../../data/preferences";
 import type { CaptureMeta } from "./capture";
+import { laying } from "./laying";
 import { Outbox } from "./outbox";
 
 /** Whether this tab scans at this moment. Otherwise a late picture does not take the camera again. */
@@ -21,7 +22,10 @@ export async function send(picture: Blob, meta: CaptureMeta) {
 export const mayPass = (error: unknown): boolean => !(error instanceof ApiError) || error.status >= 500 || error.status === 401 || error.status === 429;
 
 /** Of this tab, also while another page is open: what was laid down is sent. */
-export const outbox = new Outbox({ send, mayPass, after: (seconds, run) => void setTimeout(run, seconds * 1000) });
+export const outbox = new Outbox({
+  send, mayPass, onAnswer: ({ placement, capture_id: id }, item) => laying.became(placement ?? id, item),
+  after: (seconds, run) => void setTimeout(run, seconds * 1000),
+});
 if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", (event) => {
     if (outbox.count > 0) event.preventDefault();

@@ -191,7 +191,7 @@ def test_the_size_in_the_header_counts_before_a_picture_is_reduced(client, env, 
             card_pictures.check(data)
         with pytest.raises(card_scans.ScanError, match="million pixels"):
             card_scans._webp(data, (100, 100))
-        assert not set_pictures._good(data)
+        assert set_pictures._prepared(data) is None
 
 
 def test_a_picture_that_would_fill_the_memory_is_refused_unpacked(client, env, images, monkeypatch):
@@ -423,6 +423,8 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/scan/status", "read"),
     ("POST", "/api/v1/scan", "write"),
     ("POST", "/api/v1/scan/X/commit", "write"),
+    ("GET", "/api/v1/scan/second-look", "read"),
+    ("DELETE", "/api/v1/scan/second-look", "admin"),
     ("GET", "/api/v1/images/89631139.jpg", "read"),
     ("GET", "/api/v1/card-pictures", "read"),
     ("GET", "/api/v1/card-pictures/1", "read"),

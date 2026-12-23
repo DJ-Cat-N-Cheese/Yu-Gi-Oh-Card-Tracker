@@ -42,6 +42,7 @@ import re
 import shutil
 import tempfile
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
@@ -98,6 +99,19 @@ class HttpResponse:
     status: int
     headers: Mapping[str, str]
     body: bytes
+
+
+unanswered: ContextVar[Optional[List[str]]] = ContextVar("unanswered", default=None)
+
+
+def note_error(error: BaseException) -> None:
+    """Tell whoever wants a picture that its site gave no answer at all, not even that there is none."""
+    import aiohttp
+
+    told = unanswered.get()
+    causes = (error, error.__cause__)
+    if told is not None and any(isinstance(one, (aiohttp.ClientError, TimeoutError)) and not isinstance(one, ValueError) for one in causes):
+        told.append(type(error).__name__)
 
 
 class HttpClient(Protocol):
@@ -277,6 +291,7 @@ def to_jpeg(data: bytes, width: Optional[int] = None) -> bytes:
         return out.getvalue()
 
 
+NORMAL_WIDTH = 421  # what the largest tile needs on a sharp screen
 REPLACED_DIR = ".replaced"  # inside the images folder: backups of files the sync replaced
 
 
@@ -333,11 +348,14 @@ async def fetch_images(images_dir: str, url_map: Mapping[int, str], high: bool,
             if info is None:
                 logger.warning("Image %s from %s: HTTP %s, not a complete image", image_id, url, response.status)
             else:
-                data = response.body if info[0] == "JPEG" else await io_bound(to_jpeg, response.body)
+                width = None if high else NORMAL_WIDTH  # some sources only have the original
+                fits = info[0] == "JPEG" and (width is None or info[1] <= width)
+                data = response.body if fits else await io_bound(to_jpeg, response.body, width)
                 await io_bound(write_image, images_dir, filename, data)
                 ok = True
         except Exception as exc:  # one bad image must not stop the page
             logger.warning("Image %s from %s failed: %s", image_id, url, exc)
+            note_error(exc)
         results[image_id] = ok
         done += 1
         if progress:

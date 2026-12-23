@@ -1,3 +1,5 @@
+import "./question.css";
+
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
@@ -6,21 +8,24 @@ import type { Library } from "../../data/library";
 import { onCard } from "../../data/setCodes";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { rarityOf, sessionQuery } from "../../data/scan";
-import { Button } from "../../ui/Button";
-import { Dialog } from "../../ui/Dialog";
-import { CheckBox } from "../../ui/Field";
-import { Fold } from "../../ui/Fold";
-import { Icon } from "../../ui/Icon";
-import { NotSavedNote } from "../../ui/NotSavedNote";
-import { RarityStamp } from "../../ui/Rarity";
-import { useKeys } from "../../ui/useKeys";
-import { Link } from "../../ui/Link";
+import { Button } from "../Button";
+import { CheckBox } from "../Field";
+import { Fold } from "../Fold";
+import { Icon } from "../Icon";
+import { NotSavedNote } from "../NotSavedNote";
+import { type LargeImage, PictureButton, PictureWindow } from "../PictureWindow";
+import { RarityStamp } from "../Rarity";
+import { useKeys } from "../useKeys";
+import { Link } from "../Link";
 import { type Answer, asksEdition, type Details, type Field, isOnly, isPrintingClear, nameOf, neededBy, type Printing, printingAnswer, type Question, type Said, type Shown } from "./answer";
 import { ByHand } from "./ByHand";
+import { CardPictures } from "./CardPictures";
 import { CloseUps } from "./CloseUp";
-import { type Given, groupsQuery, printingsQuery, useAnswer, useOneMoreCopy, useSkip } from "./data";
+import { type Given, groupsQuery, printingsQuery, useAnswer, useOneMoreCopy } from "./data";
 import { MissingArtwork } from "./MissingArtwork";
 import { Traits } from "./Traits";
+import type { EditionForAll } from "./useQuestion";
+import { otherName, picturesOf, type Scanned } from "./pictures";
 
 const FIRST = 6;
 const UNREAD_FIRST = 12; // no code was read, so the order says little
@@ -35,12 +40,12 @@ interface Follow {
   why?: string | undefined;
 }
 
-export interface EditionForAll {
-  /** Nothing is said for all yet, so the answer about this card is the first answer for the others. */
-  open: boolean;
-  /** A mixed pile: every card is asked about on its own. */
-  mixed: boolean;
-  setMixed: (mixed: boolean) => void;
+/** For the window over the scanned cards: less text, both pictures first, and no list beside it. */
+export interface InWindow {
+  /** With the storages of the collection the cards go to. */
+  library: Library | undefined;
+  /** To the same question on the page, where there is more to see. */
+  link: ReactNode;
 }
 
 export interface OneQuestionProps {
@@ -51,14 +56,19 @@ export interface OneQuestionProps {
   isAnswered: (item: Pick<Question, "id" | "revision">) => boolean;
   edition: EditionForAll;
   onDone: (ids: string[], given?: Given) => void;
+  /** Without it `onDone` is called. */
+  /** To the next open card; this one stays open. */
+  onNext?: (() => void) | undefined;
   /** `again`: to be scanned once more. */
   onDiscard: (items: readonly Question[], again?: boolean) => void;
   discarding: boolean;
+  inWindow?: InWindow | undefined;
 }
 
 /** One card, its own picture beside what it could be. One press answers it; what else is open is asked, never guessed. */
-export function OneQuestion({ details, members, isAnswered, edition, onDone, onDiscard, discarding }: OneQuestionProps) {
-  const { library } = useOpenLibrary();
+export function OneQuestion({ details, members, isAnswered, edition, onDone, onNext, onDiscard, discarding, inWindow }: OneQuestionProps) {
+  const { library: open } = useOpenLibrary();
+  const library = inWindow ? inWindow.library : open;
   const { data: session } = useQuery(sessionQuery);
   const { data: groups } = useQuery(groupsQuery);
   const [said, setSaid] = useState<Said>({});
@@ -68,10 +78,17 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onD
   const [ticked, setTogether] = useState(false);
   const together = ticked || members !== undefined;
   const [byHand, setByHand] = useState(false);
+  const [pointed, setPointed] = useState<number>();
+  const [looked, setLooked] = useState<number>(); // the picture of a choice, large
   const heading = useRef<HTMLHeadingElement>(null);
-  const answer = useAnswer(onDone, (error) => setFollow((now) => neededBy(error) ?? now));
-  const oneMore = useOneMoreCopy(onDone);
-  const skip = useSkip(onDone);
+  const startAnew = () => {
+    setFollow(undefined);
+    setChosen(undefined);
+    setSaid({});
+    setTogether(false);
+  };
+  const answer = useAnswer(onDone, startAnew, (error) => setFollow((now) => neededBy(error) ?? now), inWindow !== undefined);
+  const oneMore = useOneMoreCopy(onDone, inWindow !== undefined);
   const { suggested, pictured } = details;
   const every = useQuery({ ...printingsQuery(details.card_id ?? 0), enabled: details.card_id !== null });
   const more = (every.data ?? []).filter(({ id }) => !details.choices.some((one) => one.id === id));
@@ -101,11 +118,10 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onD
   };
   const choose = (printing: Printing, image?: number) => send(printingAnswer(printing, choices, image), printing);
 
-  const skipped = details.status === "skipped";
   // Whether it counts at all comes first: an answer about the printing must not add a card by the way.
   const asksCopy = details.question === "possible_copy" && !follow;
   const part = asksCopy ? undefined : follow?.part ?? (isOnly(details, "edition") ? "edition" : isOnly(details, "language") ? "language" : undefined);
-  const forAll = edition.open && !edition.mixed && !together && !details.from_import && !skipped;
+  const forAll = edition.open && !edition.mixed && !together && !details.from_import;
   const sayMore = (word: Said, all_ = false) => send(chosen?.what ?? {}, chosen?.printing, { ...said, ...word }, all_);
   // A word is enough: these answers have buttons of their own instead of pictures.
   const words: { label: string; best?: boolean; run: () => void }[] = asksCopy
@@ -124,7 +140,7 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onD
   const hidden = whole.length - shown.length;
   // The catalog often names no artwork for a printing; then it is the one the scanner saw, unless that is the question.
   const seenImage = details.open.includes("artwork") ? null : details.image_id;
-  const hand = <ByHand details={details} language={language} onLanguage={(other) => setSaid({ ...said, language: other })} library={library} busy={answer.busy} onChoose={choose} onSend={(what, printing) => send(what, printing)} />;
+  const hand = <ByHand details={details} language={language} onLanguage={(other) => setSaid({ ...said, language: other })} library={library} busy={answer.busy} onChoose={choose} onSend={(what, printing) => send(what, printing)} {...(inWindow && { onLook: setPointed })} />;
   const back = follow && !answer.busy ? () => {
     setFollow(undefined);
     answer.dismiss();
@@ -136,29 +152,37 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onD
     : artworks.length > 0 ? artworks.map((image) => () => choose(chosen!.printing!, image))
       : shown.map((printing) => () => choose(printing));
   useKeys({
-    s: skipped || members ? undefined : () => skip.run(details),
-    Escape: back,
+    Escape: inWindow ? undefined : back, // there it closes the window
     Enter: inPlace || answer.busy || oneMore.busy ? undefined : accept,
     Delete: discarding ? undefined : () => onDiscard(members ?? [details]),
     ...Object.fromEntries(actions.slice(0, 9).map((run, index) => [`${index + 1}`, run])),
-  });
+  }, inWindow !== undefined);
   const printing = chosen?.printing;
   // The scanner could not read it, so a better picture helps more than any search. The question goes: the card comes once.
   const canRescan = !follow && !members && details.source === "camera" && (details.card_id === null || details.read_code !== null);
   const asksArtwork = details.card_id !== null && !members && (part === "artwork" || (!follow && details.question === "artwork"));
 
-  return (
+  const closeUp = part === "edition" ? "edition" : !part && details.question === "printing" ? "printing" : undefined;
+  /** The answer under the mouse or with the focus is the one to compare with. */
+  const pointing = (image: number | null) => (inWindow && image !== null ? { onPointerEnter: () => setPointed(image), onPointerLeave: () => setPointed(undefined), onFocus: () => setPointed(image), onBlur: () => setPointed(undefined) } : {});
+  const Heading = inWindow ? "h3" : "h2"; // below the name of the window
+
+  // The name of the card is the title of the window. What is certain beside it helps with a question about a word.
+  const sure = !pictures && !asksCopy ? [printing?.code ?? printing?.set_code ?? details.set_code, printing?.rarity ?? details.rarity].filter(Boolean).join(", ") : "";
+  const asked = (
+    <div>
+      <Heading className="review-asks" ref={heading} tabIndex={-1}>{follow ? FOLLOW[follow.part] : details.asks.text}</Heading>
+      <p className="small">
+        {inWindow ? sure && `${sure}.` : details.name ? `${details.name}${follow && printing ? `, ${printing.code ?? printing.set_code}, ${printing.rarity}` : ""}.` : follow && printing?.name ? `${printing.name}, ${printing.code ?? printing.set_code}, ${printing.rarity}.` : ""}
+        {!follow && details.read_code && ` It reads ${details.read_code}, which the catalog does not have.`}
+        {part === "edition" && details.looks_first && " It looks like a 1st Edition, but could not be read clearly."}
+      </p>
+    </div>
+  );
+  const why = follow?.why && <p className="field-error" role="status"><Icon name="warning" />{follow.why}</p>;
+  const traits = !follow && <Traits details={details} said={said} likely={part === "edition" ? undefined : likely} likelyLanguage={suggested.complete && !together ? suggested.language : null} together={together} library={library} onSay={(next) => setSaid({ ...said, ...next })} {...(inWindow && { place: details.position ?? "" })} />;
+  const equalCards = (
     <>
-      <div>
-        <h2 className="review-asks" ref={heading} tabIndex={-1}>{follow ? FOLLOW[follow.part] : details.asks.text}</h2>
-        <p className="small">
-          {details.name ? `${details.name}${follow && printing ? `, ${printing.code ?? printing.set_code}, ${printing.rarity}` : ""}.` : follow && printing?.name ? `${printing.name}, ${printing.code ?? printing.set_code}, ${printing.rarity}.` : ""}
-          {!follow && details.read_code && ` It reads ${details.read_code}, which the catalog does not have.`}
-          {part === "edition" && details.looks_first && " It looks like a 1st Edition, but could not be read clearly."}
-        </p>
-      </div>
-      {follow?.why && <p className="field-error" role="status"><Icon name="warning" />{follow.why}</p>}
-      {!follow && <Traits details={details} said={said} likely={part === "edition" ? undefined : likely} likelyLanguage={suggested.complete && !together ? suggested.language : null} together={together} library={library} onSay={(next) => setSaid({ ...said, ...next })} />}
       {members && !follow && (
         <ul className="review-members" aria-label={`${members.length} cards`}>
           {members.map((one) => <li key={one.id}><Link to={`/review?card=${one.id}`} aria-label={`Only this one: ${one.name ?? "Card"}`} data-tip="Only this one">{(one.card_url ?? one.frame_url) ? <img src={(one.card_url ?? one.frame_url)!} alt="" loading="lazy" /> : <Icon name="camera" />}</Link></li>)}
@@ -167,57 +191,104 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onD
       {equal && !members && !follow && (pictures || together) && details.question !== "possible_copy" && (
         <CheckBox label={`The same answer for all ${equal.items.length} of this card`} checked={together} onChange={({ target }) => setTogether(target.checked)} />
       )}
-      <div className="review-compare">
-        <OwnPicture details={details}>
-          {(part === "edition" || (!part && details.question === "printing")) && <CloseUps details={details} part={part === "edition" ? "edition" : "printing"} library={library} />}
-        </OwnPicture>
-        {pictured && <Picture address={pictured.card_url ?? pictured.frame_url} name="Scanned before" />}
-        {inPlace ? <div className="review-words">{hand}</div> : pictures ? (
-          <ul className="review-choices" aria-label="What it could be">
-            {artworks.length > 0 ? artworks.map((image, index) => (
-              <li key={image}>
-                <img src={cardPicture(image)} alt="" /><b>Artwork {index + 1}</b>
-                <Button small busy={answer.busy} onClick={() => choose(chosen!.printing!, image)}>This one <span className="sr">Artwork {index + 1}</span>{index < 9 && <kbd>{index + 1}</kbd>}</Button>
+    </>
+  );
+  // In the window a row has a small picture only, and the large one stands above them.
+  const isLargeChoice = !inWindow || details.question === "artwork";
+  const comparedWith = picturesOf(details, pictured, looked ?? null);
+  const answers = (
+    <>
+      <PictureWindow title={details.name ?? "What it could be"} pictures={comparedWith} at={looked === undefined ? undefined : comparedWith.length - 1} onClose={() => setLooked(undefined)} />
+      {inPlace ? <div className="review-words">{hand}</div> : pictures ? (
+        <ul className={artworks.length > 0 || details.question === "artwork" ? "review-choices review-choices--large" : "review-choices"} aria-label="What it could be">
+          {artworks.length > 0 ? artworks.map((image, index) => (
+            <li key={image} {...pointing(image)}>
+              <PictureButton name={`Artwork ${index + 1}`} onOpen={() => setLooked(image)}><img src={cardPicture(image)} alt="" /></PictureButton><b>Artwork {index + 1}</b>
+              <Button small busy={answer.busy} onClick={() => choose(chosen!.printing!, image)}>This one <span className="sr">Artwork {index + 1}</span>{index < 9 && <kbd>{index + 1}</kbd>}</Button>
+            </li>
+          )) : shown.map((one, index) => {
+            const image = one.image_id ?? seenImage;
+            const best = one.id === suggested.choice_id;
+            const rarity = rarityOf(library, one.rarity);
+            const name = inWindow && details.question !== "artwork" ? one.rarity : nameOf({ ...one, set_code: one.code }, choices.map((each) => ({ ...each, set_code: each.code })));
+            return (
+              <li key={one.id} className={one.id === printing?.id ? "review-chosen" : ""} {...pointing(image)}>
+                {image === null ? <span className="review-none"><Icon name="cards" /></span> : isLargeChoice ? <PictureButton name={`${name}, ${one.code}`} onOpen={() => setLooked(image)}><img src={cardPicture(image)} alt="" /></PictureButton> : <img src={cardPicture(image)} alt="" />}
+                <b>{name}</b>
+                <span className="review-printing">{one.code} {rarity && <RarityStamp rarity={rarity} />}</span>
+                {one.source === "region" && <small>Known from another language</small>}
+                <Button {...(best && { look: "main" as const })} small busy={answer.busy && one.id === printing?.id} onClick={() => choose(one)}>{together && equal ? `All ${equal.items.length}` : "This one"} <span className="sr">{name}, {one.code}</span>{index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>
               </li>
-            )) : shown.map((one, index) => {
-              const image = one.image_id ?? seenImage;
-              const best = one.id === suggested.choice_id;
-              const rarity = rarityOf(library, one.rarity);
-              const name = nameOf({ ...one, set_code: one.code }, choices.map((each) => ({ ...each, set_code: each.code })));
-              return (
-                <li key={one.id} className={one.id === printing?.id ? "review-chosen" : ""}>
-                  {image === null ? <span className="review-none"><Icon name="cards" /></span> : <img src={cardPicture(image)} alt="" />}
-                  <b>{name}</b>
-                  <span className="review-printing">{one.code} {rarity && <RarityStamp rarity={rarity} />}</span>
-                  {one.source === "region" && <small>Known from another language</small>}
-                  <Button {...(best && { look: "main" as const })} small busy={answer.busy && one.id === printing?.id} onClick={() => choose(one)}>{together && equal ? `All ${equal.items.length}` : "This one"} <span className="sr">{name}, {one.code}</span>{index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <div className="review-words">
-            {words.map(({ label, best, run }, index) => <Button key={label} {...(best && { look: "main" as const })} busy={answer.busy || oneMore.busy} onClick={run}>{label} {index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>)}
-            {part === "edition" && forAll && (
-              <p className="small">
-                For the other cards too. <Button small onClick={() => edition.setMixed(true)}>Only this card</Button>
-              </p>
-            )}
-            {part === "edition" && edition.open && edition.mixed && <p><Button small onClick={() => edition.setMixed(false)}>Start the other cards with this answer</Button></p>}
-          </div>
-        )}
-      </div>
+            );
+          })}
+        </ul>
+      ) : (
+        <div className="review-words">
+          {words.map(({ label, best, run }, index) => <Button key={label} {...(best && { look: "main" as const })} busy={answer.busy || oneMore.busy} onClick={run}>{label} {index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>)}
+          {part === "edition" && forAll && <p className="small">Counts for all cards of this session. <Button small onClick={() => edition.setMixed(true)}>Only this card</Button></p>}
+          {part === "edition" && edition.open && edition.mixed && <p className="small">Counts only for this card. <Button small onClick={() => edition.setMixed(false)}>All cards of this session</Button></p>}
+        </div>
+      )}
+    </>
+  );
+  const notes = (
+    <>
       {!(follow && neededBy(answer.problem?.error)) && <NotSavedNote change={answer} />}
       <NotSavedNote change={oneMore} />
-      <NotSavedNote change={skip} />
+    </>
+  );
+  const leave = (
+    <>
+      {/* Always there, so that "Discard" does not move when another card comes. */}
+      <Button disabled={!onNext} onClick={onNext}>Next card{!inWindow && <> <kbd>↓</kbd></>}</Button>
+      <Button look="danger" busy={discarding} onClick={() => onDiscard(members ?? [details])}>{members ? `Discard all ${members.length}` : "Discard"} <kbd>Del</kbd></Button>
+    </>
+  );
+  const others = (
+    <>
+      {canRescan && <Button busy={discarding} onClick={() => onDiscard([details], true)}><Icon name="camera" />Scan it again</Button>}
+      {asksArtwork && <MissingArtwork card={details.card_id!} printings={follow ? choices.filter(({ set_code: code, rarity }) => code === printing?.set_code && rarity === printing.rarity) : choices} busy={answer.busy} onAdded={(added) => choose(added)} />}
+      {!follow && pictures && hidden > 0 && <Button look="quiet" onClick={() => setAll(true)}>All printings <small>{hidden + shown.length}</small></Button>}
+      {!follow && !byHand && !inPlace && pictures && <Button look="quiet" onClick={() => setByHand(true)}>None of these</Button>}
+    </>
+  );
+
+  if (inWindow) {
+    const image = pointed ?? chosen?.what.image_id ?? printing?.image_id ?? details.image_id ?? first?.image_id ?? null;
+    return (
+      <>
+        <CardPictures item={details} before={pictured} image={image}>{closeUp && <CloseUps details={details} part={closeUp} library={library} />}</CardPictures>
+        {asked}
+        {why}
+        {equalCards}
+        <div className="review-compare">{answers}</div>
+        {notes}
+        <div className="review-others">
+          {follow && <Button disabled={!back} onClick={back}>Back</Button>}
+          {others}
+        </div>
+        {byHand && !follow && !inPlace && hand}
+        {traits}
+        <div className="actions review-leave">{inWindow.link}{leave}</div>
+      </>
+    );
+  }
+  return (
+    <>
+      {asked}
+      {why}
+      {traits}
+      {equalCards}
+      <div className="review-compare">
+        <OwnPicture details={details} before={pictured} image={chosen?.printing?.image_id ?? details.image_id ?? first?.image_id ?? null}>{closeUp && <CloseUps details={details} part={closeUp} library={library} />}</OwnPicture>
+        {pictured && <Picture picture={picturesOf(details, pictured, null).find(({ name }) => name === otherName(details, pictured))} name={otherName(details, pictured)} />}
+        {answers}
+      </div>
+      {notes}
       <div className="review-actions">
         {follow && <Button disabled={!back} onClick={back}>Back <kbd>Esc</kbd></Button>}
-        {!skipped && !members && <Button busy={skip.busy} onClick={() => skip.run(details)}>Skip <kbd>S</kbd></Button>}
-        <Button look="danger" busy={discarding} onClick={() => onDiscard(members ?? [details])}>{members ? `Discard all ${members.length}` : "Discard"} <kbd>Del</kbd></Button>
-        {canRescan && <Button busy={discarding} onClick={() => onDiscard([details], true)}><Icon name="camera" />Scan it again</Button>}
-        {asksArtwork && <MissingArtwork card={details.card_id!} printings={follow ? choices.filter(({ set_code: code, rarity }) => code === printing?.set_code && rarity === printing.rarity) : choices} busy={answer.busy} onAdded={(added) => choose(added)} />}
-        {!follow && pictures && hidden > 0 && <Button look="quiet" onClick={() => setAll(true)}>All printings <small>{hidden + shown.length}</small></Button>}
-        {!follow && !byHand && !inPlace && pictures && <Button look="quiet" onClick={() => setByHand(true)}>None of these</Button>}
+        {leave}
+        {others}
       </div>
       {!follow && (
         <div className="review-folds">
@@ -245,39 +316,30 @@ function languagesFirst(library: Library | undefined, first: (string | null | un
   return [...new Set([...first.flatMap((wanted) => all.find(({ id }) => id === wanted) ?? []), ...all])];
 }
 
-export function OwnPicture({ details, children }: { details: Details; children?: ReactNode }) {
+/** `image`: the one of the catalog to compare with, large. */
+export function OwnPicture({ details, before, image = details.image_id, children }: { details: Details; before?: Scanned | null | undefined; image?: number | null; children?: ReactNode }) {
   const [large, setLarge] = useState(false);
   const address = details.card_url ?? details.frame_url;
   if (!address) return <div className="review-own"><span className="review-none"><Icon name="camera" /></span><span>No picture of this card</span></div>;
   return (
     <div className="review-own">
-      <img src={address} alt="Your card, as it was scanned" />
-      <span>Your card <Button look="quiet" small aria-haspopup="dialog" onClick={() => setLarge(true)}>Zoom</Button></span>
+      <PictureButton name="Your card" onOpen={() => setLarge(true)}><img src={address} alt="Your card, as it was scanned" /></PictureButton>
+      <span>Your card</span>
       {children}
-      <Dialog open={large} onClose={() => setLarge(false)} title={details.name ?? "Your card"} wide><Zoom address={address} /></Dialog>
+      <PictureWindow title={details.name ?? "Your card"} pictures={picturesOf(details, before, image)} at={large ? 0 : undefined} onClose={() => setLarge(false)} />
     </div>
   );
 }
 
-function Picture({ address, name }: { address: string | null; name: string }) {
-  return <div className="review-own">{address ? <img src={address} alt={name} /> : <span className="review-none"><Icon name="cards" /></span>}<span>{name}</span></div>;
-}
-
-const ZOOMS = [1, 2, 4];
-function Zoom({ address }: { address: string }) {
-  const [zoom, setZoom] = useState(1);
+function Picture({ picture, name }: { picture: LargeImage | undefined; name: string }) {
+  const [large, setLarge] = useState(false);
   return (
-    <>
-      <div className="review-zoom">{/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- it scrolls */}
-        <div tabIndex={0} role="group" aria-label="Picture"><img src={address} alt="Your card, as it was scanned" style={{ width: `${zoom * 100}%` }} /></div>
-      </div>
-      <Chooser zoom={zoom} onZoom={setZoom} />
-    </>
+    <div className="review-own">
+      {picture ? <PictureButton name={name} onOpen={() => setLarge(true)}><img src={picture.small ?? picture.address} alt={picture.alt} /></PictureButton> : <span className="review-none"><Icon name="cards" /></span>}
+      <span>{name}</span>
+      {picture && <PictureWindow title={name} pictures={[picture]} at={large ? 0 : undefined} onClose={() => setLarge(false)} />}
+    </div>
   );
-}
-
-function Chooser({ zoom, onZoom }: { zoom: number; onZoom: (zoom: number) => void }) {
-  return <div className="review-zooms" role="group" aria-label="Size">{ZOOMS.map((size) => <Button key={size} small aria-pressed={size === zoom} onClick={() => onZoom(size)}>{size}×</Button>)}</div>;
 }
 
 function Recognized({ details }: { details: Details }) {
@@ -295,9 +357,9 @@ function Recognized({ details }: { details: Details }) {
         {details.note && <div><dt>Note</dt><dd>{details.note}</dd></div>}
       </dl>
       <div className="review-pictures">
-        {details.frame_url && <Picture address={details.frame_url} name="Camera picture" />}
-        {details.card_url && <Picture address={details.card_url} name="Straightened" />}
-        {details.image_id !== null && <Picture address={cardPicture(details.image_id)} name="Catalog picture" />}
+        {details.frame_url && <Picture picture={{ name: "Camera picture", alt: "The camera picture", address: details.frame_url, otherShape: true }} name="Camera picture" />}
+        {details.card_url && <Picture picture={{ name: "Straightened", alt: "Your card, straightened", address: details.card_url }} name="Straightened" />}
+        {details.image_id !== null && <Picture picture={picturesOf(details, null, details.image_id).at(-1)} name="Catalog picture" />}
       </div>
     </div>
   );

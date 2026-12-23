@@ -14,8 +14,9 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 from src.core import vocabulary
 from src.core.models import ApiCard, Deck
 from src.services import deck_export, deck_rules
-from src.services.deck_analytics import is_hand_trap_card, opening_hand_probability
+from src.services.deck_analytics import opening_hand_probability
 from src.services.deck_rules import SECTIONS, BanList
+from src.services.hand_traps import is_hand_trap
 from src.services.market_values import references
 from src.services.shown_price import ShownPrices, card_prices
 
@@ -228,7 +229,7 @@ def summarize(deck: Deck, catalog: Catalog, *, ban_list: Optional[BanList] = Non
         "unknown": sum(count for card_id, count in needed.items() if card_id not in catalog.cards),
     }
     hand_traps = sorted(({"card_id": card_id, "name": catalog.name(card_id), "copies": count}
-                         for card_id, count in Counter(main).items() if is_hand_trap_card(catalog.cards.get(card_id))),
+                         for card_id, count in Counter(main).items() if is_hand_trap(catalog.cards.get(card_id))),
                         key=lambda entry: (-entry["copies"], str(entry["name"]).lower()))
     hand_trap_count = sum(entry["copies"] for entry in hand_traps)
     archetypes = _archetypes(main, extra, catalog)

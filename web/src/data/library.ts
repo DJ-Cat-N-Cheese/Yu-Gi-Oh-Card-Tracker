@@ -1,5 +1,5 @@
 import type { components } from "../api/schema";
-import { type PrintingName, printingId } from "./addresses";
+import { ownSetPicture, type PrintingName, printingId, setPicture } from "./addresses";
 import { NO_PRICE, type PriceValue } from "./money";
 import { type Regions, withoutRegion } from "./setCodes";
 import { fold } from "./text";
@@ -22,7 +22,7 @@ export interface CardSet {
   name: string;
   released: string | null;
   codeReleased: string | null;
-  /** What somebody chose instead of the usual one. */
+  /** Its address. Whether there is one shows when it is asked for; null if only another set of the code is known. */
   picture: string | null;
   /** What Yugipedia and the others call it; `name` can be corrected. */
   sourceName: string;
@@ -202,13 +202,13 @@ function catalogPart({ cards, printings, vocabulary }: Pick<Sources, "cards" | "
   const sharedCodes = new Set<string>();
   const seen = new Set<string>();
   for (const { code } of printings.sets) (seen.has(code) ? sharedCodes : seen).add(code);
-  const sets = printings.sets.map(({ code, name, released, code_released, picture, source_name }) => ({
+  const sets = printings.sets.map(({ code, name, released, code_released, picture, cover, source_name }) => ({
     id: sharedCodes.has(code) || code === "" ? `${code}:${name}` : code,
     code,
     name,
     released: released ?? null,
     codeReleased: code_released ?? null,
-    picture: picture ?? null,
+    picture: picture ? ownSetPicture(picture) : cover ? setPicture(cover) : null,
     sourceName: source_name ?? name,
   }));
 
@@ -411,6 +411,9 @@ export function copiesOf(library: Library, printing: number): number {
 export function printingName({ printings, rarities }: Library, printing: number): PrintingName {
   return { code: printings.code[printing]!, rarity: rarities[printings.rarity[printing]!]!.label, image: printings.image[printing] ?? null };
 }
+
+/** The catalog does not have it, or not its rarity. The server stores copies of it only if the request says that it is meant. */
+export const isMissing = ({ printings, rarities }: Library, printing: number): boolean => printing >= printings.listed || !rarities[printings.rarity[printing]!]!.known;
 
 /** Names a printing for as long as it exists, whatever its position is by then. */
 export const idOfPrinting = (library: Library, printing: number): string => printingId(printingName(library, printing));

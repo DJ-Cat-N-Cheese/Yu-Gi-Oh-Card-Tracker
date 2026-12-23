@@ -12,7 +12,7 @@ from src.api.models_catalog import CardPreview, SetPreview
 from src.core.models import ApiCard
 from src.services import updates
 from src.services.async_utils import io_bound
-from src.services.catalog_sets import kind_of
+from src.services.catalog_sets import image_key, kind_of
 from src.services.ygo_api import ygo_service
 from src.services.yugipedia_service import yugipedia_service
 
@@ -76,7 +76,7 @@ def _set_entry(entry: Dict[str, Any], prefix: str, today: str) -> SetListEntry:
     code = str(entry.get("code") or prefix)
     return SetListEntry(**{**entry, "code": code, "name": str(entry.get("name") or code), "date": day, "count": int(count) if count.isdigit() else None,
                            "released": _released(day, today),
-                           "kind": kind_of(entry.get("name")), "picture": f"/media/own-sets/{entry['picture']}" if entry.get("picture") else f"/media/sets/{code}" if entry.get("image") else None})
+                           "kind": kind_of(entry.get("name")), "picture": f"/media/own-sets/{entry['picture']}" if entry.get("picture") else f"/media/sets/{image_key({**entry, 'code': code})}" if entry.get("image") else None})
 
 
 @router.get("/db/sets", response_model=List[SetListEntry])

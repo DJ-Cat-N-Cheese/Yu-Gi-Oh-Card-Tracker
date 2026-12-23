@@ -16,13 +16,14 @@ cv2 = pytest.importorskip("cv2")
 from src.core.models import ApiCard
 from src.services.scanner.core import readers
 from src.services.scanner.core import second as second_module
-from src.services.scanner.core.align import CARD_H, CARD_W, Picture, outline_shift, place_by_text
+from src.services.scanner.core.align import CARD_H, CARD_W, Picture, outline_shift, place_by_name, place_by_text
 from src.services.scanner.core.catalog import CoreCatalog, code_language, fold
 from src.services.scanner.core.light import measure
 from src.services.scanner.core.portrait import from_frame
 from src.services.scanner.core.rarity import by_likelihood
 from src.services.scanner.core.readers import Line, ReaderUnavailable
 from src.services.scanner.core.second import SecondLook, Waiting
+from src.services.scanner.core.helper import Answer
 from src.services.scanner.core.session import FrameMeta, Known, ScanSession
 from src.services.scanner.core.small_print import GlyphNet, PrintEvidence, PrintLook, ctc_score
 
@@ -54,6 +55,13 @@ def catalog():
 
 def line(text, x=0., y=0., width=100., height=10.):
     return Line(text, 1., (x, y, x + width, y, x + width, y + height, x, y + height))
+
+
+def code_line(text, x=220., y=286.):
+    """A code at its place, as read in the straightened lower part of the card."""
+    from src.services.scanner.core.small_print import _LOWER_SCALE, _LOWER_TOP
+    width, height = 50 * _LOWER_SCALE, 9 * _LOWER_SCALE
+    return line(text, x * _LOWER_SCALE - width / 2, (y - _LOWER_TOP) * _LOWER_SCALE - height / 2, width, height)
 
 
 def picture_of(card_id, tmp_path):
@@ -114,6 +122,9 @@ class SeesText:
 
     def views(self, crops, temperature):
         return [None]
+
+    def explain_codes(self, views, codes):
+        return self.explain(views, codes)
 
     def explain(self, views, texts, worst=-20.):
         return {text: self.scores[text] if text in self.scores else self.other(text) for text in texts}
@@ -251,8 +262,8 @@ def test_late_pictures_improve_their_own_card_until_the_user_took_over(table):
     first = items(session.add_frame(photo(cards[10000001]), FrameMeta("a", placement="1", **page)))[-1]
     reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
     second = items(session.add_frame(photo(cards[10000002]), FrameMeta("b", placement="2", covered=.9, **page)))[-1]
-    wrong = session.add_frame(photo(cards[10000002]), FrameMeta("c", placement="1", **page))
-    assert [(e.accepted, e.reason, e.item_id) for e in wrong] == [(False, "late", second.id)]
+    taken = session.add_frame(photo(cards[10000002]), FrameMeta("c", placement="1", **page))
+    assert {(e.accepted, e.item_id) for e in taken} == {(True, second.id)}         # it shows the card that lies there: used for that
     reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
     late = items(session.add_frame(photo(cards[10000001]), FrameMeta("d", placement="1", **page)))[-1]
     assert (late.id, late.state) == (first.id, "ready")
@@ -374,6 +385,18 @@ def test_a_card_still_arriving_and_the_same_card_at_rest_are_one_item(table, pau
     reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
     second = session.add_frame(photo(cards[10000001]), FrameMeta("c", placement="2", at=10. + pause, covered=.9))
     assert len({item.id for item in items(first + second)}) == count
+
+
+def test_a_card_that_cannot_be_read_right_after_another_is_not_taken_for_that_one(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    first = items(session.add_frame(photo(cards[10000001]), FrameMeta("a", device="p", placement="7", at=50.)))[-1]
+    reader.show("Illegible", "smeared")
+    blank = np.full((1920, 1080), 140, np.uint8)
+    frame = session.add_frame(blank, FrameMeta("u", device="p", placement="8", at=50.7, covered=1., item="laid-8"))[0]
+    assert frame.item_id == "laid-8" != first.id
+    pushed = session.add_frame(blank, FrameMeta("v", device="p", placement="9", at=51., covered=1., item="laid-9", began="moved"))[0]
+    assert pushed.item_id == "laid-8"
 
 
 def test_a_nudge_without_a_hand_over_the_card_is_the_same_card(table):
@@ -1139,6 +1162,273 @@ def test_an_unread_picture_of_a_new_card_does_not_vanish_behind_the_one_before(s
 
 # -- no wrong printing ---------------------------------------------------
 
+# -- a helper reads what stays open --------------------------------------------------------------
+
+
+@pytest.fixture
+def asked(table):
+    """The name is read, the code and the edition are not, and somebody answers questions."""
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN, edition=False)
+    session.use_helper(True)
+    return session, reader, cards
+
+
+def ask(session, picture, name, **meta):
+    session.add_frame(picture, FrameMeta(name, **meta))
+    return session.take_questions()
+
+
+def test_a_card_that_stays_open_is_a_question_with_pictures_of_both_places(asked):
+    session, _reader, cards = asked
+    question, = ask(session, photo(cards[10000001]), "a")
+    assert (question.item_id, question.card_id) == ("item-1", 10000001) and {"TSTA-EN001", "TSTB-EN044"} < set(question.codes)
+    sizes = [cv2.imdecode(np.frombuffer(one, np.uint8), 0).shape for one in (question.code, *question.edition)]
+    assert sizes == [(288, 864), (150, 828), (180, 828)]
+    assert ask(session, photo(cards[10000001]), "b") == []          # no sharper than the one before
+    session.use_helper(False)
+    assert ask(session, photo(cards[10000002]), "c", placement="2") == []
+
+
+def test_what_the_helper_read_settles_the_card_like_any_other_evidence(asked):
+    session, _reader, cards = asked
+    ask(session, photo(cards[10000001]), "a")
+    session._touched.clear()
+    item = session.take_help(Answer("item-1", 10000001, "TSTA-EN001"))
+    assert (item.set_code.value, item.rarity.value, item.open) == ("TSTA-EN001", "Super Rare", ("edition",)) and session._touched == {"item-1"}
+    item = session.take_help(Answer("item-1", 10000001, None, True))
+    assert item.state == "ready" and item.first_edition.value is True
+    assert session.take_help(Answer("item-1", 10000001, "TSTB-EN044")) is None and session._table.shown is item
+    settled, = session.take_questions()
+    assert not settled and settled.item_id == "item-1"
+    session.add_frame(photo(cards[10000001]), FrameMeta("b"))
+    assert session._table.shown.set_code.value == "TSTA-EN001"
+
+
+def test_it_counts_for_a_card_that_lies_there_no_more(asked):
+    session, _reader, cards = asked
+    ask(session, photo(cards[10000001]), "a", device="d", placement="1")
+    placed = session._table
+    placed.evidence.release()                                       # as for every older card
+    session.add_frame(photo(cards[10000002]), FrameMeta("b", device="d", placement="2"))
+    assert session.take_help(Answer(placed.id, 10000001, "TSTA-EN001", True)).state == "ready"
+
+
+def test_nothing_is_asked_about_a_card_that_is_taken_again_but_about_the_new_one(asked):
+    session, _reader, cards = asked
+    ask(session, photo(cards[10000001]), "a", device="d", placement="1")
+    session.forget("item-1", again=True)
+    assert [bool(one) for one in session.take_questions()] == [False]
+    assert ask(session, photo(cards[10000001]), "late", device="d", placement="1") == []
+    assert session.take_help(Answer("item-1", 10000001, "TSTA-EN001", True)) is None
+    question, = ask(session, photo(cards[10000001]), "b", device="d", placement="2")
+    assert question and question.item_id == session._table.id != "item-1"
+
+
+@pytest.mark.parametrize("why", ["person", "cleared", "unknown item", "another card", "code of another card", "another code in between"])
+def test_an_answer_that_comes_too_late_or_fits_nothing_changes_nothing(asked, why):
+    session, reader, cards = asked
+    ask(session, photo(cards[10000001]), "a")
+    shown, answer = session._table.shown, Answer("item-1", 10000001, "TSTA-EN001", True)
+    if why == "person":
+        session.forget("item-1")
+    elif why == "cleared":
+        session.clear()
+    elif why == "unknown item":
+        answer = replace(answer, item_id="item-9")
+    elif why == "another card":
+        answer = replace(answer, card_id=10000002)
+    elif why == "code of another card":
+        answer = replace(answer, code="TSTC-EN003", first_edition=False)
+    else:
+        session._table.other = session._table.evidence
+    if why in ("person", "cleared"):
+        assert [bool(one) for one in session.take_questions()] == [False]       # nobody has to look any more
+    assert session.take_help(answer) is None
+    assert session._table is None or session._table.shown == shown
+
+
+@pytest.mark.parametrize("read, times, code", [
+    ("TSTA-EN001", 1, "TSTA-EN001"), ("TSTA-ENOOI", 1, "TSTA-EN001"), ("TSTB-EN044", 1, None),     # another one of this card
+    ("TSTA-EN007", 1, None), ("ZZTA-EN003", 2, None)])                                             # another digit; a code the catalogue lacks
+def test_the_helper_never_stands_against_what_was_read(tmp_path, read, times, code):
+    evidence = evidence_of(tmp_path, ["TSTA-EN001", "TSTB-EN044"], None, times, lower=[line(read, 760, 40)])
+    evidence.help("TSTA-EN001", False)
+    assert evidence.code() == code
+
+
+def test_the_edition_of_the_helper_does_not_stand_against_another_line_and_adds_no_language(tmp_path):
+    limited = evidence_of(tmp_path, ["TSTA-EN001"], None, lower=[line("Limited Edition", 200, 420)])
+    nothing = evidence_of(tmp_path, ["TSTA-EN001"], None)
+    for evidence, first in ((limited, False), (nothing, True)):
+        evidence.help(None, True)
+        assert evidence.first_edition() is first and evidence.language is None and evidence.code() is None
+
+
+@pytest.fixture
+def unknown(table):
+    """The reader sees nothing at all, but the device saw a card being laid down, and somebody answers questions."""
+    session, reader, cards = table
+    session.use_helper(True)
+    return session, reader, cards
+
+
+def put(session, picture, name, number=1, **meta):
+    meta = {"device": "d", "placement": str(number), "item": f"laid-{number}", "card": True, "began": "laid", **meta}
+    session.add_frame(picture, FrameMeta(name, **meta))
+    return [one for one in session.take_questions() if one]
+
+
+def blank_picture(shade=120):
+    return np.full((1920, 1080, 3), shade, np.uint8)
+
+
+def test_a_card_nothing_was_read_of_is_a_question_with_the_whole_picture(unknown):
+    session, _reader, cards = unknown
+    question, = put(session, photo(cards[10000001]), "a")
+    assert (question.item_id, question.card_id, question.code, question.edition) == ("laid-1", 0, None, ())
+    assert cv2.imdecode(np.frombuffer(question.whole, np.uint8), 0).shape == (1024, 576)
+    assert not session._known and put(session, photo(cards[10000001]), "b") == []       # no sharper than the one before
+
+
+@pytest.mark.parametrize("meta", [{"card": False}, {"began": "moved"}, {"item": None}])
+def test_an_empty_table_or_a_moved_card_is_not_asked_about(unknown, meta):
+    session, _reader, cards = unknown
+    assert put(session, photo(cards[10000001]), "a", **meta) == []
+
+
+def test_without_a_helper_nothing_is_asked_kept_or_changed(table):
+    session, _reader, cards = table
+    assert put(session, photo(cards[10000001]), "a") == [] and not session._unread and not session._known
+    assert session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra")) is None
+
+
+@pytest.mark.parametrize("name", ["Lantern Keeper Ondra", "LANTERN KEEPER 0NDRA", "Laternenhüterin Ondra"])
+def test_the_name_of_the_helper_counts_when_the_artwork_fits(unknown, name):
+    session, _reader, cards = unknown
+    put(session, photo(cards[10000001]), "a")
+    item = session.take_help(Answer("laid-1", 0, name=name))
+    assert (item.id, item.name) == ("laid-1", "Lantern Keeper Ondra") and "unconfirmed" not in item.open and "artwork" in item.evidence
+    question, = session.take_questions()                            # now what is printed on it can be asked
+    assert question.card_id == 10000001 and question.code and question.edition
+
+
+@pytest.mark.parametrize("name, code, reason", [
+    ("Lantern Keeper Ondra", None, "unconfirmed"),                  # the name alone
+    ("Lantern Keeper Ondra", "TSTA-FN001", "set_code"),             # and its code, with a small misreading
+    ("Lantern Keeper Ondra", "TSTA-EN002", "unconfirmed"),          # the code of another card
+    ("Lantern Keeper Ondra", "BT-068 SR", "unconfirmed")])          # no code at all
+def test_without_the_artwork_only_its_set_code_confirms_the_name(unknown, name, code, reason):
+    session, _reader, _cards = unknown
+    put(session, blank_picture(), "a")
+    item = session.take_help(Answer("laid-1", 0, code, name=name))
+    assert (item.name, item.reason, item.state) == ("Lantern Keeper Ondra", reason, "needs_review")
+    assert item.set_code.state != "certain"
+
+
+def test_the_code_of_another_card_stands_against_name_and_artwork(unknown):
+    session, _reader, cards = unknown
+    put(session, photo(cards[10000001]), "a")
+    assert session.take_help(Answer("laid-1", 0, "TSTA-EN002", name="Lantern Keeper Ondra")).reason == "unconfirmed"
+
+
+@pytest.mark.parametrize("name", ["Harbour of the Silent Bell", "王の記憶", "SPELLCASTER/FUSION/EFFECT", "Lan"])
+def test_a_name_no_card_has_brings_up_no_card(unknown, name):
+    session, _reader, cards = unknown
+    put(session, photo(cards[10000001]), "a")
+    assert session.take_help(Answer("laid-1", 0, "TSTA-EN001", name=name)) is None and not session._known
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_what_the_scanner_reads_itself_counts_more_than_a_guess(unknown, same):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra" if same else "Clockwork Heron"))
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    for name in "bc":
+        event, *_ = session.add_frame(photo(cards[10000001]), FrameMeta(name, device="d", placement="1", item="laid-1", card=True))
+    shown = session._known["laid-1"].shown
+    assert event.item_id == "laid-1" and len(session._known) == 1 and (shown.name, shown.state) == ("Lantern Keeper Ondra", "ready")
+
+
+@pytest.mark.parametrize("why", ["read meanwhile", "person", "cleared", "switched off"])
+def test_a_name_that_comes_too_late_changes_nothing(unknown, why):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    if why == "read meanwhile":
+        reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+        put(session, photo(cards[10000001]), "b")
+    elif why == "person":
+        session.forget("laid-1")
+    elif why == "cleared":
+        session.clear()
+    else:
+        session.use_helper(False)
+    before = {item_id: placed.shown for item_id, placed in session._known.items()}
+    assert session.take_help(Answer("laid-1", 0, "TSTA-EN002", name="Clockwork Heron")) is None
+    assert {item_id: placed.shown for item_id, placed in session._known.items()} == before
+
+
+def test_a_late_name_goes_to_its_own_card_and_not_to_the_one_that_lies_there_now(unknown):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
+    put(session, photo(cards[10000002]), "b", 2)
+    table = session._table
+    item = session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    assert (item.id, item.name) == ("laid-1", "Lantern Keeper Ondra") and session._table is table and table.shown.name == "Clockwork Heron"
+
+
+@pytest.mark.parametrize("answered", ["before", "after"])
+def test_a_second_card_that_could_not_be_read_keeps_its_own_entry_when_moved(unknown, answered):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    if answered == "before":
+        session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    put(session, blank_picture(), "b", 2)
+    if answered == "after":
+        session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
+    for name in "cd":
+        put(session, photo(cards[10000002]), name, 3, began="moved", item="laid-2")
+    guess = session._known["laid-1"]
+    assert guess.guessed and guess.shown.name == "Lantern Keeper Ondra"
+    assert [one.shown.name for item_id, one in session._known.items() if item_id != "laid-1"] == ["Clockwork Heron"]
+
+
+@pytest.mark.parametrize("answered", ["before", "after"])
+def test_a_card_read_well_does_not_ask_about_the_line_only_the_helper_named(unknown, answered):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    if answered == "before":
+        session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    for name, began in (("b", None), ("c", "moved"), ("d", "moved")):
+        put(session, photo(cards[10000001]), name, 2, began=began)
+    if answered == "after":
+        session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    guess, good = session._known["laid-1"], session._known["laid-2"]
+    assert (good.shown.state, good.shown.repeats) == ("ready", None) and guess.guessed and guess.shown.state == "needs_review"
+
+
+def test_a_line_named_by_the_helper_and_confirmed_by_a_person_is_asked_about(unknown):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    session.forget("laid-1")
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    for name in "bc":
+        put(session, photo(cards[10000001]), name, 2, began=None)
+    assert [(one.shown.reason, one.shown.repeats) for item_id, one in session._known.items() if item_id != "laid-1"] == [("same_card", "laid-1")]
+
+
+def test_only_the_newest_pictures_wait_for_the_helper(unknown):
+    session, _reader, _cards = unknown
+    for number in range(1, 10):
+        put(session, blank_picture(), f"{number}", number)
+    assert list(session._unread) == [f"laid-{number}" for number in range(4, 10)]
+
+
 def evidence_of(tmp_path, codes, net, frames=1, lower=(), whole=(), **options):
     card = photo(picture_of(1, tmp_path))
     where = Picture(card).locate([1], str(tmp_path))
@@ -1153,6 +1443,151 @@ def test_a_code_one_digit_off_is_not_taken_for_the_listed_one(tmp_path, neighbou
     """...025 is printed and missing in the catalogue; ...023 is listed. Its score alone looks fine."""
     net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTA-EN025": 0. if neighbour == -9. else neighbour})
     assert evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net).code() == accepted
+
+
+@pytest.mark.parametrize("other, located, scores, accepted", [
+    ("TSTB-EN044", True, {}, "TSTA-EN023"),                                     # too blurred for the network, and nothing alike
+    ("TSTA-EN025", True, {}, None), ("TSTC-EN023", True, {}, None),             # one misread character could make it of the other
+    ("TSTB-EN044", False, {}, None),                                            # which card it is, is not certain itself
+    ("TSTB-EN044", True, {"TSTA-EN023": -5., "TSTA-EN026": -2.}, None),         # the network clearly sees another one
+    ("TSTB-EN044", True, None, None)])                                          # nobody had a second look
+def test_a_code_read_once_is_enough_if_no_other_printing_is_like_it(tmp_path, other, located, scores, accepted):
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", other], None if scores is None else SeesText(scores), lower=[line("TSTA-EN023", 760, 40)])
+    evidence.located = located
+    assert evidence.code() == accepted
+
+
+def test_the_neighbour_in_a_series_is_not_as_good_as_its_artwork():
+    """"LV2" and "LV4" share type, effect and all but one character of the title; the one printed may be missing in the catalogue."""
+    from src.services.scanner.core.catalog import NameMatch
+    sure = NameMatch(None, 1., .9, False, "EN", True, False, 12.)
+    assert sure.confirmed and not replace(sure, title=.96).confirmed
+
+
+def test_the_passcode_beside_the_title_is_as_good_as_the_artwork():
+    """A spell has no type, ATK or DEF to agree with, and a reflection or a thumb can hide its artwork."""
+    from src.services.scanner.core.catalog import NameMatch
+    seen = NameMatch(None, .85, 0., True, "EN")
+    assert seen.confirmed
+    assert not replace(seen, title=.7).confirmed            # it may stand on a card below this one
+    assert not replace(seen, passcode=False).confirmed
+
+
+def test_the_only_rarity_of_a_likely_code_is_shown_but_not_certain(tmp_path):
+    item = suggested(tmp_path, "TSTA-EN001", pictures="a", sets=("TSTA-EN001", "TSTA-EN007"))
+    assert (item.set_code.state, item.rarity.value, item.rarity.state, item.state) == ("suggested", "Common", "suggested", "needs_review")
+
+
+def test_a_code_cannot_be_on_a_card_if_only_others_have_it_or_no_set_does():
+    catalog = CoreCatalog({"en": [record(1, "Tin Owl", LANTERN, [("TSTA-EN023", "Common"), ("OLD-012", "Common"), ("TSTB-EN050", "Common")]),
+                                  record(2, "Tin Fox", CLOCK, [("TSTA-EN025", "Common"), ("OLD-013", "Common"), ("TSTB-EN050", "Rare")])]})
+    owl = catalog.by_id[1]
+    assert all(catalog.cannot_be_on(code, owl) for code in ("TSTA-EN025", "TSTA-DE025", "OLD-013", "OLD-G013", "TSTX-EN023"))
+    assert not any(catalog.cannot_be_on(code, owl) for code in ("TSTA-EN023", "TSTA-DE023", "TSTB-EN050", "TSTA-EN026", "OLD-014"))
+
+
+@pytest.mark.parametrize("located, listed, accepted", [(True, True, "TSTA-EN023"), (False, True, None), (True, False, None)])
+def test_a_code_of_another_card_is_no_rival_once_the_artwork_says_which_card_it_is(tmp_path, located, listed, accepted):
+    net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTA-EN025": -3.5})
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net, impossible=lambda code: listed and code == "TSTA-EN025")
+    evidence.located = located
+    assert evidence.code() == accepted
+
+
+@pytest.mark.parametrize("missing, accepted", [(-2.5, "TSTA-EN023"), (-1.5, None)])
+def test_a_code_of_a_set_the_catalogue_lacks_makes_a_question_if_it_is_seen_better(tmp_path, missing, accepted):
+    net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTX-EN023": missing})
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net, impossible=lambda code: code.startswith("TSTX"))
+    evidence.located = True
+    assert evidence.code() == accepted
+
+
+@pytest.mark.parametrize("read, proof, accepted", [
+    ("TSTA-EN023", True, "TSTA-EN023"), ("TSTA-EN023", False, None),    # only of a reader that may prove something
+    ("TSTX-EN023", True, None), (None, True, None)])
+def test_a_reader_that_read_the_code_settles_it_against_a_set_nobody_lists(tmp_path, read, proof, accepted):
+    from dataclasses import replace as changed
+    net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTX-EN023": 5.})
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net, impossible=lambda code: code.startswith("TSTX"),
+                           lower=[changed(code_line(read), proof=proof)] if read else [])
+    evidence.located = True
+    assert evidence.code() == accepted
+
+
+def seen_glyphs(*texts):
+    """A network without a file, and what it would see if it read each of these texts."""
+    from src.services.scanner.core.small_print import View
+    net = GlyphNet.__new__(GlyphNet)
+    net._columns = {char: at for at, char in enumerate("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")}
+    blank, views = len(net._columns), []
+    for text in texts:
+        log = np.full((2 * len(text) + 1, blank + 1), -9.)
+        for at, char in enumerate(text):
+            log[2 * at, blank] = log[2 * at + 1, net._columns[char]] = -.01
+        log[-1, blank] = -.01
+        views.append(View(log.astype(np.float16), float(log.max(1).sum())))
+    return net, views
+
+
+@pytest.mark.parametrize("seen, printed, other", [
+    ("TSTAFENOS7", "TSTA-EN057", "TSTA-EN037"),     # the dash, the 0 and the 5
+    ("TSTFENII3", "TSTI-EN113", "TSTF-EN113"),      # "I-" as one letter, the 1
+    ("TSTA-ENTT3", "TSTA-EN113", "TSTA-EN123"),     # the 1 without its foot
+    ("TSTAEN0A8", "TSTA-EN048", "TSTA-EN068"),      # no dash at all, the 4
+    ("TSTA-ENUTS", "TSTA-EN078", "TSTA-EN079"),     # the 0, the 7 and the 8
+])
+def test_the_network_is_known_to_misread_small_glyphs(seen, printed, other):
+    net, views = seen_glyphs(seen)
+    fits = net.explain_codes(views, [printed, other])
+    assert fits[printed] > -9 and fits[printed] > fits[other] + 1.5
+    assert net.explain(views, [printed])[printed] < -9              # as ordinary print it is not that text
+    net, views = seen_glyphs(printed)
+    plain, known = net.explain(views, [printed]), net.explain_codes(views, [printed])
+    assert abs(plain[printed] - known[printed]) < .1                # what is read as printed gains nothing
+
+
+@pytest.mark.parametrize("read, accepted", [([], "TSTA-EN023"), (["TSTX-EN023"], None)])
+def test_a_read_code_of_an_unknown_set_needs_less_to_make_it_a_question(tmp_path, read, accepted):
+    net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTX-EN023": -2.})
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net, impossible=lambda code: code.startswith("TSTX"),
+                           lower=[code_line(text) for text in read])
+    evidence.located = True
+    assert evidence.code() == accepted
+
+
+def test_a_code_the_catalogue_lists_on_the_card_can_be_on_it_whatever_its_form():
+    catalog = CoreCatalog({"en": [record(1, "Tin Owl", LANTERN, [("TSTA-SE1", "Common"), ("TS49", "Common")])]})
+    assert not catalog.cannot_be_on("TSTA-SE1", catalog.by_id[1]) and not catalog.cannot_be_on("TS49", catalog.by_id[1])
+
+
+@pytest.mark.parametrize("own, gap, located, accepted", [
+    (-6.5, -8., True, "TSTA-EN023"), (-6.5, -8., False, None),      # clearly seen, and few codes are left
+    (-7.5, -9., True, None), (-6.5, -7., True, None),               # not clearly seen; a number missing in the catalogue close by
+])
+def test_a_clearly_seen_code_needs_a_smaller_lead_once_the_card_is_located(tmp_path, own, gap, located, accepted):
+    net = SeesText({"TSTA-EN023": own, "TSTB-EN044": -19., "TSTA-EN025": gap})
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net, impossible=lambda code: code[:4] not in ("TSTA", "TSTB"))
+    evidence.located = located
+    assert evidence.code() == accepted
+
+
+@pytest.mark.parametrize("read, times, accepted", [("TSTA-EN027", 1, "TSTA-EN023"), ("TSTA-EN025", 1, None), ("TSTA-EN027", 2, None)])
+def test_a_misreading_that_cannot_be_on_this_card_is_no_contradiction_unless_repeated(tmp_path, read, times, accepted):
+    net = SeesText({"TSTA-EN023": -1., "TSTB-EN044": -19.})
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net, frames=times, lower=[line(read, 760, 40)],
+                           impossible=lambda code: code == "TSTA-EN027")
+    evidence.located = True
+    assert evidence.code() == accepted
+
+
+def test_what_cannot_be_on_the_card_is_known_again_after_a_restart(table, tmp_path):
+    session, reader, cards = table
+    lay(session, reader, cards, A, "1")
+    _, placed, rest = session.changes()
+    other = ScanSession(session.catalog, reader, str(tmp_path))
+    other.restore(pickle.loads(pickle.dumps(placed)), pickle.loads(pickle.dumps(rest)))
+    (one,) = other._known.values()
+    assert one.evidence.located and one.evidence._impossible("TSTA-EN002") and not one.evidence._impossible("TSTA-EN003")
 
 
 @pytest.mark.parametrize("language, other, accepted", [
@@ -1237,15 +1672,116 @@ def test_an_incomplete_regional_listing_does_not_decide_the_rarity(tmp_path, set
     *((text, True) for text in ("1st Edition", "Ist Edition", "lst Edition", "1. Auflage", "1a Edizione",
                                 "1ª Edición", "1a Edição", "1re Édition", "1e Edition", "1ère édition",
                                 "8963139 1st Edition")),
-    *((text, None) for text in ("Limited Edition", "Limlted Edition", "Llmited Edition", "Lirnited Edition",
-                                "LIMITED EDITION", "Limitierte Auflage", "Llmitierte Auflage", "Edizione Limitata",
-                                "Duel Terminal Edition", "Duel Termlnal Edition", "Unlimited Edition", "Edition",
+    *((text, False) for text in ("Limited Edition", "Limlted Edition", "Llmited Edition", "LIMITED EDITION",
+                                 "Limitierte Auflage", "Llmitierte Auflagc", "Edizione Limitata", "Duel Termlnal Edition", "Unlimited Edition")),
+    *((text, None) for text in ("Lirnited Edition", "Edition",
                                 "L EDITION", "I EDITION", "1 EDITION", "|EDITION 1", "Lre Auflage", "Due l l Edifion",
                                 "8963139 1 Edition")),       # what is left of other words, or a number before it
 ])
 def test_only_a_line_that_says_first_is_a_first_edition(tmp_path, text, first):
     evidence = evidence_of(tmp_path, ["TSTA-EN001"], None, 3, lower=[line(text, 200, 420)])
     assert evidence.first_edition() is first
+
+
+@pytest.mark.parametrize("text, first", [
+    ("12345678 1st Edition", True), ('345678 1" Edition', True), ("5678 1 Edition", True), ("12345678 1. Auflage", True),
+    ("12345678 LIMITED EDITION", None),                     # no place, so it only stops a wrong "first"
+    ("87654321 1st Edition", None), ("4321 1 Edition", None),   # another card's
+    ("12345678 1 EDITION", None), ("12345678 I Edition", None), ("12345678", None), ("1st Edition", None),
+])
+def test_the_line_behind_the_passcode_of_this_card_needs_no_place(tmp_path, text, first):
+    evidence = PrintEvidence({"TSTA-EN001": "TSTA-EN001"}, False, None, passcodes=[12345678])
+    evidence.count(evidence.look(None, None, [line(text, 200, 420)], []))
+    assert evidence.first_edition() is first and evidence.pictures == 0
+
+
+def test_the_line_behind_the_passcode_counts_on_a_placed_card_wherever_it_is_read(tmp_path):
+    evidence = evidence_of(tmp_path, ["TSTA-EN001"], None, whole=[line("12345678 1st Edition", 900, 900)], passcodes=[12345678])
+    assert evidence.pictures == 1 and evidence.first_edition() is True
+
+
+def test_a_line_read_in_full_is_no_answer_beside_a_first_edition(tmp_path):
+    evidence = evidence_of(tmp_path, ["TSTA-EN001"], None, lower=[line("1st Edition", 200, 420)])
+    more = evidence_of(tmp_path, ["TSTA-EN001"], None, lower=[line("LIMITED EDITION", 200, 420)])
+    evidence.count(more._editions[0])
+    assert evidence.first_edition() is None
+
+
+def test_another_edition_is_only_certain_from_a_reader_that_may_prove_something(tmp_path):
+    from dataclasses import replace as changed
+    for proof, first in ((True, False), (False, None)):
+        evidence = evidence_of(tmp_path, ["TSTA-EN001"], None, lower=[changed(line("LIMITED EDITION", 200, 420), proof=proof)])
+        assert evidence.first_edition() is first and evidence.edition_hint() is False
+
+
+def passcode_line(text="12345678", x=27., y=379.):
+    from src.services.scanner.core.small_print import _LOWER_SCALE, _LOWER_TOP
+    middle, height, width = (y - _LOWER_TOP) * _LOWER_SCALE, 8 * _LOWER_SCALE, 34 * _LOWER_SCALE
+    return line(text, x * _LOWER_SCALE - width / 2, middle - height / 2, width, height)
+
+
+class WordAt(SeesText):
+    """The code is clear; "Edition" explains its place by ``word`` better than nothing."""
+    def __init__(self, code, word):
+        super().__init__({code: 0., "": 0., "Edition": word}, lambda text: -50.)
+
+
+@pytest.mark.parametrize("code, word, lower, first", [
+    ("TSTA-EN001", -5., [passcode_line()], False),
+    ("TSTA-001", 3., [passcode_line()], False),
+    ("TSTA-EN001", 7., [passcode_line()], None),                    # a trace of something
+    ("TSTA-EN001", -5., [], None),                                  # the bottom of the card is not known to be visible
+    ("TSTA-EN001", -5., [passcode_line("87654321")], None),         # another card lies there
+    ("TSTA-EN001", -5., [passcode_line(x=90.)], None),              # the card is not where it was thought to be
+    ("TSTA-EN001", -5., [passcode_line(y=350.)], None),
+    ("TSTA-FR001", -5., [passcode_line()], None),                   # the network was never tried on such a line
+])
+def test_an_empty_place_is_an_answer_only_where_the_passcode_is_readable(tmp_path, code, word, lower, first):
+    evidence = evidence_of(tmp_path, [code], WordAt(code, word), lower=lower, passcodes=[12345678])
+    assert evidence.code() == code and evidence.first_edition() is first
+
+
+@pytest.mark.parametrize("left, top, shade, first", [
+    (48, 374, 130, False),                  # like the rest of the card
+    (48, 374, 255, None), (26, 280, 255, None),     # a reflection, at the bottom or under the picture
+    (48, 374, 60, None), (26, 280, 60, None),       # a finger or a shadow
+])
+def test_a_place_lit_differently_from_the_rest_is_not_taken_for_empty(left, top, shade, first):
+    card = np.full((CARD_H, CARD_W), 130, np.uint8)
+    card[top - 2:top + 13, left:left + 50] = shade
+    evidence = PrintEvidence({"TSTA-EN001": ""}, False, WordAt("TSTA-EN001", -5.), passcodes=[12345678])
+    evidence.add(card, np.eye(3), [], [passcode_line()])
+    assert evidence.code() == "TSTA-EN001" and evidence.first_edition() is first
+
+
+def edition_look(code="TSTA-EN001", hints=(), **seen):
+    from src.services.scanner.core.small_print import PrintLook
+    return PrintLook(set(hints), True, {code} if code else set(), supported={code} if code else set(), **seen)
+
+
+@pytest.mark.parametrize("more", [dict(edition_trace=True), dict(edition_read=True), dict(edition_word=True),
+                                  dict(edition_other=True), dict(code=None, edition_trace=True)])
+def test_one_picture_with_something_in_the_empty_place_makes_it_a_question(more):
+    for order in (1, -1):
+        evidence = PrintEvidence({"TSTA-EN001": "TSTA-EN001"}, False, None)
+        for look in (edition_look(edition_empty=True), edition_look(), edition_look(**more))[::order]:
+            evidence.count(look)
+        assert evidence.code() == "TSTA-EN001" and evidence.first_edition() is None
+
+
+@pytest.mark.parametrize("shown, other, first", [
+    (dict(edition_word=True), dict(code=None, edition_word=True, edition_first=True), True),
+    (dict(), dict(code=None, edition_word=True, edition_first=True), None),     # perhaps another copy
+    (dict(edition_word=True), dict(code=None, edition_word=True), None),        # nobody saw a "1st"
+    (dict(edition_word=True), dict(code=None, free={"TSTB-EN002"}, edition_word=True, edition_first=True), None),
+    (dict(edition_word=True), dict(code=None, hints={"TSTB-EN002"}, edition_word=True, edition_first=True), None),
+])
+def test_a_picture_without_a_code_adds_only_to_a_line_that_is_seen(shown, other, first):
+    evidence = PrintEvidence({"TSTA-EN001": "TSTA-EN001"}, False, None, impossible=lambda code: code == "TSTB-EN002")
+    evidence.located = True
+    for look in (edition_look(**shown), edition_look(**shown), edition_look(**other)):
+        evidence.count(look)
+    assert evidence.code() == "TSTA-EN001" and evidence.first_edition() is first
 
 
 @pytest.mark.parametrize("word, one, limited, first", [
@@ -1448,6 +1984,97 @@ def test_two_printed_lines_place_the_lower_card_when_the_artwork_is_hidden(tmp_p
     assert [items(session.add_frame(blank, FrameMeta(name)))[-1].reason for name in "c"] == ["unconfirmed"]
 
 
+SONAR = "Add one invented card from your deck to your hand, then shuffle it."
+
+
+def off_place(place, matrix):
+    """How many card pixels the code and the edition line are off."""
+    points = np.float64([[[224, 286], [72, 380]]])
+    seen = cv2.perspectiveTransform(cv2.perspectiveTransform(points, matrix), np.linalg.inv(place))
+    return np.linalg.norm(seen - points, axis=2).max()
+
+
+@pytest.mark.parametrize("angle", [0, 12, -20])
+def test_the_known_name_and_text_place_a_card_whose_other_lines_are_unreadable(angle):
+    matrix = np.vstack([cv2.getRotationMatrix2D((134, 195), angle, 2.6) + [[0, 0, 400], [0, 0, 600]], [0, 0, 1]])
+    names, starts = {"FR0ZEN50NAR"}, {fold(SONAR)}
+    title = printed(matrix, "FROZEN S0NAR", 18.2, 120, 30.4)
+    text = printed(matrix, "Add one invented card from your deck to", 19.3, 249, 301.6)
+    second = printed(matrix, "your hand, then shuffle it.", 19.3, 180, 312)
+    noise = printed(matrix, "20-", 200, 215, 250)
+    assert off_place(place_by_name([noise, title, second, text], names, starts), matrix) < 1
+    assert place_by_text([noise, title, second, text]) is None
+    kind = printed(matrix, "[MACHINE/SYNCHRO/EFFECT]", 19.1, 160, 301)
+    values = printed(matrix, "ATK/2800 DEF/1600", 142, 249.1, 364.3)
+    for lines in ([title, kind], [title, values], [title, kind, values]):
+        assert off_place(place_by_name(lines, names, ()), matrix) < 1
+
+    far = printed(np.diag([2.6, 2.6, 1.]), "ATK/2800 DEF/1600", 300, 407, 700)        # of a card lying elsewhere
+    low = printed(matrix, "[MACHINE/SYNCHRO/EFFECT]", 19.1, 160, 350)
+    small = np.diag([.25, .25, 1.]) @ matrix
+    start, _, end = cv2.perspectiveTransform(np.float64([[[19.3, 301.6], [0, 0], [249, 301.6]]]), matrix)[0]
+    side = cv2.getRotationMatrix2D(tuple(start), 8, 1.) @ [*end, 1.]
+    slanted = Line(SONAR, 1., tuple(map(float, (*start, *side, *side, *start))))
+    for lines in ([title], [text], [second, title], [title, title, text], [title, text, text], [title, kind, far],
+                  [title, low, values], [title, slanted],
+                  [printed(matrix, "BURNING HARBOUR", 18.2, 120, 30.4), text],
+                  [title, printed(matrix, "Banish every spring found in the observatory", 19.3, 249, 301.6)],
+                  [printed(small, "FROZEN SONAR", 18.2, 120, 30.4), printed(small, SONAR, 19.3, 249, 301.6)]):
+        assert place_by_name(lines, names, starts) is None
+
+
+def test_a_place_from_the_name_shows_the_printing_and_is_known_to_be_rough(tmp_path, monkeypatch):
+    from src.services.scanner.core import small_print
+    matrix, rough = np.array([[2.6, 0., 200.], [0., 2.6, 300.], [0., 0., 1.]]), []
+    crops = small_print.line_crops
+    monkeypatch.setattr(small_print, "line_crops", lambda *a: rough.append(a[3]) or crops(*a))
+    reader, name = ScriptedReader(), "Frozen Sonar"
+    spell = record(7, name, SONAR, [("TSTA-EN001", "Common")], "Spell Card")
+    session = ScanSession(CoreCatalog({"en": [spell, record(8, "Tin Owl", LANTERN, [])]}), reader, str(tmp_path),
+                          net=SeesText({"TSTA-EN001": -1.}))
+    reader.show(name, SONAR, "TSTA-EN001")
+    reader.whole = [printed(matrix, name.upper(), 18.2, 120, 30.4), printed(matrix, SONAR, 19.3, 249, 301.6),
+                    printed(matrix, "20-", 200, 215, 250), printed(matrix, "15-", 200, 215, 230)]
+    blank = np.full((1920, 1080), 140, np.uint8)
+    shown = items(session.add_frame(blank, FrameMeta("a")))[-1]
+    assert (shown.set_code.value, shown.set_code.state, rough) == ("TSTA-EN001", "certain", [True])
+    card = picture_of(7, tmp_path)                                  # its artwork is seen: the place is exact
+    session.clear()
+    session.add_frame(photo(card), FrameMeta("c"))
+    assert rough[1:] == [False]
+
+
+def test_the_slant_of_the_lines_shows_the_tilt_of_the_card():
+    """A picture taken from the side leans the card: a turn and a size alone would miss the code."""
+    lean = np.array([[2.6, 0., 400.], [.13, 2.6, 600.], [0., 0., 1.]])
+    lines = [printed(lean, "FROZEN SONAR", 18.2, 120, 30.4), printed(lean, SONAR, 19.3, 249, 301.6)]
+    assert off_place(place_by_name(lines, {fold("Frozen Sonar")}, {fold(SONAR)}), lean) < 4
+
+
+def test_the_catalogue_knows_names_in_every_language_and_how_spells_begin():
+    spell = record(1, "Frozen Sonar", SONAR, [("TSTA-EN001", "Common")], "Spell Card")
+    german = record(1, "Eisiges Echolot", "Füge eine Karte hinzu.", [], "Spell Card")
+    beast = record(2, "Tin Owl", LANTERN, [("TSTA-EN002", "Common")])
+    catalog = CoreCatalog({"en": [spell, beast], "de": [german]})
+    assert catalog.by_id[1].names == {fold("Frozen Sonar"), fold("Eisiges Echolot")}
+    assert len(catalog.by_id[1].text_starts) == 2 and any(start.startswith(fold(SONAR)[:20]) for start in catalog.by_id[1].text_starts)
+    assert not catalog.by_id[2].text_starts            # above its text stands the type line
+
+
+@pytest.mark.parametrize("by_lines", [True, False])
+def test_black_text_on_the_bright_box_does_not_hide_a_dim_code_where_the_place_is_rough(by_lines):
+    from src.services.scanner.core.small_print import line_crops
+    code = np.full((391 * 4, 268 * 4), 40, np.uint8)
+    for x in range(180 * 4, 246 * 4, 12):
+        code[281 * 4:286 * 4, x:x + 5] = 8              # dark on a dark frame
+    both = code.copy()
+    both[1158:] = 230
+    for x in range(180 * 4, 246 * 4, 20):
+        both[1162:1184, x:x + 9] = 10                   # the text below: black on white
+    only, seen = (line_crops(picture, np.diag([4., 4., 1.]), by_lines=by_lines)[1][6:26] for picture in (code, both))
+    assert (np.corrcoef(only.ravel(), seen.ravel())[0, 1] > .8) == by_lines
+
+
 def test_few_reference_pictures_are_kept_in_memory():
     from src.services.scanner.core.align import _reference
     assert _reference.cache_info().maxsize <= 64            # nearly 1 MB each
@@ -1465,8 +2092,10 @@ def test_the_edition_question_says_what_was_seen(table, states, hint):
     """Nothing seen is no contradiction, but no proof either: a choice for the whole session must not fill it."""
     session, reader, cards = table
     session.net = edition_net(states * 2) if states else None
+    reader.show("Lantern Keeper Ondra", LANTERN, None if states else "TSTA-EN001", edition=False)       # read once is enough
+    look(session, cards[10000001], "a")
     reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001", edition=False)
-    item = look(session, cards[10000001], "a", "b")
+    item = look(session, cards[10000001], "b")
     assert (item.state, item.open) == ("needs_review", ("edition",))
     assert (item.first_edition.value, item.first_edition.options) == (None, hint)
     # The word alone is no "1st", so that is asked. Another line is an answer, unless a second line was read, too.
@@ -1526,7 +2155,8 @@ def suggested(tmp_path, code, scores=None, text=LANTERN, sets=("TSTA-EN001", "TS
 def test_a_code_is_proposed_as_complete_only_if_it_was_read(tmp_path):
     """The name alone says nothing about which printing it is, and a guess must not look like an answer."""
     assert suggested(tmp_path, "TSTA-EN001").proposal.complete
-    assert not suggested(tmp_path, "TSTA-EN001", pictures="a").proposal.complete        # one reading may be wrong
+    near = "TSTA-EN001", "TSTA-EN007"
+    assert not suggested(tmp_path, "TSTA-EN001", pictures="a", sets=near).proposal.complete     # one reading may be wrong
     assert suggested(tmp_path, "TSTA-EN001", {"TSTA-EN001": -2.}, pictures="a").proposal.complete
     item = suggested(tmp_path, None)
     assert (item.proposal.set_code, item.proposal.rarity, item.proposal.language, item.proposal.complete) == (
@@ -2002,6 +2632,9 @@ class SeesInk(SeesText):
     def views(self, crops, temperature):
         return [crop.std() > 9 for crop in crops]
 
+    def explain_codes(self, views, codes):
+        return self.explain(views, codes)
+
     def explain(self, views, texts, worst=-20.):
         if any("-" in text for text in texts):
             return super().explain(views, texts, worst)
@@ -2077,3 +2710,126 @@ def test_the_installed_app_uses_the_helper_it_brings_along(tmp_path, monkeypatch
     assert readers.AppleVisionReader.command(str(tmp_path / "models")) is None
     (tmp_path / "text_reader").write_text("program")
     assert readers.AppleVisionReader.command(str(tmp_path / "models")) == [str(tmp_path / "text_reader")]
+
+
+def test_a_picture_under_an_old_name_completes_the_card_that_lies_there(table):
+    """The page may use a name twice. Six good pictures were once thrown away, and the card kept its question."""
+    session, reader, cards = table
+    phone = dict(device="phone")
+    lay(session, reader, cards, B, "1", covered=.9, **phone)
+    reader.show(A[0], A[1])                                                         # without a code
+    opened = items(session.add_frame(photo(cards[10000001]), FrameMeta("open", placement="2", covered=.9, **phone)))[-1]
+    assert opened.state == "needs_review"
+    reader.show(*A)
+    done = [event for name in "xy" for event in session.add_frame(photo(cards[10000001]), FrameMeta(name, placement="1", **phone))]
+    assert (items(done)[-1].id, items(done)[-1].set_code.value) == (opened.id, A[2]) and len(session._known) == 2
+
+
+def test_two_alike_in_a_row_keep_their_own_late_pictures(table):
+    session, reader, cards = table
+    first, second = (items(lay(session, reader, cards, A, n, covered=.9, device="p", began="laid"))[-1] for n in "12")
+    late = session.add_frame(photo(cards[10000001]), FrameMeta("late", placement="1", device="p"))
+    assert first.id != second.id and late[0].item_id == first.id
+
+
+def test_the_device_knows_that_the_card_was_only_moved_or_that_one_more_was_laid_on_it(table):
+    session, reader, cards = table
+    lay(session, reader, cards, B, "0", covered=.9, device="p")
+    first = items(lay(session, reader, cards, A, "1", covered=.9, device="p"))[-1]
+    moved = [e for n in "234" for e in lay(session, reader, cards, A, n, covered=1., device="p", began="moved")]
+    assert {event.item_id for event in moved} == {first.id} and not any(event.again for event in moved)
+    assert session.add_frame(photo(cards[10000001]), FrameMeta("late", placement="2", device="p"))[0].item_id == first.id
+    second = items(lay(session, reader, cards, A, "5", covered=.4, device="p", began="laid"))[-1]
+    assert second.id != first.id and (second.state, second.repeats) == ("ready", None)
+    asked = items(lay(session, reader, cards, A, "6", covered=.9, device="p"))[-1]
+    assert (asked.reason, asked.repeats) == ("same_card", second.id)
+
+
+def test_a_card_that_is_seen_clearly_is_never_taken_for_the_one_below_it(table):
+    session, reader, cards = table
+    first = items(lay(session, reader, cards, A, "1", covered=.9, device="p"))[-1]
+    wrong = items(lay(session, reader, cards, B, "2", covered=.9, device="p", began="moved"))[-1]
+    assert first.id != wrong.id and (first.name, wrong.name) == (A[0], B[0])
+
+
+def test_a_card_that_nobody_touched_is_never_two_whatever_is_read(table):
+    session, reader, cards = table
+    reader.show(*B)
+    blank = np.full((1920, 1080), 140, np.uint8)
+    wrong = items(session.add_frame(blank, FrameMeta("a", placement="1", watched=True)))[-1]
+    session._known[wrong.id].certain = False
+    reader.show(*A)
+    right = [e for name in "bcd" for e in session.add_frame(photo(cards[10000001]), FrameMeta(name, placement="1", watched=True))]
+    item = items(right)[-1]
+    assert (item.id, item.name, item.set_code.value) == (wrong.id, A[0], A[2]) and len(session._known) == 1
+    reader.show(*A2)                                                                 # and another code is a question, not a card
+    for name in "efg":
+        session.add_frame(photo(cards[10000001]), FrameMeta(name, placement="1", watched=True))
+    assert len(session._known) == 1
+
+
+def test_a_card_gets_the_id_the_app_gave_it_unless_that_is_taken(table):
+    session, reader, cards = table
+    first = items(lay(session, reader, cards, A, "1", covered=.9, item="mine"))[-1]
+    second = items(lay(session, reader, cards, B, "2", covered=.9, item="mine"))[-1]
+    assert first.id == "mine" != second.id
+
+
+# -- a card that a person takes once more -------------------------------
+
+@pytest.fixture
+def desk(catalog, tmp_path):
+    """The recognition and the scan session together; ``lay`` sends a picture as the page does."""
+    from src.services.scan_core import ScanCore
+    from src.services.scan_session import ScanSession as Session
+
+    reader = ScriptedReader()
+    core = ScanSession(catalog, reader, str(tmp_path), new_id=iter(f"item-{n}" for n in range(1, 99)).__next__)
+    engine = SimpleNamespace(status="ready", details=lambda: {"status": "ready", "message": None, "reader": "test"}, picture=lambda item_id: SimpleNamespace(jpeg=b""),
+                             stop=lambda: None, catalog_changed=lambda: None, **{name: getattr(core, name) for name in ("add_frame", "forget", "remember", "clear")})
+    english = [record(10000001, "Lantern Keeper Ondra", LANTERN, [("TSTA-EN001", "Super Rare"), ("TSTB-EN044", "Common")])]
+    session = Session(str(tmp_path / "session"), str(tmp_path / "frames"), start_worker=False,
+                      core=ScanCore(SimpleNamespace(_cards_cache={"en": english}), make_engine=lambda *a, **k: engine))
+    card, count = photo(picture_of(10000001, tmp_path)), iter(range(1, 99))
+
+    def lay(placement, *times, **meta):
+        for at in times:
+            number = next(count)
+            jpeg = cv2.imencode(".jpg", card)[1].tobytes()
+            assert session.submit(f"c{number}", jpeg, {"placement": placement, "card": True, "at": at, "watched": True, "sequence": number, **meta}, "phone")["accepted"]
+            while session.step():
+                pass
+        session.settle()
+        return [item for item in session.state.items.values() if item.state != "removed"]
+    return SimpleNamespace(session=session, reader=reader, lay=lay)
+
+
+@pytest.mark.parametrize("again", [{}, {"covered": 1.0, "began": "laid"}])
+@pytest.mark.parametrize("readable", [True, False])
+def test_an_unread_card_that_is_taken_again_has_a_line(desk, readable, again):
+    desk.reader.show("Smeared", "nothing that any card says")
+    desk.reader.whole *= 2
+    (unread,) = desk.lay("a.1", 10., 11.)
+    desk.session.remove([unread.id], again=True)
+    if readable:
+        desk.reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    (item,) = desk.lay("a.2", 20., 21., 22., **again)
+    assert item.id != unread.id and (item.name == "Lantern Keeper Ondra") == readable
+
+
+def test_a_known_card_that_is_taken_again_is_not_asked_about_its_removed_line(desk):
+    desk.reader.show("Lantern Keeper Ondra", LANTERN, edition=False)
+    (first,) = desk.lay("a.1", 10., 11., 12.)
+    desk.session.remove([first.id], again=True)
+    desk.reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    (item,) = desk.lay("a.2", 20., 21., 22.)
+    assert item.id != first.id and item.question != "possible_copy"
+    desk.lay("a.1", 12.5)                       # a late picture of before
+    assert len([one for one in desk.session.state.items.values() if one.state != "removed"]) == 1
+
+
+def test_a_card_that_is_only_removed_does_not_come_back(desk):
+    desk.reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    (first,) = desk.lay("a.1", 10., 11.)
+    desk.session.remove([first.id])
+    assert desk.lay("a.1", 12., 13.) == []

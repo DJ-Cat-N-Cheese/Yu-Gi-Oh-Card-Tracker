@@ -39,7 +39,7 @@ export interface Line {
   item: Item;
   /** Copies that somebody has or waits for: they can be another card than ordered. */
   here: number;
-  /** Copies that can still turn out as not available. */
+  /** Copies that can still turn out as missing. */
   ordered: number;
   each: number | null;
   all: number | null;
@@ -114,7 +114,7 @@ function ItemFields({ item, library, fresh = false, onlyThis = false, onChange }
   );
 }
 
-const NAMES: Record<Fate, string> = { change: "Different", replace: "Other card", gone: "Not available" };
+const NAMES: Record<Fate, string> = { change: "Different", replace: "Other card", gone: "Missing" };
 const REPLACE: Record<ItemKind, string> = { card: "Other card", sealed: "Other product", accessory: "Other item" };
 
 /** One line: it came differently, something else came, or it was not there. */
@@ -129,7 +129,7 @@ export function LineForm({ id, library, currency, ordered, line, before, day: us
 }) {
   const { item: now } = line;
   const hasFacts = now.kind !== "accessory";
-  const [what, setWhat] = useState<Fate>(before?.what ?? (hasFacts ? "change" : "replace"));
+  const [what, setWhat] = useState<Fate>(before?.what ?? (line.here === 0 ? "gone" : hasFacts ? "change" : "replace"));
   const [changed, setChanged] = useState<Item>((before?.what === "change" && before.item) || now);
   const [other, setOther] = useState<Item>((before?.what === "replace" && before.item) || { ...now, printing: null, product: null, name: "" });
   const [price, setPrice] = useState<"keep" | "back" | "other">(before?.each !== undefined ? "other" : before?.back !== undefined ? "back" : "keep");
@@ -185,7 +185,7 @@ export function LineForm({ id, library, currency, ordered, line, before, day: us
       )}
       {what === "change" && <ItemFields key="change" onlyThis item={changed} library={library} onChange={(item) => { setChanged(item); setProblem(undefined); }} />}
       {what === "replace" && <ItemFields key="replace" fresh={other.printing === null} item={other} library={library} onChange={(item) => { setOther(item); setProblem(undefined); }} />}
-      {most > 1 && <div className="order-count"><span>Copies, of {most}</span><Stepper label={what === "gone" ? "Copies not available" : "Copies"} min={1} max={most} value={copies} onChange={setCount} /></div>}
+      {most > 1 && <div className="order-count"><span>Copies, of {most}</span><Stepper label={what === "gone" ? "Copies missing" : "Copies"} min={1} max={most} value={copies} onChange={setCount} /></div>}
       {what === "gone" ? (
         <>
           {!late && (
@@ -212,6 +212,22 @@ export function LineForm({ id, library, currency, ordered, line, before, day: us
       )}
       <TextField label="Note" autoComplete="off" maxLength={300} value={note} onChange={({ target }) => setNote(target.value)} />
       <div role="alert">{problem && <Note kind="bad">{problem}</Note>}</div>
+      {children}
+    </form>
+  );
+}
+
+/** The money for copies that did not come. `due`: what they cost, in cents. */
+export function RefundForm({ id, currency, ordered, due, before, day: usual, onDone, children }: Omit<FormProps<{ cents: number; day: string }>, "library"> & { due: number | null; before?: { cents: number; day: string | null } | undefined; day: string }) {
+  const back = useAmount({ currency: signOf(currency), strict: true, start: before?.cents ?? due ?? undefined, check: (cents) => (cents === 0 ? "Enter what came back" : undefined) });
+  const day = useDay({ past: true, start: before?.day ?? usual, check: (one) => (ordered && one < ordered ? "This is before the order" : undefined) });
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (fieldsReady(event.currentTarget, [back, day])) onDone({ cents: back.value!, day: day.value! });
+  };
+  return (
+    <form id={id} className="order-form" noValidate onSubmit={submit}>
+      <div className="order-pair order-when"><AmountField label="Money back" {...back.props} /><DateField label="On" {...day.props} /></div>
       {children}
     </form>
   );

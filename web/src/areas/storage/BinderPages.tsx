@@ -17,7 +17,9 @@ import { Link } from "../../ui/Link";
 import { MenuAt } from "../../ui/Menu";
 import { RarityStamp } from "../../ui/Rarity";
 import { useMedia } from "../../ui/useMedia";
+import { cardOfAddress } from "../../ui/summary/card";
 import { type Binder, freeSlots } from "./layout";
+import { useFailedPictures } from "../../ui/failedPicture";
 
 /** On the cards: language, edition, condition and code, as on every tile. */
 export interface Signs {
@@ -180,12 +182,12 @@ const signsOf = (library: Library, stacks: number[], signs: Signs | undefined): 
 
 /** `labelled`: what is around it says the code and language itself. */
 function Face({ address, name, quantity, signs, labelled = false }: { address: string | undefined; name: string; quantity: number; signs: FaceSigns | undefined; labelled?: boolean }) {
-  const [failed, setFailed] = useState<string>();
-  const shown = address !== undefined && address !== failed;
+  const [failed, fail] = useFailedPictures();
+  const shown = address !== undefined && !failed.has(address);
   return (
     <>
       <span className={shown ? "art" : "art art--none"}>
-        {shown ? <img src={address} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(address)} /> : <span aria-hidden="true">{name}</span>}
+        {shown ? <img src={address} alt="" loading="lazy" decoding="async" draggable={false} onError={() => fail(address)} /> : <span aria-hidden="true">{name}</span>}
         {signs && <span aria-hidden={labelled || undefined}><SharedMarks marks={signs.copies.marks} /></span>}
       </span>
       {quantity > 1 && <span className="count" aria-hidden="true">{quantity}</span>}
@@ -232,6 +234,7 @@ function SlotPlace({ slot, library, overview, slots, at, matching, picked, signs
     <li
       className={classes("storage-slot tile", !first && "storage-empty", here && "storage-here", isPicked && "storage-picked", first && matching && !stacks.some((stack) => matching.has(stack)) && "storage-faded")}
       data-slot={slot}
+      data-card={first && others.length === 0 ? cardOfAddress(first.to) : undefined}
       data-tip={first && [words, first.tip, ...others.map((one) => one.tip)].join("\n")}
       ref={ref}
       {...over}
@@ -248,7 +251,7 @@ function Loose({ stack, item, library, overview, matching, picked, signs, isHere
   const drag = useDrag(picked ? undefined : item);
   const look = <><Face name={name} address={address} quantity={quantity} signs={signsOf(library, [stack], signs)} />{quantity > 1 && <span className="sr">{counted(quantity, "copy")}</span>}<span className="name">{name}</span></>;
   return (
-    <li className={classes("storage-slot tile", isHere(stack) && "storage-here", isPicked && "storage-picked", matching && !matching.has(stack) && "storage-faded")} data-stack={item} data-tip={tip}>
+    <li className={classes("storage-slot tile", isHere(stack) && "storage-here", isPicked && "storage-picked", matching && !matching.has(stack) && "storage-faded")} data-stack={item} data-tip={tip} data-card={cardOfAddress(to)}>
       <div {...drag}>
         {picked ? <button type="button" className="tile-open" aria-pressed={isPicked} onClick={() => onPick([item], !isPicked)}>{look}</button> : <Link className="tile-open" to={to} draggable={false}>{look}</Link>}
       </div>

@@ -436,17 +436,18 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         condition: Annotated[str, Field(description="Mint, Near Mint, Excellent, Good, Light Played, Played, Poor")] = "Near Mint",
         language: Annotated[str, Field(description="EN, DE, FR, IT, ES, PT, JP, KR, ...")] = "EN",
         first_edition: bool = False,
-        storage_location: Annotated[Optional[str], Field(description="Existing storage; default: none")] = None,
+        storage_location: Annotated[Optional[str], Field(description="Existing storage")] = None,
         image_id: Optional[int] = None,
         variant_id: Optional[str] = None,
         exact_code: bool = False,
+        not_in_catalog: bool = False,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Add copies of a card printing to a collection. Take set_code and rarity from catalog_get_card:
-        unlisted printings only warn. exact_code: no letters on the card."""
+        """Add copies of a printing, with set_code and rarity as in catalog_get_card.
+        exact_code: no letters on the card."""
         body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
                 "condition": condition, "language": language, "first_edition": first_edition,
-                "storage_location": storage_location, "image_id": image_id, "variant_id": variant_id, "exact_code": exact_code or None}
+                "storage_location": storage_location, "image_id": image_id, "variant_id": variant_id, "exact_code": exact_code or None, "not_in_catalog": not_in_catalog or None}
         r = await call("POST", f"/collections/{seg(collection)}/cards", json={k: v for k, v in body.items() if v is not None},
                        request_id=request_id)
         return changed(r, f"Added {quantity}x {card_id} {set_code} {rarity} to {collection}",
@@ -465,12 +466,13 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         storage_location: Optional[str] = None,
         variant_id: Optional[str] = None,
         exact_code: bool = False,
+        not_in_catalog: bool = False,
     ) -> Dict[str, Any]:
         """DESTRUCTIVE when lowering (removes copies; ask the user first): set the quantity of one entry
         (printing, condition, language, edition, storage); no storage_location means the copies in none."""
         body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
                 "condition": condition, "language": language, "first_edition": first_edition,
-                "storage_location": storage_location, "variant_id": variant_id, "exact_code": exact_code or None}
+                "storage_location": storage_location, "variant_id": variant_id, "exact_code": exact_code or None, "not_in_catalog": not_in_catalog or None}
         r = await call("PATCH", f"/collections/{seg(collection)}/cards/{seg(card_id)}",
                        json={k: v for k, v in body.items() if v is not None})
         return changed(r, f"Set {card_id} {set_code} {rarity} to {quantity} in {collection}",
@@ -684,7 +686,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         offset: Annotated[int, Field(ge=0)] = 0,
     ) -> Dict[str, Any]:
         """Which cards a collection owns, and how many copies no other deck uses (every saved deck counts as built).
-        Use it to build with cards the person has."""
+        To build with owned cards."""
         return (await call("GET", "/deck-copies", params={
             "collection": collection, "q": query or None, "archetype": archetype or None, "type": type or None, "card_id": card_ids or None,
             "deck": for_deck, "folder": folder, "only_free": str(only_free).lower(), "limit": limit, "offset": offset})).data
@@ -701,7 +703,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         pull_list: Annotated[bool, Field(description="Also from which storage to take each copy of a saved deck; needs collection")] = False,
     ) -> Dict[str, Any]:
         """Check a deck, or cards that are not saved: sizes, parts, copies, ban list, opening hand, archetypes, and what is
-        missing. Lists every card with its name. Saves nothing; use it before deck_suggest and deck_propose."""
+        missing. Names every card. Saves nothing; use before deck_suggest and deck_propose."""
         cards = {"main": main, "extra": extra, "side": side}
         if (name is None) == (not any(cards.values())):
             raise ToolError("Give either name or cards")
@@ -917,16 +919,17 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
     @tool(destructive=True, needs=("DELETE", "/ledger/transactions/{transaction_id}", LEDGER))
     async def ledger_remove(
         transaction_id: str,
-        with_cards: Annotated[bool, Field(description="Of a purchase: also take the cards it brought out of the collection, unless sold or uncertain")] = False,
+        with_cards: Annotated[bool, Field(description="Of a purchase: also take out the cards it brought, unless sold or uncertain")] = False,
+        restore_prices: Annotated[bool, Field(description="Also undo prices it gave to cards owned before")] = False,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE: remove a transaction. The collection stays as it is, unless with_cards; to take back a sale with its cards,
-        use undo_apply. Refused while sales or openings use its copies. Ask the user first."""
-        if with_cards:
-            r = await call("DELETE", f"/purchases/{seg(transaction_id)}", params={"remove_cards": True}, request_id=request_id)
+        """DESTRUCTIVE: remove a transaction. The collection stays as it is, unless with_cards. A sale with its cards: undo_apply.
+        Refused while sales or openings use its copies. Ask the user first."""
+        if with_cards or restore_prices:
+            r = await call("DELETE", f"/purchases/{seg(transaction_id)}", params={"remove_cards": with_cards, "restore_prices": restore_prices}, request_id=request_id)
             removed = sum(r.data["cards_removed"].values())
             return changed(r, f"Removed {transaction_id} and {removed} of its cards" if removed else f"Removed {transaction_id}; no card left a collection",
-                           cards_removed=r.data["cards_removed"])
+                           cards_removed=r.data["cards_removed"], prices_restored=r.data["prices_restored"], prices_kept=r.data["prices_kept"])
         r = await call("DELETE", f"/ledger/transactions/{seg(transaction_id)}", request_id=request_id)
         return changed(r, f"Removed {transaction_id}")
 
@@ -1099,7 +1102,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         opening_id: str,
         request_id: NEW_ID,
         options: Annotated[Optional[Dict[str, Any]], Field(description=(
-            "The user's answers if the server says that something is not recorded: packs ({kept, not_scanned, sold, given_away, lost}, together all closed packs), sold_for, "
+            "The user's answers if the server says something is not recorded: packs ({kept, not_scanned, sold, given_away, lost}, together all closed packs), sold_for, "
             "accept_missing_cards, ... See info_describe_route('POST', '/openings/{opening_id}/finish')"))] = None,
     ) -> Dict[str, Any]:
         """Finish an opened product. Ask the user first if cards are missing or undecided."""

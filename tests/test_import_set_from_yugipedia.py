@@ -18,7 +18,9 @@ class TestImportSetFromYugipedia(unittest.IsolatedAsyncioTestCase):
         # Mock image manager and yugipedia service so tests stay offline and deterministic
         self.patcher = patch('src.services.ygo_api.image_manager')
         self.mock_image_manager = self.patcher.start()
-        self.mock_image_manager.ensure_set_image = AsyncMock()
+        keeper = patch('src.services.set_pictures.keep_imported', new_callable=AsyncMock)
+        self.keep_picture = keeper.start()
+        self.addCleanup(keeper.stop)
 
         self.yugipedia_patcher = patch('src.services.ygo_api.yugipedia_service')
         self.mock_yugipedia_service = self.yugipedia_patcher.start()
@@ -75,8 +77,23 @@ class TestImportSetFromYugipedia(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(existing_card.card_sets[0].image_id, 1)
 
         # Verify set image updated
-        self.mock_image_manager.ensure_set_image.assert_called_with("NEW", "http://image.url")
+        (one, address), _ = self.keep_picture.call_args
+        self.assertEqual((one["code"], one["name"], address), ("NEW", "New Set", "http://image.url"))
         self.service.save_card_database.assert_called_once()
+
+    async def test_the_picture_belongs_to_the_imported_set_only(self):
+        self.service.load_card_database = AsyncMock(return_value=[])
+        self.service._save_json_file = MagicMock()
+        big = {"id": "NEW~big", "name": "Big", "code": "NEW", "count": 90, "primary": True, "names": []}
+        small = {"id": "NEW~small", "name": "Small", "code": "NEW", "count": 3, "primary": False, "names": ["Small Set"]}
+        self.service._set_registry = {one["id"]: one for one in (big, small)}
+        self.service._all_sets, self.service._sets_cache = [big, small], {"NEW": dict(big)}
+        for name, saved in (("Small Set", "NEW~small"), ("Big", "NEW~big"), ("Unlisted", None)):
+            self.keep_picture.reset_mock()
+            success, message = await self.service.import_set_from_yugipedia(
+                {"name": name, "code": "NEW", "image_url": "http://image.url", "cards": [{"set_code": "NEW-EN001", "name": "Missing", "set_rarity": "Rare"}]})
+            calls = [call.args[0]["id"] for call in self.keep_picture.call_args_list]
+            self.assertEqual(calls, [saved] if saved else [], (success, message))
 
     async def test_import_set_duplicate(self):
         # Setup existing card with variant

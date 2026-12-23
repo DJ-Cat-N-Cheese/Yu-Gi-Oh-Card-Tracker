@@ -106,8 +106,9 @@ Earlier versions saved some seconds after an edit. What they could not save (a f
 unanswered conflict) is in a recovery file next to the collection (`<collection file>.<time>.unsaved`,
 `src/services/unsaved_edits.py`), and the app offers it until it is saved or discarded. The file is
 renamed to `...saving.unsaved` while its edits are saved; if the app dies in between, you are asked
-before they are saved again, because added copies would count twice. A recovery file that cannot be
-read is shown with its name and stays until you discard it.
+before they are saved again, because added copies would count twice. While another program has the collection
+or the disk refuses the file, the edits can neither be saved nor discarded; the app keeps trying. A
+damaged recovery file is shown with its name and stays until you discard it.
 API clients use `ETag` and `If-Match` instead (see `docs/API.md`).
 
 ## Undo

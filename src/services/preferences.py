@@ -6,7 +6,7 @@ import json
 import re
 import logging
 import os
-from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from src.core import live
 from src.core import persistence as persistence_module
@@ -16,6 +16,8 @@ from src.core.persistence import collection_order, collections_in, persistence
 logger = logging.getLogger(__name__)
 MOST_CHOICES = 200
 MOST_FORMER = 20
+MOVED = "moved_storages"  # deletion of a storage that can be undone -> the collection and the storage its cards are in, as they are named now
+MOST_MOVED = 200
 STORAGE_CHOICES = ("decks", "new_copies")  # each may name a storage of the open collection
 OLDER = "older_pages"  # marks that the choices of the pages before the web app were taken over
 
@@ -104,8 +106,9 @@ def collection_renamed(old: str, new: str) -> None:
     with lock_for(preferences_path()):
         stored = load_preferences()
         former = [new if name == old else name for name in _former(stored)]
-        if stored.get("collection") == old or former != _former(stored):
-            _store({**stored, "collection": new if stored.get("collection") == old else stored.get("collection"), "former_collections": former})
+        moved = {key: [new if file == old else file, name] for key, (file, name) in _moved(stored).items()}
+        if stored.get("collection") == old or former != _former(stored) or moved != _moved(stored):
+            _store({**stored, MOVED: moved, "collection": new if stored.get("collection") == old else stored.get("collection"), "former_collections": former})
 
 
 def collection_deleted(gone: str, _change: Any = None) -> None:
@@ -137,21 +140,47 @@ def in_storage(file: str, name: str) -> List[str]:
     return [part for part in STORAGE_CHOICES if isinstance(stored.get(part), dict) and stored[part].get("storage") == name]
 
 
-def storages_renamed(file: str, renamed: Mapping[Optional[str], Optional[str]], only: Optional[Sequence[str]] = None) -> None:
+def _moved(stored: Dict[str, Any]) -> Dict[str, List[str]]:
+    moved = stored.get(MOVED)
+    return dict(moved) if isinstance(moved, dict) else {}
+
+
+def note_moved(operation_id: str, file: str, storage: str) -> None:
+    """This deletion moved the cards of its storage to ``storage``; its Undo asks for it with :func:`moved_storage`."""
+    with lock_for(preferences_path()):
+        stored = _to_change()
+        moved = {**_moved(stored), operation_id: [file, storage]}
+        _store({**stored, MOVED: dict(list(moved.items())[-MOST_MOVED:])})
+
+
+def moved_storage(operation_id: Optional[str]) -> Optional[Tuple[str, str]]:
+    """Collection and storage under their names of now."""
+    found = _moved(load_preferences()).get(operation_id or "")
+    return (found[0], found[1]) if found else None
+
+
+def moved_into(file: str, name: str) -> List[str]:
+    return [key for key, place in _moved(load_preferences()).items() if place == [file, name]]
+
+
+def storages_renamed(file: str, renamed: Mapping[Optional[str], Optional[str]], only: Optional[Sequence[str]] = None,
+                     only_moved: Optional[Sequence[str]] = None) -> None:
     """The last choices keep a storage under its new name. Decks do not go on counting only a deleted one, which would be
     none; the page for new copies says itself that the one chosen for them is gone."""
     with lock_for(preferences_path()):
         stored = load_preferences()
-        if open_collection(stored, _files()) != file:
-            return
         now = dict(stored)
-        for part in STORAGE_CHOICES if only is None else only:
+        for key, (of, name) in _moved(stored).items():
+            if of == file and renamed.get(name) and (only_moved is None or key in only_moved):
+                now[MOVED] = {**_moved(now), key: [file, renamed[name]]}
+        is_open = open_collection(stored, _files()) == file
+        for part in (STORAGE_CHOICES if only is None else only) if is_open else ():
             chosen = stored.get(part)
             name = chosen.get("storage") if isinstance(chosen, dict) else None
             if name in renamed and (renamed[name] or part == "decks"):
                 now[part] = {**chosen, "storage": renamed[name]}
         recent = stored.get("recent_storages")
-        if isinstance(recent, list) and only is None:
+        if isinstance(recent, list) and only is None and is_open:
             now["recent_storages"] = list(dict.fromkeys(name for one in recent if (name := renamed.get(one, one))))
         if now != stored:
             _store(now)

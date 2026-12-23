@@ -95,6 +95,60 @@ test("an imported order can take its cards along when it is deleted", async ({ p
   expect((await entriesOf(page, reference)).entries).toHaveLength(1);
 });
 
+test("a deleted order whose cards stayed is known again, and its cards come twice only if somebody says so", async ({ page }) => {
+  await openSignedIn(page, "/import");
+  const file = await ownFile(page, "Known");
+  const reference = numbered();
+  const text = purchase(reference, ownName("Kartenhaus Nord"), "arrived");
+  const read = () => send<{ id: string; revision: number; base: string }>(page, "POST", "/imports", { text, options: { collection: file } });
+  const first = await read();
+  await send(page, "POST", `/imports/${first.id}/commit`, { revision: first.revision, base: first.base });
+  const [entry] = (await entriesOf(page, reference)).entries;
+  await send(page, "DELETE", `/purchases/${entry!.id}?remove_cards=false`);
+  await send(page, "DELETE", `/imports/${first.id}`);
+  expect(await copiesIn(page, file)).toBe(4);
+
+  const second = await read();
+  await page.goto(`/import/${second.id}`);
+  await expect(page.getByText("You had this order before and deleted it. Its cards were kept.")).toBeVisible();
+  await expect(page.getByRole("radio", { name: /They are already in my collection/ })).toBeChecked();
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  await page.getByText("Add these cards a second time").click();
+  await expect(page.getByText("The cards of this order are added, also if they are there already.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Import 4 copies/ }).filter({ visible: true }).first()).toBeVisible();
+  await page.getByText("They are already in my collection").click();
+  await page.getByRole("button", { name: /^(Fill in|Save the order)/ }).filter({ visible: true }).first().click();
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(4);
+});
+
+test("deleting an order offers to take back the prices it gave to cards that were there", async ({ page }) => {
+  await openSignedIn(page, "/import");
+  const own = { card_id: 1171, set_code: "DS21-EN171", rarity: "Ultra Rare", variant_id: "v171-0", image_id: 1171, first_edition: true };
+  const file = await ownFile(page, "Prices", [{ ...own, quantity: 3 }]);
+  const prices = async () => JSON.stringify(await send(page, "GET", `/collections/${encodeURIComponent(file)}`)).match(/"(purchase_price|priced_quantity)":[^,}]*/g);
+  const before = await prices();
+  const reference = numbered();
+  const id = await makeImport(page, file, purchase(reference, ownName("Kartenhaus Nord"), "arrived"), { mode: "prices_only" });
+  await send(page, "PATCH", `/imports/${id}/rows/2`, { exclude: true });
+  await page.goto(`/import/${id}`);
+  await page.getByRole("button", { name: /^Fill in prices for 2 cards/ }).filter({ visible: true }).first().click();
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+  expect(await prices()).not.toEqual(before);
+  const [entry] = (await entriesOf(page, reference)).entries;
+  await page.goto(`/money/purchases/${entry!.id}`);
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  const window = page.getByRole("dialog", { name: "Delete this order?" });
+  const back = window.getByRole("switch", { name: "Take back the price it gave to 2 copies you had before" });
+  await expect(back).not.toBeChecked();
+  await expectAccessible(page);
+  await back.click();
+  await window.getByRole("button", { name: "Delete order" }).click();
+  await expect(window).toHaveCount(0);
+  await expect.poll(prices).toEqual(before);
+});
+
 test("the same order again brings its new dates, and never its cards", async ({ page }) => {
   await openSignedIn(page, "/import");
   const file = await ownFile(page, "Again");
@@ -109,7 +163,7 @@ test("the same order again brings its new dates, and never its cards", async ({ 
   if (isPhone(page)) await expect(page.getByText(`The order ${reference} is already recorded.`).filter({ visible: true }).last()).toBeInViewport();
   await expect(order.getByText("The parcel has arrived")).toHaveCount(0);
   await order.getByRole("button", { name: "Add them to the order" }).click();
-  await expect(page.getByText("The dates were added to the order.")).toBeVisible();
+  await expect(page.getByText(/^Added to the order\. Its cards/)).toBeVisible();
   await page.getByRole("link", { name: "Show the order" }).click();
   await expect(page.getByRole("list", { name: "Way of this order" }).getByRole("listitem").last()).toHaveText(/12:10/);
   await expect(page.getByText("4 copies are still marked as on the way.")).toBeVisible();
@@ -122,7 +176,7 @@ test("the same order again brings its new dates, and never its cards", async ({ 
   const add = page.getByRole("button", { name: /^Import 4 copies/ });
   await expect(add).toHaveCount(0);
   await order.getByRole("button", { name: "Add them anyway" }).click();
-  await expect(order.getByText("The cards of this order are added a second time.")).toBeVisible();
+  await expect(order.getByText("The cards of this order are added, also if they are there already.")).toBeVisible();
   await expect(add).toBeVisible();
 });
 

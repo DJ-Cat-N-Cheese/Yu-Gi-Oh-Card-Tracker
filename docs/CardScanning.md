@@ -7,7 +7,7 @@ Put cards under a camera one after the other. OpenYuGi recognises each one on yo
 1. Open **Scan** and look at the line **New in**. It says which collection the cards go to and what they get. **Change** sets it.
 2. Press **Start scanning**. The camera never starts by itself.
 3. Put a card down and keep it still. The picture is taken by itself, unless you switch **Hands-free** off.
-4. Answer the open questions in **Review**, then save the cards to your collection.
+4. Answer the open questions, either right there with a press on the card in the list, or in **Review**, then save the cards to your collection.
 
 ## Where the cards go
 

@@ -51,9 +51,27 @@
 .scan-session-head > .figures, .scan-session-head > .bone { grid-column: 1 / -1; }
 .scan-figures-bone { width: 170px; height: 22px; }
 .scan-none { color: var(--mute); }
-.scan-session > .btn--quiet { justify-self: start; margin-left: -13px; color: var(--act); }
-.scan-recent .row small, .scan-all .row small { white-space: normal; }
-.scan-recent .row:first-child { animation: row-in var(--d-move) var(--e-out); }
+.scan-count { margin-left: 6px; color: var(--mute); font-size: var(--t-small); font-weight: var(--w-text); font-variant-numeric: tabular-nums; }
+.scan-list .row small, .scan-all .row small { white-space: normal; }
+/* Beside the camera the list scrolls, so that the picture stays in view; Save stays below it. */
+.scan-list { position: relative; overflow-anchor: none; } /* SessionList.tsx keeps the place, in Safari too */
+.scan-list-pack { padding: 14px 0 4px; }
+.scan-list-pack h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: var(--t-body); }
+.scan-list-pack small { color: var(--mute); font-weight: var(--w-text); overflow-wrap: anywhere; }
+.scan-list-end { height: 1px; }
+.scan-list .scan-number { flex: none; min-width: 2ch; margin-right: -5px; color: var(--mute); font-size: var(--t-tiny); font-variant-numeric: tabular-nums; text-align: right; }
+@media (min-width: 700px) {
+  .scan-session { display: flex; flex-direction: column; max-height: calc(100dvh - var(--scan-above, 150px)); }
+  .scan-session > * { flex: none; }
+  .scan-session > .scan-list { flex: 0 1 auto; min-height: min(340px, 50dvh); overflow-y: auto; overscroll-behavior: contain; margin: 0 -10px; padding: 0 10px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scan-list--live > .row { transition: opacity var(--d-move) var(--e-out), translate var(--d-move) var(--e-out); }
+  @starting-style { .scan-list--live > .row { opacity: 0; translate: 0 -10px; } }
+}
+.scan-fits { color: var(--act); }
+.scan-list .num > .btn { position: relative; z-index: 1; } /* above the link of the row */
+.scan-no-menu { flex: none; width: 40px; }
 .scan-printing { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; vertical-align: middle; }
 .scan-stamp { display: none; }
 .scan-doubt { display: inline-flex; flex-direction: column; align-items: center; gap: 1px; text-align: center; }
@@ -69,11 +87,26 @@
 .scan-part b { font-weight: 560; }
 .scan-compare { display: flex; justify-content: center; gap: var(--s4); }
 .scan-compare figure { display: grid; justify-items: center; gap: 6px; flex: 0 1 190px; min-width: 0; margin: 0; font-size: var(--t-small); }
-.scan-compare img, .scan-compare .scan-no-picture { width: 100%; aspect-ratio: 59/86; border-radius: var(--r-card); object-fit: contain; }
-.scan-no-picture { display: grid; place-items: center; background: var(--up); color: var(--mute); }
-.scan-compare button { padding: 0; border: 0; background: none; cursor: zoom-in; }
-.scan-large { display: block; max-width: 100%; max-height: 74dvh; margin: auto; }
+.scan-compare img, .scan-compare .scan-no-picture { display: block; width: 100%; aspect-ratio: 59/86; border-radius: var(--r-card); object-fit: contain; }
+.scan-no-picture, .scan-compare .scan-no-picture { display: grid; place-items: center; background: var(--up2); color: var(--mute); }
 .scan-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); }
+.scan-position { min-width: 0; margin: 0; padding: 0; border: 0; }
+.scan-position legend { margin-bottom: 6px; padding: 0; color: var(--ink); font-size: var(--t-ui); font-weight: 560; }
+.scan-one { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.scan-one > * { grid-area: 1 / 1; min-width: 0; }
+.scan-answered { display: flex; align-items: center; gap: 10px; min-height: var(--h); padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--goodt); color: var(--ink); font-size: var(--t-ui); }
+/* Lies over the window without room of its own: nothing moves under the hand when it comes, and it covers no answer. */
+.scan-late { position: sticky; top: 28px; z-index: 3; display: flex; justify-content: center; align-self: start; height: 0; }
+.scan-late p { display: flex; flex: none; align-items: center; height: max-content; gap: 12px; margin: 0; padding: 6px 6px 6px 14px; border: 1px solid var(--line2); border-radius: 12px; background: var(--up2); box-shadow: var(--shadow-pop); color: var(--ink); font-size: var(--t-ui); }
+.scan-answered > .icon { color: var(--good); }
+.scan-answered > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* The pictures stay where they stood with the question. */
+.scan-one--asked .scan-compare { justify-content: flex-start; gap: var(--s5); }
+.scan-one--asked .scan-compare figure { flex: 0 0 172px; }
+@media (max-width: 699px) {
+  .scan-one--asked .scan-compare { justify-content: center; gap: 14px; }
+  .scan-one--asked .scan-compare figure { flex-basis: 104px; }
+}
 .scan-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); align-items: start; }
 .scan-facts { display: grid; gap: 8px; margin: 0 0 14px; font-size: var(--t-ui); }
 .scan-facts > div { display: flex; justify-content: space-between; gap: 16px; }
@@ -110,6 +143,7 @@
   .scan-buttons kbd { display: none; }
   .scan-notes { order: 4; }
   .scan-session, .scan-page > .loading { order: 5; }
+  .scan-session > .scan-list { order: 1; } /* Save stands above it: the list can be long */
   .scan-wide { display: none; }
   .scan-all-top > .figures { flex: 1 1 100%; }
   .scan-bar > .input { flex: 1 1 0; }
@@ -146,5 +180,7 @@ button.scan-from { position: relative; z-index: 1; max-width: 100%; min-height: 
 /* The list pack by pack. A pack that is out of view costs nothing. */
 .scan-packs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .scan-pack { min-width: 0; }
+/* The browser holds on to the packs, not to what is in them: WebKit jumps some packs further when several get their cards at once. */
+.scan-pack-cards { overflow-anchor: none; }
 .scan-pack > :is(h2, h3) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 4px 0; font-size: var(--t-body); }
 .scan-pack > :is(h2, h3) small { color: var(--mute); font-weight: var(--w-text); overflow-wrap: anywhere; }

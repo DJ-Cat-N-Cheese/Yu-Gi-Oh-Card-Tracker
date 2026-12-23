@@ -1,7 +1,7 @@
 import type { components } from "../../api/schema";
 import { longDate, money } from "../../data/money";
 import { collectionName } from "../../data/openCollection";
-import { insteadWords, type Thing, withNote } from "../../data/orderWords";
+import { insteadWords, missingWords, type Thing, withNote } from "../../data/orderWords";
 import { plain } from "../../data/reading";
 
 type Schemas = components["schemas"];
@@ -47,12 +47,15 @@ export const AGAIN = "This order was saved before";
 /** `price` in the main unit, as text from the server. */
 export const amount = (price: string, currency: string): string => money(Number(price), currency);
 
+/** What cards that are there already get. */
+const filledWords = ({ prices, new_prices: priced }: Saves): string => (priced > 0 ? `prices for ${some(priced, "card")}` : prices > 0 ? "dates" : "prices");
+
 /** What the button does. */
 export function saveLabel({ options: { mode }, saves, preview }: Pick<Draft, "options" | "saves" | "preview">): string {
   if (mode === "replace") return preview.before === 0 ? `Import ${copies(preview.after)}` : `Replace ${copies(preview.before)}`;
   if (mode === "subtract") return `Take away ${copies(saves.removed)}`;
-  if (mode === "prices_only" && (saves.prices > 0 || !saves.purchase)) return `Fill in ${some(saves.prices, "stack")}`;
-  if (saves.copies > 0) return `Import ${copies(saves.copies)}`;
+  if (saves.copies > 0) return saves.prices > 0 ? `Save: ${saves.sealed > 0 ? copies(saves.copies) : some(saves.copies, "card")} added, ${filledWords(saves)}` : `Import ${copies(saves.copies)}`;
+  if (saves.prices > 0 || (mode === "prices_only" && !saves.purchase)) return `Fill in ${filledWords(saves)}`;
   return saves.purchase ? "Save the order" : saves.new_storages > 0 ? `Create ${some(saves.new_storages, "storage")}` : "Import";
 }
 
@@ -60,16 +63,16 @@ export function savedWords(saves: Saves, mode: Draft["options"]["mode"] = "add")
   const parts = [
     saves.copies > 0 && `${copies(saves.copies)} added`,
     saves.removed > 0 && `${copies(saves.removed)} taken away`,
-    saves.prices > 0 && `${some(saves.prices, "stack")} ${mode === "replace" ? "changed" : "filled in"}`,
+    saves.prices > 0 && (mode === "replace" ? `${some(saves.prices, "entry", "entries")} changed` : `${filledWords(saves)} filled in`),
     saves.expected > 0 && `${copies(saves.expected)} on the way`,
     saves.kept_storages > 0 && `${some(saves.kept_storages, "empty storage")} kept`,
   ].filter(Boolean);
-  const text = parts.length > 0 ? parts.join(", ") : saves.purchase ? "Order saved" : "Import saved";
+  const text = parts.length > 0 ? parts.join(", ").replace(/^[a-z]/, (one) => one.toUpperCase()) : saves.purchase ? "Order saved" : "Import saved";
   return saves.open_rows > 0 ? `${text}. ${some(saves.open_rows, "row")} left to decide` : text;
 }
 
 /** The page asks about these in a place of their own, so the server's sentence is not repeated. */
-export const askedElsewhere = (reason: string): boolean => reason.endsWith(" is already recorded.") || reason.startsWith(AGAIN) || reason.startsWith("Say in which currency") || / (is|are) in [A-Z]{3}.*Enter the rate/.test(reason);
+export const askedElsewhere = (reason: string): boolean => reason.endsWith(" is already recorded.") || reason.startsWith(AGAIN) || reason.includes("had this order before") || reason.startsWith("Say in which currency") || / (is|are) in [A-Z]{3}.*Enter the rate/.test(reason);
 
 /** Parts of a long list. Only those with rows are offered. */
 export const PARTS = ["new", "more", "changed", "decide", "unread", "same", "left", "check", "saved"] as const;
@@ -151,15 +154,36 @@ type Had = Pick<ImportRow, "name" | "printing" | "language" | "condition" | "fir
 const thingOf = ({ name, printing, language, condition, first_edition: first }: Had): Thing =>
   ({ name: printing?.name || name, code: printing?.set_code ?? "", rarity: printing?.rarity ?? "", language: language ?? "", condition: condition ?? "", first: printing ? first : undefined });
 
-/** What came instead of what the order names, what was not there, and the money that came back for it. */
+/** Copies that did not come. Why they did not is no matter of the page. */
+export const goneOf = ({ not_received: lost }: Pick<ImportRow, "not_received">): number => lost.missing + lost.not_sent + lost.cancelled;
+
+/** Which copies of an order are in the collection already, and what becomes of the others. "" if nobody said that they are. */
+export function foundWords(row: Pick<ImportRow, "there" | "found" | "places" | "added_copies" | "arrived" | "kind" | "unpriced" | "similar" | "choose">, { mode, overwrite_prices: over }: Pick<Draft["options"], "mode" | "overwrite_prices">): string {
+  if (row.kind !== "card" || row.arrived === 0 || (row.there ?? (mode === "prices_only" ? row.arrived : 0)) === 0) return "";
+  if (row.there === null && row.added_copies > 0) return ""; // the mode was changed just now, and the rows are still those of before
+  const isUnclear = row.choose.length > 0;
+  const names = [...new Set((isUnclear ? [...row.places, ...row.choose] : row.places).map(({ storage }) => storage))].toSorted((a, b) => Number(a === null) - Number(b === null));
+  const where = names.length > 2 ? `in ${names.length} places` : names.every((name) => name === null) ? "" : `in ${names.map((name) => name ?? "no storage").join(isUnclear ? " or " : " and ")}`;
+  const found = row.found === 0 ? "Not found" : `${number(row.found)} of ${number(row.arrived)} found ${where}`.trim();
+  if (row.added_copies === 0 && row.found > 0 && row.unpriced === 0 && !over) return `${found}, with a price already`;
+  if (row.added_copies > 0) return `${found}, ${number(row.added_copies)} will be added`;
+  if (isUnclear && over) return `${found}. Which ones are they?`;
+  return row.similar > 0 ? `${found}, but ${number(row.similar)} with another condition, language or edition` : found;
+}
+
+/** Where one stack of a card lies. The slot is only named where the storage holds several. */
+export const spotWords = ({ storage, position }: Pick<ImportRow["choose"][number], "storage" | "position">): string =>
+  `${storage ?? "no storage"}${position === null ? "" : position === "" ? ", no slot" : `, slot ${position}`}`;
+
+/** What came instead of what the order names, what was not there, and the money that came back. For copies that are missing the money stands beside the row. */
 export function changeWords(row: Had & Pick<ImportRow, "was" | "added" | "note" | "not_received" | "refunded_on" | "quantity" | "unit_amount" | "currency">): string {
   const { was, not_received: lost, quantity } = row;
-  const part = (count: number, words: string) => count > 0 && (quantity > 1 && count < quantity ? `${number(count)} ${words.toLowerCase()}` : words);
+  const gone = goneOf(row);
   const instead = was ? insteadWords(thingOf(was), thingOf(row), was.replaced) : "";
   const parts = [
     row.added && "Added", instead, was && !instead && was.unit_amount !== row.unit_amount && was.unit_amount !== null && `${amount(was.unit_amount, row.currency)} on the order`,
-    part(lost.not_sent, "Not available"), part(lost.missing, "Missing"), part(lost.cancelled, "Cancelled"),
-    lost.refunded !== null && Number(lost.refunded) > 0 && `${amount(lost.refunded, row.currency)} back${row.refunded_on ? ` on ${longDate(row.refunded_on)}` : ""}`,
+    gone > 0 && missingWords(gone, quantity),
+    gone === 0 && lost.refunded !== null && Number(lost.refunded) > 0 && `${amount(lost.refunded, row.currency)} back${row.refunded_on ? ` on ${longDate(row.refunded_on)}` : ""}`,
   ];
   return withNote(parts.filter(Boolean).join(", "), row.note);
 }

@@ -7,8 +7,8 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Select } from "../../ui/Field";
 import { NotSavedNote } from "../../ui/NotSavedNote";
-import type { Answer, Question } from "./answer";
-import { groupsQuery, useAnswer } from "./data";
+import type { Answer, Question } from "../../ui/question/answer";
+import { groupsQuery, useAnswer } from "../../ui/question/data";
 
 interface AnswerSeveralProps {
   items: readonly Question[] | undefined;
@@ -22,7 +22,7 @@ export function AnswerSeveral({ items, onClose, onDone }: AnswerSeveralProps) {
   const answer = useAnswer((ids) => {
     onDone(ids);
     onClose();
-  });
+  }, onClose);
   return (
     <Dialog
       open={items !== undefined} onClose={onClose} title={`Answer ${cardsOf(items?.length ?? 0)}`}

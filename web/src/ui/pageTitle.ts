@@ -20,3 +20,5 @@ export function useTellTitle(title: string): void {
 }
 
 export const usePageTitle = (): string | undefined => useSyncExternalStore(subscribe, () => shown);
+/** Also right in the moment a page changes. */
+export const pageTitleNow = (): string | undefined => shown;

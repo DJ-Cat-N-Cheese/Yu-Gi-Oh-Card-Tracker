@@ -2,7 +2,11 @@
 
 import json
 import os
+import subprocess
+import sys
 import threading
+from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 
@@ -121,6 +125,52 @@ def test_edits_of_a_deleted_collection_can_be_downloaded(app):
     assert kept["stacks"][0]["now"] == 0
     file = app.client.get(f"/api/v1/recovery/{name}/file")
     assert file.json()["collection"] == "Main.json" and "attachment" in file.headers["content-disposition"]
+
+
+@contextmanager
+def _another_process_has(path):
+    code = "import sys; from src.core.persistence import exclusive_files\nwith exclusive_files(sys.argv[1]): print('has it', flush=True); sys.stdin.read()"
+    with subprocess.Popen([sys.executable, "-c", code, path], cwd=Path(__file__).parent.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as other:
+        try:
+            assert other.stdout.readline().strip() == "has it"
+            yield
+        finally:
+            other.stdin.close()
+            other.wait(10)
+
+
+def test_edits_of_a_collection_in_use_are_not_damaged_and_are_saved_once_later(app, monkeypatch):
+    monkeypatch.setattr("src.core.persistence.BUSY_SECONDS", 0.2)
+    kept = [_keep(app, quantity=5), _keep(app, quantity=9)]
+    broken = [name.replace(".unsaved", ".saving.unsaved") for name in kept]
+    for name, now in zip(kept, broken):
+        os.rename(os.path.join(app.pm.data_dir, name), os.path.join(app.pm.data_dir, now))
+    with _another_process_has(os.path.join(app.pm.data_dir, "Main.json")):
+        assert [(one["name"], one["collection"], one["state"]) for one in _list(app)] == [(name, "Main.json", "busy") for name in broken]
+        for answer in (app.client.delete(f"/api/v1/recovery/{broken[0]}", headers=WEB),
+                       app.client.post(f"/api/v1/recovery/{broken[0]}/restore", json={"maybe_saved": True}, headers=WEB)):
+            assert answer.status_code == 503 and "Try again" in answer.json()["detail"], answer.text
+        assert app.client.get(f"/api/v1/recovery/{broken[0]}/file").json()["collection"] == "Main.json"
+    assert [one["state"] for one in _list(app)] == ["maybe_saved"] * 2 and _stack(app.pm.load_collection("Main.json")).quantity == 2
+    _restore(app, broken[0], maybe_saved=True)
+    _restore(app, broken[0], "kept_edits_gone", maybe_saved=True)
+    assert _stack(app.pm.load_collection("Main.json")).quantity == 5 and [one["name"] for one in _list(app)] == broken[1:]
+
+
+def test_a_file_that_cannot_be_opened_for_a_moment_is_not_damaged(app, monkeypatch):
+    name, real = _keep(app, quantity=5), unsaved_edits._read
+
+    def refuse(persistence, asked):
+        raise PermissionError(13, "in use by a virus scanner")
+
+    monkeypatch.setattr(unsaved_edits, "_read", refuse)
+    (kept,) = _list(app)
+    assert (kept["collection"], kept["state"]) == ("Main.json", "not_opened")
+    assert app.client.delete(f"/api/v1/recovery/{name}", headers=WEB).json()["code"] == "kept_edits_not_opened"
+    _restore(app, name, "kept_edits_not_opened")
+    monkeypatch.setattr(unsaved_edits, "_read", real)
+    _restore(app, name)
+    assert _stack(app.pm.load_collection("Main.json")).quantity == 5
 
 
 def test_a_damaged_file_is_named_and_can_be_discarded(app):

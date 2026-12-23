@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 from src.services import operations
 from src.services.ledger.model import ItemRef, Line, Transaction
 from src.services.ledger.service import ORDER_CHANGES, ORDER_TIMES, ConflictError, Draft, LedgerService, Outcome, fingerprint, ledger_service
-from src.services.order_copies import Put, is_imported, of_lines, placed
+from src.services.order_copies import Given, Put, given, is_imported, of_lines, placed
 from src.services.purchase_models import (  # noqa: F401 - names used by callers of this module
     CONDITIONS, PLATFORMS, DuplicateOrderError, PurchaseItem, PurchaseOrder, PurchaseOrderInput, order_fingerprint,
 )
@@ -150,8 +150,11 @@ class PurchasesService:
 
     def find_outside_ledger(self, platform: str, external_order_id: Optional[str]) -> Optional[PurchaseOrder]:
         """The same, but only among orders that are no purchase of the ledger: not moved yet, or only notes."""
+        return self._duplicate(self.outside_ledger(), platform, external_order_id)
+
+    def outside_ledger(self) -> List[PurchaseOrder]:
         orders = self._all()
-        return self._duplicate((o for i, o in orders.shown.items() if orders.parts(i)[1] is None), platform, external_order_id)
+        return [order for i, order in orders.shown.items() if orders.parts(i)[1] is None]
 
     @staticmethod
     def _duplicate(orders: Iterable[PurchaseOrder], platform: str, external_order_id: Optional[str], fingerprint: Optional[str] = None,
@@ -348,6 +351,11 @@ class PurchasesService:
                 return None, []
             lots = {lot.id: lot for lot in book.lots.values() if lot.transaction_id == tx.id}
         return tx, of_lines(tx, lots, placed(operations.operations, tx, order_id))
+
+    def prices_given(self, order_id: str) -> List[Given]:
+        """Prices that the import of this order gave to copies which were in the collection before."""
+        tx = self.ledger.records("tx", Transaction).get(order_id)
+        return given(operations.operations, tx) if tx is not None and is_imported(tx) else []
 
     # ---------------------------------------------------------------- the old file
     def waiting(self) -> int:

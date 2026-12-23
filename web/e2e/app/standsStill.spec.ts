@@ -20,6 +20,12 @@ test("what comes late moves no button of a card, a deck, an import or two collec
   const others = [await makeCollection(page, "Other", copies.slice(1, 2)), await makeCollection(page, "Third", copies.slice(1, 2))];
   await ownPreferences(page, { collection: file });
   await page.route("**/api/v1/collections", (route) => (route.request().method() === "GET" ? route.fulfill({ json: { collections: [file, ...others] } }) : route.fallback()));
+  // All tests share one server: a folder that another one makes meanwhile would move the buttons beside it.
+  await page.route("**/api/v1/decks/tree", async (route) => {
+    const answer = await route.fetch();
+    const folders = (await answer.json()) as { path: string }[];
+    return route.fulfill({ response: answer, json: folders.filter(({ path }) => ["main", folder].includes(path)) }).catch(() => undefined); // the page may have gone on
+  });
   const imports = [await makeImport(page, file, TABLE), await makeImport(page, file, order(ownName("Shop")))];
   for (const address of [
     "/cards/1002", "/collections/merge", ...imports.map((id) => `/import/${id}`),

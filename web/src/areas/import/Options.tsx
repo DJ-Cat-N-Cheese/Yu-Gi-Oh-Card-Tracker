@@ -1,5 +1,5 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { checkRate, rateOf, rateText, signOf } from "../../data/currency";
 import { useFormStart } from "../../data/formStart";
@@ -12,7 +12,7 @@ import { Button } from "../../ui/Button";
 import { ChangedMeanwhile } from "../../ui/ChangedMeanwhile";
 import { CurrencySelect, RateField } from "../../ui/CurrencyField";
 import { Dialog } from "../../ui/Dialog";
-import { AmountField, DateField, Select, Switch, TextField } from "../../ui/Field";
+import { AmountField, DateField, RadioList, Select, Switch, TextField } from "../../ui/Field";
 import { Fold } from "../../ui/Fold";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Note } from "../../ui/Note";
@@ -103,23 +103,72 @@ export function Target({ draft }: Props) {
   );
 }
 
-/** The cards of an order are new, or somebody has added them already and only the order was missing. */
+/** The cards of an order are new, or somebody has added them already and only the order was missing. Suggested, never chosen by itself. */
 export function OrderKind({ draft }: { draft: Draft }) {
   const { change, set, options } = useOptions(draft);
+  const { copies: all, found, unpriced, replaces, unclear } = draft.present;
+  const isThere = options.mode === "prices_only";
   return (
-    <div className="import-form">
-      <Select label="The cards of this order" value={options.mode} aria-busy={change.busy || undefined} onChange={({ target }) => set({ mode: target.value as Mode, ...(target.value !== "add" && { arrived: true }) })}>
-        <option value="add">Add them</option>
-        <option value="prices_only">Only prices and dates</option>
-      </Select>
-      {options.record_purchase && options.mode === "add" && (
+    <div className="import-form import-kind">
+      <RadioList
+        label="The cards of this order" value={options.mode} onChange={(mode) => set({ mode, ...(mode !== "add" && { arrived: true }), ...(draft.order.known_again && { again: mode === "add" }) })}
+        options={[{ value: "add", label: draft.order.known_again ? "Add these cards a second time" : "Add these cards" }, { value: "prices_only", label: <>They are already in my collection<small>Fills in prices and dates. Adds only what you choose below.</small></> }] satisfies { value: Mode; label: ReactNode }[]}
+      />
+      {!isThere && unpriced > 0 && unpriced * 2 >= all && <Note>{unpriced === all ? (all === 1 ? "This card is" : `All ${all} cards are`) : `${unpriced} of ${all} cards are`} in your collection already, without a price.</Note>}
+      {isThere && (found > unpriced || options.overwrite_prices) && (
         <div>
-          <Switch label="The parcel has arrived" checked={options.arrived} onChange={({ target }) => set({ arrived: target.checked })} />
-          {!options.arrived && <p className="small">The cards wait until you mark the parcel as arrived, under Money, Purchases.</p>}
+          <Switch label={options.record_purchase && replaces > 0 ? `Also replace the price of ${some(replaces, "card")} that ${replaces === 1 ? "has" : "have"} one` : "Also replace prices that are there"} checked={options.overwrite_prices} onChange={({ target }) => set({ overwrite_prices: target.checked })} />
+          {options.overwrite_prices && options.record_purchase && unclear > 0 && <p className="small">Of {some(unclear, "row")} it is not clear which cards are meant. Choose the place there, or their prices stay.</p>}
         </div>
       )}
       <NotSavedNote change={change} />
     </div>
+  );
+}
+
+/** Whether the parcel is there; if not, the cards wait. */
+export function OrderArrival({ draft }: { draft: Draft }) {
+  const { change, set, options } = useOptions(draft);
+  if (!options.record_purchase || options.mode !== "add") return null;
+  return (
+    <div className="import-form">
+      <div>
+        <Switch label="The parcel has arrived" checked={options.arrived} onChange={({ target }) => set({ arrived: target.checked })} />
+        {!options.arrived && <p className="small">The cards wait until you mark the parcel as arrived, under Money, Purchases.</p>}
+      </div>
+      <NotSavedNote change={change} />
+    </div>
+  );
+}
+
+/** The number of the order, always in view: by it the same order is known again. */
+export function OrderNumber({ draft }: { draft: Draft }) {
+  const [asks, setAsks] = useState(false);
+  const form = useId();
+  const change = useDraftChange(draft.id, () => setAsks(false));
+  const { reference } = draft.order;
+  return (
+    <>
+      <div className="import-line"><span>Order number<small>{reference ?? "Not known"}</small></span>{draft.state === "ready" && <Button small aria-label={reference ? "Change the order number" : "Enter the order number"} onClick={() => setAsks(true)}>{reference ? "Change" : "Enter"}</Button>}</div>
+      <Dialog open={asks} onClose={() => setAsks(false)} title="Order number" actions={<><Button onClick={() => setAsks(false)}>Cancel</Button><Button look="main" type="submit" form={form} busy={change.busy}>Keep</Button></>}>
+        <NumberForm id={form} draft={draft} change={change} />
+      </Dialog>
+    </>
+  );
+}
+
+function NumberForm({ id, draft, change }: { id: string; draft: Draft; change: ReturnType<typeof useDraftChange> }) {
+  const [text, setText] = useState(draft.order.reference ?? "");
+  const [seen] = useState(draft.revision);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    change.run({ draft: { order: { reference: text.trim() || null } }, revision: change.problem?.conflict ? draft.revision : seen });
+  };
+  return (
+    <form id={id} className="import-form" onSubmit={submit} noValidate>
+      <TextField label="Order number" autoComplete="off" value={text} onChange={({ target }) => setText(target.value)} />
+      <NotSavedNote change={change} />
+    </form>
   );
 }
 
@@ -219,12 +268,12 @@ export function SaveTo({ draft, library }: Props) {
       {adds && named.length > 0 && (
         <div className="import-line"><span>{some(named.length, "storage")} from the file<small>{created.length > 0 ? `${some(created.length, "storage")} will be created` : "All have a place"}</small></span><Button small onClick={() => setMapping(true)}>Change</Button></div>
       )}
-      {options.mode === "prices_only" && <Switch label="Also replace prices and dates that are there" checked={options.overwrite_prices} onChange={({ target }) => set({ overwrite_prices: target.checked })} />}
+      {options.mode === "prices_only" && !isOrder(draft) && <Switch label="Also replace prices and dates that are there" checked={options.overwrite_prices} onChange={({ target }) => set({ overwrite_prices: target.checked })} />}
       {(options.mode === "add" || (options.mode === "prices_only" && isOrder(draft))) && <Switch label="Record as a purchase" checked={options.record_purchase} onChange={({ target }) => set({ record_purchase: target.checked, ...(!target.checked && { arrived: true }) })} />}
       {options.record_purchase && options.mode === "add" && !isOrder(draft) && <Switch label="The parcel has arrived" checked={options.arrived} onChange={({ target }) => set({ arrived: target.checked })} />}
       <NotSavedNote change={change} />
       {draft.csv && options.mode !== "subtract" && !options.record_purchase && !draft.order.unclear.includes("currency") && <CurrencyChoice draft={draft} />}
-      {options.record_purchase && !isOrder(draft) && <OrderDetails draft={draft} />}
+      {options.record_purchase && !isOrder(draft) && <><OrderNumber draft={draft} /><OrderDetails draft={draft} /></>}
       <Storages draft={draft} library={library} names={named} open={mapping} onClose={() => setMapping(false)} />
     </div>
   );
@@ -282,7 +331,6 @@ export function OrderDetails({ draft }: { draft: Draft }) {
   const unclear = (name: "shipping" | "fees") => order.unclear.includes(name);
   const amountStart = (name: "shipping" | "fees") => ({ strict: true, ...(unclear(name) ? {} : { optional: true, start: centsOf(order[name]) }) });
   const [seller, setSeller] = useState(order.seller);
-  const [reference, setReference] = useState(order.reference ?? "");
   const [currency, setCurrency] = useState(order.currency);
   const sign = signOf(currency);
   const date = useDay({ past: true, optional: true, start: order.date ?? undefined });
@@ -293,11 +341,10 @@ export function OrderDetails({ draft }: { draft: Draft }) {
   const change = useDraftChange(draft.id);
   const cost = (name: "shipping" | "fees") => (unclear(name) ? "" : plain(centsOf(order[name])!));
   const form = useFormStart(
-    { seller: order.seller, reference: order.reference ?? "", currency: order.currency, date: order.date ?? "", shipping: cost("shipping"), fees: cost("fees"), rate: isListed(order.fx_source) ? "" : rateText(order.fx_rate) },
-    { seller: seller.trim(), reference: reference.trim(), currency, date: date.value ?? date.text.trim(), shipping: typedAmount(shipping), fees: typedAmount(fees), rate: rate.entered },
+    { seller: order.seller, currency: order.currency, date: order.date ?? "", shipping: cost("shipping"), fees: cost("fees"), rate: isListed(order.fx_source) ? "" : rateText(order.fx_rate) },
+    { seller: seller.trim(), currency, date: date.value ?? date.text.trim(), shipping: typedAmount(shipping), fees: typedAmount(fees), rate: rate.entered },
     (put) => {
       if (put.seller !== undefined) setSeller(put.seller);
-      if (put.reference !== undefined) setReference(put.reference);
       if (put.currency !== undefined) setCurrency(put.currency);
       if (put.date !== undefined) date.set(put.date && longDate(put.date));
       if (put.shipping !== undefined) shipping.set(put.shipping);
@@ -311,15 +358,14 @@ export function OrderDetails({ draft }: { draft: Draft }) {
     if (!form.isClear()) return;
     if (!fieldsReady(event.currentTarget, [date, shipping, fees, rate])) return;
     change.run({ draft: { order: {
-      seller: seller.trim(), reference: reference.trim() || null, date: date.value, currency, shipping: amountOf(shipping.value) ?? "0", fees: amountOf(fees.value) ?? "0",
+      seller: seller.trim(), date: date.value, currency, shipping: amountOf(shipping.value) ?? "0", fees: amountOf(fees.value) ?? "0",
       ...(currency !== "EUR" && rate.sent),
     } }, revision: draft.revision });
   };
   return (
     <form className="import-form" onSubmit={submit} noValidate>
-      <TextField label="Seller" autoComplete="off" value={seller} onChange={({ target }) => setSeller(target.value)} />
       <div className="import-pair">
-        <TextField label="Order number" autoComplete="off" value={reference} onChange={({ target }) => setReference(target.value)} />
+        <TextField label="Seller" autoComplete="off" value={seller} onChange={({ target }) => setSeller(target.value)} />
         <DateField label="Date" {...date.props} />
       </div>
       <div className="import-pair">
@@ -333,7 +379,7 @@ export function OrderDetails({ draft }: { draft: Draft }) {
       <ChangedMeanwhile
         form={form}
         fields={{
-          seller: ["Seller"], reference: ["Order number"], currency: ["Currency"], date: ["Date", (value) => (/^\d{4}-/.test(value) ? longDate(value) : value)],
+          seller: ["Seller"], currency: ["Currency"], date: ["Date", (value) => (/^\d{4}-/.test(value) ? longDate(value) : value)],
           shipping: ["Postage"], fees: ["Fees"], rate: ["Rate"],
         }}
       />

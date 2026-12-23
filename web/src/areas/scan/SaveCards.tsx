@@ -21,7 +21,7 @@ export function SaveCards({ save, session, ready, target }: { save: ReturnType<t
   const { counts, settings: { defaults, same_for_all: { first_edition: first } } } = session;
   // Completed by an earlier answer for all; the one of now does not change them by itself.
   const other = ready.filter((item) => first !== null && item.for_all.includes("edition") && item.first_edition !== first);
-  const open = counts.needs_review + counts.skipped;
+  const open = counts.needs_review;
   // Deleted, or the cards go to another collection now. A card waits until somebody says where it goes instead.
   const waitingCards = (useQuery(itemsQuery).data ?? []).filter(({ state }) => state === "ready" || state === "needs_review");
   const storages = library?.collection?.file === file ? library?.storages : undefined;

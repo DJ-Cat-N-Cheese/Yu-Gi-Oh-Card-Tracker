@@ -26,11 +26,13 @@ export interface TestCopy {
   card_id: number;
   set_code: string;
   rarity: string;
+  variant_id?: string;
   quantity?: number;
   condition?: string;
   language?: string;
   first_edition?: boolean;
   storage_location?: string;
+  storage_position?: string;
   purchase_price?: number;
 }
 
@@ -51,7 +53,7 @@ export async function makeCollection(page: Page, name: string, copies: TestCopy[
   const path = `/collections/${encodeURIComponent(own)}.json`;
   await change(page, "POST", "/collections", { name: own });
   for (const storage of storages) await change(page, "POST", `${path}/storage`, { name: storage, type: "Binder" });
-  if (copies.length > 0) await change(page, "POST", `${path}/batch`, { operations: copies.map((copy) => ({ op: "add", quantity: 1, ...copy })) });
+  if (copies.length > 0) await change(page, "POST", `${path}/batch`, { operations: copies.map((copy) => ({ op: "add", quantity: 1, not_in_catalog: true, ...copy })) });
   return `${own}.json`;
 }
 
@@ -128,7 +130,7 @@ export async function expectAccessible(page: Page, part = "html"): Promise<void>
   // Neither has what begins to fade in only now, e.g. the words at the mouse 400 ms after a press. For the check it is there at once.
   await page.evaluate(() => {
     const atOnce = new CSSStyleSheet();
-    atOnce.replaceSync("*, ::before, ::after { transition-duration: 0s !important; }");
+    atOnce.replaceSync("*, ::before, ::after { transition-duration: 0s !important; } .card-summary { animation: none !important; }");
     document.adoptedStyleSheets.push(atOnce);
   });
   // The page object is the same; only the declared type of @axe-core/playwright is behind @playwright/test.

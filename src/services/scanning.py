@@ -22,6 +22,7 @@ from src.services.scan_filing import OpeningFiler, follow_merge, follow_rename
 from src.services.scan_into_opening import opening_scanner
 from src.services.scan_saving import ScanSaver
 from src.services.scan_session import ScanSession
+from src.services.second_look import SecondLook
 from src.services.ygo_api import ygo_service
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,12 @@ def _older_choices() -> Dict[str, Any]:
 
 scan_session = ScanSession(os.path.join(storage.DATA_DIR, "scans"), os.path.join(storage.DATA_DIR, "scan_frames"), core=ScanCore(ygo_service),
                            old_queue=_older_queue, old_settings=_older_choices)
+
+
+second_look = SecondLook(os.path.join(storage.DATA_DIR, "models", "second_look"), scan_session.core.take_help)
+scan_session.core.wants_help = lambda: second_look.helps
+scan_session.core.on_question = second_look.offer
+scan_session.second_look_switched = second_look.switch
 
 
 def where_cards_go() -> preferences.Target:
@@ -71,20 +78,26 @@ def storage_deleted(file: str, name: str, moved_to: Optional[str]) -> Tuple[List
     """For an operation that deletes a storage: what was to go there goes where its cards went, and with Undo exactly that
     comes back. Ask before it is deleted."""
     def step(old: Optional[str], new: Optional[str], only: Optional[Dict[str, List[str]]]) -> Dict[str, Any]:
-        return {"store": STORAGES, "data": {"file": file, "from": old, "to": new, "only": only}}
+        return {"store": STORAGES, "data": {"file": file, "from": old, "to": new, "only": only, "choices": choices}}
 
     choices = preferences.in_storage(file, name)
     if not moved_to:  # only the decks do not keep its name
         return [], [step(None, name, {"scans": [], "choices": [part for part in choices if part == "decks"]})]
-    scans = scan_session.in_storage(file, name, where_cards_go().collection == file)
-    return [step(name, moved_to, None)], [step(moved_to, name, {"scans": scans, "choices": choices})]
+    scans = scan_session.in_storage(file, name, moved_to, where_cards_go().collection == file)
+    return [step(name, moved_to, None)], [step(moved_to, name, {**scans, "choices": choices, "moved": preferences.moved_into(file, name)})]
 
 
 def _storage_follows(data: Dict[str, Any]) -> None:
-    file, names, only = data["file"], {data["from"]: data["to"]}, data["only"] or {}
-    if only.get("scans") != []:
-        scan_session.rename_storages(file, names, is_target=where_cards_go().collection == file, only=only.get("scans"))
-    preferences.storages_renamed(file, names, only.get("choices"))
+    file, old, new, only = data["file"], data["from"], data["to"], data["only"]
+    if only and old:  # the storage its cards went to, or the collection, may have another name by now
+        file, old = preferences.moved_storage(data["undoes"]) or (file, old)
+    if not only or only["scans"] or only.get("steps"):
+        scan_session.rename_storages(file, {old: new}, is_target=where_cards_go().collection == file, only=only)
+    preferences.storages_renamed(file, {old: new}, only and only["choices"], only and only.get("moved", ()))
+    if not only:
+        if "decks" in data.get("choices", ()):  # forgotten if this comes late, because the disk was full
+            preferences.storages_renamed(file, {None: new}, ["decks"], ())
+        preferences.note_moved(data["operation_id"], file, new)
 
 
 operations.add_store(STORAGES, _storage_follows, lock=lambda: scan_session.lock)
@@ -128,9 +141,15 @@ async def add_new_printings(session: Any = None, service: Any = None) -> None:
 
 async def _start() -> None:
     await io_bound(scan_session.start)
+    await io_bound(second_look.switch, scan_session.state.settings.second_look, download=False)
     if scan_session.state.new_printings:
         await add_new_printings()
 
 
-background.register("scan session", _start, lambda: scan_session.stop())
+def _stop() -> None:
+    second_look.stop()
+    scan_session.stop()
+
+
+background.register("scan session", _start, _stop)
 scan_saver.operations()  # registers the session, so that a save cut off by a crash can be finished at the next start

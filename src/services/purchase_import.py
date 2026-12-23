@@ -25,7 +25,7 @@ from src.services.cardmarket_parser import CardmarketParser, OrderMeta, parse_or
 from src.services.importers.models import ResolvedImportItem
 from src.services.changed_orders import OrderChanges
 from src.services.ledger.service import ORDER_CHANGES, ConflictError
-from src.services.order_copies import take_out
+from src.services.order_copies import take_out, take_prices_back
 from src.services.purchase_orders import shown_lines
 from src.services.purchases_service import (
     PurchaseItem,
@@ -245,32 +245,46 @@ def _entry_stack(entry: CollectionEntry) -> Stack:
 
 
 def delete_order_with_cards(service: PurchasesService, order_id: str, *, remove_cards: bool, history: Any,
-                            request_id: Optional[str] = None, release_sales: bool = False) -> Dict[str, Any]:
+                            request_id: Optional[str] = None, release_sales: bool = False, restore_prices: bool = False) -> Dict[str, Any]:
     """Delete an order with its price points and, when ``remove_cards``, its linked cards: one operation with one
-    undo, which brings back all of it (``POST /undo`` with the ``operation_id``)."""
-    combined, payload = operations.operations, [order_id, "release sales"] if release_sales else order_id
+    undo, which brings back all of it (``POST /undo`` with the ``operation_id``). ``restore_prices``: copies that were there
+    before its import cost again what they cost then."""
+    said = [text for text, is_said in (("release sales", release_sales), ("restore prices", restore_prices)) if is_said]
+    combined, payload = operations.operations, [order_id, *said] if said else order_id
     again = combined.answered(DELETE_ORDER[remove_cards], payload, request_id)
     if again is not None:
         return _deleted(again)
     combined.add_store(ORDER_STORE, lambda data: _order_follows(service, history, data))
     order, unread = service.get_order(order_id), {}
-    files = _files_of(service, order) if remove_cards else []
+
+    def files_of(which: PurchaseOrder) -> List[str]:
+        return sorted({*(_files_of(service, which) if remove_cards else ()), *(one.file for one in service.prices_given(which.id) if restore_prices)})
+
+    files = files_of(order)
     for filename in files:
         try:
             combined.store.load_collection(filename)
         except (OSError, ValueError) as exc:
-            unread[filename] = f"{filename} could not be read, so no card was removed from it: {exc}"
+            unread[filename] = f"{filename} could not be read, so nothing was changed in it: {exc}"
     files = [filename for filename in files if filename not in unread]
 
     def prepare(first: Optional[Collection], more: Optional[Dict[str, Collection]] = None) -> operations.Parts:
         service.check_delete(order_id, release_sales)  # copies that were sold or opened: refused before a card is touched
         now = _still_there(service, service.get_order(order_id))
-        if remove_cards and _files_of(service, now) != sorted([*files, *unread]):
+        if files_of(now) != sorted([*files, *unread]):
             raise ConflictError("the order was changed meanwhile; nothing was deleted, try again")
         done = combined.list(limit=1_000_000)
-        removed, warnings = {filename: 0 for filename in unread}, list(unread.values())
+        prices, restored = service.prices_given(now.id), 0
+        with_cards = set(_files_of(service, now)) if remove_cards else set()
+        removed, warnings = {filename: 0 for filename in unread if filename in with_cards}, list(unread.values())
         tx, shares = service.brought(now.id) if remove_cards else (None, [])
         for filename, collection in {**({files[0]: first} if files else {}), **(more or {})}.items():
+            if restore_prices:  # first, while each stack still is what the import made of it
+                count, notes = take_prices_back(collection, filename, prices, remove_cards)
+                restored += count
+                warnings.extend(notes)
+            if filename not in with_cards:
+                continue
             if shares:
                 removed[filename], notes = take_out(collection, filename, tx, shares, done)
                 warnings.extend(notes)
@@ -281,7 +295,8 @@ def delete_order_with_cards(service: PurchasesService, order_id: str, *, remove_
         points = history.order_points(now.id)
         name = f"order {now.external_order_id or now.id}"
         return operations.Parts(
-            {"deleted": order_id, "cards_removed": removed, "kept_cards": not remove_cards, "price_points_removed": len(points), "warnings": warnings},
+            {"deleted": order_id, "cards_removed": removed, "kept_cards": not remove_cards, "price_points_removed": len(points),
+             "prices_restored": restored, "prices_kept": sum(one.copies for one in prices) - restored, "warnings": warnings},
             f"Deleted {name} and its cards" if sum(removed.values()) else f"Deleted {name}", lambda key: service.delete_order(order_id, key, release_sales=release_sales),
             [{"store": ORDER_STORE, "data": {"order_id": now.id}}], [{"store": ORDER_STORE, "data": {"order_id": now.id, "restore": points}}],
             history=("purchase", "delete"))
@@ -308,7 +323,7 @@ def _files_of(service: PurchasesService, order: PurchaseOrder) -> List[str]:
 
 def _deleted(done: operations.Done) -> Dict[str, Any]:
     names = ("deleted", "cards_removed", "kept_cards", "price_points_removed")
-    return {**{name: done.result[name] for name in names}, "warnings": done.warnings, "operation_id": done.operation_id, "replayed": done.replayed}
+    return {**{name: done.result[name] for name in names}, **{name: done.result.get(name, 0) for name in ("prices_restored", "prices_kept")}, "warnings": done.warnings, "operation_id": done.operation_id, "replayed": done.replayed}
 
 
 def _order_follows(service: PurchasesService, history: Any, data: Dict[str, Any]) -> List[str]:

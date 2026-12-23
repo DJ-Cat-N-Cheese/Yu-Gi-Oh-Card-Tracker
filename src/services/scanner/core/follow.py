@@ -135,6 +135,111 @@ class Step:
     steady: bool
     covered: float                      # largest hidden share since the last placement
     outline: np.ndarray
+    began: Optional[str] = None         # with ``new``: "moved" or "laid", if that is certain; see ``_Movement``
+
+
+def printed(gray: np.ndarray) -> float:
+    """Share of the guide in which something is printed. A hand or an empty table is smooth."""
+    (left, top), _, (right, bottom), _ = GUIDE.astype(int)
+    part = gray[top:bottom, left:right].astype(np.float32)
+    detail = np.abs(4 * part[1:-1, 1:-1] - part[:-2, 1:-1] - part[2:, 1:-1] - part[1:-1, :-2] - part[1:-1, 2:])
+    height, width = (size // 10 * 10 for size in detail.shape)
+    return float((detail[:height, :width].reshape(height // 10, 10, width // 10, 10).mean((1, 3)) > 6).mean())
+
+
+def foreign(gray: np.ndarray, *known: np.ndarray) -> float:
+    """Share of the guide that is printed and shows nothing of the ``known`` pictures, not even a little beside it."""
+    (left, top), _, (right, bottom), _ = GUIDE.astype(int)
+    detail = _tiles(np.abs(4 * gray[1:-1, 1:-1] - gray[:-2, 1:-1] - gray[2:, 1:-1] - gray[1:-1, :-2] - gray[1:-1, 2:]),
+                    left, top, right, bottom).mean((1, 3)) > 6
+    here, best = _flat(_tiles(soften(gray), left, top, right, bottom)), np.full(detail.shape, -1.)
+    for one in known:
+        soft = soften(one)
+        for dy in (-2, 0, 2):
+            for dx in (-2, 0, 2):
+                there = _flat(_tiles(soft, left + dx, top + dy, right + dx, bottom + dy))
+                best = np.maximum(best, (here * there).sum((1, 3)))
+    return float((detail & (best < .6)).mean())
+
+
+def _tiles(values, left, top, right, bottom, size=10):
+    rows, columns = (bottom - top) // size, (right - left) // size
+    return values[top:top + rows * size, left:left + columns * size].reshape(rows, size, columns, size).astype(np.float64)
+
+
+def _flat(tiles):
+    """Without brightness and contrast: only the pattern counts."""
+    tiles = tiles - tiles.mean((1, 3), keepdims=True)
+    return tiles / np.maximum(1e-6, np.sqrt((tiles ** 2).sum((1, 3), keepdims=True)))
+
+
+class _Movement:
+    """What happened between two pictures at rest: was the card only moved, or one more laid on it, also if it is the same?
+
+    The card before is followed forwards and the one that lies there now backwards. A hand that pushes a card leaves
+    most of it in view, so at every moment one of the two is seen. A card that is laid down hides the one below, and
+    is itself still tilted, blurred and far away then: for some pictures neither is seen, but print that lies in no
+    picture at rest. Without such print a hand covered everything, and what it did there nobody knows.
+    """
+    SEEN = .72                          # correlation: this card, wherever it is
+    CLEAR = .9                          # at least this alike: nothing lies over it
+    HAND = .1                           # strange print: with less, nobody laid a card down
+    CARD = .5, .25, .2                  # and with so much somebody did, if neither was seen in 0, 1, or 2 and more pictures.
+    #                                     The band of a lamp lies on every card alike, so with one few pictures show neither.
+    #                                     Fitted on five recordings; a sixth, not used for it, was the only independent check
+    THERE = .97, 1.5                    # as alike and as near: nobody touched it
+    LONGEST = 45
+
+    def __init__(self, card: Patch, gray: np.ndarray):
+        self.card, self.rest = card, gray
+        self._pose = 0., 0., 1., 0.
+        self._pictures: Deque[Tuple[np.ndarray, float]] = deque()
+        self._lost = False              # a picture in which it was not seen is gone from the memory
+
+    def add(self, gray: np.ndarray, match: Optional[float] = None) -> None:
+        """``match``: of the card, if the caller has looked for it already."""
+        if match is None:
+            found, pose = self.card.find(gray, self._pose)
+            if found.match < PlacementFollower.GONE:
+                again, other = self.card.find(gray, reach=24)
+                if again.match > found.match:
+                    found, pose = again, other
+            if found.match >= PlacementFollower.GONE:
+                self._pose = pose
+            match = found.match
+        self._pictures.append((gray, match))
+        if len(self._pictures) > self.LONGEST:
+            self._lost |= self._pictures.popleft()[1] < self.SEEN
+
+    def was(self, now: Patch) -> Optional[str]:
+        last = self._pictures[-1][0]
+        unseen, over, strange = 0, 0., 0.
+        first = next((at for at, (_, match) in enumerate(self._pictures) if match < self.CLEAR), None)
+        pose, together = (0., 0., 1., 0.), first is None    # one picture in which both are seen
+        for gray, match in reversed(list(self._pictures)[first:] if first is not None else []):
+            found, other = now.find(gray, pose)
+            if found.match < PlacementFollower.GONE:
+                again, wide = now.find(gray, reach=24)
+                if again.match > found.match:
+                    found, other = again, wide
+            if found.match >= PlacementFollower.GONE:
+                pose = other
+            best, together = max(match, found.match), together or min(match, found.match) >= PlacementFollower.GONE
+            if best < self.CLEAR:
+                print_there = foreign(gray, self.rest, last)
+                strange = max(strange, print_there)
+                if best < self.SEEN:
+                    unseen, over = unseen + 1, max(over, print_there)
+        none, one, more = self.CARD
+        if strange >= (one if unseen else none) or unseen > 1 and over >= more:
+            return None if self._lost else "laid"
+        if self._lost or strange >= self.HAND:
+            return None                 # nobody knows: the person is asked
+        if not unseen:                  # no picture shows how one became the other: then it may be another card
+            return "moved" if together or now.find(self.rest, reach=24)[0].match >= PlacementFollower.GONE else None
+        found, _ = self.card.find(last, reach=24)
+        shift = float(np.abs(found.outline - self.card.outline).max())
+        return "moved" if found.match >= self.THERE[0] and shift <= self.THERE[1] else None
 
 
 class PlacementFollower:
@@ -143,6 +248,8 @@ class PlacementFollower:
     COVERED = .3                        # hidden share that counts as a hand over the card
     CALM = .035                         # movement between two pictures, share of the outline's height
     CONTRAST = 6.                       # an empty, even table has nothing to follow
+    PRINTED = .3                        # share of the guide: any card has more, a hand or a table less
+    AT_REST = 8                         # pictures in which nothing moved
 
     def __init__(self, outline: Optional[np.ndarray] = None):
         self._area = GUIDE if outline is None else np.asarray(outline, float)
@@ -152,6 +259,7 @@ class PlacementFollower:
         self._calm = 0
         self._changed = True
         self._covered = 0.
+        self._movement: Optional[_Movement] = None      # since a card lay still, with nothing in front of it
         self.placement = 0
 
     def located(self, outline: np.ndarray) -> None:
@@ -182,20 +290,32 @@ class PlacementFollower:
             else:
                 self._covered = 1.
             self._changed = self._changed or self._covered >= self.COVERED
+            if self._movement is not None:
+                self._movement.add(gray, found.match if self._movement.card is self._card else None)
         new = self._changed and self._calm >= 2 and self._before.contrast >= self.CONTRAST
-        covered = self._covered
+        covered, began = self._covered, None
+        if new and printed(gray) >= self.PRINTED:       # a hand that lies still is no card
+            began = self._movement and self._movement.was(self._before)
+            self._movement = _Movement(self._before, gray)
+        elif self._movement is not None and not self._changed and self._calm >= self.AT_REST:
+            self._movement = _Movement(self._before, gray)    # better than the first picture, where the hand was still there
         if new:
             self.placement += 1
             self._card, self._pose = self._before, (0., 0., 1., 0.)
             self._changed, self._covered, outline = False, 0., self._area
-        return Step(self.placement, new, steady, covered, outline)
+        return Step(self.placement, new, steady, covered, outline, began)
+
+
+CODE = (.5, .42, .92, .62)     # part of the upright picture: left, top, right, bottom
+TILE = 16                      # of the picture at half size
 
 
 def sharpness(gray: np.ndarray, area: Optional[Tuple[float, float, float, float]] = None) -> float:
     """Detail of a full-size gray picture where the small print is. Moving and unfocused pictures lose it first.
 
-    ``area`` is ``code_area`` of the last answer. Without it the lower card is measured. Compare values of one
-    card and one area only.
+    ``area`` is ``code_area`` of the last answer. Without it the part of the picture where the code of a
+    card usually lies is measured, in tiles: 7 of 10 are at least this sharp, so a hard edge or a reflection does not
+    count for the rest. Compare values of one card and one area only.
     """
     height, width = gray.shape
     if area is not None:
@@ -205,9 +325,13 @@ def sharpness(gray: np.ndarray, area: Optional[Tuple[float, float, float, float]
             return 0.
         calm = cv2.GaussianBlur(part.astype(np.float32), (0, 0), 1.)    # noise of a dark picture is no detail
         return float(cv2.Laplacian(calm, cv2.CV_32F)[1:-1, 1:-1].var() / max(4., float(calm.var())))
-    part = gray[int(height * .5):int(height * .8):2, int(width * .15):int(width * .88):2].astype(np.float32)
+    x0, y0, x1, y1 = CODE
+    part = gray[int(height * y0):int(height * y1):2, int(width * x0):int(width * x1):2].astype(np.float32)
     centre = part[1:-1, 1:-1] * 4
-    return float(((centre - part[:-2, 1:-1] - part[2:, 1:-1] - part[1:-1, :-2] - part[1:-1, 2:]) ** 2).mean())
+    detail = (centre - part[:-2, 1:-1] - part[2:, 1:-1] - part[1:-1, :-2] - part[1:-1, 2:]) ** 2
+    tiles = sorted(float(detail[y:y + TILE, x:x + TILE].mean()) for y in range(0, detail.shape[0], TILE)
+                   for x in range(0, detail.shape[1], TILE))
+    return tiles[int(.3 * (len(tiles) - 1))]
 
 
 class SharpestPicture:

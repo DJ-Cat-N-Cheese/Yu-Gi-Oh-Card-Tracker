@@ -32,6 +32,13 @@
 .money-open { padding: 0 0 16px; }
 .money-lines { padding-left: 16px; border-left: 2px solid var(--line2); }
 .money-lines .row { margin-inline: 0; padding-inline: 0; }
+.money-refund { position: relative; z-index: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.money-refund:empty { display: none; }
+@media (max-width: 699px) {
+  .money-lines .row:has(.money-refund:not(:empty)) { flex-wrap: wrap; row-gap: 8px; }
+  .money-lines .row .txt { flex: 1 1 0; }
+  .money-refund { flex: 1 0 100%; }
+}
 /* The way of an order */
 .money-way { display: grid; gap: 8px; }
 .money-way p { margin: 0; }

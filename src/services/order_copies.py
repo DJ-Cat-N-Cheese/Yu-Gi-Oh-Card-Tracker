@@ -6,10 +6,10 @@ noted a second time with the order, and what was undone does not count."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Mapping, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
-from src.core.models import Collection
-from src.core.stack_cost import take_copies
+from src.core.models import Collection, CollectionEntry
+from src.core.stack_cost import Cost, cost_from, entry_cost, set_cost, take_copies
 from src.services.collection_editor import CollectionEditor, remove_entry
 from src.services.ledger.book import Lot
 from src.services.ledger.model import ItemRef, Line, Transaction
@@ -73,6 +73,84 @@ def placed(operations: Operations, tx: Transaction, entry_id: str) -> List[Put]:
                     out.append(Put(names[-1], printing, row_stack(data), copies, row["at"], row["group"],
                                    ItemRef(kind="card", key=f"{printing[0]}/{printing[1]}", info=info)))
     return out
+
+
+@dataclass(frozen=True)
+class Given:
+    """A price that the import of an order gave to copies which were there before."""
+
+    file: str  # as it is called today
+    printing: Printing  # likewise
+    stack: Stack
+    label: str
+    copies: int  # so many got it
+    before: Dict[str, Any]
+    after: Dict[str, Any]
+    back: Optional[Cost]  # what the stack costs without it, with the copies that the order added. None: cannot be told
+
+
+def given(operations: Operations, tx: Transaction) -> List[Given]:
+    """Newest first, so that they can be taken back one after the other."""
+    rows, out = operations.list(limit=1_000_000), []
+    for row in rows:
+        if row["name"] != "import" or row["state"] != "done" or row["undone"] or row["undoes"] or not row["collection"] or row["result"].get("transaction_id") != tx.id:
+            continue
+        departures.read()
+        full = operations._full(row["id"])
+        for part in (full, *full["more"]):
+            names = _names(part["collection"], row["at"])
+            named = renames(rows, set(names))
+            for stack in part["stacks"]:
+                before, after, data = stack["before"], stack["after"], stack["card_data"]
+                if not before or not after or after["quantity"] < before["quantity"]:
+                    continue
+                item, where = ItemRef(kind="card", key=f"{data['card_id']}/{data['variant_id']}"), row_stack(data)
+                prices = {_price(tx, line) for line in tx.lines if line.item is not None and line.item.same_item(item) and fits(line.item, where)}
+                price = prices.pop() if len(prices) == 1 else 0.0
+                old, new, added = _cost(before), _cost(after), after["quantity"] - before["quantity"]
+                own = Cost(added, added * price) if price else Cost()
+                priced, total = new.priced - old.priced - own.priced, new.total - old.total - own.total
+                if new == old or price and not priced and abs(total) < 0.005:
+                    continue  # nothing, or only what was added
+                known = price or not added
+                other = price - (old.unit or 0.0)  # a price that was replaced makes the stack dearer or cheaper by this much per copy
+                changed = round((total - priced * price) / other) if price and old.priced and abs(other) > 0.000001 else 0
+                copies = max(1, priced + changed) if known else new.priced - old.priced or 1
+                out.append(Given(names[-1], printing_now((data["card_id"], data["variant_id"]), moment_of(row["at"]), named), where, data.get("name") or "",
+                                 copies, before, after, Cost(old.priced + own.priced, old.total + own.total) if known else None))
+    return out
+
+
+def _cost(values: Mapping[str, Any]) -> Cost:
+    return cost_from(values["quantity"], values.get("purchase_price"), values.get("priced_quantity"))
+
+
+def with_price(collection: Collection, one: Given) -> Optional[CollectionEntry]:
+    """The stack, if it still costs what the import made of it. Copies without a price can have come or gone since."""
+    entries = [entry for card in collection.cards if card.card_id == one.printing[0] for variant in card.variants if variant.variant_id == one.printing[1]
+               for entry in variant.entries if row_stack(entry.model_dump()) == one.stack]
+    if len(entries) != 1 or one.back is None:
+        return None
+    now, then = entry_cost(entries[0]), _cost(one.after)
+    return entries[0] if now.priced == then.priced and abs(now.total - then.total) < 0.005 else None
+
+
+def take_prices_back(collection: Collection, filename: str, prices: Iterable[Given], dates: bool) -> Tuple[int, List[str]]:
+    """Price and day of these copies as before the import. Returns how many copies, and in words what was changed since and stays.
+    ``dates``: also the day of a stack to which the order added copies, because these leave as well."""
+    done, stayed = 0, []
+    for one in prices:
+        if one.file != filename:
+            continue
+        entry = with_price(collection, one)
+        if entry is None or one.back is None:
+            stayed.append(f"{one.label}: the price of {one.copies} {'copy' if one.copies == 1 else 'copies'} was changed since, or cannot be told apart, so it stays.")
+            continue
+        set_cost(entry, one.back)
+        if (entry.purchase_date or None) == one.after.get("purchase_date") and (dates or one.after["quantity"] == one.before["quantity"]):
+            entry.purchase_date = one.before.get("purchase_date")
+        done += one.copies
+    return done, stayed
 
 
 def _names(file: str, at: str) -> List[str]:

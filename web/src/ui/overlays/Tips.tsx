@@ -15,6 +15,11 @@ export function Tips() {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const targetOf = (event: Event) => (event.target instanceof Element ? event.target.closest<HTMLElement>("[data-tip]") : null);
+    /** A card with a summary needs the words only for a finger. */
+    const wordsOf = (event: Event) => {
+      const element = targetOf(event);
+      return element?.matches(".summaries [data-card]") ? null : element;
+    };
     const show = (element: HTMLElement) => element.isConnected && setAt({ element, text: element.dataset.tip ?? "" });
     let held = false;
     let start: { x: number; y: number } | undefined; // of a finger that may be going to hold
@@ -50,13 +55,13 @@ export function Tips() {
       if (start && targetOf(event)) event.preventDefault(); // the phone's own menu for a held link
     };
     const over = (event: PointerEvent) => {
-      const element = targetOf(event);
+      const element = wordsOf(event);
       if (event.pointerType !== "mouse" || (element && event.relatedTarget instanceof Node && element.contains(event.relatedTarget))) return;
       hide();
       if (element) timer = setTimeout(() => show(element), WAIT_MS);
     };
     const focus = (event: FocusEvent) => {
-      const element = targetOf(event);
+      const element = wordsOf(event);
       if (element && event.target instanceof Element && event.target.matches(":focus-visible")) show(element); // of a tile, the link has the focus
     };
     const key = (event: KeyboardEvent) => event.key === "Escape" && hide();

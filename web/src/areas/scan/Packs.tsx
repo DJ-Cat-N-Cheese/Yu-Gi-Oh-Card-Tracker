@@ -7,9 +7,23 @@ import { type Pack, packName } from "./list";
 const PLAIN_UP_TO = 100;
 /** The height of each pack that was there, by look and width, so that the page keeps its length. */
 const heights = new Map<string, number>();
-/** Of the last pack that was measured: how high one card is, in a wall its part of the row. */
-const perCard = new Map<string, number>();
-const FIRST_GUESS = 60;
+/** Of the first pack that was measured: how many cards stand in a row, and how high a row is with the space below it. It stays, because a
+ * place above the screen that changes its height moves what is on it. */
+const rows = new Map<string, { columns: number; height: number; gap: number }>();
+const FIRST_GUESS = { columns: 1, height: 60, gap: 0 };
+
+function heightOf(count: number, at: string): number {
+  const { columns, height, gap } = rows.get(at) ?? FIRST_GUESS;
+  return Math.ceil(count / columns) * height - gap;
+}
+
+function measure(at: string, element: Element, height: number, count: number): void {
+  const wall = element.querySelector(".wall");
+  const style = wall && getComputedStyle(wall);
+  const columns = style ? style.gridTemplateColumns.split(" ").length : 1;
+  const gap = style ? parseFloat(style.rowGap) || 0 : 0;
+  rows.set(at, { columns, gap, height: (height + gap) / Math.ceil(count / columns) });
+}
 
 interface PacksProps {
   packs: readonly Pack[];
@@ -66,11 +80,12 @@ function Near({ name, look, count, first, onMeasured, children }: NearProps) {
       const height = entry!.contentRect.height;
       if (height === 0) return;
       heights.set(key, height);
-      if (!perCard.has(at)) onMeasured();
-      perCard.set(at, height / count);
+      if (rows.has(at)) return;
+      measure(at, entry!.target, height, count);
+      onMeasured();
     });
     observer.observe(place.current!);
     return () => observer.disconnect();
   }, [near, key, at, count, onMeasured]);
-  return <div ref={place} style={near ? undefined : { height: heights.get(key) ?? count * (perCard.get(at) ?? FIRST_GUESS) }}>{near && children()}</div>;
+  return <div ref={place} className="scan-pack-cards" style={near ? undefined : { height: heights.get(key) ?? heightOf(count, at) }}>{near && children()}</div>;
 }

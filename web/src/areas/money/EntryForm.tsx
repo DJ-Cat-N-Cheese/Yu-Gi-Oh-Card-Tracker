@@ -16,6 +16,7 @@ import { Segmented } from "../../ui/Segmented";
 import { useRate } from "../../ui/useRate";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
+import { useTellBusy } from "../../ui/useTellBusy";
 import { type EntryDetail, type EntryInput, useCorrect, useRecord } from "./data";
 import { Decision } from "./Decision";
 import { type EntryType, differences, type FormLine, inputOf, linesOf, momentsOf, newLine, standsForPaid, totalOf } from "./formLines";
@@ -109,11 +110,7 @@ function Fields({ id, type, now, platforms, sells, onBusy, onClose, onAgain }: {
   const change = entry ? correct : record;
   const [sent, setSent] = useState<EntryInput>();
   const { busy } = change;
-  const [wasBusy, setWasBusy] = useState(busy);
-  if (busy !== wasBusy) {
-    setWasBusy(busy);
-    onBusy(busy);
-  }
+  useTellBusy(busy, onBusy);
 
   const isBuy = type === "buy";
   const isSale = type === "sell";

@@ -75,7 +75,7 @@ def test_01_a_trade_is_not_a_move_even_if_the_new_card_looks_the_same(client, st
     [box] = scans(entry(1))
     answer = client.post(f"{BATCH}/batch", json={"operations": [
         {"op": "remove", "entry": at("Box")},
-        {"op": "add", "card_id": 1, "quantity": 1, "storage_location": "Shelf", "image_id": 1, **bought}]})
+        {"op": "add", "card_id": 1, "quantity": 1, "storage_location": "Shelf", "image_id": 1, "not_in_catalog": True, **bought}]})
     assert answer.status_code == 200
     assert store.get(box["scan_id"])["link"]["gone_at"]
 
@@ -780,7 +780,7 @@ def test_corrected_copies_join_equal_ones_and_wrong_numbers_are_refused(store, s
 def test_a_batch_corrects_a_printing(client, store, scans, env):  # noqa: F811
     [scan] = scans(entry(1, **BOUGHT))
     answer = client.post(f"{BATCH}/batch", json={"operations": [
-        {"op": "edit", "entry": at("Box"), "changes": {}, "printing": {"set_code": "SDK-001", "rarity": "Ultra Rare", "image_id": 1}}]})
+        {"op": "edit", "entry": at("Box"), "changes": {}, "printing": {"set_code": "SDK-001", "rarity": "Ultra Rare", "image_id": 1, "not_in_catalog": True}}]})
     assert answer.status_code == 200, answer.text
     assert ("SDK-001", "Box") in stacks_of(env.pm) and key_of(store, scan) == rows(env.pm)[0]
 

@@ -183,7 +183,12 @@ test("name, day and picture of a set are corrected on its page, and each step go
   await window.getByRole("button", { name: "Save" }).click();
   const shown = cover.locator("img").first(); // without a picture there are several, of its cards
   await expect(shown).toHaveAttribute("src", /^\/media\/own-sets\/[0-9a-f]{24}\.jpg$/);
-  await expect.poll(() => shown.evaluate((image) => (image as HTMLImageElement).naturalHeight)).toBe(400);
+  // The height of the file: what the picture itself says is smaller on a sharp screen, where it is not blown up.
+  await expect.poll(() => shown.evaluate(async (image: HTMLImageElement) => {
+    const file = Object.assign(new Image(), { src: image.currentSrc });
+    await file.decode();
+    return image.naturalHeight && [file.naturalHeight, Math.round(400 / image.naturalHeight * 10) / 10];
+  })).toEqual([400, await page.evaluate(() => devicePixelRatio > 1) ? 1.6 : 1]);
   await expectNoSidewaysScroll(page);
   await undoOf(page, `${nameOf(other)} has a new picture`);
   await expect(page.locator(`.sets-hero img[src*="own-sets"]`)).toHaveCount(0);
@@ -240,6 +245,13 @@ test("prices whose version just ended are loaded again without a word, and nothi
     // The first one names prices that the server no longer has.
     return route.fulfill({ response: now, json: { ...manifest, prices: { ...manifest.prices, version: "0".repeat(16) } } });
   });
+  // Another test may change the catalog just now. Then its version has ended too, and the page would need the answer that is held back.
+  await page.route("**/api/v1/app/catalog/*/*", async (route) => {
+    const response = await route.fetch();
+    if (response.status() !== 404) return route.fulfill({ response });
+    const { catalog } = (await (await page.request.get("/api/v1/app/manifest")).json()) as { catalog: { version: string } };
+    return route.fulfill({ response: await route.fetch({ url: route.request().url().replace(/catalog\/[^/]+/, `catalog/${catalog.version}`) }) });
+  });
   await page.goto(`/sets/${other}`);
   await asked.promise;
   const choice = page.getByRole("group", { name: "Show" });
@@ -289,14 +301,15 @@ test("a failed load can be tried again", async ({ page }) => {
   await expect(tiles(page)).toHaveCount(16);
 });
 
-test("the mouse resting on a card of a set shows it large", async ({ page }) => {
+test("the mouse resting on a card of a set shows it large, with what the owner has of it", async ({ page }) => {
   test.skip(isPhone(page), "a mouse");
   const { code } = await start(page);
   await page.goto(`/sets/${code}`);
   await wall(page).first().hover();
-  await expect(page.locator(".large-picture")).toHaveAttribute("src", /\/media\/cards\/\d+\?size=large/);
+  await expect(page.locator(".card-summary-picture img")).toHaveAttribute("src", /\/media\/cards\/\d+\?size=large/);
+  await expect(page.locator(".card-summary")).toContainText(/You (own|have no copy)/);
   await page.mouse.move(2, 2);
-  await expect(page.locator(".large-picture")).toHaveCount(0);
+  await expect(page.locator(".card-summary")).toHaveCount(0);
 });
 
 test("a set without a picture shows its rarest cards, and the import by link is one press away", async ({ page }) => {
@@ -315,3 +328,48 @@ test("a set without a picture shows its rarest cards, and the import by link is 
   await byLink.getByRole("button", { name: "Cancel" }).click();
   await expect(byLink).toBeHidden();
 });
+
+for (const place of ["wall", "page"] as const) {
+  test(`a picture that came too late shows without a reload: ${place}`, async ({ page }) => {
+    const { code } = await start(page);
+    // The clock stands still and only moves by `later`, so a slow computer does not bring the next question forward.
+    await page.clock.install({ time: new Date("2026-01-01T10:00:00") });
+    await page.clock.pauseAt(new Date("2026-01-01T10:01:00"));
+    let here = false, asked = 0;
+    await page.route(`**/media/sets/${code}*`, (route) => {
+      asked += 1;
+      return here
+        ? route.fulfill({ contentType: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='400'/>" })
+        : route.fulfill({ status: 404, body: "" });
+    });
+    await page.goto(place === "wall" ? "/sets" : `/sets/${code}`);
+    const cover = place === "wall" ? tile(page, nameOf(code)) : page.getByRole("main");
+    await expect(async () => {
+      await page.clock.runFor(20); // what the page does with a short delay
+      await expect(cover.locator(".sets-plain")).toBeVisible({ timeout: 500 });
+    }).toPass();
+    // Two pictures of the page can be this one. With the clock standing still no other question can come.
+    const settled = async () => {
+      for (let last = -1; last !== asked;) {
+        last = asked;
+        await page.waitForTimeout(500);
+      }
+      return asked;
+    };
+    const before = await settled();
+    await page.clock.runFor(1500);
+    expect(asked).toBe(before);
+    here = place === "wall"; // there after 2 seconds, or only at the next question
+    await page.clock.runFor(1000);
+    await expect.poll(() => asked).toBeGreaterThan(before);
+    if (place === "page") {
+      const second = await settled();
+      await page.clock.runFor(4000);
+      expect(asked).toBe(second);
+      await expect(cover.locator(".sets-plain")).toBeVisible();
+      here = true;
+      await page.clock.runFor(2000);
+    }
+    await expect(cover.locator(".sets-cover > img")).toBeVisible();
+  });
+}

@@ -18,7 +18,7 @@ test("a tile opens its page and back, with Tab reaching Back and nothing of the 
   await expect(page.locator(".grown")).toBeVisible();
   await expect(page.locator(`#content a[href="${address}"]`)).toHaveCount(0); // the list is not under it
   if (isPhone(page)) {
-    const back = page.getByRole("button", { name: "Back", exact: true });
+    const back = page.getByRole("button", { name: "Back to Collection", exact: true });
     await expect(page.locator("#content h1")).toBeFocused();
     for (let step = 0; step < 12 && !(await back.evaluate((button) => button === document.activeElement)); step++) await page.keyboard.press(browserName === "webkit" ? "Alt+Shift+Tab" : "Shift+Tab") /* Safari goes to buttons with Alt */;
     await expect(back).toBeFocused();
@@ -46,6 +46,8 @@ test("the quick search shows what was searched and opened last, until it is clea
   await cards(page).first().click();
   await expect(page).toHaveURL(/\/cards\/1024/); // before, it is the heading of the list
   const name = (await page.locator("#content h1").textContent())!;
+  // What remembers it is loaded once the page is quiet, a moment after the first one of a visit.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("openyugi-recent"))).toContain("1024");
   await open();
   const search = page.getByRole("combobox", { name: /Find a card/ });
   await search.fill("collection");

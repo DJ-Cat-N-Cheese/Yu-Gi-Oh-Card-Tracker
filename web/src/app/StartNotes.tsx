@@ -24,9 +24,16 @@ import { say } from "../ui/say";
 type KeptEdits = components["schemas"]["KeptEdits"];
 type KeptStack = components["schemas"]["KeptStack"];
 
+const WAITING_POLL_MS = 3000;
+/** Nobody can say yet what these edits are, but soon: they are neither saved nor discarded before that. */
+const isWaiting = ({ state }: KeptEdits) => state === "busy" || state === "not_opened";
+/** The file has another name while its edits are being saved. */
+const fileOf = (name: string) => name.replace(/(\.saving)?\.unsaved$/, "");
+
 const keptEditsQuery = queryOptions({
   queryKey: ["collections", "recovery"],
   queryFn: ({ signal }) => take(api.GET("/api/v1/recovery", { signal })),
+  refetchInterval: ({ state }) => (state.data?.files.some(isWaiting) ? WAITING_POLL_MS : false),
 });
 const backupQuery = queryOptions({
   queryKey: ["jobs", "backup"], // loaded again when a job has ended
@@ -37,23 +44,37 @@ const backupQuery = queryOptions({
 export default function StartNotes() {
   const [opened, setOpened] = useState<string>();
   const { data: kept } = useQuery(keptEditsQuery);
-  const one = kept?.files.find(({ name }) => name === opened);
+  const one = kept?.files.find(({ name }) => fileOf(name) === opened);
   return (
     <>
       <BackupNote />
       {kept?.files.map((file) => (
-        <div key={file.name} className="shell-note" role="status">
-          <Note kind="warn" action={<Button small onClick={() => setOpened(file.name)}>View</Button>}>{sentence(file)}</Note>
+        <div key={fileOf(file.name)} className="shell-note" role="status">
+          <Note kind="warn" action={isWaiting(file) ? <LookAgain small /> : <Button small onClick={() => setOpened(fileOf(file.name))}>View</Button>}>{sentence(file)}</Note>
         </div>
       ))}
-      {one && <KeptEditsDialog key={one.name} edits={one} onClose={() => setOpened(undefined)} />}
+      {one && <KeptEditsDialog key={opened} edits={one} onClose={() => setOpened(undefined)} />}
     </>
   );
 }
 
+function LookAgain({ small }: { small?: boolean }) {
+  const { refetch } = useQuery(keptEditsQuery);
+  const [busy, setBusy] = useState(false);
+  const look = async () => {
+    setBusy(true);
+    await refetch();
+    setBusy(false);
+  };
+  return <Button look={small ? undefined : "main"} small={small} busy={busy} onClick={() => void look()}>Try again</Button>;
+}
+
 function sentence({ name, collection, state, kept_at }: KeptEdits) {
   if (!collection) return <>The file {name} holds edits that were not saved, but it cannot be read.</>;
-  const which = <>Edits of <b>{collectionName(collection)}</b>{kept_at && ` made ${timeWords(kept_at)}`}</>;
+  const title = <b>{collectionName(collection)}</b>;
+  if (state === "busy") return <>The collection {title} is in use, so its unsaved edits cannot be shown yet. OpenYuGi keeps trying.</>;
+  if (state === "not_opened") return <>The unsaved edits of {title} cannot be opened right now. OpenYuGi keeps trying.</>;
+  const which = <>Edits of {title}{kept_at && ` made ${timeWords(kept_at)}`}</>;
   return state === "maybe_saved" ? <>{which} may already be saved: the last attempt did not finish.</> : <>{which} were not saved when OpenYuGi stopped.</>;
 }
 
@@ -93,12 +114,14 @@ interface Saving {
   overwrite: string | null;
 }
 
+const UNANSWERED: Saving = { maybe_saved: false, overwrite: null };
+
 function KeptEditsDialog({ edits, onClose }: { edits: KeptEdits; onClose: () => void }) {
   const client = useQueryClient();
   const path = { params: { path: { name: edits.name } } };
   const title = edits.collection ? `Edits of ${collectionName(edits.collection)}` : "Edits that cannot be read";
   const [question, setQuestion] = useState<Question>();
-  const [answers, setAnswers] = useState<Saving>({ maybe_saved: false, overwrite: null });
+  const [answers, setAnswers] = useState(UNANSWERED);
   const save = useChange({
     send: (body: Saving, once) => take(api.POST("/api/v1/recovery/{name}/restore", { ...path, body, headers: once })),
     refreshes: ["collections"],
@@ -107,10 +130,11 @@ function KeptEditsDialog({ edits, onClose }: { edits: KeptEdits; onClose: () => 
       else sayDone(client, "The edits are saved", saved);
       onClose();
     },
-    onNotSaved: ({ error }) => {
+    onNotSaved: ({ error, saved }, { maybe_saved }) => {
       const asked = error instanceof ApiError ? asks(error) : undefined;
-      if (asked) setQuestion(asked);
-      else void refresh(client, ["collections"]); // its name or state may be another one now
+      if (asked) return setQuestion(asked);
+      void refresh(client, ["collections"]); // its name or state may be another one now
+      if (maybe_saved && saved !== "unknown" && error instanceof ApiError && error.status === 503) askAnew();
     },
   });
   const discard = useChange({
@@ -120,8 +144,26 @@ function KeptEditsDialog({ edits, onClose }: { edits: KeptEdits; onClose: () => 
       say("The edits are discarded");
       onClose();
     },
+    onNotSaved: () => void refresh(client, ["collections"]),
   });
+  /** Another program had the collection: whether these edits are in it already is a new question. */
+  function askAnew() {
+    setAnswers(UNANSWERED);
+    setQuestion({ about: "maybe_saved" });
+    save.dismiss();
+  }
   const busy = save.busy || discard.busy;
+  const waits = isWaiting(edits) && !busy;
+  const [waited, setWaited] = useState(waits);
+  if (waited !== waits) {
+    setWaited(waits);
+    if (waits) { // "Try again" means to look again now, and what was asked before is asked anew
+      setQuestion(undefined);
+      setAnswers(UNANSWERED);
+      save.dismiss();
+      discard.dismiss();
+    }
+  }
   const run = (more: Partial<Saving>) => {
     const all = { ...answers, ...more };
     setAnswers(all);
@@ -150,15 +192,15 @@ function KeptEditsDialog({ edits, onClose }: { edits: KeptEdits; onClose: () => 
           </>
         ) : (
           <>
-            <Button look="danger" busy={discard.busy} disabled={save.busy} onClick={() => setQuestion({ about: "discard" })}>Discard</Button>
+            {!waits && <Button look="danger" busy={discard.busy} disabled={save.busy} onClick={() => setQuestion({ about: "discard" })}>Discard</Button>}
             <a className="btn" href={`/api/v1/recovery/${encodeURIComponent(edits.name)}/file`} download>Download</a>
-            {edits.state !== "damaged" && <Button look="main" busy={save.busy} disabled={discard.busy} onClick={startSaving}>Save them</Button>}
+            {waits ? <LookAgain /> : edits.state !== "damaged" && <Button look="main" busy={save.busy} disabled={discard.busy} onClick={startSaving}>Save them</Button>}
           </>
         )
       }
     >
       {question ? <div role="alert"><Asked question={question} /></div> : <p>{sentence(edits)}</p>}
-      {!question && !busy && <><NotSavedNote change={save} /><NotSavedNote change={discard} /></>}
+      {!question && !busy && !waits && <><NotSavedNote change={save} /><NotSavedNote change={discard} /></>}
       {edits.stacks.length > 0 && <List label="What the edits change">{edits.stacks.map((stack, index) => <StackRow key={index} stack={stack} />)}</List>}
       {edits.stack_count > edits.stacks.length && <p className="small">{(edits.stack_count - edits.stacks.length).toLocaleString("en-US")} more are in the download.</p>}
       {edits.other_changes && <p className="small">Storages or details of the collection were changed too.</p>}

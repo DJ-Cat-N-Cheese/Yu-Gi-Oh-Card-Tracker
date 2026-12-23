@@ -17,6 +17,7 @@ hand**.
 | TCGplayer product list | TCGCSV, one small file per set | Weekly | `data/sources/tcgplayer_products.json.gz` |
 | Set lists, regional codes, release dates | Yugipedia, one listing (about 18 requests) and the pages that changed | Daily; the first time some minutes, about 100 requests | `data/sources/yugipedia_sets.json.gz` |
 | New sets, cards, artworks and rarities | YGOPRODeck, one version question; the set list and one file per card database language only when the version changed. Yugipedia for changed names and stats, ten cards per request | Daily | `data/db/`, see [Catalog.md](Catalog.md) |
+| Pictures of sets | Yugipedia, one question for 50 sets, then up to 60 pictures a day, one at a time; the largest one that stands free is kept | Daily; for sets without a good picture again after 3 weeks | `data/sets/`, `data/sources/set_pictures.json` |
 | Ban lists: TCG, OCG, Goat, Genesys points | YGOPRODeck, three requests; Konami for the Genesys page and, only if the TCG list is new, for its date | Weekly | `data/banlists/` |
 | Values of cards and collections | nobody, works with the files above | After every change, at most once an hour, and once on a new day | `data/prices/`, see [Prices.md](Prices.md) |
 
@@ -32,6 +33,10 @@ that was missed cannot be fetched again: the files only exist for one day.
   `data/prices/raw/refused/`. If a price file keeps its smaller size on three days without a normal one in between, it is
   believed: that day and the two held back are recorded, marked with `smaller_than`. Until then `GET /api/v1/updates`
   shows it under the source as `smaller`.
+- **Refusals.** A source that refuses the app (401, 403) is left alone for 15 minutes, then an hour, then a day at a time. Once
+  in between the app still asks if a person wants something: with the two buttons for the pictures of sets, with the refresh of the card
+  database, and with the link of a card or set to import. What runs by itself waits, also a run that goes on after a restart. If it only says that it answers this kind of question to nobody, nothing else stops. Yugipedia makes no scaled
+  pictures for programs: the app asks for the original, at most 15 MB, scales it itself and keeps the result.
 - **Ban lists.** A new list is refused if it is empty or not understood, has fewer than 100 (TCG), 90 (OCG), 40 (Goat) or
   300 (Genesys) cards, or less than 80 % of the cards of the newest one, or if more than 10 % of the Genesys names are not
   in the card database. TCG and Goat need their date. No source gives one for OCG and Genesys: these lists are saved under
@@ -50,6 +55,11 @@ that was missed cannot be fetched again: the files only exist for one day.
   answering altogether, the app can hang when it is closed and has to be ended by force.
 - **One name and one spacing.** The first download of a card database, the set list and the pages of precon decks go through the same
   place as the daily jobs (`src/services/sources.py`), so they share the name, the pauses and a refusal.
+- **Structure and starter decks** and what is in each opened one are kept in `data/sources/decks.json`. They show at once,
+  also without a connection, and are asked for again in the background when somebody opens them after a week.
+- **A site that does not answer holds no page.** A missing picture is waited for 2.5 seconds; its download goes on, and for a minute
+  nothing new is asked of that site. The page asks again by itself, after 2 seconds, after 6 more
+  and then four times every 65.
 - **Pages fetched on request** (a deck from YGOPRODeck, a price page) use the same honest name. A site that
   refuses it is not asked again for a day, and the app says so.
 - **Currencies are never mixed.** Every file has one currency. Rates are kept by day; for a weekend the last rate

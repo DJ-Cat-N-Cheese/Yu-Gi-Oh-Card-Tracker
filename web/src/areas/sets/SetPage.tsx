@@ -23,8 +23,8 @@ import { SearchInput } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
 import type { ListFilter } from "../../ui/filters/FilterDialog";
 import { useFilters } from "../../ui/filters/useFilters";
+import { useFailedPictures } from "../../ui/failedPicture";
 import { Icon } from "../../ui/Icon";
-import { LargePicture } from "../../ui/LargePicture";
 import { Bone, LoadingWall } from "../../ui/Loading";
 import { MenuButton } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
@@ -34,6 +34,7 @@ import { VirtualWall } from "../../ui/Virtual";
 import { loadLater } from "../../ui/loadLater";
 import { reloadPage } from "../../ui/reloadPage";
 import type { SetTask } from "../../ui/SetWindows";
+import { CardSummaries } from "../../ui/summary/CardSummaries";
 import { Cover } from "./Cover";
 import { isSoon, rarestOf } from "./list";
 import { Owned } from "./Owned";
@@ -60,7 +61,7 @@ export function Component() {
       </Page>
     );
   }
-  if (!library) return <Page title="Set"><Bone className="sets-bone" /><LoadingWall label="Loading the set" /></Page>;
+  if (!library) return <Page title="Set"><Bone className="sets-bone" /><LoadingWall code label="Loading the set" /></Page>;
   const wanted = library.sets.findIndex((one) => one.id === code);
   const position = wanted >= 0 ? wanted : library.sets.findIndex((one) => one.code.toLowerCase() === code.toLowerCase());
   const set = library.sets[position];
@@ -78,7 +79,7 @@ function SetView({ state: { open, isOld, pricesError, retry }, library, set, pos
   const choices = usePreferences()?.cards;
   const navigate = useNavigate();
   const overview = useQuery(overviewQuery).data;
-  const [noPicture, setNoPicture] = useState(false);
+  const [lost, lose] = useFailedPictures();
   const [task, setTask] = useState<SetTask>();
   const { module: more, failed } = windows.useWindows(task !== undefined);
   const counts = open.from === "all" || (open.from === "open" && open.file !== null);
@@ -116,7 +117,7 @@ function SetView({ state: { open, isOld, pricesError, retry }, library, set, pos
       band={{
         className: "sets-hero",
         before: <>
-          {!noPicture && <img key={set.picture} className="sets-blur" src={setPicture(set.code, set.picture)} alt="" onError={() => setNoPicture(true)} />}
+          {set.picture && !lost.has(set.picture) && <img key={set.picture} className="sets-blur" src={set.picture} alt="" onError={() => lose(set.picture!)} />}
           <Cover set={set} rarest={rarestOf(library)} first />
         </>,
         below: (
@@ -166,7 +167,7 @@ function SetView({ state: { open, isOld, pricesError, retry }, library, set, pos
         </MenuButton>
       </div>
       {rows > 0 && (
-        <LargePicture>
+        <CardSummaries library={library}>
           <VirtualWall
             id={`set-${set.id}-${view}`}
             label={byCard ? "Cards" : "Printings"}
@@ -194,7 +195,7 @@ function SetView({ state: { open, isOld, pricesError, retry }, library, set, pos
               );
             }}
           />
-        </LargePicture>
+        </CardSummaries>
       )}
       {rows === 0 && (progress.cards === 0
         ? <Empty icon="cards" title="No card of this set is known yet" />

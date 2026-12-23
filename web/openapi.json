@@ -20946,6 +20946,18 @@
             "description": "Also if copies were sold or lost: those sales stay, their cost becomes unknown, and losses reported for this order go. Default: 409"
           },
           {
+            "name": "restore_prices",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Also take back the price and day that its import gave to copies which were there before. One that was changed since stays; `warnings` names it",
+              "default": false,
+              "title": "Restore Prices"
+            },
+            "description": "Also take back the price and day that its import gave to copies which were there before. One that was changed since stays; `warnings` names it"
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": false,
@@ -21640,7 +21652,7 @@
           "review"
         ],
         "summary": "List Review Items",
-        "description": "Oldest first, with the number of cards per question and source.",
+        "description": "Oldest first, with the number of cards per question and source. No card is `skipped` any more; those that were are `pending`.",
         "operationId": "list_review_items_api_v1_review_items_get",
         "security": [
           {
@@ -22120,8 +22132,9 @@
           "review"
         ],
         "summary": "Skip Review Item",
-        "description": "Later. The card is not saved until it is answered.",
+        "description": "Outdated: does nothing any more. The card stays open, and is not saved until it is answered.",
         "operationId": "skip_review_item_api_v1_review_items__item_id__skip_post",
+        "deprecated": true,
         "security": [
           {
             "HTTPBearer": []
@@ -22286,7 +22299,7 @@
           "review"
         ],
         "summary": "Reopen Review Item",
-        "description": "Ask about a skipped or discarded card again.",
+        "description": "Ask about a discarded card again.",
         "operationId": "reopen_review_item_api_v1_review_items__item_id__reopen_post",
         "security": [
           {
@@ -22521,7 +22534,7 @@
           "review"
         ],
         "summary": "Undo Review",
-        "description": "Take back an answer, a skip or a discard; with an `id` any step, as `/scan/session/undo` does.",
+        "description": "Take back an answer or a discard; with an `id` any step, as `/scan/session/undo` does.",
         "operationId": "undo_review_api_v1_review_undo_post",
         "security": [
           {
@@ -22684,7 +22697,7 @@
           "scan"
         ],
         "summary": "Change Session",
-        "description": "Change settings. Pausing turns the card that is still being read into a question.",
+        "description": "Change settings. Pausing turns the card that is still being read into a question. `second_look` needs the scope\n`admin`: it downloads a program and runs it.",
         "operationId": "change_session_api_v1_scan_session_patch",
         "security": [
           {
@@ -22814,6 +22827,140 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ScanCleared"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/second-look": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Get Second Look",
+        "description": "How the second look at hard cards is doing. It is switched with `second_look` in `PATCH /scan/session`.",
+        "operationId": "get_second_look_api_v1_scan_second_look_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecondLookOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Delete Second Look",
+        "description": "Switch it off and delete its files. It can be downloaded again.",
+        "operationId": "delete_second_look_api_v1_scan_second_look_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecondLookOut"
                 }
               }
             }
@@ -24367,7 +24514,7 @@
           "scan"
         ],
         "summary": "Get Item Frame",
-        "description": "The camera picture of a card, or the straightened card. Private: browsers must not store it.",
+        "description": "The camera picture of a card, the straightened card, or a small one of it for a row of a list. Private: browsers must not store it.",
         "operationId": "get_item_frame_api_v1_scan_items__item_id__frame_get",
         "security": [
           {
@@ -24392,7 +24539,8 @@
             "schema": {
               "enum": [
                 "camera",
-                "card"
+                "card",
+                "row"
               ],
               "type": "string",
               "default": "camera",
@@ -33826,6 +33974,12 @@
             "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
             "default": false
           },
+          "not_in_catalog": {
+            "type": "boolean",
+            "title": "Not In Catalog",
+            "description": "This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`",
+            "default": false
+          },
           "expected_quantity": {
             "anyOf": [
               {
@@ -34148,7 +34302,7 @@
             },
             "type": "array",
             "title": "Warnings",
-            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have"
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked"
           }
         },
         "type": "object",
@@ -34231,6 +34385,12 @@
             "type": "boolean",
             "title": "Exact Code",
             "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
+            "default": false
+          },
+          "not_in_catalog": {
+            "type": "boolean",
+            "title": "Not In Catalog",
+            "description": "This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`",
             "default": false
           },
           "expected_quantity": {
@@ -34749,6 +34909,18 @@
             "type": "integer",
             "title": "Queue",
             "description": "Pictures waiting to be read"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id",
+            "description": "The entry of this card, if there is one already"
           }
         },
         "type": "object",
@@ -34819,6 +34991,12 @@
             "title": "After",
             "description": "Seconds to wait for it",
             "default": 0.0
+          },
+          "lamp": {
+            "type": "boolean",
+            "title": "Lamp",
+            "description": "A lamp mirrors on the card, so its edition cannot be read: the lamp should move to the side",
+            "default": false
           },
           "undo_id": {
             "anyOf": [
@@ -34914,6 +35092,12 @@
             "type": "boolean",
             "title": "Exact Code",
             "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
+            "default": false
+          },
+          "not_in_catalog": {
+            "type": "boolean",
+            "title": "Not In Catalog",
+            "description": "This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`",
             "default": false
           },
           "expected_quantity": {
@@ -36608,6 +36792,12 @@
             "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
             "default": false
           },
+          "not_in_catalog": {
+            "type": "boolean",
+            "title": "Not In Catalog",
+            "description": "This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`",
+            "default": false
+          },
           "expected_quantity": {
             "anyOf": [
               {
@@ -37751,6 +37941,18 @@
             ],
             "title": "Picture",
             "description": "File name of the picture somebody chose for exactly this set, for `/media/own-sets`"
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover",
+            "description": "What shows this set under `/media/sets`: its code, or its id if it is not the main set of the code. Null: only another set of the code is known"
           },
           "source_name": {
             "anyOf": [
@@ -45305,6 +45507,16 @@
             "title": "Documents",
             "description": "Names of the PDFs, in the order of `GET /money/entries/{id}/documents/{number}`, counted from 0"
           },
+          "prices_given": {
+            "type": "integer",
+            "title": "Prices Given",
+            "description": "Purchases: copies that were in the collection before its import and still have the price it gave them; `DELETE /purchases/{id}?restore_prices=true` takes it back"
+          },
+          "prices_changed": {
+            "type": "integer",
+            "title": "Prices Changed",
+            "description": "Purchases: the same, but their price was changed since, so it stays"
+          },
           "used_by": {
             "items": {
               "$ref": "#/components/schemas/UseOut"
@@ -45372,6 +45584,8 @@
           "line_list",
           "collections",
           "documents",
+          "prices_given",
+          "prices_changed",
           "used_by",
           "taken_from"
         ],
@@ -46914,6 +47128,75 @@
         "title": "FirstItem",
         "description": "What the row shows a picture and a name of."
       },
+      "FittingPrinting": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "null: has to be said"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition",
+            "description": "null: has to be said"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "rarity",
+          "image_id",
+          "variant_id",
+          "language",
+          "first_edition"
+        ],
+        "title": "FittingPrinting",
+        "description": "The one printing that goes with everything that was read. Not chosen: a person agrees by answering with it."
+      },
       "FixedCard": {
         "properties": {
           "item": {
@@ -48175,7 +48458,7 @@
               }
             ],
             "title": "Scans To Check",
-            "description": "Cards of Review without an answer, scanned and imported, without the skipped ones"
+            "description": "Cards of Review without an answer, scanned and imported"
           },
           "openings": {
             "anyOf": [
@@ -48701,6 +48984,9 @@
           "preview": {
             "$ref": "#/components/schemas/PreviewOut"
           },
+          "present": {
+            "$ref": "#/components/schemas/PresentOut"
+          },
           "new_storages": {
             "items": {
               "type": "string"
@@ -48789,6 +49075,7 @@
           "saves",
           "money",
           "preview",
+          "present",
           "new_storages",
           "warnings",
           "ignored_lines",
@@ -49768,16 +50055,19 @@
               }
             ],
             "title": "Collection",
-            "description": "Null if the file cannot be read"
+            "description": "Null if the file is damaged"
           },
           "state": {
             "type": "string",
             "enum": [
               "not_saved",
               "maybe_saved",
+              "busy",
+              "not_opened",
               "damaged"
             ],
-            "title": "State"
+            "title": "State",
+            "description": "busy: the collection is in use elsewhere. not_opened: the disk refuses the file. Both pass: ask again later"
           },
           "kept_at": {
             "anyOf": [
@@ -53395,7 +53685,7 @@
             },
             "type": "array",
             "title": "Warnings",
-            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have"
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked"
           }
         },
         "type": "object",
@@ -54199,6 +54489,14 @@
             "type": "array",
             "title": "Changed",
             "description": "Those of them that were changed since the merge; then ``delete-sources`` refuses"
+          },
+          "back": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Back",
+            "description": "Old collections that ``restore-sources`` can bring back, because deleting them or bringing them back was interrupted"
           }
         },
         "type": "object",
@@ -54206,7 +54504,8 @@
           "merge_id",
           "file",
           "left",
-          "changed"
+          "changed",
+          "back"
         ],
         "title": "OpenMerge"
       },
@@ -55599,7 +55898,7 @@
               }
             ],
             "title": "Again",
-            "description": "Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Its costs are never recorded twice"
+            "description": "Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Or for one with `duplicate_day` that is another order after all. Its costs are never recorded twice"
           },
           "arrived": {
             "anyOf": [
@@ -56281,6 +56580,28 @@
           "moments": {
             "$ref": "#/components/schemas/Moments"
           },
+          "duplicate_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duplicate Day"
+          },
+          "known_again": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Known Again"
+          },
           "new_dates": {
             "additionalProperties": {
               "type": "string"
@@ -56311,6 +56632,8 @@
           "unclear",
           "duplicate_of",
           "moments",
+          "duplicate_day",
+          "known_again",
           "new_dates"
         ],
         "title": "OrderOut"
@@ -57293,6 +57616,107 @@
         ],
         "title": "PictureStored"
       },
+      "PlaceChoice": {
+        "properties": {
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position",
+            "description": "The slot, '': without one. null: any"
+          },
+          "copies": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copies"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PlaceChoice",
+        "description": "One of `choose` or `others`; `copies` may stay in it."
+      },
+      "PlaceChosen": {
+        "properties": {
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          }
+        },
+        "type": "object",
+        "required": [
+          "storage",
+          "position"
+        ],
+        "title": "PlaceChosen"
+      },
+      "PlaceOut": {
+        "properties": {
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "storage",
+          "copies"
+        ],
+        "title": "PlaceOut"
+      },
       "Play": {
         "properties": {
           "action": {
@@ -57857,6 +58281,45 @@
           "new_prefix"
         ],
         "title": "PrefixRename"
+      },
+      "PresentOut": {
+        "properties": {
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "found": {
+            "type": "integer",
+            "title": "Found"
+          },
+          "unpriced": {
+            "type": "integer",
+            "title": "Unpriced"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "replaces": {
+            "type": "integer",
+            "title": "Replaces"
+          },
+          "unclear": {
+            "type": "integer",
+            "title": "Unclear"
+          }
+        },
+        "type": "object",
+        "required": [
+          "copies",
+          "found",
+          "unpriced",
+          "rows",
+          "replaces",
+          "unclear"
+        ],
+        "title": "PresentOut",
+        "description": "Cards of an order that the collection has already: perhaps the same ones, and then only their price is missing."
       },
       "PreviewOut": {
         "properties": {
@@ -58930,6 +59393,12 @@
             "type": "boolean",
             "title": "Exact Code",
             "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
+            "default": false
+          },
+          "not_in_catalog": {
+            "type": "boolean",
+            "title": "Not In Catalog",
+            "description": "This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`",
             "default": false
           }
         },
@@ -60213,6 +60682,16 @@
           "price_points_removed": {
             "type": "integer",
             "title": "Price Points Removed"
+          },
+          "prices_restored": {
+            "type": "integer",
+            "title": "Prices Restored",
+            "description": "Copies that cost again what they cost before the import"
+          },
+          "prices_kept": {
+            "type": "integer",
+            "title": "Prices Kept",
+            "description": "Copies that were there before the import and keep the price it gave them"
           }
         },
         "type": "object",
@@ -60221,7 +60700,9 @@
           "deleted",
           "cards_removed",
           "kept_cards",
-          "price_points_removed"
+          "price_points_removed",
+          "prices_restored",
+          "prices_kept"
         ],
         "title": "PurchaseDeleted"
       },
@@ -63809,10 +64290,16 @@
             "type": "integer",
             "title": "Revision"
           },
+          "person_revision": {
+            "type": "integer",
+            "title": "Person Revision",
+            "description": "The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken",
+            "default": 0
+          },
           "order": {
             "type": "integer",
             "title": "Order",
-            "description": "Scan order"
+            "description": "In the order the cards were put down"
           },
           "created_at": {
             "type": "string",
@@ -64001,6 +64488,17 @@
             "title": "Open",
             "description": "Everything that is not certain"
           },
+          "fits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FittingPrinting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A proposal while something is open"
+          },
           "for_all": {
             "items": {
               "type": "string",
@@ -64059,7 +64557,8 @@
           },
           "skipped": {
             "type": "boolean",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always false"
           },
           "frame_url": {
             "anyOf": [
@@ -64438,10 +64937,16 @@
             "type": "integer",
             "title": "Revision"
           },
+          "person_revision": {
+            "type": "integer",
+            "title": "Person Revision",
+            "description": "The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken",
+            "default": 0
+          },
           "order": {
             "type": "integer",
             "title": "Order",
-            "description": "Scan order"
+            "description": "In the order the cards were put down"
           },
           "created_at": {
             "type": "string",
@@ -64630,6 +65135,17 @@
             "title": "Open",
             "description": "Everything that is not certain"
           },
+          "fits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FittingPrinting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A proposal while something is open"
+          },
           "for_all": {
             "items": {
               "type": "string",
@@ -64688,7 +65204,8 @@
           },
           "skipped": {
             "type": "boolean",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always false"
           },
           "frame_url": {
             "anyOf": [
@@ -64923,7 +65440,8 @@
           },
           "skipped": {
             "type": "integer",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always 0: a card that was skipped waits like the others"
           },
           "by_question": {
             "additionalProperties": {
@@ -65275,6 +65793,51 @@
               }
             ],
             "title": "Cancelled"
+          },
+          "there": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "There",
+            "description": "Of an order whose cards are partly in the collection already: so many copies of this row are there and only get price and date; the others are added. null: as `mode` says (add: none, prices_only: all)"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlaceChoice"
+                },
+                "type": "array",
+                "maxItems": 20,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place",
+            "description": "Which of the copies that have a price are meant, if `choose` or `others` names several: the entries of these, the first one's copies first. Or the name of one storage, '': those in none"
+          },
+          "place_too": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlaceChoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One more place, after those that `place` named"
           },
           "refunded": {
             "anyOf": [
@@ -66019,6 +66582,68 @@
             ],
             "title": "Comment"
           },
+          "there": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "There"
+          },
+          "found": {
+            "type": "integer",
+            "title": "Found"
+          },
+          "unpriced": {
+            "type": "integer",
+            "title": "Unpriced"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/PlaceOut"
+            },
+            "type": "array",
+            "title": "Places"
+          },
+          "choose": {
+            "items": {
+              "$ref": "#/components/schemas/SpotOut"
+            },
+            "type": "array",
+            "title": "Choose"
+          },
+          "others": {
+            "items": {
+              "$ref": "#/components/schemas/SpotOut"
+            },
+            "type": "array",
+            "title": "Others"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlaceChosen"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          },
+          "similar": {
+            "type": "integer",
+            "title": "Similar"
+          },
+          "added_copies": {
+            "type": "integer",
+            "title": "Added Copies"
+          },
           "before_quantity": {
             "anyOf": [
               {
@@ -66125,6 +66750,15 @@
           "scanned_at",
           "purchase_date",
           "comment",
+          "there",
+          "found",
+          "unpriced",
+          "places",
+          "choose",
+          "others",
+          "place",
+          "similar",
+          "added_copies",
           "before_quantity",
           "after_quantity",
           "was",
@@ -67130,7 +67764,7 @@
             },
             "type": "array",
             "title": "Warnings",
-            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have"
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked"
           },
           "already_committed": {
             "type": "boolean",
@@ -67232,11 +67866,12 @@
           "needs_review": {
             "type": "integer",
             "title": "Needs Review",
-            "description": "Open questions, without the skipped ones"
+            "description": "Open questions"
           },
           "skipped": {
             "type": "integer",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always 0: a card that was skipped waits like the others"
           },
           "ready": {
             "type": "integer",
@@ -67665,10 +68300,16 @@
             "type": "integer",
             "title": "Revision"
           },
+          "person_revision": {
+            "type": "integer",
+            "title": "Person Revision",
+            "description": "The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken",
+            "default": 0
+          },
           "order": {
             "type": "integer",
             "title": "Order",
-            "description": "Scan order"
+            "description": "In the order the cards were put down"
           },
           "created_at": {
             "type": "string",
@@ -67857,6 +68498,17 @@
             "title": "Open",
             "description": "Everything that is not certain"
           },
+          "fits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FittingPrinting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A proposal while something is open"
+          },
           "for_all": {
             "items": {
               "type": "string",
@@ -67915,7 +68567,8 @@
           },
           "skipped": {
             "type": "boolean",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always false"
           },
           "frame_url": {
             "anyOf": [
@@ -68079,9 +68732,11 @@
             "type": "string",
             "enum": [
               "change",
-              "remove"
+              "remove",
+              "take_again"
             ],
-            "title": "Action"
+            "title": "Action",
+            "description": "take_again: removed, and the card may still lie there: the next picture of it is a new card"
           },
           "items": {
             "items": {
@@ -68712,7 +69367,9 @@
                 "type": "null"
               }
             ],
-            "title": "Stack Mode"
+            "title": "Stack Mode",
+            "description": "Does nothing any more: cards on a stack and cards laid down one by one are told apart by themselves",
+            "deprecated": true
           },
           "sound": {
             "anyOf": [
@@ -68804,6 +69461,18 @@
             ],
             "title": "Reader",
             "description": "The text reader. automatic: the best one of this computer"
+          },
+          "second_look": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Second Look",
+            "description": "A small language model on this computer reads a set code or an edition that stayed open. Switching it on downloads it if it is missing, switching it off ends that; see `GET /scan/second-look`"
           },
           "result_ms": {
             "anyOf": [
@@ -68993,10 +69662,6 @@
             "type": "boolean",
             "title": "Hands Free"
           },
-          "stack_mode": {
-            "type": "boolean",
-            "title": "Stack Mode"
-          },
           "sound": {
             "type": "boolean",
             "title": "Sound"
@@ -69041,6 +69706,11 @@
             "title": "Reader",
             "description": "The text reader. automatic: the best one of this computer"
           },
+          "second_look": {
+            "type": "boolean",
+            "title": "Second Look",
+            "description": "A small language model on this computer reads a set code or an edition that stayed open. Switching it on downloads it if it is missing, switching it off ends that; see `GET /scan/second-look`"
+          },
           "result_ms": {
             "type": "integer",
             "title": "Result Ms",
@@ -69063,7 +69733,6 @@
           "auto_slot",
           "paused",
           "hands_free",
-          "stack_mode",
           "sound",
           "vibration",
           "rotation",
@@ -69071,6 +69740,7 @@
           "keep_camera_pictures",
           "reading_paused",
           "reader",
+          "second_look",
           "result_ms",
           "not_from"
         ],
@@ -69735,6 +70405,72 @@
           "id"
         ],
         "title": "SealedProduct"
+      },
+      "SecondLookOut": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "off",
+              "missing",
+              "downloading",
+              "ready",
+              "loading",
+              "paused",
+              "unavailable"
+            ],
+            "title": "State",
+            "description": "missing: switched on, but not downloaded; send `second_look: true` again. paused: it failed and is tried again. unavailable: not for this computer"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message",
+            "description": "Why, in words"
+          },
+          "done_bytes": {
+            "type": "integer",
+            "title": "Done Bytes",
+            "description": "Of the download, while it runs"
+          },
+          "download_bytes": {
+            "type": "integer",
+            "title": "Download Bytes",
+            "description": "Size of the whole download; about as much stays on the disk"
+          },
+          "memory_bytes": {
+            "type": "integer",
+            "title": "Memory Bytes",
+            "description": "About what it needs while it is loaded. Given back after some minutes without a question"
+          },
+          "downloaded": {
+            "type": "boolean",
+            "title": "Downloaded",
+            "description": "Completely: it can be switched on without a download"
+          },
+          "on_disk": {
+            "type": "boolean",
+            "title": "On Disk",
+            "description": "Something of it is on the disk and can be deleted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "done_bytes",
+          "download_bytes",
+          "memory_bytes",
+          "downloaded",
+          "on_disk"
+        ],
+        "title": "SecondLookOut",
+        "description": "The small language model that reads a set code or an edition the scanner left open."
       },
       "SeenRevision": {
         "properties": {
@@ -71220,6 +71956,43 @@
           "player"
         ],
         "title": "SpawnToken"
+      },
+      "SpotOut": {
+        "properties": {
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          }
+        },
+        "type": "object",
+        "required": [
+          "storage",
+          "copies",
+          "position"
+        ],
+        "title": "SpotOut"
       },
       "StackChoice": {
         "properties": {

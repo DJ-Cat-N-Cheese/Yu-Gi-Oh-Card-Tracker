@@ -10,17 +10,20 @@ import { type Sharing, useSharing } from "../../data/useSharing";
 import { closeMessage, isOpen, say } from "../../ui/say";
 import { Capturer, type CaptureMeta, type CaptureState, type Heard, NOTHING_YET } from "./capture";
 import { placeOfNewCard, useLeaving, useSettings } from "./data";
-import type { Outline } from "./follow";
-import { Frames, pictureOf, type Plane, planeOf } from "./frames";
-import { cameraLine, type Doing, isSameAgain, type Line } from "./line";
+import { GUIDE, type Outline, type Point } from "./follow";
+import { Frames, inCamera, onPlane, pictureOf, type Plane, planeOf } from "./frames";
+import { cameraLine, type Doing, isSameAgain, lampHint, type Line } from "./line";
+import { laying } from "./laying";
 import { mayPass, outbox, send, setScanning } from "./sending";
 import { signals } from "../../ui/signals";
-import { type Camera, useCamera } from "../../ui/useCamera";
+import { aimCamera, type Camera, useCamera } from "../../ui/useCamera";
 
 const EVERY_MS = 66;
+const LIT_MS = 1500;
+/** Set code, text and edition line of a card in its frame: light and focus are measured there. */
+const SMALL_PRINT: Point = [(GUIDE[0][0] + GUIDE[1][0]) / 2, GUIDE[0][1] + 0.85 * (GUIDE[3][1] - GUIDE[0][1])];
 
 const ask = (id: string): Promise<Heard> => take(api.GET("/api/v1/scan/captures/{capture_id}", { params: { path: { capture_id: id } } }));
-const PAGE = `${newKey().slice(0, 8)}.`;
 
 /** One message for all cards that got no picture of use, until somebody closes it. */
 let missed = { count: 0, message: -1 };
@@ -37,6 +40,8 @@ export interface Scanner {
   line: Line;
   /** The card that was read last, for as long as it is news. */
   latest: Item | undefined;
+  /** Said while a lamp mirrors on the card and hides its edition. */
+  hint: string | undefined;
   /** A card lies there that is not in the list yet, so "One more" would add the card before it. */
   unknown: boolean;
   /** Changes with every card, so that its frame lights up once. */
@@ -50,6 +55,10 @@ export interface Scanner {
   sendingFiles: boolean;
   act: (doing: Doing) => void;
   pause: (paused: boolean) => void;
+  /** A line turned out to be the card of this other line, which lights up. */
+  joined: { id: string; at: number } | undefined;
+  /** This card is to be taken once more: also the one that still lies there. */
+  again: (item: Item) => void;
   recording: Recording;
   sharing: Sharing;
 }
@@ -67,7 +76,14 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   const { mark } = recording;
   const [capturer] = useState(() => new Capturer({
     mark,
-    outbox, ask, mayPass, place: () => placeOfNewCard(client), newId: newKey, device: DEVICE, page: PAGE, onChange: setCapture,
+    isRead: () => client.getQueryData(sessionQuery.queryKey)?.settings.reading_paused !== true,
+    outbox, ask, mayPass, place: () => placeOfNewCard(client), newId: newKey, device: DEVICE, onChange: setCapture,
+    // Of its own each time the page opens: its counters begin again, and the name of an earlier card must not come back.
+    page: `${newKey().slice(0, 8)}.`,
+    onTaken: (placement, picture) => {
+      laying.add(placement, picture);
+      signals.give("recognised");
+    },
     onMissed: () => {
       sayMissed();
       signals.give("unreadable");
@@ -76,6 +92,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   const [problem, setProblem] = useState<{ reason: string; placement: number }>();
   const [latestId, setLatestId] = useState<string>();
   const [unknown, setUnknown] = useState(false);
+  const [joined, setJoined] = useState<Scanner["joined"]>();
   const [flash, setFlash] = useState<Scanner["flash"]>();
   const [plane, setPlane] = useState<Plane>();
   const [sendingFiles, setSendingFiles] = useState(false);
@@ -100,12 +117,12 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   const light = useCallback((kind: "seen" | "good" | "question") => setFlash((old) => ({ kind, id: (old?.id ?? 0) + 1 })), []);
 
   useScanNews(({ type, data }) => {
-    const news = data as Partial<Heard> & { id?: string; state?: string; reason?: string | null; accepted?: boolean; unread?: boolean; item_id?: string | null };
+    const news = data as Partial<Heard> & { id?: string; state?: string; reason?: string | null; accepted?: boolean; unread?: boolean; item_id?: string | null; into?: string };
     if (type === "capture.done" || (type === "capture.failed" && news.unread)) {
       const isThis = capturer.isOfThis(news.capture_id!);
       capturer.heard({
         capture_id: news.capture_id!, state: type === "capture.done" ? "done" : "unread", more: news.more ?? false, after: news.after ?? 0,
-        accepted: news.accepted ?? true, reason: news.reason ?? null, item_id: news.item_id ?? null,
+        accepted: news.accepted ?? true, reason: news.reason ?? null, item_id: news.item_id ?? null, lamp: news.lamp ?? false,
       });
       if (!isThis) return; // about a card that is gone: if it got lost, that is said
       if (news.item_id || news.reason === "no_card") setUnknown(false);
@@ -117,6 +134,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
         signals.give("unreadable");
       }
     }
+    if (type === "item.removed" && news.into) setJoined({ id: news.into, at: Date.now() });
     if (type === "item.changed" && news.id && news.state) tell(news.id, news.state);
   });
 
@@ -127,7 +145,8 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
     setLatestId(id);
     if (state === "reading" || !looking) return;
     light(state !== "needs_review" ? "good" : "question");
-    signals.give(state !== "needs_review" ? "recognised" : "question");
+    // Its picture was heard already. A second sound only asks for something about the card that still lies there.
+    if (state === "needs_review" && id === capture.item) signals.give("question");
   }
 
   // A card is news for a moment; one that is still being read, until it is read.
@@ -139,6 +158,12 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
     const timer = setTimeout(() => setLatestId((id) => (id === latestId ? undefined : id)), shownMs);
     return () => clearTimeout(timer);
   }, [latestId, settled, shownMs]);
+
+  useEffect(() => {
+    if (!joined) return;
+    const timer = setTimeout(() => setJoined(undefined), LIT_MS);
+    return () => clearTimeout(timer);
+  }, [joined]);
 
   useEffect(() => {
     if (!settings) return;
@@ -173,6 +198,11 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
     const timer = setInterval(() => look(frames), EVERY_MS);
     return () => clearInterval(timer);
   }, [looking, video]);
+
+  const { device: opened } = camera;
+  useEffect(() => {
+    if (running && opened !== undefined && plane && video.current) void aimCamera(video.current, ...inCamera(plane, rotation, onPlane(plane, SMALL_PRINT)));
+  }, [opened, plane, rotation, running, video]);
 
   const holdCamera = useCallback(async (takeOver: boolean) => {
     try {
@@ -234,8 +264,12 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
 
   const line = cameraLine({ camera: camera.status, capture, session, problem: problem?.placement === capture.placement ? problem.reason : undefined, latest });
   return {
-    recording, sharing, camera, line, latest, unknown: unknown && looking, flash, plane, start, pause, sendFiles, sendingFiles,
+    recording, sharing, camera, line, latest, hint: looking ? lampHint(capture, items) : undefined, unknown: unknown && looking, joined, flash, plane, start, pause, sendFiles, sendingFiles,
     takePicture: () => capturer.press(),
+    again: (item) => {
+      if (looking && item.id === capture.item) capturer.restart();
+      else say("Lay the card down once more");
+    },
     onOutline: useCallback((listener) => {
       outlines.current.add(listener);
       return () => void outlines.current.delete(listener);

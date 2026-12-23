@@ -49,7 +49,7 @@ def test_nothing_waits(home):
 
 
 def test_what_waits_and_what_was_spent(home, world):  # noqa: F811
-    home.patch("scanning", Fake(scan_session=Fake(counts=lambda: {"needs_review": 2, "skipped": 5})))
+    home.patch("scanning", Fake(scan_session=Fake(counts=lambda: {"needs_review": 2, "skipped": 0})))
     product = world.product(packs=24, cards=9)
     world.stock(product, 1)
     world.start(product)

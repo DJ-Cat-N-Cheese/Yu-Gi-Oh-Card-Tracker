@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date as date_type
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.services.exchange_rates import Rate, exchange_rates
 from src.services.ledger.money import BASE_CURRENCY
@@ -61,6 +61,11 @@ class OrderAmount(_Stored):
     note: str = ""
 
 
+class Place(_Stored):
+    storage: Optional[str] = None  # None: in no storage
+    position: Optional[str] = None  # the slot, "": without one. None: whatever the slot
+
+
 class Row(_Stored):
     id: int
     kind: RowKind
@@ -100,11 +105,19 @@ class Row(_Stored):
     cancelled: int = 0
     refunded: Optional[int] = None  # money back for this row, also for copies that were kept
     refunded_on: Optional[str] = None  # None: the day of the order
+    place: Optional[List[Place]] = None  # which of the copies that have a price are meant: first those of the first place
+    # Of the copies that came, how many are in the collection already: they get price and date, the others are added.
+    there: Optional[int] = None  # None: as ``Options.mode`` says, all or none
     was: Optional[Ordered] = None
     added: bool = False  # by hand, because it came in addition; the document does not name it
     note: str = ""  # why it is different, was not sent or was added
     saved: Optional[str] = None  # the operation that saved it
     original: Dict[str, Any] = Field(default_factory=dict)  # values before the owner changed them
+
+    @field_validator("place", mode="before")
+    @classmethod
+    def _places(cls, value: Any) -> Any:
+        return [Place(storage=value or None)] if isinstance(value, str) else value  # drafts from before several could be named
 
     @property
     def lost(self) -> int:
@@ -113,6 +126,11 @@ class Row(_Stored):
     @property
     def arrived(self) -> int:
         return self.quantity - self.lost
+
+    def part(self, copies: int, after: int = 0) -> "Row":
+        """The same row with only so many copies, all of which came. If its price covers only some, the part before (``after`` copies) has them first."""
+        priced = None if self.priced_quantity is None else min(max(self.priced_quantity - after, 0), copies)
+        return self.model_copy(update={"quantity": copies, "missing": 0, "not_sent": 0, "cancelled": 0, "priced_quantity": priced})
 
     @property
     def line_amount(self) -> Optional[int]:

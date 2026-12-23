@@ -54,7 +54,7 @@ class Checked:
     def scan(self) -> None:
         self.count += 1
         unclear = self.random.random() < 0.5
-        self.do(lambda: self.scanner.scan(shows(seen(f"card{self.count}", **(dict(reason="rarity", rarity=value(None)) if unclear else {})))))
+        self.do(lambda: self.scanner.scan(shows(seen(f"card{self.count}", **(dict(reason="rarity", rarity=value(None)) if unclear else {}))), began="laid"))
 
     def edit(self) -> None:
         if cards := self.choose("ready", "needs_review"):
@@ -104,7 +104,7 @@ class Checked:
             if card.edited or not card.id.startswith("card"):
                 return
             fields = ("state", "rarity")
-            self.scanner.scan(shows(seen(card.id)))
+            self.scanner.scan(shows(seen(card.id)), began="laid")
             now = dict(zip(SHOWN, self.cards()[card.id] or ()))
             for step in self.steps.values():  # what the scanner found out counts for the earlier steps too
                 if card.id in step:

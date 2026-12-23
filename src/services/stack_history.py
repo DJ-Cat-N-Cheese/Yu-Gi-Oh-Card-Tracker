@@ -65,6 +65,9 @@ class FileNames:
     def at(self, moment: datetime) -> Optional[str]:
         return next((name for since, name in reversed(self._all()) if since <= moment), None)
 
+    def now(self) -> Optional[str]:
+        return self._all()[-1][1]
+
     def every(self) -> Set[str]:
         return {name for _, name in self._all() if name}
 

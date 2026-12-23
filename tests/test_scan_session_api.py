@@ -55,7 +55,7 @@ def send(client, picture=None, name="p1", **meta):
 def test_from_picture_to_collection(app):
     app.scanner.engine.answers = [shows(seen("a")), shows(seen("b", reason="rarity", rarity=value(None, options=("Common",))))]
     answer = send(app.client, placement="1", covered=0.4, at=1.5)
-    assert (answer.status_code, answer.json()) == (202, {"accepted": True, "reason": None, "queue": 1})
+    assert (answer.status_code, answer.json()) == (202, {"accepted": True, "reason": None, "queue": 1, "item_id": None})
     send(app.client, name="p2")
     app.scanner.work()
     meta = app.scanner.engine.metas[0]
@@ -217,7 +217,7 @@ def test_the_edition_is_one_question_for_the_session(app):
 
 def test_correcting_and_removing(app):
     for name in "ab":
-        app.scanner.scan(shows(seen(name)))
+        app.scanner.scan(shows(seen(name)), began="laid")
     printings = app.client.get(f"{API}/scan/printings?card_id=2").json()["printings"]
     other = {"printing_id": printings[0]["id"], "card_id": 2, "revision": 1}
     german = app.client.patch(f"{API}/scan/items/b", json={**other, "language": "de"}).json()
@@ -251,7 +251,8 @@ def test_review_steps(app):
     for name in "abc":
         app.scanner.scan(shows(seen(name, reason="rarity", rarity=value(None))))
     review = f"{API}/review"
-    assert app.client.post(f"{review}/items/a/skip").json()["status"] == "skipped"
+    assert app.client.post(f"{review}/items/a/skip").json()["status"] == "pending"  # outdated: the card stays open
+    assert app.client.post(f"{review}/items/a/discard", json={"revision": now(app, "a")[0]["revision"]}).json()["status"] == "discarded"
     assert app.client.post(f"{review}/items/b/discard", json={"revision": now(app, "b")[0]["revision"]}).json()["status"] == "discarded"
     assert app.client.post(f"{review}/items/b/reopen").json()["status"] == "pending"
     assert app.client.get(f"{review}/groups").json()["groups"][0]["quantity"] == 2
@@ -260,7 +261,7 @@ def test_review_steps(app):
     assert app.client.post(f"{review}/batch", json={"action": "accept_confident"}).json()["changed"] == 0
     assert app.client.post(f"{review}/undo", json={}).json()["scope"] == "review"
     assert app.client.get(f"{review}/items?state=all").json()["by_question"] == {"rarity": 3}
-    assert app.client.delete(f"{review}/frames?completed=true").json() == {"deleted": 0}
+    assert app.client.delete(f"{review}/frames?completed=true").json() == {"deleted": 1}
     assert app.client.delete(f"{review}/frames").status_code == 422
 
 
@@ -321,10 +322,16 @@ def test_an_answer_never_counts_for_a_card_that_was_not_seen(app):
     for route, body in (("resolve", {"rarity": "Common"}), ("discard", {})):
         url = f"{API}/review/items/b/{route}"
         assert app.client.post(url, json=body).status_code == 422  # the revision is not optional
-        assert app.client.post(url, json={**body, "revision": 1}).status_code == 409
+        assert app.client.post(url, json={**body, "revision": 99}).status_code == 409
     for body in ({"action": "remove"}, {"action": "change", "storage": "Box"}):
         assert app.client.post(f"{API}/scan/items/batch", json={**body, "items": group["items"]}).status_code == 409
     assert app.scanner.items() == cards
+    # A single card was looked at: the answer counts for the one that was on the page, not for what was read since.
+    late = app.client.get(f"{API}/scan/items").json()["items"][1]
+    assert late["revision"] > 1 > late["person_revision"]
+    answer = app.client.post(f"{API}/review/items/b/resolve", json={"rarity": "Common", "image_id": 1, "revision": 1})
+    assert answer.status_code == 200, answer.json()
+    assert app.scanner.session.item("b").model_dump(include={"name", "set_code", "state"}) == {"name": "Test Dragon", "set_code": "AAA-EN001", "state": "ready"}
 
 
 def test_a_full_disk_says_so(app, monkeypatch):

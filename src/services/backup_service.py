@@ -58,11 +58,15 @@ LOCAL_ONLY_FILES = frozenset({"db/overlay.last-good.json", "db/overlay.last-good
 # Only while own card changes are missing in overlay.json: the good copy that has them, under a name that earlier versions
 # accept too. A restore makes the safety copy of it again, so the question what to do is asked there as well.
 OVERLAY_QUESTION = "db/overlay.missing.json"
-LOCAL_ONLY_TREES = ("db/pre_overlay/",)
+LOCAL_ONLY_TREES = ("db/pre_overlay/", "models/second_look/")  # and 1.6 GB that can be downloaded again
 FORMER_OVERLAY = re.compile(r"db/overlay\.last-good-[0-9-]{22}\.json")
 # ...except the migration reports kept there: the review list of possible deletions travels.
 MIGRATION_REPORT = re.compile(r"db/pre_overlay/migration_report_[a-z0-9]{1,8}\.json")
 IMAGE_CACHE_DIR = "images"
+# Which address and set each set picture is from. It lies in a folder that stays here, and earlier versions refuse a bundle
+# with a file of that folder, so it travels under another name, beside the pictures.
+PICTURES_OF_SETS, SET_PICTURES = "sets/", "sources/set_pictures.json"
+SET_PICTURES_NAME = "sets/pictures.json"
 # Written while prices are collected and gone a moment later. Left out when exporting, accepted when restoring.
 UNFINISHED_PRICES = "prices/raw/tcgplayer.partial.json.gz"
 # Recorded price days cannot be fetched again: a restore adds them to those of the bundle.
@@ -185,9 +189,17 @@ def iter_data_files(data_dir: str, include_images: bool = True) -> Iterable[Tupl
             path = os.path.join(root, name)
             rel = rel_root + name
             if (os.path.islink(path) or not os.path.isfile(path) or is_excluded(rel, include_images)
-                    or name.endswith((".part", ".lock")) or path_key(rel) in (UNFINISHED_PRICES, OVERLAY_QUESTION)):
+                    or name.endswith((".part", ".lock")) or path_key(rel) in (UNFINISHED_PRICES, OVERLAY_QUESTION, SET_PICTURES_NAME)):
                 continue
             yield rel, path
+    known = _place(data_dir, SET_PICTURES_NAME)
+    if os.path.isfile(known) and not os.path.islink(known):
+        yield SET_PICTURES_NAME, known
+
+
+def _place(folder: str, rel: str) -> str:
+    """Where a file of a bundle belongs."""
+    return os.path.join(folder, *(SET_PICTURES if rel == SET_PICTURES_NAME else rel).split("/"))
 
 
 def is_rebuilt(rel: str, data_dir: str) -> bool:
@@ -252,7 +264,7 @@ def entity_counts(files: Dict[str, str]) -> Dict[str, int]:
             counts["banlists"] += 1
         elif top == IMAGE_CACHE_DIR:
             counts["card_images"] += 1
-        elif top == "sets":
+        elif top == "sets" and rel != SET_PICTURES_NAME:
             counts["set_images"] += 1
     return counts
 
@@ -993,7 +1005,7 @@ def _add_missing(bundle: zipfile.ZipFile, manifest: Dict[str, Any], data_dir: st
               _photos_of(bundle.read(DATA_PREFIX + REVIEW_QUEUE)) if REVIEW_QUEUE in listed else set())
 
     def is_joined(rel: str) -> bool:
-        return rel.startswith(PRICE_SERIES) or rel in JOINED  # below
+        return rel.startswith(PRICE_SERIES) or rel in JOINED or rel == SET_PICTURES_NAME  # below
 
     # First, and only if there are no own changes here: a restore that goes on finds the copy and leaves it alone.
     asks = not {"db/overlay.json", "db/overlay.last-good.json"} & local_keys.keys()
@@ -1022,6 +1034,30 @@ def _add_missing(bundle: zipfile.ZipFile, manifest: Dict[str, Any], data_dir: st
         _make_photos_private(data_dir)
         report["kept_price_days"] = _keep_price_series(data_dir, aside, report)
         _keep_recorded(data_dir, aside, report, live_first=True)
+        _add_set_pictures(manifest, data_dir, os.path.join(aside, *SET_PICTURES_NAME.split("/")))
+
+
+def _add_set_pictures(manifest: Dict[str, Any], data_dir: str, bundled: str) -> None:
+    """What the bundle knows about the set pictures that are here exactly as they are in it. What is known here stays."""
+    from src.services import sources  # noqa: PLC0415
+    from src.services.image_manager import image_manager  # noqa: PLC0415
+
+    theirs, path = sources.read_json(bundled) if os.path.isfile(bundled) else None, _place(data_dir, SET_PICTURES_NAME)
+    mine = sources.read_json(path)
+    if not isinstance(theirs, dict):
+        return
+    mine = mine if isinstance(mine, dict) else {}
+    same = {os.path.basename(item["path"]) for item in manifest["files"] if item["path"].startswith(PICTURES_OF_SETS)
+            and item["path"] != SET_PICTURES_NAME and os.path.isfile(_place(data_dir, item["path"]))
+            and _sha256_file(_place(data_dir, item["path"])) == item["sha256"]}
+
+    def known(entry: Any) -> bool:
+        return bool(entry.get("from") if isinstance(entry, dict) else entry)
+
+    more = {key: entry for key, entry in theirs.items()
+            if not known(mine.get(key)) and os.path.basename(image_manager.get_set_image_path(key)) in same}
+    if more:
+        sources.write_json(path, {**mine, **more})
 
 
 def _prepare_new(bundle: zipfile.ZipFile, manifest: Dict[str, Any], data_dir: str, report: Dict[str, Any], restore: Optional[str]) -> Dict[str, Any]:
@@ -1033,12 +1069,12 @@ def _prepare_new(bundle: zipfile.ZipFile, manifest: Dict[str, Any], data_dir: st
     told = _Told(data_dir, len(manifest["files"]))
     try:
         for number, item in enumerate(manifest["files"], 1):
-            _extract_verified(bundle, item, os.path.join(staging, *item["path"].split("/")))
+            _extract_verified(bundle, item, _place(staging, item["path"]))
             report["restored_files"] += 1
             report["restored_bytes"] += item["size"]
             told(number)
         for item in manifest["files"]:
-            if not os.path.isfile(os.path.join(staging, *item["path"].split("/"))):
+            if not os.path.isfile(_place(staging, item["path"])):
                 raise BackupError(f"{item['path']} was removed while the backup was being restored")
         _take_overlay_question(bundle, manifest, staging)
         if os.path.isfile(os.path.join(staging, *OVERLAY_QUESTION.split("/"))):
@@ -1147,7 +1183,7 @@ def _finish(bundle_path: str, data_dir: str, report: Dict[str, Any], convert_leg
     with zipfile.ZipFile(bundle_path) as bundle:
         manifest = read_manifest(bundle)
     restored = _local_files(data_dir)
-    completed = {*JOINED, OVERLAY_QUESTION} | {item["path"] for item in manifest["files"] if item["path"].startswith(f"{REVIEW_PHOTOS}/")
+    completed = {*JOINED, OVERLAY_QUESTION, SET_PICTURES_NAME} | {item["path"] for item in manifest["files"] if item["path"].startswith(f"{REVIEW_PHOTOS}/")
                                and item["path"] not in restored} | ({PRICE_RATES, RATES_BY_HAND} if mode == "replace" and report.pop("more_rates", False) else set())
     completed |= set(plan.get("conflicts") or [])  # `merge`: they stay as they are here, on purpose
 

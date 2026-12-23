@@ -22,6 +22,15 @@ export function planeOf(videoWidth: number, videoHeight: number, rotation: Rotat
 /** From the cells of `follow.ts` to the upright picture. */
 export const onPlane = ({ crop }: Plane, [x, y]: Point): Point => [crop.x + (x / WIDTH) * crop.width, crop.y + (y / HEIGHT) * crop.height];
 
+/** A place of the upright picture as the camera gives it, 0 to 1 across: before it is turned clockwise by `rotation`. */
+export function inCamera({ width, height }: Plane, rotation: Rotation, [x, y]: Point): Point {
+  const [across, down] = [x / width, y / height];
+  if (rotation === 90) return [down, 1 - across];
+  if (rotation === 180) return [1 - across, 1 - down];
+  if (rotation === 270) return [1 - down, across];
+  return [across, down];
+}
+
 /** Where the plane lies in a view: whole and as large as it fits, in the middle. */
 export function placeInView({ width, height }: Plane, viewWidth: number, viewHeight: number): { left: number; top: number; scale: number } {
   const scale = Math.min(viewWidth / width, viewHeight / height);
@@ -70,10 +79,10 @@ export class Frames {
     return { gray: grayOf(this.small[1], WIDTH, HEIGHT), sharp: () => this.sharp(plane, rotation), shot: () => this.shot() };
   }
 
-  /** The lower half of the card with its small print, at half size, as in `follow.py`. */
+  /** The part of the picture where the code usually lies, at half size, as in `follow.py`. */
   private sharp(plane: Plane, rotation: Rotation): number {
     const { crop } = plane;
-    const part = { x: crop.x + 0.15 * crop.width, y: crop.y + 0.5 * crop.height, width: 0.73 * crop.width, height: 0.3 * crop.height };
+    const part = { x: crop.x + 0.5 * crop.width, y: crop.y + 0.42 * crop.height, width: 0.42 * crop.width, height: 0.2 * crop.height };
     const [width, height] = [Math.round(part.width / 2), Math.round(part.height / 2)];
     if (this.detail?.[0].width !== width || this.detail[0].height !== height) this.detail = canvasOf(width, height, true);
     this.draw(this.detail, plane, rotation, part);

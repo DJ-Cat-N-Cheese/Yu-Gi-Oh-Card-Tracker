@@ -119,6 +119,16 @@ export function patched(collection: Collection, change: CollectionChange): Colle
  */
 const taken = new WeakMap<QueryClient, Map<string, { steps: Set<string>; at: string; heard: Set<string> }>>();
 
+/** What a page shows on top of what is loaded until its own changes are answered. It has to be off while a change is put in. */
+export interface OnTop {
+  file: string;
+  off: (change: CollectionChange) => void;
+  on: () => void;
+}
+const onTop = new Set<OnTop>();
+export const showOnTop = (top: OnTop): void => void onTop.add(top);
+export const nothingOnTop = (top: OnTop): void => void onTop.delete(top);
+
 /**
  * Brings what is loaded to the state after `change`, whoever made it. The same change may arrive twice, as the answer
  * and as news, and the second time others may already have come after it.
@@ -127,6 +137,13 @@ const taken = new WeakMap<QueryClient, Map<string, { steps: Set<string>; at: str
  * once more. Only the server knows whether it is that or the same change made again, so the collection is loaded.
  */
 export function takeCollectionChange(client: QueryClient, change: CollectionChange): void {
+  const tops = [...onTop].filter(({ file }) => file === change.file);
+  for (const top of tops.toReversed()) top.off(change);
+  putIn(client, change);
+  for (const top of tops) top.on();
+}
+
+function putIn(client: QueryClient, change: CollectionChange): void {
   const queryKey = collectionKey(change.file);
   const loaded = client.getQueryState<Collection>(queryKey);
   const files = taken.get(client) ?? new Map<string, { steps: Set<string>; at: string; heard: Set<string> }>();
@@ -152,6 +169,43 @@ export function takeCollectionChange(client: QueryClient, change: CollectionChan
   if (!change.complete || change.removed.length > 0) void reload(client, { queryKey: ["images"] });
 }
 
+/** Own changes that hold the news until their answer is here, and the news that came meanwhile. */
+let asking = 0;
+let held: { client: QueryClient; change: CollectionChange }[] = [];
+
+/** `takeCollectionChange` for news. It waits while a change asks for that, see `countsOnTop`. */
+export function takeCollectionNews(client: QueryClient, change: CollectionChange): void {
+  if (asking > 0) held.push({ client, change });
+  else takeCollectionChange(client, change);
+}
+
+/** The answer to an own change. What others changed before it comes first, or the answer would not follow on what is loaded. */
+export function takeCollectionAnswer(client: QueryClient, change: CollectionChange): void {
+  const ofFile = held.filter((one) => one.client === client && one.change.file === change.file);
+  const own = ofFile.findIndex((one) => one.change.revision === change.revision && one.change.previous_revision === change.previous_revision);
+  const before = own < 0 ? ofFile : ofFile.slice(0, own);
+  held = held.filter((one) => !before.includes(one) && one !== ofFile[own]);
+  for (const one of before) takeCollectionChange(client, one.change);
+  takeCollectionChange(client, change);
+}
+
+/** Holds the news until the answer is here, also if there is none in the end. */
+export async function holdingNews<Output>(answer: Promise<Output>): Promise<Output> {
+  asking++;
+  try {
+    return await answer;
+  } finally {
+    // After `apply` and `onSaved`.
+    setTimeout(() => {
+      asking--;
+      if (asking > 0) return;
+      const now = held;
+      held = [];
+      for (const { client, change } of now) takeCollectionChange(client, change);
+    });
+  }
+}
+
 /** Lists and counts that the server makes from collections. The collections themselves are patched. */
 export function refreshAround(client: QueryClient): Promise<void> {
   const areas = new Set<string>([...DEPENDENT, "history"]);
@@ -170,12 +224,21 @@ export function useCollectionChange<Input>(options: {
   send: (input: Input, once: Once) => Promise<CollectionChange>;
   onSaved?: (change: CollectionChange | undefined, input: Input) => void;
   onNotSaved?: (problem: NotSaved, input: Input) => void;
+  /**
+   * The page adds what is on its way to the number that is loaded, until the answer. The server sends an own change as news
+   * too, often before the answer, and then it would count twice. So the news waits for the answer. Everywhere else it
+   * shows at once, also what another device does while an own change waits.
+   */
+  countsOnTop?: boolean;
 }) {
   return useChange<Input, CollectionChange>({
     ...options,
-    send: (input, once) => savingNow(options.send(input, once)),
+    send: (input, once) => {
+      const answer = savingNow(options.send(input, once));
+      return options.countsOnTop ? holdingNews(answer) : answer;
+    },
     refreshes: DEPENDENT,
-    apply: takeCollectionChange,
+    apply: takeCollectionAnswer,
   });
 }
 

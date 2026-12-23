@@ -1,49 +1,162 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useId, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 
 import { api, take } from "../../api/client";
 import { ApiError } from "../../api/errors";
 import type { components } from "../../api/schema";
 import { useChoice } from "../../data/choice";
 import type { Library } from "../../data/library";
-import { cardsOf, type Item, mine, sayStep, sessionQuery, useStep } from "../../data/scan";
+import { cardsOf, type Item, itemsQuery, mine, sayStep, sessionQuery, useStep, useUndoHere } from "../../data/scan";
 import { codeOnCard, knownCodes, onCard } from "../../data/setCodes";
 import { Button, ButtonLink } from "../../ui/Button";
 import { cardPicture } from "../../data/addresses";
 import { Artworks } from "../../ui/Artworks";
 import { Dialog } from "../../ui/Dialog";
-import { CheckBox, Select, SetCodeField, TextField } from "../../ui/Field";
+import { CheckBox, Select, SetCodeField } from "../../ui/Field";
 import { Chip, Chips } from "../../ui/Chip";
 import { Icon } from "../../ui/Icon";
 import { LanguageStays } from "../../ui/LanguageStays";
+import { Loading } from "../../ui/Loading";
+import { loadLater } from "../../ui/loadLater";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { PictureButton, PictureHost, useShowPicture } from "../../ui/PictureWindow";
+import { picturesOf } from "../../ui/question/pictures";
 import { Stepper } from "../../ui/Stepper";
 import { fieldsReady, useField } from "../../ui/useField";
+import { useKeys } from "../../ui/useKeys";
 import { useWithoutLetters } from "../../ui/useWithoutLetters";
 import { useSetCode } from "../../ui/useReadField";
 import { printingsQuery, seen, useItemsChange } from "./data";
+import { isByScanner, isReadLater } from "./late";
+import { PositionFields, usePosition } from "./PositionFields";
 
 type Schemas = components["schemas"];
 type Condition = Schemas["ScanItemsBatch"]["condition"];
 
-/** What is to be changed: one card, or several at once. */
+/** The questions of Review, loaded with the first card that has one. */
+const { useLater: useQuestions } = loadLater(() => import("../../ui/question/QuestionInWindow"));
+
+/** The card that the window shows now. */
+interface Shown {
+  /** The one it was opened for; another one starts anew. */
+  from: Item;
+  id: string;
+  /** Its question was shown here. */
+  asked: boolean;
+  /** And answered here. */
+  answered: boolean;
+  /** That answer was taken back here. The card can be clear all the same, from a later reading. */
+  undone?: boolean | undefined;
+  /** For whom the answer counted, if not only for this card. */
+  forWhom?: string | undefined;
+  /** As it is on the screen. A later reading of the scanner does not change it under the hand. */
+  held?: Item | undefined;
+  /** Goes up when the later reading is asked for: then the window starts anew with it. */
+  turn: number;
+}
+
+/**
+ * What is to be changed: one card, or several at once. A card with an open question is asked about first, here as in
+ * Review; then come its fields, and the next open card without closing the window.
+ */
 export function ChangeDialog({ items, library, onClose, onDone }: { items: readonly Item[] | undefined; library: Library | undefined; onClose: () => void; onDone?: () => void }) {
   const form = useId();
   const [busy, setBusy] = useState(false);
-  const only = items?.length === 1 ? items[0] : undefined;
-  const done = () => {
+  const first = items?.length === 1 ? items[0] : undefined;
+  const [last, setLast] = useState<Shown>();
+  const now: Shown | undefined = first && (last?.from === first ? last : { from: first, id: first.id, asked: false, answered: false, turn: 0 });
+  const { data: all } = useQuery({ ...itemsQuery, enabled: first !== undefined });
+  const listed = all?.find(({ id }) => id === now?.id);
+  const newest = listed ?? (now?.id === first?.id && !now?.asked ? first : undefined); // a question about a card that is gone has no answer
+  const isLate = now?.held !== undefined && newest !== undefined && isReadLater(now.held, newest);
+  const only = isLate ? now.held : newest;
+  const asks = only?.state === "needs_review";
+  const questions = useQuestions(asks);
+  if (now && ((asks && !now.asked) || only !== now.held)) setLast({ ...now, asked: now.asked || asks, held: only });
+  const waiting = (all ?? []).filter(({ id, state }) => state === "needs_review" && id !== now?.id);
+  // In the order of scanning, then from the start.
+  const next = waiting.find(({ order }) => order > (only?.order ?? 0)) ?? waiting[0];
+
+  const goOn = useRef(false);
+  const nextButton = useRef<HTMLButtonElement>(null);
+  const close = () => {
     setBusy(false);
-    onDone?.();
+    setLast(undefined);
     onClose();
   };
+  const goToNext = () => {
+    setBusy(false);
+    if (now && next) setLast({ from: now.from, id: next.id, asked: true, answered: false, turn: 0 });
+    else close();
+  };
+  const done = () => {
+    if (goOn.current) return goToNext();
+    onDone?.();
+    close();
+  };
+  const navigate = useNavigate();
+  const here = useLocation().pathname;
+  const isAnswered = now?.answered === true && !asks;
+  useEffect(() => {
+    if (isAnswered) nextButton.current?.focus({ preventScroll: true }); // the button that answered is gone
+  }, [isAnswered]);
+
   const props = { id: form, library, onBusy: setBusy, onDone: done };
+  const submit = { type: "submit", form, busy } as const;
+  const actions = asks && !questions.failed ? undefined : now?.asked ? (
+    <>
+      <Button {...submit} {...(!next && { look: "main", ref: nextButton, "aria-describedby": `${form}-said` })} onClick={() => { goOn.current = false; }}>Done</Button>
+      {next && <Button {...submit} ref={nextButton} aria-describedby={`${form}-said`} look="main" onClick={() => { goOn.current = true; }}>Next open card ({waiting.length})</Button>}
+    </>
+  ) : <><Button onClick={close}>Cancel</Button><Button {...submit} look="main" onClick={() => { goOn.current = false; }}>Change</Button></>;
   return (
-    <Dialog
-      open={items !== undefined} onClose={onClose} title={only ? (only.name ?? "Card") : `Change ${cardsOf(items?.length ?? 0)}`}
-      actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={form} busy={busy}>Change</Button></>}
-    >
-      {only ? <OneForm {...props} item={only} /> : items && <SeveralForm {...props} items={items} />}
+    <Dialog open={items !== undefined} onClose={close} title={first ? (only?.name ?? "Unknown card") : `Change ${cardsOf(items?.length ?? 0)}`} actions={actions}>
+      {!first ? items && <SeveralForm {...props} items={items} /> : (
+        <PictureHost><div className={now?.asked ? "scan-one scan-one--asked dialog-question" : "scan-one"}>
+          <FromTheTop key={`${now?.id} ${asks} ${now?.turn}`} />
+          {!only ? <form id={form} onSubmit={(event) => { event.preventDefault(); done(); }}><p>This card is not in the list any more.</p></form> : !asks || questions.failed ? (
+            <OneForm key={`${only.id} ${now?.turn}`} {...props} item={only}>{now?.asked && !asks && !now.undone && <Answered id={`${form}-said`} item={only} here={now.answered} forWhom={now.forWhom} onUndone={() => setLast({ ...now, answered: false, undone: true })} />}</OneForm>
+          ) : questions.module ? (
+            <questions.module.QuestionInWindow
+              key={`${only.id} ${now?.turn}`} item={only} library={library} isOpen={(id) => id === only.id || waiting.some((one) => one.id === id)}
+              onAnswered={(given) => setLast({ ...now!, answered: true, undone: false, forWhom: given?.forAll ? "for all cards of this session" : given && given.items.length > 1 ? `for ${cardsOf(given.items.length)}` : undefined })} onNext={next && goToNext}
+              onDiscarded={(again) => {
+                if (!again) return goToNext();
+                close();
+                if (here !== "/scan") void navigate("/scan");
+              }}
+            />
+          ) : <div className="scan-form"><Compare item={only} artwork={only.image_id} /><Loading lines={5} label="Loading the question" /></div>}
+          <div className="scan-late" role="status">
+            {isLate && <p>There is a better reading <Button small onClick={() => setLast({ ...now, held: newest, turn: now.turn + 1 })}>Show it</Button></p>}
+          </div>
+        </div></PictureHost>
+      )}
     </Dialog>
+  );
+}
+
+/** Another card or its fields: the window starts with the pictures again. */
+function FromTheTop() {
+  const place = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    place.current?.closest(".dialog")?.scrollTo(0, 0); // new browsers return a promise, which must not become the clean-up
+  }, []);
+  return <span ref={place} hidden />;
+}
+
+/** What the card is now that its question is answered, and the way back to the question. */
+function Answered({ id, item, here, forWhom, onUndone }: { id: string; item: Item; here: boolean; forWhom: string | undefined; onUndone: () => void }) {
+  const { data: session } = useQuery(sessionQuery);
+  const { undo, tip } = useUndoHere(session, "review", onUndone);
+  useKeys({ z: here ? undo : undefined }, true);
+  const what = [item.set_code, item.rarity, item.first_edition !== null && (item.first_edition ? "1st Edition" : "Unlimited"), item.product?.name].filter(Boolean).join(", ");
+  return (
+    <p className="scan-answered" id={id}>
+      <Icon name="check" /><span>{here ? "Answered" : isByScanner(item) ? "Read once more" : "Answered meanwhile"}{here && forWhom && ` ${forWhom}`}{what && `: ${what}`}</span>
+      {here && undo && <Button look="quiet" small onClick={undo} data-tip={tip}><Icon name="undo" />Undo <kbd>Z</kbd></Button>}
+    </p>
   );
 }
 
@@ -61,7 +174,13 @@ const Storages = ({ library }: { library: Library | undefined }) => library?.sto
 const OTHER = "other";
 const NONE: readonly string[] = [];
 
-function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item }) {
+/** Works with the card as it was when the form came: a change from elsewhere meanwhile is not overwritten. */
+function OneForm({ item: now, children, ...rest }: FormProps & { item: Item; children?: ReactNode }) {
+  const [item] = useState(now);
+  return <Fields {...rest} item={item}>{children}</Fields>;
+}
+
+function Fields({ id, item, library, onBusy, onDone, children }: FormProps & { item: Item; children: ReactNode }) {
   const client = useQueryClient();
   const clear = item.state === "ready" || item.filed; // otherwise what it is belongs to its question in Review
   const { data: listed = [] } = useQuery({ ...printingsQuery(item.card_id ?? 0), enabled: clear && item.card_id !== null });
@@ -88,7 +207,7 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
   const [edition, setEdition] = useState(item.first_edition ? "first" : "unlimited");
   const [condition, setCondition] = useState(item.condition);
   const [storage, setStorage] = useState(item.storage ?? "");
-  const [position, setPosition] = useState(item.position ?? "");
+  const position = usePosition(item.position, storage === (item.storage ?? ""), library?.storages.find(({ name }) => name === storage)?.type);
   const [more, setMore] = useState(0);
   const change = useStep({
     send: (body: Schemas["ScanItemChange"], once) => take(api.PATCH("/api/v1/scan/items/{item_id}", { params: { path: { item_id: item.id } }, body, headers: mine(once) })),
@@ -104,12 +223,12 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
   const unknown = change.problem?.error instanceof ApiError && change.problem.error.code === "printing_unknown";
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (isOther && !fieldsReady(event.currentTarget, [code, rarity])) return;
+    if (!fieldsReady(event.currentTarget, [...(isOther ? [code, rarity] : []), ...position.fields])) return;
     const body: Schemas["ScanItemChange"] = {
       revision: item.revision, more_copies: more, not_in_catalog: isOther && (lacks || (without.on && !item.filed)),
       ...(condition !== item.condition && { condition: condition as Condition }),
       ...(storage !== (item.storage ?? "") && { storage: storage || null }),
-      ...(position.trim() !== (item.position ?? "") && { position: position.trim() || null }),
+      ...(position.value !== item.position && { position: position.value }),
       ...(clear && language !== item.language && { language }),
       ...(clear && (edition === "first") !== item.first_edition && { first_edition: edition === "first" }),
       ...(isOther && code.value !== null && { set_code: lacks ? without.meant! : code.value, rarity: rarity.value, ...(artwork !== null && { image_id: artwork }) }),
@@ -135,6 +254,7 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
   return (
     <form id={id} className="scan-form" onSubmit={submit}>
       <Compare item={item} artwork={artwork} />
+      {children}
       {clear ? (
         <>
           <Artworks images={images} value={artwork} onChange={show} />
@@ -163,12 +283,12 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
             </Select>
           </div>
         </>
-      ) : <ButtonLink to={`/review?card=${item.id}`}>Answer in Review</ButtonLink>}
-      <Select label="Condition" value={condition} onChange={({ target }) => setCondition(target.value)}><Conditions library={library} /></Select>
-      {!item.filed && <div className="scan-pair">
-        <Select label="Storage" value={storage} onChange={({ target }) => setStorage(target.value)}><option value="">No storage</option>{item.storage && library && !library.storages.some(({ name }) => name === item.storage) && <option value={item.storage}>{item.storage}, not in this collection</option>}<Storages library={library} /></Select>
-        <TextField label="Position" value={position} autoComplete="off" onChange={({ target }) => setPosition(target.value)} />
-      </div>}
+      ) : item.state === "needs_review" && <ButtonLink to={`/review?card=${item.id}`}>Answer in Review</ButtonLink>}
+      <div className="scan-pair">
+        <Select label="Condition" value={condition} onChange={({ target }) => setCondition(target.value)}><Conditions library={library} /></Select>
+        {!item.filed && <Select label="Storage" value={storage} onChange={({ target }) => setStorage(target.value)}><option value="">No storage</option>{item.storage && library && !library.storages.some(({ name }) => name === item.storage) && <option value={item.storage}>{item.storage}, not in this collection</option>}<Storages library={library} /></Select>}
+      </div>
+      {!item.filed && <PositionFields position={position} />}
       {clear && !item.filed && <div className="scan-more"><span>More copies of it</span><Stepper label="More copies of it" min={0} max={99} value={more} onChange={setMore} /></div>}
       <NotSavedNote change={change} />
     </form>
@@ -177,19 +297,18 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
 
 /** The card that was scanned beside the one of the catalog: a look tells whether they are the same. */
 function Compare({ item, artwork }: { item: Item; artwork: number | null }) {
-  const [large, setLarge] = useState(false);
   const own = item.card_url ?? item.frame_url;
+  const show = useShowPicture(item.name ?? "Your card", picturesOf(item, null, artwork));
   return (
     <div className="scan-compare">
       <figure>
-        {own ? <button type="button" aria-label="Your card, large" aria-haspopup="dialog" onClick={() => setLarge(true)}><img src={own} alt="Your card, as it was scanned" /></button> : <span className="scan-no-picture"><Icon name="camera" /></span>}
+        {own ? <PictureButton name="Your card" onOpen={show("Your card")}><img src={own} alt="Your card, as it was scanned" /></PictureButton> : <span className="scan-no-picture"><Icon name="camera" /></span>}
         <figcaption>Your card</figcaption>
       </figure>
       <figure>
-        {artwork === null ? <span className="scan-no-picture"><Icon name="cards" /></span> : <img src={cardPicture(artwork)} alt="The card in the catalog" />}
+        {artwork === null ? <span className="scan-no-picture"><Icon name="cards" /></span> : <PictureButton name="Catalog picture" onOpen={show("Catalog")}><img src={cardPicture(artwork)} alt="The card in the catalog" /></PictureButton>}
         <figcaption>Catalog</figcaption>
       </figure>
-      {own && <Dialog open={large} onClose={() => setLarge(false)} title={item.name ?? "Your card"} wide><img className="scan-large" src={own} alt="Your card, as it was scanned" /></Dialog>}
     </div>
   );
 }

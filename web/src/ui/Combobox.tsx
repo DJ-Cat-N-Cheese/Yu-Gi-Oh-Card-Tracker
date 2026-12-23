@@ -7,12 +7,15 @@ import { useRef } from "react";
 
 import { fold } from "../data/text";
 import { Icon } from "./Icon";
+import { Thumb } from "./Row";
 
 export interface Option {
   value: string;
   label: string;
   /** A second line, and also found by typing. */
   detail?: string;
+  /** Address of a small picture before it. */
+  picture?: string | undefined;
 }
 
 interface ComboboxProps {
@@ -70,6 +73,7 @@ function Options() {
           const option = shown[row.index];
           return option && (
             <Base.Item key={option.value} index={row.index} value={option} className="menu-item" aria-setsize={shown.length} aria-posinset={row.index + 1} style={{ height: ROW, transform: `translateY(${row.start}px)` }}>
+              {"picture" in option && <Thumb picture={option.picture} />}
               <span>{option.label}{option.detail && <small>{option.detail}</small>}</span>
               <Base.ItemIndicator className="combo-tick"><Icon name="check" /></Base.ItemIndicator>
             </Base.Item>

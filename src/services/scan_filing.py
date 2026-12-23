@@ -144,7 +144,7 @@ class OpeningFiler:
             if item.state == "reading":
                 break
             if item.source in SCANNED and self._looked.get(item.id) != (item.revision, situation) and not self._lacks_storage(item, situation) and (
-                    item.state == "ready" or item.state == "needs_review" and item.question != "product" and not item.skipped):
+                    item.state == "ready" or item.state == "needs_review" and item.question != "product"):
                 out.append(item)
         return out
 
@@ -364,7 +364,7 @@ class OpeningFiler:
     def take_out(self, item_id: str, revision: int) -> str:
         """It should not have been saved, for example because it was scanned twice: out of the collection and its pack."""
         item = self._filed(item_id, revision)
-        _, operation_id, _ = self.scanner.take_out(item.id, follow=self._change(item, {"state": "removed"}), undo_follow=self._change(item, {"state": "saved"}),
+        _, operation_id, _ = self.scanner.take_out(item.id, follow=self._change(item, {"state": "removed"}), undo_follow=self._change(item, {"state": "saved"}), sure=True,
                                                     locks=[lambda: self.session.lock])
         self._note(summary_of("Removed", [item]), operation_id, [item.id])
         return operation_id

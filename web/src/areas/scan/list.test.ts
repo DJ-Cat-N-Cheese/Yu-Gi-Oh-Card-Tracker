@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import type { Item } from "../../data/scan";
 import { isSameAgain } from "./line";
-import { ago, byPack, chosenItems, grouped, listed, type ListQuestion, optionsOf, packName, rangesIn, rangeText, rangeWords, valueOf } from "./list";
+import { ago, agreed, byPack, canAgree, chosenItems, grouped, listed, type ListQuestion, optionsOf, packName, rangesIn, rangeText, rangeWords, sessionLines, valueOf } from "./list";
 
 const priceOf = ({ card_id: id }: Item) => (id === 3 ? undefined : { amount: id === 1 ? 0.5 : 12 }) as never;
 const from = (pack: number) => ({ product: { opening_id: "o1", name: "Box", pack } }) as unknown as Partial<Item>;
@@ -98,4 +98,55 @@ test("pack by pack in the order of the list, without a product last", () => {
   expect(packs.map(packName)).toEqual(["In every copy", "Pack 2", "Pack 1", "From no product"]);
   expect(packs.map(({ groups }) => groups.reduce((sum, group) => sum + group.items.length, 0))).toEqual([1, 1, 2, 1]);
   expect(byPack(listed([card()], all))).toBeUndefined();
+});
+
+const same = (id: string) => id;
+/** The lines from top to bottom. */
+const shown = (items: Item[], waiting: string[] = [], places: Record<string, number> = {}) =>
+  sessionLines(items, waiting.map((key) => ({ key })), same, (key) => places[key]).flatMap(({ lines }) => lines).map(({ number, item, waiting: one }) => `${number} ${item?.id ?? one!.key}`);
+
+test("a card that waits stands below those that were laid after it, also if they are known sooner", () => {
+  const second = card({ id: "b" });
+  const places = { a: 1, b: 2, c: 3 };
+  expect(shown([], ["a", "b", "c"], places)).toEqual(["3 c", "2 b", "1 a"]);
+  expect(shown([second], ["a", "c"], places)).toEqual(["3 c", "2 b", "1 a"]);
+  expect(shown([card({ id: "a" }), second], ["c"], places)).toEqual(["3 c", "2 b", "1 a"]);
+  expect(shown([card({ id: "other phone" }), second], ["a"], places)).toEqual(["3 b", "2 a", "1 other phone"]);
+});
+
+test("packs divide the session and never sort it; a card in the middle that is not read yet makes no heading", () => {
+  const items = [card(from(1)), card(from(1)), card({ state: "reading" }), card(from(2)), card(), card(from(1))];
+  const runs = sessionLines(items, [], same, () => undefined);
+  expect(runs.map(({ name, pack, lines }) => [name, pack, lines.length])).toEqual([["Box", 1, 1], [undefined, 0, 1], ["Box", 2, 1], ["Box", 1, 3]]);
+  expect(runs.flatMap(({ lines }) => lines.map(({ item }) => item))).toEqual(items.toReversed());
+  expect(runs.flatMap(({ lines }) => lines.map(({ number }) => number))).toEqual([6, 5, 4, 3, 2, 1]);
+  const more = sessionLines([...items, card(from(1))], [], same, () => undefined);
+  expect(more.map(({ key }) => key)).toEqual(runs.map(({ key }) => key)); // the headings are the same ones
+});
+
+test("nothing that happens to a card moves its line, and a double closes in place", () => {
+  const items = [card({ id: "a" }), card({ id: "b", state: "reading" }), card({ id: "c" }), card({ id: "d" })];
+  for (const change of [{ state: "ready" }, { state: "needs_review", question: "edition" }, { state: "saved" }, { name: "Another", changed_at: "2030-01-01" }] as Partial<Item>[]) {
+    expect(shown(items.map((item) => (item.id === "b" ? { ...item, ...change } : item)))).toEqual(["4 d", "3 c", "2 b", "1 a"]);
+  }
+  expect(shown(items.filter(({ id }) => id !== "b"))).toEqual(["3 d", "2 c", "1 a"]);
+});
+
+test("one press is enough for the only fitting printing if nothing else is open", () => {
+  const fits = { set_code: "LOB-EN001", rarity: "Common", image_id: 1, variant_id: null, language: "EN", first_edition: true };
+  expect(canAgree({ state: "needs_review", fits })).toBe(true);
+  expect(canAgree({ state: "needs_review", fits: { ...fits, first_edition: null } })).toBe(false);
+  expect(canAgree({ state: "reading", fits })).toBe(false); // the next picture may say it
+  expect(canAgree({ state: "needs_review", fits: null })).toBe(false);
+});
+
+test("yes names everything it settles, also what nobody has read for certain", () => {
+  const fits = { set_code: "LOB-EN001", rarity: "Common", image_id: 1, variant_id: null, language: "DE", first_edition: true };
+  const known = { fits, set_code: "LOB-EN001", open: ["rarity" as const], language: "DE", first_edition: true };
+  expect(agreed(known)).toBe("Common");
+  expect(agreed({ ...known, set_code: null })).toBe("LOB-EN001, Common");
+  expect(agreed({ ...known, open: ["rarity", "edition"], first_edition: null })).toBe("Common, 1st Edition");
+  expect(agreed({ ...known, open: ["rarity", "edition"] })).toBe("Common, 1st Edition"); // a guess is not certain
+  expect(agreed({ ...known, open: ["rarity", "language"], language: null }, [{ id: "DE", label: "German" }])).toBe("Common, German");
+  expect(agreed({ ...known, open: ["rarity", "edition"], fits: { ...fits, first_edition: false } })).toBe("Common, Unlimited");
 });

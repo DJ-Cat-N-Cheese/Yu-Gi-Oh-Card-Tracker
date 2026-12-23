@@ -29,7 +29,7 @@ def _picture_from_yugipedia(data: Path, card: int, file: str) -> None:
         "source": "yugipedia", "url": f"https://ms.yugipedia.com/a/b/{file}", "page": f"https://yugipedia.com/wiki/File:{file}", "sha256": "x"}}}))
 
 
-def _keep_edits(file: str, quantity: int, interrupted: bool = False, condition: str = "") -> str:
+def _keep_edits(file: str, quantity: int, interrupted: bool = False, condition: str = "", damaged: bool = False) -> str:
     """What the app leaves behind if it stops and cannot save: the first stack of ``file`` with another number."""
     from src.core.persistence import persistence
     from src.services import unsaved_edits
@@ -38,10 +38,29 @@ def _keep_edits(file: str, quantity: int, interrupted: bool = False, condition: 
     entry = edited.cards[0].variants[0].entries[0]
     entry.quantity, entry.condition = quantity, condition or entry.condition
     name = unsaved_edits.keep(persistence, edited, file)
+    if damaged:
+        (Path(persistence.data_dir) / name).write_text("{")
     if interrupted:
         path = Path(persistence.data_dir) / name
         path.rename(path.with_name(name.replace(".unsaved", ".saving.unsaved")))
     return name
+
+
+_holding: dict = {}
+
+
+def _hold(file: str, seconds: float = 0) -> None:
+    """Another program has this collection, until this is asked again without ``seconds``, at the latest after so many."""
+    import subprocess
+
+    if not seconds:
+        _holding.pop(file).terminate()
+        return
+    code = ("import sys, time; from src.core.persistence import COLLECTIONS_DIR, exclusive_files\n"
+            "with exclusive_files(f'{COLLECTIONS_DIR}/{sys.argv[1]}'): print('has it', flush=True); time.sleep(float(sys.argv[2]))")
+    other = _holding[file] = subprocess.Popen([sys.executable, "-c", code, file, str(seconds)], stdout=subprocess.PIPE,
+                                              env={**os.environ, "PYTHONPATH": str(WEB.parent)})
+    other.stdout.readline()
 
 
 def _old_storage(file: str, name: str) -> None:
@@ -118,6 +137,7 @@ def main() -> None:
         shutdown.GRACE_SECONDS = 1.0
         app = create_app()
         app.router.routes.insert(0, APIRoute("/e2e/keep-edits", _keep_edits, methods=["POST"]))
+        app.router.routes.insert(0, APIRoute("/e2e/hold", _hold, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/e2e/ask", _ask, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/e2e/old-storage", _old_storage, methods=["POST"]))
         install_money_scenes(app)

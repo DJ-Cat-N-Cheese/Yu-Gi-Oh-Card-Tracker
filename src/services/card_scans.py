@@ -26,6 +26,7 @@ import logging
 import os
 import re
 import stat
+import threading
 import time
 import uuid
 from contextvars import Context
@@ -70,6 +71,10 @@ Done = TypeVar("Done")
 # All by absolute path. Folder of records -> its time stamp, its records and the ids of damaged ones.
 _folders: Dict[str, Tuple[int, Dict[str, Record], List[str]]] = {}
 _stores: Dict[str, "_Store"] = {}
+# Held while records are read into these two, and from writing or removing a record until they know it. Reading does not
+# take the lock of the scans, and what was read before a change must not be kept after it: the time stamp of a folder
+# does not always tell, as it can stand still for some milliseconds. Never wait for another lock while holding it.
+_keeping = threading.RLock()
 _collections: Dict[str, Tuple[Any, "_Stacks"]] = {}
 _links_checked: Set[str] = set()
 _last_purge: Dict[str, float] = {}
@@ -281,6 +286,10 @@ class CardScans:
         return self._store_now().records
 
     def _store_now(self) -> _Store:
+        with _keeping:
+            return self._read_store()
+
+    def _read_store(self) -> _Store:
         try:
             names = os.listdir(self.records)
         except FileNotFoundError:
@@ -944,12 +953,13 @@ class CardScans:
         if stored != record:  # changed behind our back: look again next time
             _folders.pop(os.path.dirname(path), None)
             return
-        for ending in (".webp", "_t.webp", ".json"):  # the record last, so that a stopped removal goes on
-            try:
-                os.remove(self._path(record["scan_id"], ending))
-            except FileNotFoundError:
-                pass
-        _folders.pop(os.path.dirname(path), None)
+        with _keeping:
+            for ending in (".webp", "_t.webp", ".json"):  # the record last, so that a stopped removal goes on
+                try:
+                    os.remove(self._path(record["scan_id"], ending))
+                except FileNotFoundError:
+                    pass
+            _folders.pop(os.path.dirname(path), None)
         with audit.batch(source="system"):
             audit.record("card_scan", record["scan_id"], "remove",
                          before={name: record[name] for name in _IN_HISTORY}, after=None,
@@ -974,17 +984,18 @@ class CardScans:
                 record = {**record, "trail": _shortened([*record["trail"], step]), "redo": None}
             path = self._path(record["scan_id"])
             folder = os.path.dirname(path)
-            store, kept = _stores.get(self.records), _folders.get(folder)
-            known = store is not None and kept is not None and os.stat(folder).st_mtime_ns == kept[0]
-            self.persistence._atomic_write_text(
-                path, lambda file: json.dump(record, file, ensure_ascii=False, indent=1))
-            record = copy.deepcopy(record)
-            if not known:
-                _folders.pop(folder, None)
-            elif store and kept:  # no need to read the folder again
-                kept[1][record["scan_id"]] = record
-                self._index(store, record)
-                _folders[folder] = (os.stat(folder).st_mtime_ns, kept[1], kept[2])
+            with _keeping:
+                store, kept = _stores.get(self.records), _folders.get(folder)
+                known = store is not None and kept is not None and os.stat(folder).st_mtime_ns == kept[0]
+                self.persistence._atomic_write_text(
+                    path, lambda file: json.dump(record, file, ensure_ascii=False, indent=1))
+                record = copy.deepcopy(record)
+                if not known:
+                    _folders.pop(folder, None)
+                elif store and kept:  # no need to read the folder again
+                    kept[1][record["scan_id"]] = record
+                    self._index(store, record)
+                    _folders[folder] = (os.stat(folder).st_mtime_ns, kept[1], kept[2])
             if action:
                 audit.record("card_scan", record["scan_id"], action,
                              before={name: old[name] for name in _IN_HISTORY} if old else None,

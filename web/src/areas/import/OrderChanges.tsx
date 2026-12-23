@@ -1,22 +1,23 @@
 import { useId, useState } from "react";
 
 import type { Library } from "../../data/library";
-import { longDate } from "../../data/money";
+import { longDate, today } from "../../data/money";
+import { missingWords } from "../../data/orderWords";
 import type { CardPrinting } from "../../data/printings";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { NotSavedNote } from "../../ui/NotSavedNote";
-import { type Addition, AdditionForm, Changeable, dayFor, type Item, itemName, type Line, type LineChange, LineForm, type Money, MoneyForm } from "../../ui/OrderChange";
+import { type Addition, AdditionForm, Changeable, dayFor, type Item, itemName, type Line, type LineChange, LineForm, type Money, MoneyForm, RefundForm } from "../../ui/OrderChange";
 import { List, Row, Thumb } from "../../ui/Row";
 import { type Amount, type Draft, type ImportRow, type RowChange, type RowNew, useDraftChange } from "./data";
-import { amount, amountOf, centsOf } from "./words";
+import { amount, amountOf, centsOf, foundWords, goneOf } from "./words";
 
 const itemOf = (row: ImportRow): Item => ({
   kind: row.kind === "sealed" || row.kind === "accessory" ? row.kind : "card", printing: row.printing, name: row.name,
   product: row.product ?? (row.new_product ? { id: "", name: row.new_product.name } : null), language: row.language ?? "", condition: row.condition ?? "", first: row.first_edition,
 });
 const lineOf = (row: ImportRow): Line => ({
-  item: itemOf(row), here: row.arrived, ordered: row.quantity - row.not_received.missing - row.not_received.cancelled,
+  item: itemOf(row), here: row.arrived, ordered: row.quantity,
   each: centsOf(row.unit_amount) ?? null, all: centsOf(row.line_amount) ?? null,
 });
 
@@ -34,9 +35,12 @@ function itemChange(item: Item, was?: Item): RowChange {
   };
 }
 
+/** Written as one number; older imports can still have the other two. */
+export const ONLY_MISSING = { missing: 0, cancelled: 0 } as const;
+
 function rowChange(row: ImportRow, change: LineChange): RowChange {
   const money = { refunded: amountOf(change.back ?? null), refunded_on: change.day ?? null, note: change.note };
-  if (change.what === "gone") return { not_sent: change.copies, ...money };
+  if (change.what === "gone") return { ...ONLY_MISSING, not_sent: change.copies, ...money };
   return {
     sent: change.what === "replace" ? "replaced" : "changed", ...(change.copies < row.arrived && { quantity: change.copies }),
     ...(change.item && itemChange(change.item, itemOf(row))), ...(change.each !== undefined && { unit_amount: amountOf(change.each) }),
@@ -46,7 +50,7 @@ function rowChange(row: ImportRow, change: LineChange): RowChange {
 
 /** What was said about a line before, so that its window opens with it. */
 const saidOf = (row: ImportRow): LineChange | undefined => {
-  const { not_sent: gone, refunded } = row.not_received;
+  const [gone, { refunded }] = [goneOf(row), row.not_received];
   if (gone === 0 && !row.was && refunded === null && !row.note) return undefined;
   const back = centsOf(refunded);
   return {
@@ -65,6 +69,7 @@ export function OrderRowDialog({ row, draft, library, onClose, onCorrect }: Prop
   const [seen] = useState({ row, revision: draft.revision });
   const revision = change.problem?.conflict ? draft.revision : seen.revision;
   const before = saidOf(seen.row);
+  const isThere = foundWords(seen.row, draft.options) !== "";
   const day = dayFor(draft.order.date);
   const props = { id: form, library, currency: seen.row.currency };
   const title = itemName(itemOf(seen.row));
@@ -87,10 +92,38 @@ export function OrderRowDialog({ row, draft, library, onClose, onCorrect }: Prop
           {...props} line={lineOf(seen.row)} before={before} ordered={draft.order.date} day={day} onNothing={onClose}
           onDone={(value) => change.run({ row: row.id, change: rowChange(seen.row, value), revision })}
         >
+          {row.kind === "card" && row.arrived > 0 && (isThere || row.found > 0) && (
+            <div><Button look="quiet" small disabled={change.busy} onClick={() => change.run({ row: row.id, change: { there: isThere ? 0 : row.arrived }, revision })}>{isThere ? "Not there yet, add as new" : "Already in my collection"}</Button></div>
+          )}
           <div><Button look="quiet" small onClick={onCorrect}>It was read wrongly, or leave it out</Button></div>
           <NotSavedNote change={change} />
         </LineForm>
       )}
+    </Dialog>
+  );
+}
+
+/** What came back for the missing copies of a line: created, changed or taken out. */
+export function RowRefund({ row, draft, onClose }: Omit<Props, "library"> & { row: ImportRow }) {
+  const form = useId();
+  const change = useDraftChange(draft.id, onClose);
+  const [seen] = useState({ row, revision: draft.revision });
+  const revision = change.problem?.conflict ? draft.revision : seen.revision;
+  const { refunded, suggested_refund: due } = seen.row.not_received;
+  const send = (cents: number | null, day: string | null) => change.run({ row: row.id, change: { refunded: amountOf(cents), refunded_on: day }, revision });
+  return (
+    <Dialog
+      open onClose={onClose} title={refunded === null ? "Create refund" : "Refund"}
+      actions={<>
+        {refunded !== null && <Button look="quiet" disabled={change.busy} onClick={() => send(null, null)}>Remove refund</Button>}
+        <Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={form} busy={change.busy}>{refunded === null ? "Create" : "Done"}</Button>
+      </>}
+    >
+      <p>{itemName(itemOf(seen.row))}, {missingWords(goneOf(seen.row), seen.row.quantity).toLowerCase()}</p>
+      <RefundForm
+        id={form} currency={seen.row.currency} ordered={draft.order.date} due={centsOf(due) ?? null} day={today()} onDone={({ cents, day }) => send(cents, day)}
+        before={refunded === null ? undefined : { cents: centsOf(refunded)!, day: seen.row.refunded_on }}
+      ><NotSavedNote change={change} /></RefundForm>
     </Dialog>
   );
 }
@@ -145,13 +178,14 @@ function MoneyDialog({ draft, at, onClose }: Omit<Props, "library"> & { at?: num
 export const AMOUNTS = { tip: "Tip", refund: "Money back", other: "Other costs" } as const;
 export const amountName = ({ kind, amount: value }: Amount): string => (kind === "other" && Number(value) < 0 ? "Cheaper" : AMOUNTS[kind]);
 
-/** Below the lines: what the seller or the buyer added, and money for the whole order. */
+/** Above the lines, so that they are found with a long order too: what came in addition, and money for the whole order. */
 export function OrderExtras({ draft, library }: Omit<Props, "onClose">) {
   const [asks, setAsks] = useState<"item" | "money" | number>();
   const close = () => setAsks(undefined);
   const { amounts, currency } = draft.order;
   return (
     <>
+      <div className="import-buttons"><Button small onClick={() => setAsks("item")}>Add an item</Button><Button small onClick={() => setAsks("money")}>Tip or refund</Button></div>
       {amounts.length > 0 && (
         <div className="import-rows"><List label="For the whole order">
           {amounts.map((one, index) => (
@@ -163,7 +197,6 @@ export function OrderExtras({ draft, library }: Omit<Props, "onClose">) {
           ))}
         </List></div>
       )}
-      <div className="import-buttons"><Button small onClick={() => setAsks("item")}>Add an item</Button><Button small onClick={() => setAsks("money")}>Tip or refund</Button></div>
       {asks === "item" && <AddDialog draft={draft} library={library} onClose={close} />}
       {(asks === "money" || typeof asks === "number") && <MoneyDialog draft={draft} at={asks === "money" ? undefined : asks} onClose={close} />}
     </>

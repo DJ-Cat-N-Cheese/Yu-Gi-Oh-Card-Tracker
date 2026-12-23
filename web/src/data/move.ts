@@ -3,8 +3,8 @@ import { useRef } from "react";
 
 import type { components } from "../api/schema";
 import { counted } from "../ui/Figures";
-import { type Batch, useBatches } from "./batches";
-import { cardOfKey, keyOf, patched } from "./collectionChange";
+import { type Batch, MOST_AT_ONCE, useBatches } from "./batches";
+import { cardOfKey, keyOf, nothingOnTop, type OnTop, patched, showOnTop } from "./collectionChange";
 import { collectionKey } from "./keys";
 import { entryOf, type Library } from "./library";
 import { usePreferences, useRememberChoice, withStorage } from "./preferences";
@@ -36,10 +36,11 @@ export interface Place {
   copies?: number;
 }
 
-const amount = (library: Library, { stack, copies }: Place): number => Math.min(copies ?? Infinity, library.stacks.quantity[stack]!);
-
-export const moveOperations = (library: Library, places: readonly Place[]): Schemas["BatchRequest"]["operations"] =>
-  places.map((place) => ({ op: "move", entry: entryOf(library, place.stack), to_storage: place.to, to_position: place.position ?? null, quantity: amount(library, place) }));
+/** `leftOf`: how many copies a stack has, if this is known better than the page shows it. */
+export const moveOperations = (library: Library, places: readonly Place[], leftOf = (stack: number): number => library.stacks.quantity[stack]!): Schemas["BatchRequest"]["operations"] =>
+  places.map(({ stack, to, position, copies }) => ({
+    op: "move", entry: { ...entryOf(library, stack), expected_quantity: leftOf(stack) }, to_storage: to, to_position: position ?? null, quantity: Math.min(copies ?? Infinity, leftOf(stack)),
+  }));
 
 export interface Target {
   /** Null: out of every storage. */
@@ -113,6 +114,24 @@ export function movedHere(collection: Collection, moves: readonly Where[], make?
   } as unknown as Schemas["CollectionChange"]);
 }
 
+/** How many copies these cards have, by the key of the stack. */
+function amountsOf(collection: Collection, cards: ReadonlySet<number>): Map<string, number> {
+  const amounts = new Map<string, number>();
+  collection.entries.card_id.forEach((card, stack) => {
+    if (cards.has(card)) amounts.set(keyOf(collection, stack), (amounts.get(keyOf(collection, stack)) ?? 0) + collection.entries.quantity[stack]!);
+  });
+  return amounts;
+}
+
+/** Whether `change` does to what is loaded just what these moves do. News does not say whose change it is. */
+export function isJust(loaded: Collection, change: Schemas["CollectionChange"], moves: readonly Where[]): boolean {
+  const [one, other] = [patched(loaded, change), movedHere(loaded, moves)];
+  if (!one || !other) return false;
+  const cards = new Set([...moves.map(({ key }) => key), ...change.removed, ...change.changed.map(({ key }) => key)].map(cardOfKey));
+  const [there, here] = [amountsOf(one, cards), amountsOf(other, cards)];
+  return there.size === here.size && [...there].every(([key, copies]) => here.get(key) === copies);
+}
+
 /**
  * Moves copies. The page shows them at their new place at once, and puts them back if the server says no; then
  * the note says so: `<NotSavedNote change={move} />` belongs on the page, not into the window that closes.
@@ -123,50 +142,81 @@ export function useMove() {
   const preferences = usePreferences();
   const remember = useRememberChoice();
   const wheres = useRef(new WeakMap<Batch, Where[]>());
-  /** Without and with the moves that are not saved yet. */
-  const shown = useRef<{ before: Collection; now: Collection }>(undefined);
+  /** By the file: without and with the moves that are not saved yet. */
+  const shown = useRef(new Map<string, { before: Collection; now: Collection }>());
+  /** What is not answered yet, the oldest first: only that one can have been sent. */
+  const waiting = useRef<readonly { batch: Batch; done: number }[]>([]);
+  /** Of the oldest one so many moves are in what is loaded already: the news of an own change often comes before its answer. */
+  const heard = useRef(0);
+  const tops = useRef(new Map<string, OnTop>());
 
-  const show = (file: string, moves: readonly Where[], make?: Move["make"]) => {
+  const on = (file: string) => {
     const before = client.getQueryData<Collection>(collectionKey(file));
-    const next = before && movedHere(before, moves, make);
-    if (!next) return;
-    const now = client.setQueryData<Collection>(collectionKey(file), next)!; // not `next` itself: equal parts are kept
-    shown.current = { before: shown.current?.now === before ? shown.current.before : before, now };
+    const own = waiting.current.filter(({ batch }) => batch.file === file);
+    if (!before || own.length === 0) return;
+    const doneOf = (one: (typeof own)[number]) => Math.max(one.done, one === waiting.current[0] ? heard.current : 0);
+    // All that wait are put in together. If more than one makes a storage, only the kind of the others is not shown yet.
+    const [first] = own.filter((one) => doneOf(one) === 0 && one.batch.newStorage);
+    const next = movedHere(before, own.flatMap((one) => wheres.current.get(one.batch)!.slice(doneOf(one))), first?.batch.newStorage);
+    if (next) shown.current.set(file, { before, now: client.setQueryData<Collection>(collectionKey(file), next)! }); // not `next` itself: equal parts are kept
   };
   /** Somebody else may have changed the collection meanwhile; then only loading it takes a refused move back for certain. */
   const refused = useRef(new Set<string>());
-  const hide = (file: string) => {
-    const old = shown.current;
-    shown.current = undefined;
+  const off = (file: string) => {
+    const old = shown.current.get(file);
+    shown.current.delete(file);
     if (old && client.getQueryData(collectionKey(file)) === old.now) client.setQueryData(collectionKey(file), old.before);
   };
+  const listen = (file: string) => {
+    if (tops.current.has(file)) return;
+    const top: OnTop = {
+      file,
+      off: (change) => {
+        off(file);
+        const [first] = waiting.current;
+        const loaded = client.getQueryData<Collection>(collectionKey(file));
+        if (!first || first.batch.file !== file || heard.current > first.done || !loaded) return;
+        const upTo = first.done + MOST_AT_ONCE;
+        if (isJust(loaded, change, wheres.current.get(first.batch)!.slice(first.done, upTo))) heard.current = upTo;
+      },
+      on: () => on(file),
+    };
+    tops.current.set(file, top);
+    showOnTop(top);
+  };
   const { add, ...change } = useBatches({
-    answered: hide,
+    answered: off,
     settled: (left, { file }, isSaved) => {
-      if (!isSaved) {
-        hide(file);
-        refused.current.add(file);
-      }
-      const own = left.filter(({ batch }) => batch.file === file);
-      // All that wait are put in together. If more than one makes a storage, only the kind of the others is not shown yet.
-      const all = own.flatMap(({ batch, done }) => wheres.current.get(batch)!.slice(done));
-      const [first] = own.filter(({ batch, done }) => done === 0 && batch.newStorage);
-      if (own.length > 0) show(file, all, first?.batch.newStorage);
-      if (own.length === 0 && refused.current.delete(file)) void reload(client, { queryKey: collectionKey(file) });
+      off(file);
+      if (!isSaved) refused.current.add(file);
+      waiting.current = left.map(({ batch, done }) => ({ batch, done }));
+      heard.current = 0;
+      on(file);
+      if (left.some(({ batch }) => batch.file === file)) return;
+      const top = tops.current.get(file);
+      if (top) nothingOnTop(top);
+      tops.current.delete(file);
+      if (refused.current.delete(file)) void reload(client, { queryKey: collectionKey(file) });
     },
   });
   const place = (library: Library, places: readonly Place[], text?: string, make?: Move["make"]) => {
     const { collection } = library;
-    const left = places.filter(({ stack, to, position = null }) => (library.storages[library.stacks.storage[stack]!]?.name ?? null) !== to || library.stacks.position[stack] !== position);
-    if (left.length === 0 || !collection) return;
+    const asked = places.filter(({ stack, to, position = null }) => (library.storages[library.stacks.storage[stack]!]?.name ?? null) !== to || library.stacks.position[stack] !== position);
+    if (asked.length === 0 || !collection) return;
     const { file } = collection;
+    // The next press can come before the page has drawn the last one: what counts is what is left after that.
+    const now = client.getQueryData<Collection>(collectionKey(file)) ?? collection;
+    const numbers = now === collection ? undefined : amountsOf(now, new Set(asked.map(({ stack }) => collection.entries.card_id[stack]!)));
+    const leftOf = (stack: number) => (numbers ? numbers.get(keyOf(collection, stack)) ?? 0 : library.stacks.quantity[stack]!);
+    const left = asked.map((one) => ({ ...one, copies: Math.min(one.copies ?? Infinity, leftOf(one.stack)) })).filter(({ copies }) => copies > 0);
+    if (left.length === 0) return;
     const to = left[0]!.to;
-    const count = left.reduce((sum, one) => sum + amount(library, one), 0);
+    const count = left.reduce((sum, { copies }) => sum + copies, 0);
     const all = counted(count, "copy");
     const moves = left.map(({ stack, ...where }): Where => ({ key: keyOf(collection, stack), ...where }));
     const batch: Batch = {
       file,
-      operations: moveOperations(library, left),
+      operations: moveOperations(library, left, leftOf),
       text: text ?? (to === null ? `Took ${all} out of storage` : `Moved ${all} to ${to}`),
       same: sameMove(library, left, count),
       cards: cardsIn(library, left.map(({ stack }) => stack)),
@@ -174,8 +224,10 @@ export function useMove() {
       onDone: () => to !== null && remember({ recent_storages: withStorage(preferences, to) }),
     };
     wheres.current.set(batch, moves);
-    // If the page shows an older state, its stacks may be others now: then wait for the answer.
-    if (client.getQueryData(collectionKey(file)) === collection) show(file, moves, make);
+    off(file);
+    waiting.current = [...waiting.current, { batch, done: 0 }];
+    listen(file);
+    on(file);
     add(batch);
   };
   return {

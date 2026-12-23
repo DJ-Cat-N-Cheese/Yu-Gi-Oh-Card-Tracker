@@ -232,8 +232,8 @@ export function useRemove(entry: Entry, onDone: () => void) {
   const client = useQueryClient();
   const isOrder = entry.type === "buy";
   return useChange({
-    send: async ({ cards }: { cards: boolean }, once): Promise<Done> => ofEntry<Done>(isOrder
-      ? take(api.DELETE("/api/v1/purchases/{order_id}", { params: { path: { order_id: entry.id }, query: { remove_cards: cards, release_sales: true } }, headers: once }))
+    send: async ({ cards, prices = false }: { cards: boolean; prices?: boolean }, once): Promise<Done> => ofEntry<Done>(isOrder
+      ? take(api.DELETE("/api/v1/purchases/{order_id}", { params: { path: { order_id: entry.id }, query: { remove_cards: cards, release_sales: true, restore_prices: prices } }, headers: once }))
       : take(api.DELETE("/api/v1/ledger/transactions/{transaction_id}", { params: { path: { transaction_id: entry.id } }, headers: once }))),
     refreshes: MONEY,
     onSaved: (done) => {

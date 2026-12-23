@@ -1,4 +1,4 @@
-import { expect as plain, type Locator, type Page, type Route } from "@playwright/test";
+import { expect as plain, type Locator, type Page, type Request, type Route } from "@playwright/test";
 
 import type { components } from "../../src/api/schema";
 import { expectAccessible, expectNoSidewaysScroll, later, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
@@ -245,6 +245,35 @@ test("a saved entry has the rate of its day, which goes with the day; one that w
   expect(await entryOf(page, id)).toMatchObject({ fx_source: "typed", fx_day: null });
 });
 
+test("a window that was closed while it saved can be opened and saved again", async ({ page }) => {
+  const id = await record(page, { type: "expense", counterparty: ownName("Club"), currency: "EUR", date: "2026-11-10", lines: [{ label: "Entry fee", quantity: 1, amount: "10.00" }] });
+  await page.goto(`/money/purchases/${id}`);
+  const window = dialog(page, "Edit expense");
+  const note = window.getByLabel("Notes");
+  const [asked, goesOn] = [later(), later()];
+  await page.route(`**/money/entries/${id}?revision=1*`, async (route) => {
+    asked.resolve();
+    await goesOn.promise;
+    return route.continue();
+  });
+  await button(page, "Edit").click();
+  await window.getByText("More", { exact: true }).click();
+  await note.fill("First");
+  await button(window, "Save").click();
+  await asked.promise;
+  await button(window, "Cancel").click();
+  await expect(window).toHaveCount(0);
+  goesOn.resolve();
+  await expect.poll(async () => (await entryOf(page, id)).note).toBe("First");
+  await expect(page.getByRole("main")).toContainText("First");
+  await button(page, "Edit").click();
+  await expect(note).toHaveValue("First");
+  await note.fill("Second");
+  await button(window, "Save").click();
+  await expect(window).toHaveCount(0);
+  expect((await entryOf(page, id)).note).toBe("Second");
+});
+
 test("another currency takes its own rate, and the day named is that of the rate", async ({ page }) => {
   await send(page, "PUT", "/exchange-rates/NOK/2026-11-06", { per_eur: "11.5" });
   await send(page, "PUT", "/exchange-rates/DKK/2026-11-06", { per_eur: "7.5" });
@@ -353,11 +382,13 @@ for (const next of ["Try again", "Save sale"] as const) {
     // What can be sold is just being loaded again when the sale is sent, and the answer already knows of the sale.
     const isSold = later();
     const options = "**/api/v1/money/sale-options?*";
+    let hold!: (request: Request) => void;
+    const asked = new Promise<Request>((resolve) => { hold = resolve; }); // also if another test on this server makes the page ask at once
     await page.route(options, async (route) => {
+      hold(route.request());
       await isSold.promise;
       return route.continue();
     });
-    const asked = page.waitForRequest(options);
     await record(page, { type: "expense", date: "2026-02-13", counterparty: ownName("Post"), lines: [{ label: "Sleeves", quantity: 1, amount: "1.00" }] });
     const loading = await asked;
     await button(window, "Save sale").click();
@@ -685,7 +716,7 @@ test("ordered copies arrive, and one that got lost on the way brings money back"
   const wrong = dialog(page, "Something went wrong");
   await wrong.getByLabel("Money back, if any").fill("3");
   await button(wrong, "Save").click();
-  await expect(message(page).getByText(/^Did not arrive:/)).toBeVisible();
+  await expect(message(page).getByText(/^Missing:/)).toBeVisible();
   await expect.poll(async () => (await entryOf(page, id)).not_received).toBe(0);
   expect((await entryOf(page, id)).on_the_way).toBe(0);
 });
@@ -720,7 +751,7 @@ test("right after an arrival, what went wrong is asked about the item that is st
   const wrong = await somethingWrong(page);
   await expect(chosen(wrong)).toContainText(/8$/);
   await button(wrong, "Save").click();
-  await expect(message(page).getByText(/^Did not arrive:/)).toBeVisible();
+  await expect(message(page).getByText(/^Missing:/)).toBeVisible();
   expect(await neverCame(page, id)).toEqual([0, 1]);
 });
 
@@ -837,6 +868,7 @@ test("the filters stand in the address, and what they leave is said", async ({ p
   await expect(page).toHaveURL(/show=sell/);
   await page.reload();
   await expect(button(page, "Sold")).toHaveAttribute("aria-pressed", "true");
+  await expect(list(page).getByRole("button")).toHaveCount(1); // the page has come
   await button(page, "Everything").click();
   await button(page, "Platform").click();
   await page.getByRole("menuitemcheckbox", { name: "Cardmarket" }).click();

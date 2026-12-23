@@ -542,6 +542,33 @@ def _put(path, document):
     _write(str(path), json.dumps(document))
 
 
+def test_restored_set_pictures_keep_their_sets(instance, tmp_path):
+    known, picture = instance / "sources" / "set_pictures.json", instance / "sets" / "LOBlegend-2.jpg"
+    entries = {"LOB~legend-2": {"from": "https://img.example/a.png"}, "MRD": {"from": "https://img.example/b.png"}}
+    _put(known, entries)
+    _write(str(picture), "picture")
+    _write(str(instance / "sets" / "MRD.jpg"), "theirs")
+    _write(str(instance / "sources" / "status.json"), "{}")
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance))
+    with zipfile.ZipFile(bundle) as opened:
+        names = opened.namelist()
+    # Earlier versions refuse a bundle with a file of the folder ``sources``.
+    assert "data/sets/pictures.json" in names and not [name for name in names if "sources" in name]
+
+    report = bs.restore_bundle(str(bundle), str(tmp_path / "new" / "data"))
+    assert report["verified"] and json.loads((tmp_path / "new" / "data" / "sources" / "set_pictures.json").read_text()) == entries
+    assert not (tmp_path / "new" / "data" / "sets" / "pictures.json").exists()
+
+    # Only the missing ones: what is known here stays, and nothing is said about a picture that is another one here.
+    picture.unlink()
+    _write(str(instance / "sets" / "MRD.jpg"), "mine")
+    _put(known, {"LOB~legend-2": {"from": None}, "PSV": {"from": "https://img.example/c.png"}})
+    bs.restore_bundle(str(bundle), str(instance), mode="merge")
+    assert picture.read_text() == "picture" and json.loads(known.read_text()) == {
+        "LOB~legend-2": entries["LOB~legend-2"], "PSV": {"from": "https://img.example/c.png"}}
+
+
 @pytest.mark.parametrize("mode", ["replace", "merge"])
 def test_totals_and_stated_links_recorded_since_survive_a_restore(instance, tmp_path, mode):
     """C1-09. Neither can be calculated again; for a day that both have, the restored data counts."""

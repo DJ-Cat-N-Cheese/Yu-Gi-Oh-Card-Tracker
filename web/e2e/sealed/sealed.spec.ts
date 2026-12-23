@@ -56,7 +56,7 @@ test("from a new product to the result: added, opened, scanned, finished", async
   await page.goto("/scan");
   await expect(into(page)).toContainText("Pack 2");
   await expect(into(page)).toContainText("1 of 2");
-  await expect(page.getByRole("region", { name: `Pack 2, ${name}` })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Cards of this session" }).getByRole("heading", { name: `Pack 2 ${name}` })).toBeVisible();
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
 
@@ -325,13 +325,16 @@ test("scanned cards stand pack by pack; the product of a row is changed by press
   await noSealed(page);
   await opened(page, "Pack List");
   await scanned(page, { number: 12 }, { number: 28 }, { number: 44 });
-  for (const path of ["/scan", "/scan/session"]) {
-    await page.goto(path);
-    await expect(page.getByRole("region", { name: "Pack 2, Pack List" }).getByRole("listitem")).toHaveCount(1);
-    await expect(page.getByRole("region", { name: "Pack 1, Pack List" }).getByRole("listitem")).toHaveCount(2);
-    await expectNoSidewaysScroll(page);
-    await expectAccessible(page);
-  }
+  // Beside the camera the cards stay in the order they were laid down, and the packs divide them.
+  await page.goto("/scan");
+  await expect(page.getByRole("list", { name: "Cards of this session" }).getByRole("listitem")).toContainText(["Pack 2 Pack List", / 44/, "Pack 1 Pack List", / 28/, / 12/]);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await page.goto("/scan/session");
+  await expect(page.getByRole("region", { name: "Pack 2, Pack List" }).getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("region", { name: "Pack 1, Pack List" }).getByRole("listitem")).toHaveCount(2);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
   await page.getByRole("region", { name: "Pack 2, Pack List" }).getByRole("button", { name: /change where .* is from$/ }).click();
   await expect(dialog(page)).toBeVisible();
   await page.keyboard.press("Escape");
@@ -380,6 +383,7 @@ for (const look of ["tiles", "list"]) {
     expect(await inPage()).toBeLessThan(200);
     await packs.nth(60).scrollIntoViewIfNeeded();
     await expect(packs.nth(60).getByRole("listitem")).toHaveCount(9);
+    await expect(packs.nth(60)).toBeInViewport(); // the places above it had the right height, so nothing has moved it away
     await expect(packs.first().getByRole("listitem")).toHaveCount(0);
     expect(await inPage()).toBeLessThan(200);
     await expectAccessible(page);

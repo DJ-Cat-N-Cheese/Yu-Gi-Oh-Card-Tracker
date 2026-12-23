@@ -4,6 +4,7 @@ import pytest
 
 from src.api import common
 from src.core import persistence as persistence_module
+from src.core.models import ApiCard
 from src.core.persistence import PersistenceManager
 from src.services import operations as combined
 from src.services import preferences, scanning
@@ -312,6 +313,113 @@ def test_undo_of_a_deletion_leaves_what_was_chosen_since(boxes):
     boxes("POST", "/undo", {"operation_id": done["undo_id"]})
     now = places(boxes)
     assert (now["decks"], now["new"], now["scans"], now["cards"]) == ("Third", "Old", "Old", ["Third", "Old", "Other"])
+
+
+def delete_old(boxes):
+    return boxes("DELETE", "/collections/beta.json/storage/Old?remap_to=Other&response=summary")["undo_id"]
+
+
+BACK = {**OLD, "recent": ["Other"]}
+
+
+def test_undo_of_a_deletion_finds_the_other_storage_and_the_collection_under_their_new_names(boxes):
+    deleted = delete_old(boxes)
+    boxes("PATCH", "/collections/beta.json/storage/Other", {"name": "Third"})
+    boxes("PATCH", "/collections/beta.json", {"name": "Delta"})
+    assert places(boxes)["cards"] == ["Third"] * 3
+    boxes("POST", "/undo", {"operation_id": deleted})
+    assert places(boxes) == {**BACK, "recent": ["Third"], "cards": ["Old", "Old", "Third"]}
+
+
+@pytest.mark.parametrize("moved_before", [False, True])
+def test_undo_of_a_deletion_brings_the_cards_of_the_collection_back_too(boxes, monkeypatch, moved_before):
+    async def cards():
+        return [ApiCard(id=1024, name="Azure Wizard 24", type="Effect Monster", frameType="effect", desc="")]
+
+    monkeypatch.setattr(common, "card_database", cards)
+    card = {"card_id": 1024, "set_code": "DS18-EN024", "rarity": "Common", "language": "EN", "condition": "Near Mint", "first_edition": False, "not_in_catalog": True}
+
+    def batch(*steps):
+        return boxes("POST", "/collections/beta.json/batch?response=summary", {"operations": list(steps)})["undo_id"]
+
+    def lie():
+        cards = boxes("GET", "/collections/beta.json")["cards"]
+        return sorted((entry["storage_location"], entry["quantity"]) for card in cards for variant in card["variants"] for entry in variant["entries"])
+
+    batch({"op": "add", **card, "quantity": 2, "storage_location": "Other"}, {"op": "add", **card, "quantity": 1, "storage_location": "Old"})
+    move = moved_before and batch({"op": "move", "entry": {**card, "storage_location": "Other"}, "quantity": 1, "to_storage": "Old"})
+    before = lie()
+    deleted = delete_old(boxes)
+    renamed = boxes("PATCH", "/collections/beta.json/storage/Other?response=summary", {"name": "Third"})["undo_id"]
+    refused = boxes("POST", "/undo", {"operation_id": deleted}, 409)  # these cards were changed since: one step after the other
+    assert "Edit storage Other" in str(refused) and lie() == [("Third", 3)] and places(boxes)["cards"] == ["Third"] * 3
+    boxes("POST", "/undo", {"operation_id": renamed})
+    boxes("POST", "/undo", {"operation_id": deleted})
+    assert lie() == before and places(boxes) == BACK
+    if move:
+        boxes("POST", "/undo", {"operation_id": move})
+        assert lie() == [("Old", 1), ("Other", 2)]
+
+
+def test_undo_of_two_deletions_one_after_the_other(boxes):
+    first = delete_old(boxes)
+    boxes("POST", "/collections/beta.json/storage", {"name": "Last", "type": "Box"}, 201)
+    second = boxes("DELETE", "/collections/beta.json/storage/Other?remap_to=Last&response=summary")["undo_id"]
+    assert places(boxes)["cards"] == ["Last"] * 3
+    boxes("POST", "/undo", {"operation_id": second})
+    boxes("POST", "/undo", {"operation_id": first})
+    assert places(boxes) == {**BACK, "recent": ["Last"]}
+
+
+@pytest.mark.parametrize("order", ["deletion first", "move first"])
+def test_undo_of_a_deletion_and_of_a_move_before_it_leaves_the_card_where_it_was_first(boxes, order):
+    scan = scanning.scan_session
+    scan.edit(["elsewhere"], {"storage": "Old"})
+    deleted = delete_old(boxes)
+    if order == "move first":
+        scan.undo()
+    boxes("POST", "/undo", {"operation_id": deleted})
+    if order == "deletion first":
+        assert places(boxes)["cards"] == ["Old"] * 3
+        scan.undo()
+    assert places(boxes) == BACK
+
+
+def test_a_move_out_of_the_storage_undone_after_its_deletion_comes_back_with_it(boxes):
+    scan = scanning.scan_session
+    boxes("POST", "/collections/beta.json/storage", {"name": "Third", "type": "Box"}, 201)
+    scan.edit(["ready"], {"storage": "Third"})
+    deleted = delete_old(boxes)
+    scan.undo()
+    assert scan.item("ready").storage == "Other"
+    boxes("POST", "/undo", {"operation_id": deleted})
+    assert places(boxes) == BACK
+
+
+def test_choices_follow_a_deletion_that_met_a_full_disk(boxes, monkeypatch):
+    scan, full = scanning.scan_session, [True]
+    rename = scan.rename_storages
+
+    def once_full(*args, **options):
+        if full:
+            full.clear()
+            raise OSError(28, "No space left on device")
+        return rename(*args, **options)
+
+    monkeypatch.setattr(scan, "rename_storages", once_full)
+    monkeypatch.setattr(combined.operations, "_retry_later", lambda: None)
+    deleted = delete_old(boxes)
+    assert not full
+    combined.operations.recover()
+    assert places(boxes)["decks"] == "Other" and places(boxes)["cards"] == ["Other"] * 3
+    boxes("POST", "/undo", {"operation_id": deleted})
+    assert places(boxes) == BACK
+
+
+def test_a_deletion_that_an_earlier_version_did_can_be_undone(boxes):
+    delete_old(boxes)
+    scanning._storage_follows({"file": "beta.json", "from": "Other", "to": "Old", "only": {"scans": ["", "asked", "ready"], "choices": ["decks", "new_copies"]}, "undoes": "co-old"})
+    assert places(boxes) == BACK
 
 
 def test_undo_of_an_edit_brings_a_card_back_into_the_renamed_storage(boxes):

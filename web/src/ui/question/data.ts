@@ -3,20 +3,19 @@ import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
 import { cardsOf, type Item, mine, sayStep, useStep } from "../../data/scan";
-import { say } from "../../ui/say";
+import { say } from "../say";
 import type { Answer, Asked, Question } from "./answer";
 
 export const MOST = 1000;
 export interface ListQuestion {
-  state: "pending" | "skipped";
   reason?: Asked | undefined;
   source?: "scan" | "import" | undefined;
   text: string;
 }
 
-export const questionsQuery = ({ state, reason, source, text }: ListQuestion) => queryOptions({
-  queryKey: ["review", "list", state, reason, source, text],
-  queryFn: ({ signal }) => take(api.GET("/api/v1/review/items", { params: { query: { state, limit: MOST, ...(reason && { reason }), ...(source && { source }), ...(text && { q: text }) } }, signal })),
+export const questionsQuery = ({ reason, source, text }: ListQuestion) => queryOptions({
+  queryKey: ["review", "list", reason, source, text],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/review/items", { params: { query: { limit: MOST, ...(reason && { reason }), ...(source && { source }), ...(text && { q: text }) } }, signal })),
 });
 export const detailsQuery = (id: string) => queryOptions({
   queryKey: ["review", "item", id],
@@ -42,8 +41,11 @@ export interface Given {
   forAll?: boolean;
 }
 
-/** Answers one card, or several equal ones with the same words: then all or none. */
-export function useAnswer(onDone: (ids: string[], given: Given) => void, onNotSaved?: (error: unknown) => void) {
+/**
+ * Answers one card, or several equal ones with the same words: then all or none. `inWindow`: that says it once nothing more is open.
+ * `onAsked`: the answer made it the same as the card beside it, so now it is asked whether it is one more copy.
+ */
+export function useAnswer(onDone: (ids: string[], given: Given) => void, onAsked: () => void, onNotSaved?: (error: unknown) => void, inWindow = false) {
   const client = useQueryClient();
   return useStep({
     send: async ({ items, answer: { quantity, ...answer }, forAll = false }: Given, once) => {
@@ -60,35 +62,26 @@ export function useAnswer(onDone: (ids: string[], given: Given) => void, onNotSa
       const { items, answer: { first_edition: first }, forAll } = given;
       const answered = saved?.items[0];
       const what = items.length > 1 ? `${cardsOf(items.length)} answered` : [nameOf(answered ?? items[0]!), answered?.set_code, answered?.rarity, typeof first === "boolean" && `${first ? "1st Edition" : "Unlimited"}${forAll ? " for all" : ""}`].filter(Boolean).join(", ");
-      sayStep(client, what, answered?.undo_id);
-      onDone(items.map(({ id }) => id), given);
+      sayStep(client, what, answered?.undo_id, inWindow && answered?.state === "ready");
+      const open = new Set(saved?.items.filter(({ state }) => state === "needs_review").map(({ id }) => id));
+      const done = items.map(({ id }) => id).filter((id) => !open.has(id));
+      if (open.size > 0) onAsked();
+      if (done.length > 0) onDone(done, given);
     },
   });
 }
 
 /** "Yes, one more copy", while more about it is open: says only that. The card then asks the rest. */
-export function useOneMoreCopy(onReady: (ids: string[]) => void) {
+export function useOneMoreCopy(onReady: (ids: string[]) => void, inWindow: boolean) {
   const client = useQueryClient();
   return useStep({
     send: (items: readonly Pick<Item, "id" | "revision" | "name">[], once) =>
       take(api.POST("/api/v1/review/batch", { body: { action: "one_more_copy", items: seen(items), min_confidence: 1 }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, items) => {
-      sayStep(client, items.length > 1 ? `${cardsOf(items.length)} counted` : `${nameOf(items[0]!)} counted`, saved?.undo_id);
+      sayStep(client, items.length > 1 ? `${cardsOf(items.length)} counted` : `${nameOf(items[0]!)} counted`, saved?.undo_id, inWindow && saved?.items[0]?.state === "ready");
       const ready = saved?.items.filter(({ state }) => state === "ready").map(({ id }) => id) ?? [];
       if (ready.length > 0) onReady(ready);
-    },
-  });
-}
-
-export function useSkip(onDone: (ids: string[]) => void) {
-  const client = useQueryClient();
-  return useStep({
-    send: ({ id }: Question, once) => take(api.POST("/api/v1/review/items/{item_id}/skip", { params: { path: { item_id: id } }, headers: mine(once) })),
-    refreshes: REFRESHES,
-    onSaved: (saved, item) => {
-      sayStep(client, `${nameOf(item)} skipped`, saved?.undo_id);
-      onDone([item.id]);
     },
   });
 }

@@ -4308,7 +4308,7 @@ export interface paths {
         };
         /**
          * List Review Items
-         * @description Oldest first, with the number of cards per question and source.
+         * @description Oldest first, with the number of cards per question and source. No card is `skipped` any more; those that were are `pending`.
          */
         get: operations["list_review_items_api_v1_review_items_get"];
         put?: never;
@@ -4410,7 +4410,8 @@ export interface paths {
         put?: never;
         /**
          * Skip Review Item
-         * @description Later. The card is not saved until it is answered.
+         * @deprecated
+         * @description Outdated: does nothing any more. The card stays open, and is not saved until it is answered.
          */
         post: operations["skip_review_item_api_v1_review_items__item_id__skip_post"];
         delete?: never;
@@ -4450,7 +4451,7 @@ export interface paths {
         put?: never;
         /**
          * Reopen Review Item
-         * @description Ask about a skipped or discarded card again.
+         * @description Ask about a discarded card again.
          */
         post: operations["reopen_review_item_api_v1_review_items__item_id__reopen_post"];
         delete?: never;
@@ -4510,7 +4511,7 @@ export interface paths {
         put?: never;
         /**
          * Undo Review
-         * @description Take back an answer, a skip or a discard; with an `id` any step, as `/scan/session/undo` does.
+         * @description Take back an answer or a discard; with an `id` any step, as `/scan/session/undo` does.
          */
         post: operations["undo_review_api_v1_review_undo_post"];
         delete?: never;
@@ -4542,9 +4543,34 @@ export interface paths {
         head?: never;
         /**
          * Change Session
-         * @description Change settings. Pausing turns the card that is still being read into a question.
+         * @description Change settings. Pausing turns the card that is still being read into a question. `second_look` needs the scope
+         *     `admin`: it downloads a program and runs it.
          */
         patch: operations["change_session_api_v1_scan_session_patch"];
+        trace?: never;
+    };
+    "/api/v1/scan/second-look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Second Look
+         * @description How the second look at hard cards is doing. It is switched with `second_look` in `PATCH /scan/session`.
+         */
+        get: operations["get_second_look_api_v1_scan_second_look_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Second Look
+         * @description Switch it off and delete its files. It can be downloaded again.
+         */
+        delete: operations["delete_second_look_api_v1_scan_second_look_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/scan/session/older": {
@@ -4892,7 +4918,7 @@ export interface paths {
         };
         /**
          * Get Item Frame
-         * @description The camera picture of a card, or the straightened card. Private: browsers must not store it.
+         * @description The camera picture of a card, the straightened card, or a small one of it for a row of a list. Private: browsers must not store it.
          */
         get: operations["get_item_frame_api_v1_scan_items__item_id__frame_get"];
         put?: never;
@@ -7456,6 +7482,12 @@ export interface components {
              */
             exact_code: boolean;
             /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
+            /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
              */
@@ -7553,7 +7585,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked
              */
             warnings?: string[];
         };
@@ -7594,6 +7626,12 @@ export interface components {
              * @default false
              */
             exact_code: boolean;
+            /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
             /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
@@ -7781,6 +7819,11 @@ export interface components {
              * @description Pictures waiting to be read
              */
             queue: number;
+            /**
+             * Item Id
+             * @description The entry of this card, if there is one already
+             */
+            item_id?: string | null;
         };
         /**
          * CaptureStatus
@@ -7818,6 +7861,12 @@ export interface components {
              * @default 0
              */
             after: number;
+            /**
+             * Lamp
+             * @description A lamp mirrors on the card, so its edition cannot be read: the lamp should move to the side
+             * @default false
+             */
+            lamp: boolean;
             /**
              * Undo Id
              * @description In the answer to ask and discard: the step that brings the picture back
@@ -7861,6 +7910,12 @@ export interface components {
              * @default false
              */
             exact_code: boolean;
+            /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
             /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
@@ -8429,6 +8484,12 @@ export interface components {
              */
             exact_code: boolean;
             /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
+            /**
              * Expected Quantity
              * @description Copies you saw in this stack, 0 for none. If there is another number now, nothing is changed, and the answer is 409 with `code: stack_changed` and the stack in `current` (null: it is gone)
              */
@@ -8782,6 +8843,11 @@ export interface components {
              * @description File name of the picture somebody chose for exactly this set, for `/media/own-sets`
              */
             picture?: string | null;
+            /**
+             * Cover
+             * @description What shows this set under `/media/sets`: its code, or its id if it is not the main set of the code. Null: only another set of the code is known
+             */
+            cover?: string | null;
             /**
              * Source Name
              * @description What the sources call it, if somebody gave it another name
@@ -11747,6 +11813,16 @@ export interface components {
              */
             documents: string[];
             /**
+             * Prices Given
+             * @description Purchases: copies that were in the collection before its import and still have the price it gave them; `DELETE /purchases/{id}?restore_prices=true` takes it back
+             */
+            prices_given: number;
+            /**
+             * Prices Changed
+             * @description Purchases: the same, but their price was changed since, so it stays
+             */
+            prices_changed: number;
+            /**
              * Used By
              * @description Sales, losses and openings with copies of this purchase
              */
@@ -12386,6 +12462,30 @@ export interface components {
             reason: string | null;
         };
         /**
+         * FittingPrinting
+         * @description The one printing that goes with everything that was read. Not chosen: a person agrees by answering with it.
+         */
+        FittingPrinting: {
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Image Id */
+            image_id: number | null;
+            /** Variant Id */
+            variant_id: string | null;
+            /**
+             * Language
+             * @description null: has to be said
+             */
+            language: string | null;
+            /**
+             * First Edition
+             * @description null: has to be said
+             */
+            first_edition: boolean | null;
+        };
+        /**
          * FixedCard
          * @description A card every copy of the product contains (structure deck list, promo).
          */
@@ -12948,7 +13048,7 @@ export interface components {
         HomeStatus: {
             /**
              * Scans To Check
-             * @description Cards of Review without an answer, scanned and imported, without the skipped ones
+             * @description Cards of Review without an answer, scanned and imported
              */
             scans_to_check: number | null;
             /**
@@ -13144,6 +13244,7 @@ export interface components {
             saves: components["schemas"]["SavesOut"];
             money: components["schemas"]["MoneyOut"];
             preview: components["schemas"]["PreviewOut"];
+            present: components["schemas"]["PresentOut"];
             /** New Storages */
             new_storages: string[];
             /** Warnings */
@@ -13557,14 +13658,15 @@ export interface components {
             name: string;
             /**
              * Collection
-             * @description Null if the file cannot be read
+             * @description Null if the file is damaged
              */
             collection?: string | null;
             /**
              * State
+             * @description busy: the collection is in use elsewhere. not_opened: the disk refuses the file. Both pass: ask again later
              * @enum {string}
              */
-            state: "not_saved" | "maybe_saved" | "damaged";
+            state: "not_saved" | "maybe_saved" | "busy" | "not_opened" | "damaged";
             /** Kept At */
             kept_at?: string | null;
             /**
@@ -14915,7 +15017,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked
              */
             warnings?: string[];
         };
@@ -15254,6 +15356,11 @@ export interface components {
              * @description Those of them that were changed since the merge; then ``delete-sources`` refuses
              */
             changed: string[];
+            /**
+             * Back
+             * @description Old collections that ``restore-sources`` can bring back, because deleting them or bringing them back was interrupted
+             */
+            back: string[];
         };
         /** OpenMerges */
         OpenMerges: {
@@ -15718,7 +15825,7 @@ export interface components {
             without_prices?: boolean | null;
             /**
              * Again
-             * @description Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Its costs are never recorded twice
+             * @description Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Or for one with `duplicate_day` that is another order after all. Its costs are never recorded twice
              */
             again?: boolean | null;
             /**
@@ -15931,6 +16038,10 @@ export interface components {
             /** Duplicate Of */
             duplicate_of: string | null;
             moments: components["schemas"]["Moments"];
+            /** Duplicate Day */
+            duplicate_day: string | null;
+            /** Known Again */
+            known_again: string | null;
             /** New Dates */
             new_dates: {
                 [key: string]: string;
@@ -16283,6 +16394,35 @@ export interface components {
             image_id: number;
         };
         /**
+         * PlaceChoice
+         * @description One of `choose` or `others`; `copies` may stay in it.
+         */
+        PlaceChoice: {
+            /** Storage */
+            storage?: string | null;
+            /**
+             * Position
+             * @description The slot, '': without one. null: any
+             */
+            position?: string | null;
+            /** Copies */
+            copies?: number | null;
+        };
+        /** PlaceChosen */
+        PlaceChosen: {
+            /** Storage */
+            storage: string | null;
+            /** Position */
+            position: string | null;
+        };
+        /** PlaceOut */
+        PlaceOut: {
+            /** Storage */
+            storage: string | null;
+            /** Copies */
+            copies: number;
+        };
+        /**
          * Play
          * @description What the menu of a card does. Without a place the first free one is taken.
          */
@@ -16470,6 +16610,24 @@ export interface components {
         PrefixRename: {
             /** New Prefix */
             new_prefix: string;
+        };
+        /**
+         * PresentOut
+         * @description Cards of an order that the collection has already: perhaps the same ones, and then only their price is missing.
+         */
+        PresentOut: {
+            /** Copies */
+            copies: number;
+            /** Found */
+            found: number;
+            /** Unpriced */
+            unpriced: number;
+            /** Rows */
+            rows: number;
+            /** Replaces */
+            replaces: number;
+            /** Unclear */
+            unclear: number;
         };
         /** PreviewOut */
         PreviewOut: {
@@ -16899,6 +17057,12 @@ export interface components {
              * @default false
              */
             exact_code: boolean;
+            /**
+             * Not In Catalog
+             * @description This printing is meant, although the catalog does not have it for the card. Otherwise a printing (`set_code` and `rarity`) that neither the catalog nor this collection has is refused: 422 with `code: unknown_printing` and those of the card in `current.printings`
+             * @default false
+             */
+            not_in_catalog: boolean;
         };
         /** PrintingOut */
         PrintingOut: {
@@ -17324,6 +17488,16 @@ export interface components {
             kept_cards: boolean;
             /** Price Points Removed */
             price_points_removed: number;
+            /**
+             * Prices Restored
+             * @description Copies that cost again what they cost before the import
+             */
+            prices_restored: number;
+            /**
+             * Prices Kept
+             * @description Copies that were there before the import and keep the price it gave them
+             */
+            prices_kept: number;
         };
         /** PurchaseItem */
         PurchaseItem: {
@@ -18692,8 +18866,14 @@ export interface components {
             /** Revision */
             revision: number;
             /**
+             * Person Revision
+             * @description The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken
+             * @default 0
+             */
+            person_revision: number;
+            /**
              * Order
-             * @description Scan order
+             * @description In the order the cards were put down
              */
             order: number;
             /** Created At */
@@ -18750,6 +18930,8 @@ export interface components {
              * @description Everything that is not certain
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /** @description A proposal while something is open */
+            fits?: components["schemas"]["FittingPrinting"] | null;
             /**
              * For All
              * @description Certain, but not read on this card: said about all of them
@@ -18772,7 +18954,10 @@ export interface components {
             new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always false
+             */
             skipped: boolean;
             /**
              * Frame Url
@@ -18910,8 +19095,14 @@ export interface components {
             /** Revision */
             revision: number;
             /**
+             * Person Revision
+             * @description The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken
+             * @default 0
+             */
+            person_revision: number;
+            /**
              * Order
-             * @description Scan order
+             * @description In the order the cards were put down
              */
             order: number;
             /** Created At */
@@ -18968,6 +19159,8 @@ export interface components {
              * @description Everything that is not certain
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /** @description A proposal while something is open */
+            fits?: components["schemas"]["FittingPrinting"] | null;
             /**
              * For All
              * @description Certain, but not read on this card: said about all of them
@@ -18990,7 +19183,10 @@ export interface components {
             new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always false
+             */
             skipped: boolean;
             /**
              * Frame Url
@@ -19085,7 +19281,10 @@ export interface components {
              * @description Cards that wait, without any filter
              */
             pending: number;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always 0: a card that was skipped waits like the others
+             */
             skipped: number;
             /** By Question */
             by_question: {
@@ -19194,6 +19393,18 @@ export interface components {
             not_sent?: number | null;
             /** Cancelled */
             cancelled?: number | null;
+            /**
+             * There
+             * @description Of an order whose cards are partly in the collection already: so many copies of this row are there and only get price and date; the others are added. null: as `mode` says (add: none, prices_only: all)
+             */
+            there?: number | null;
+            /**
+             * Place
+             * @description Which of the copies that have a price are meant, if `choose` or `others` names several: the entries of these, the first one's copies first. Or the name of one storage, '': those in none
+             */
+            place?: string | components["schemas"]["PlaceChoice"][] | null;
+            /** @description One more place, after those that `place` named */
+            place_too?: components["schemas"]["PlaceChoice"] | null;
             /**
              * Refunded
              * @description Money back for this row; null: none
@@ -19404,6 +19615,24 @@ export interface components {
             purchase_date: string | null;
             /** Comment */
             comment: string | null;
+            /** There */
+            there: number | null;
+            /** Found */
+            found: number;
+            /** Unpriced */
+            unpriced: number;
+            /** Places */
+            places: components["schemas"]["PlaceOut"][];
+            /** Choose */
+            choose: components["schemas"]["SpotOut"][];
+            /** Others */
+            others: components["schemas"]["SpotOut"][];
+            /** Place */
+            place: components["schemas"]["PlaceChosen"][] | null;
+            /** Similar */
+            similar: number;
+            /** Added Copies */
+            added_copies: number;
             /** Before Quantity */
             before_quantity: number | null;
             /** After Quantity */
@@ -19787,7 +20016,7 @@ export interface components {
             collection: components["schemas"]["Collection"];
             /**
              * Warnings
-             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that the catalog does not have
+             * @description Codes that were stored in another way than they were sent, see `exact_code`, and printings that could not be checked
              */
             warnings?: string[];
             /**
@@ -19845,10 +20074,13 @@ export interface components {
             reading: number;
             /**
              * Needs Review
-             * @description Open questions, without the skipped ones
+             * @description Open questions
              */
             needs_review: number;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always 0: a card that was skipped waits like the others
+             */
             skipped: number;
             /** Ready */
             ready: number;
@@ -20022,8 +20254,14 @@ export interface components {
             /** Revision */
             revision: number;
             /**
+             * Person Revision
+             * @description The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken
+             * @default 0
+             */
+            person_revision: number;
+            /**
              * Order
-             * @description Scan order
+             * @description In the order the cards were put down
              */
             order: number;
             /** Created At */
@@ -20080,6 +20318,8 @@ export interface components {
              * @description Everything that is not certain
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /** @description A proposal while something is open */
+            fits?: components["schemas"]["FittingPrinting"] | null;
             /**
              * For All
              * @description Certain, but not read on this card: said about all of them
@@ -20102,7 +20342,10 @@ export interface components {
             new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always false
+             */
             skipped: boolean;
             /**
              * Frame Url
@@ -20156,9 +20399,10 @@ export interface components {
         ScanItemsBatch: {
             /**
              * Action
+             * @description take_again: removed, and the card may still lie there: the next picture of it is a new card
              * @enum {string}
              */
-            action: "change" | "remove";
+            action: "change" | "remove" | "take_again";
             /**
              * Items
              * @description As you saw them; `409 item_changed` names those that changed since
@@ -20399,7 +20643,11 @@ export interface components {
             paused?: boolean | null;
             /** Hands Free */
             hands_free?: boolean | null;
-            /** Stack Mode */
+            /**
+             * Stack Mode
+             * @deprecated
+             * @description Does nothing any more: cards on a stack and cards laid down one by one are told apart by themselves
+             */
             stack_mode?: boolean | null;
             /** Sound */
             sound?: boolean | null;
@@ -20421,6 +20669,11 @@ export interface components {
              * @description The text reader. automatic: the best one of this computer
              */
             reader?: ("automatic" | "accurate" | "fast" | "doctr") | null;
+            /**
+             * Second Look
+             * @description A small language model on this computer reads a set code or an edition that stayed open. Switching it on downloads it if it is missing, switching it off ends that; see `GET /scan/second-look`
+             */
+            second_look?: boolean | null;
             /**
              * Result Ms
              * @description How long the card that was read stands over the camera picture
@@ -20495,8 +20748,6 @@ export interface components {
             paused: boolean;
             /** Hands Free */
             hands_free: boolean;
-            /** Stack Mode */
-            stack_mode: boolean;
             /** Sound */
             sound: boolean;
             /** Vibration */
@@ -20527,6 +20778,11 @@ export interface components {
              * @enum {string}
              */
             reader: "automatic" | "accurate" | "fast" | "doctr";
+            /**
+             * Second Look
+             * @description A small language model on this computer reads a set code or an edition that stayed open. Switching it on downloads it if it is missing, switching it off ends that; see `GET /scan/second-look`
+             */
+            second_look: boolean;
             /**
              * Result Ms
              * @description How long the card that was read stands over the camera picture
@@ -20742,6 +20998,48 @@ export interface components {
              * @description File of the own picture, `GET /sealed/products/{id}/image`. Null: none; changed only there
              */
             picture?: string | null;
+        };
+        /**
+         * SecondLookOut
+         * @description The small language model that reads a set code or an edition the scanner left open.
+         */
+        SecondLookOut: {
+            /**
+             * State
+             * @description missing: switched on, but not downloaded; send `second_look: true` again. paused: it failed and is tried again. unavailable: not for this computer
+             * @enum {string}
+             */
+            state: "off" | "missing" | "downloading" | "ready" | "loading" | "paused" | "unavailable";
+            /**
+             * Message
+             * @description Why, in words
+             */
+            message?: string | null;
+            /**
+             * Done Bytes
+             * @description Of the download, while it runs
+             */
+            done_bytes: number;
+            /**
+             * Download Bytes
+             * @description Size of the whole download; about as much stays on the disk
+             */
+            download_bytes: number;
+            /**
+             * Memory Bytes
+             * @description About what it needs while it is loaded. Given back after some minutes without a question
+             */
+            memory_bytes: number;
+            /**
+             * Downloaded
+             * @description Completely: it can be switched on without a download
+             */
+            downloaded: boolean;
+            /**
+             * On Disk
+             * @description Something of it is on the disk and can be deleted
+             */
+            on_disk: boolean;
         };
         /** SeenRevision */
         SeenRevision: {
@@ -21341,6 +21639,15 @@ export interface components {
             defense: number;
             /** Slot */
             slot?: number | null;
+        };
+        /** SpotOut */
+        SpotOut: {
+            /** Storage */
+            storage: string | null;
+            /** Copies */
+            copies: number;
+            /** Position */
+            position: string | null;
         };
         /**
          * StackChoice
@@ -34247,6 +34554,8 @@ export interface operations {
                 remove_cards: boolean;
                 /** @description Also if copies were sold or lost: those sales stay, their cost becomes unknown, and losses reported for this order go. Default: 409 */
                 release_sales?: boolean;
+                /** @description Also take back the price and day that its import gave to copies which were there before. One that was changed since stays; `warnings` names it */
+                restore_prices?: boolean;
             };
             header?: {
                 /** @description Send the same key again to repeat a request safely */
@@ -35219,6 +35528,88 @@ export interface operations {
             };
         };
     };
+    get_second_look_api_v1_scan_second_look_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondLookOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_second_look_api_v1_scan_second_look_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondLookOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     decide_older_cards_api_v1_scan_session_older_post: {
         parameters: {
             query?: never;
@@ -36035,7 +36426,7 @@ export interface operations {
     get_item_frame_api_v1_scan_items__item_id__frame_get: {
         parameters: {
             query?: {
-                view?: "camera" | "card";
+                view?: "camera" | "card" | "row";
             };
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */

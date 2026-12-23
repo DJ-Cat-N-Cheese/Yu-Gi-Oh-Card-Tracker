@@ -175,13 +175,13 @@ def test_what_is_said_for_all_completes_a_card_only_if_its_picture_supports_it(s
 
 def test_one_answer_about_the_edition_settles_every_card_that_waits_for_it(scanner):
     for card in (seen("a", card_id=2, **HINT), seen("b", card_id=2, **HINT), seen("c", card_id=2, reason="rarity", rarity=value(None), first_edition=HINT["first_edition"])):
-        scanner.scan(shows(card))
+        scanner.scan(shows(card), began="laid")
     assert scanner.session.counts()["asks_edition"] == 3
     scanner.session.update_settings(FIRST)
     assert waiting(scanner) == {"a": ("ready", "edition", True), "b": ("ready", "edition", True), "c": ("needs_review", "rarity", True)}
     assert scanner.session.item("c").open_parts == ["rarity"]
     assert scanner.session.counts()["asks_edition"] == 0
-    scanner.scan(shows(seen("d", card_id=2, **HINT)))
+    scanner.scan(shows(seen("d", card_id=2, **HINT)), began="laid")
     assert waiting(scanner)["d"] == ("ready", None, True)
 
 
@@ -266,12 +266,24 @@ def test_an_unread_picture_that_becomes_a_question_keeps_its_place(scanner):
     assert scanner.session.item(scanner.session.ask_about("u")).storage == "Old"
 
 
-def test_a_skipped_card_is_not_answered_with_the_others(scanner):
+def test_a_card_skipped_before_the_update_or_in_a_restored_backup_waits_like_the_others(scanner):
     scanner.scan(shows(seen(card_id=2, **HINT)))
-    ReviewDesk(scanner.session, lambda: {}).skip("a")
-    assert scanner.session.counts()["asks_edition"] == 0
-    scanner.session.update_settings(FIRST)
-    assert waiting(scanner) == {"a": ("needs_review", "edition", None)}
+    scanner.session.edit(["a"], {"condition": "Good"})
+    with open(scanner.session.path, encoding="utf-8") as file:
+        stored = json.load(file)
+    stored["items"]["a"]["skipped"] = True
+    for step in stored["undo"]:  # taking back a later step must not hide it again
+        for before in filter(None, step["before"].values()):
+            before["skipped"] = True
+    with open(scanner.session.path, "w", encoding="utf-8") as file:
+        json.dump(stored, file)
+    scanner.start()
+    counts = scanner.session.counts()
+    assert (counts["needs_review"], counts["skipped"], counts["asks_edition"]) == (1, 0, 1)
+    desk = ReviewDesk(scanner.session, lambda: {})
+    assert [item.id for item in desk.items("pending")] == ["a"] and not desk.items("skipped")
+    scanner.session.undo()
+    assert not one(scanner).skipped and one(scanner).condition == "Near Mint"
 
 
 def test_a_card_without_a_name_is_not_asked_about_the_edition_again(scanner):
@@ -340,7 +352,7 @@ def test_later_pictures_do_not_change_what_a_person_decided(scanner, decide):
 
 # ---------------------------------------------------------------- pictures are not lost
 def test_a_picture_survives_a_crash_before_it_was_read(scanner):
-    assert scanner.send() == {"accepted": True, "reason": None, "queue": 1}
+    assert scanner.send() == {"accepted": True, "reason": None, "queue": 1, "item_id": None}
     scanner.start()
     scanner.engine.answers = [shows(seen())]
     scanner.work()
@@ -478,7 +490,7 @@ def test_a_full_disk_neither_loses_nor_doubles_a_card(scanner, monkeypatch):
 def test_the_queue_has_an_end_and_pausing_refuses(scanner):
     for _ in range(module.MAX_WAITING):
         assert scanner.send()["accepted"]
-    assert scanner.send() == {"accepted": False, "reason": "queue_full", "queue": module.MAX_WAITING}
+    assert scanner.send() == {"accepted": False, "reason": "queue_full", "queue": module.MAX_WAITING, "item_id": None}
     scanner.session.update_settings({"paused": True})
     assert scanner.send()["reason"] == "paused"
 
@@ -594,6 +606,43 @@ def test_pictures_are_private_and_unneeded_ones_go(scanner):
     assert sorted(os.listdir(scanner.session.frames)) == ["a.card.jpg", "a.jpg"]
 
 
+def test_a_mirrored_lamp_is_not_told_where_another_line_was_seen(scanner):
+    light = SimpleNamespace(sharpness=90.0, brightness=20.0, glare=0.1, advice="move_lamp")
+    scanner.scan(shows(seen(reason="edition", first_edition=value(None, options=(False,)), open=("edition",)), light=light))
+    assert [result.lamp for result in scanner.session.state.results.values()] == [False]
+
+
+@pytest.mark.parametrize("advice, reason, said, lamp", [
+    ("move_lamp", "edition", None, True), ("more_light", "edition", None, False), (None, "edition", None, False),
+    ("move_lamp", None, None, False),       # the edition was read all the same
+    ("move_lamp", "edition", False, False),  # "Unlimited" for all settles the card
+    ("move_lamp", "edition", True, True),   # "1st Edition" for all needs a sign of it, which the lamp hides
+])
+def test_a_mirrored_lamp_is_only_told_while_it_hides_the_edition(scanner, monkeypatch, advice, reason, said, lamp):
+    told = []
+    monkeypatch.setattr(live, "publish", lambda topic, kind, data=None: told.append(data) if kind == "capture.done" else None)
+    if said is not None:
+        scanner.session.update_settings({"same_for_all": {"first_edition": said}})
+    edition = dict(reason="edition", first_edition=value(None), open=("edition",)) if reason else {}
+    scanner.scan(shows(seen(**edition), light=SimpleNamespace(sharpness=90.0, brightness=20.0, glare=0.1, advice=advice)))
+    assert [data["lamp"] for data in told] == [lamp]
+    assert [result.lamp for result in scanner.session.state.results.values()] == [lamp]
+
+
+def test_every_card_is_read_once_before_any_is_read_again(scanner):
+    """On a slow computer the next cards come while earlier ones are still read."""
+    for placement in ("1", "2"):
+        scanner.engine.answers.append(shows(seen(placement, reason="set_code")))
+        scanner.send(placement=placement)
+        scanner.work()
+    for name, meta in {"old": {"placement": "1"}, "now": {"placement": "2"}, "new": {"placement": "3"}, "newer": {"placement": "4"},
+                       "pressed": {"placement": "2", "force": True}}.items():
+        scanner.engine.answers.append(shows(seen(f"{len(scanner.engine.answers)}", card_id=2)))
+        scanner.send(capture_id=name, **meta)
+    scanner.work()
+    assert [meta.capture_id for meta in scanner.engine.metas][2:] == ["new", "newer", "pressed", "now", "old"]
+
+
 def test_events_name_what_changed(scanner, monkeypatch):
     told = []
     monkeypatch.setattr(live, "publish", lambda topic, kind, data=None: told.append((topic, kind)))
@@ -693,7 +742,7 @@ def test_clearing_can_be_undone_however_many_cards_follow(scanner, monkeypatch):
     scanner.scan(shows(seen("a")))
     _, undo_id = session.clear()
     for number in range(6):
-        scanner.scan(shows(seen(f"b{number}")))
+        scanner.scan(shows(seen(f"b{number}")), began="laid")
     assert [step["summary"].split()[0] for step in session.undo_list()] == ["Scanned"] * 3 + ["Cleared"]
     session.undo(undo_id)
     assert session.item("a").state == "ready"
@@ -718,13 +767,13 @@ def test_no_picture_stays_when_its_card_has_left(scanner, monkeypatch):
     monkeypatch.setattr(module, "KEPT_FINISHED_CARDS", 3)
     session = scanner.session
     for number in range(8):
-        scanner.scan(shows(seen(f"a{number}")))
+        scanner.scan(shows(seen(f"a{number}")), began="laid")
     session.mark_saved([i.id for i in session.ready()], "op", "main.json")
     session.pictures_stored({i.id: PictureKept() for i in session.pictures_due()}, session.pictures_due())
     session.clear()
     monkeypatch.setattr(module, "KEPT_UNDO", 2)
     for number in range(2):
-        scanner.scan(shows(seen(f"b{number}")))
+        scanner.scan(shows(seen(f"b{number}")), began="laid")
     left = ["a5.card.jpg", "a6.card.jpg", "a7.card.jpg", "b0.card.jpg", "b0.jpg", "b1.card.jpg", "b1.jpg"]
     assert sorted(os.listdir(session.frames)) == left
     session.remove(["b0"])
@@ -846,13 +895,14 @@ def test_after_a_restart_the_scanner_knows_the_card_on_the_table(scanner, then):
     scanner.scan([frame("b")], placement="p3")
     (told,) = [what[1] for what in scanner.engine.told if what[0] == "remember"]
     assert told[-1] == Known("b", 2, "phone", "p3")
-    assert told[:-1] == ([] if then == "cleared" else [Known("a", 1)])
+    # and the names under which more pictures of the cards may still come
+    assert told[:-1] == ([] if then == "cleared" else [Known("a", 1, "phone", "p1")]) + [Known("b", 2, "phone", "p2")]
 
 
 def test_undo_in_a_message_means_its_own_change(scanner):
     scanner.scan(shows(seen("a")))
     removed, undo_id = scanner.session.clear()
-    scanner.scan(shows(seen("b")))  # scanned while the message still stands there
+    scanner.scan(shows(seen("b")), began="laid")  # scanned while the message still stands there
     scanner.session.undo(undo_id)
     assert removed == 1 and [i.id for i in scanner.items("ready")] == ["b", "a"]
     assert scanner.session.clear()[1] and scanner.session.clear() == (0, None)

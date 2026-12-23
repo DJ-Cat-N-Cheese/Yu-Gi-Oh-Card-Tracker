@@ -95,10 +95,7 @@ export function PrintingsTab({ library, card, onOpen, onAdd }: PrintingsProps) {
               key={`${index} ${idOfPrinting(library, printing)}`}
               title={<>{code} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></>}
               detail={
-                <span className="card-lines">
-                  <span>{[label, printing < printings.listed ? set.name : NOT_LISTED, artworkWords(library, printing)].filter(Boolean).join(" · ")}</span>
-                  <span>{[set.released && longDate(set.released), copies > 0 && `${copies.toLocaleString("en-US")} owned`].filter(Boolean).join(", ")}</span>
-                </span>
+                [label, printing < printings.listed ? set.name : NOT_LISTED, artworkWords(library, printing), set.released && longDate(set.released), copies > 0 && `${copies.toLocaleString("en-US")} owned`].filter(Boolean).join(" · ")
               }
               before={<Thumb picture={picture === undefined ? undefined : cardPicture(picture)} />}
               onOpen={() => onOpen(printing)}

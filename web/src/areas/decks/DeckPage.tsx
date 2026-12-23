@@ -8,6 +8,7 @@ import { api, take } from "../../api/client";
 import { ApiError, messageOf } from "../../api/errors";
 import { limitsOf, NO_LIMITS } from "../../data/banLists";
 import { useChange } from "../../data/change";
+import { useChoice } from "../../data/choice";
 import { stacksOfCard } from "../../data/copies";
 import type { Library } from "../../data/library";
 import { sayDone } from "../../data/undo";
@@ -31,7 +32,7 @@ import { CardWindow, type OpenCard } from "./CardWindow";
 import { CardHint } from "./CardHint";
 import { useDeckChoices, useOpenedDeck } from "./choices";
 import { ALL_COLLECTIONS, banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, type Listed, NO_STORAGE, noteLists, oneOf, otherPlaces, type Place, placeOf, playAddress, sayDeleted, type Summary, summaryQuery } from "./data";
-import { add, type Changed, lookIn, missingPerStack, move, reorder, type Section, SECTIONS, setCopies, sorted, stacks, stepWords } from "./deck";
+import { add, type Changed, copies as copiesInDeck, lookIn, missingPerStack, move, reorder, type Section, SECTIONS, setCopies, sorted, stacks, stepWords } from "./deck";
 import { DeckBoard, type Moving, readStack, SECTION_NAMES, type View, VIEWS } from "./DeckBoard";
 import { DetailsDialog, ExportDialog, MoveDecksDialog, RenameDeckDialog } from "./DeckDialogs";
 import { allTags } from "./deckList";
@@ -96,14 +97,16 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
   const wide = useSyncExternalStore(watchWide, () => media().matches);
   const [tab, setTab] = useAddressTab(TABS, "deck");
   const [params, setParams] = useAddress();
-  const view = VIEWS.find((one) => one === params.get("look")) ?? "tiles";
-  const setView = (next: View) =>
+  const [kept, keep] = useChoice("decks.look", "tiles", VIEWS);
+  const view = VIEWS.find((one) => one === params.get("look")) ?? kept;
+  const setView = (next: View) => {
+    keep(next);
     setParams((before) => {
       const address = new URLSearchParams(before);
-      if (next === "tiles") address.delete("look");
-      else address.set("look", next);
+      address.set("look", next);
       return address;
     }, { replace: true, preventScrollReset: true });
+  };
   const choices = useDeckChoices();
   useOpenedDeck(place);
   const { from } = choices;
@@ -207,7 +210,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
   const listChosen = summary?.legality.banlist ?? undefined;
   const close = () => setOpen(undefined);
   const counting = from.collection !== undefined;
-  const hinting = { library, counting };
+  const hinting = { library, counting, needed: (passcode: number) => copiesInDeck(cards, passcode, look) };
   const panel = <CardHint {...hinting}><AddCards library={library} cards={cards} look={look} limits={limits} locked={locked} counting={counting} search={search} onSearch={setSearch} onAdd={(passcode, section) => addCard(passcode, section)} drag={wide} /></CardHint>;
   /** Beside the deck there is room to look for cards; the other tabs use the whole width. */
   const beside = wide && tab === "deck";

@@ -26,7 +26,6 @@ Status "page": built and tested in the browser (Es = `web/e2e/scan/scan.spec.ts`
 | `export_scans` | `GET /scan/session/export` | page: Export in the menu | A, not tested in the browser |
 | Language, condition, storage and edition for new cards | `defaults`, `same_for_all` | page: New cards; remembered | S, A, Es page and slot, new cards |
 | Hands-Free | `hands_free` | page: scan settings, Take picture | A, no browser test for off |
-| Stack mode | `stack_mode` | page: scan settings; the same card again is asked about | S, Es the same card scanned again |
 | Picture of the scan beside the card | `card_url` | page: Look and change | Es a ready card can be compared |
 | Camera list, start, stop | page; `POST/DELETE /scan/session/camera` decides who sends | page | S one device, Es one device, blocked camera; a real phone is not tested |
 | `open_single_view_collection`: number of copies, add and subtract | `more_copies` in `PATCH /scan/items/{id}`; to subtract: Remove, also for several | page: Look and change, "More copies of it"; Review: Copies, up to 100 | S more copies, Es thirty equal cards |
@@ -38,17 +37,17 @@ Status "page": built and tested in the browser (Es = `web/e2e/scan/scan.spec.ts`
 ## Review (`src/ui/components/uncertainty_review.py`)
 | Older function | New | Status | Test |
 |---|---|---|---|
-| `get_visible_items`, filters, search | `GET /review/items` | page | R search, Er skipped |
+| `get_visible_items`, filters, search | `GET /review/items` | page | R search |
 | `accept_candidate`, `apply_manual_override`, `_accept_scan_choice` | `POST /review/items/{id}/resolve` | page: This one, keys 1 to 9, Search by hand | R, Er an answer, by hand |
 | `_choose_artwork`: choose one | `image_id` in the answer | page: asked after the printing | R artwork, not tested in the browser |
 | `_choose_artwork`, `review_artwork.py`: own reference picture | `POST /db/cards/{id}/artworks` (file or link, JPEG, PNG, WebP, GIF, 15 MB): a printing of its own, the other artwork stays | page: Missing artwork, beside the question | `test_pictures_api.py`; not tested in the browser |
 | the same with an artwork the card has already | `POST /db/cards/{id}/variants` with `image_id` | route; card page (G1) | |
-| `skip_focused`, `discard_focused`, `undo_last` | `skip`, `discard`, `POST /review/undo`; new: `reopen` | page: Skip S, Discard, Undo Z | R, A, Er skipped, several |
+| `skip_focused`, `discard_focused`, `undo_last` | `discard`, `POST /review/undo`; new: `reopen`. `skip` does nothing any more | page: Discard, Undo Z; Next card leaves it open | R, A, Er next card, several |
 | `batch_accept_high_confidence`, `batch_discard_selected`, `_on_batch_resolve_selected_click` | `POST /review/batch` | page: Accept, Select several; "Equal cards": all to this printing, discard all | R, Er equal cards; Accept only R |
 | `_render_groups_view`, `_discard_group` | `GET /review/groups`, batch | page: The same answer for all N of this card | R, Er equal cards |
-| `_inspect_frame`, `_jump_to_latest_frame` | `GET /review/items/{id}/frame` | page: Zoom, How this was recognized; Latest scan in the menu | A private, Er keys |
-| `_delete_completed_frames` | `DELETE /review/frames?completed=true`; skipped ones keep theirs | page: menu, asks first | R, not tested in the browser |
-| `handle_keydown_event`, `move_focus` | page | page: arrow keys, J, K, 1 to 9, Enter (what is put first), Delete (discard), S, Z, Esc | Er an answer (1), keys |
+| `_inspect_frame`, `_jump_to_latest_frame` | `GET /review/items/{id}/frame` | page: a press on the picture (`PictureWindow`), How this was recognized; Latest scan in the menu | A private, Er keys |
+| `_delete_completed_frames` | `DELETE /review/frames?completed=true`; open ones keep theirs | page: menu, asks first | R, not tested in the browser |
+| `handle_keydown_event`, `move_focus` | page | page: arrow keys, J, K, 1 to 9, Enter (what is put first), Delete (discard), Z, Esc | Er an answer (1), keys |
 
 New: the edition is asked once per session (`counts.asks_edition`, `same_for_all.first_edition`), on the scan page and in Review. It completes a card only if its picture supports it; otherwise it is the first answer, and one press confirms the whole card. S what is said for all, Es the edition is asked once, Er asked once, one press, a mixed pile.
 
@@ -107,7 +106,7 @@ New: prices keep their currency, and a missing exchange rate is asked for before
 | 12 Direct manipulation | open: swiping a session row needs a shared part; the menu does the same | |
 | 13 Spatial continuity | Review keeps list and filters while answering; address holds card and filter | Er |
 | 14 Haptic feedback | pulse, sound and words, two switches | `signals.test.ts`; not on a phone |
-| 15 Empty state | nothing scanned, nothing matches, nothing to review, only skipped left, failed | Es, Er |
+| 15 Empty state | nothing scanned, nothing matches, nothing to review, failed | Es, Er |
 | 16 Contextual help | one sentence where all editions are asked for | Er |
 | 17 Chunking | the likely printings first, then "All printings"; scanned cards pack by pack | Er the set code could not be read, Ep pack by pack |
 | 18 Visual hierarchy | one main button: Save, or the most likely printing | screenshots |
