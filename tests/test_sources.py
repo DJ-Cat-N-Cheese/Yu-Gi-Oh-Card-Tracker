@@ -1,12 +1,14 @@
 """The source layer: one polite client, staged and checked downloads, status, back-off."""
 
 import asyncio
+import io
 import json
 import re
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 from src.services import sources
 from src.services.sources import Checked, Response, SourceClient, SourceError, SourceStore, UpdateSettings
@@ -98,7 +100,8 @@ def test_requests_to_one_source_keep_their_pause(make):
 
 
 @pytest.mark.parametrize("answer, seconds", [
-    (Response(403, {}, b""), 24 * 3600), (Response(401, {}, b""), 24 * 3600),
+    (Response(403, {}, b""), 900), (Response(401, {}, b""), 900),
+    (Response(403, {}, b'{"error":{"code":"blocked","info":"You have been blocked"}}'), 900),
     (Response(429, {"Retry-After": "7200"}, b""), 7200), (Response(503, {}, b""), 900),
     (Response(429, {"retry-after": "9999999"}, b""), 24 * 3600), (Response(302, {"Location": "/x"}, b""), 900),
     (Response(429, {"Retry-After": "Tue, 22 Dec 2026 11:00:00 GMT"}, b""), 3 * 3600),
@@ -130,6 +133,89 @@ def test_repeated_failures_wait_longer_up_to_six_hours(make):
         waits.append((exc.value.retry_at - client.time.now).total_seconds())
         client.time.now = exc.value.retry_at + timedelta(seconds=1)
     assert waits[:3] == [900, 1800, 3600] and waits[-1] == 6 * 3600
+
+
+def test_a_refusal_is_asked_again_after_15_minutes_an_hour_and_then_once_a_day(make):
+    client = make(*[Response(403, {}, b"")] * 4, ok([1]), Response(403, {}, b""))
+    waits = []
+    for _ in range(4):
+        with pytest.raises(SourceError) as exc:
+            asyncio.run(client.get(URL))
+        waits.append((exc.value.retry_at - client.time.now).total_seconds())
+        client.time.now = exc.value.retry_at + timedelta(seconds=1)
+    assert waits == [900, 3600, 24 * 3600, 24 * 3600]
+    asyncio.run(fetch(client))
+    with pytest.raises(SourceError) as exc:  # an answer in between begins from the start
+        asyncio.run(client.get(URL))
+    assert exc.value.retry_at == client.time.now + timedelta(seconds=900)
+
+
+# As Yugipedia answers since December 2026.
+THUMBSIZE = (b'{"error":{"code":"thumbsize-blocked","info":"Outside yugipedia.com pages, the API does not create thumbnails '
+             b'(iiurlwidth, iiurlheight, pithumbsize). Request the original image URL instead (iiprop=url without a size)."}}')
+
+
+def test_a_question_that_nobody_gets_an_answer_to_stops_nothing_else(make):
+    client = make(Response(403, {}, THUMBSIZE), ok([1]))
+    with pytest.raises(SourceError, match="thumbsize-blocked.*original image") as exc:
+        asyncio.run(client.get(URL))
+    assert exc.value.retry_at is None and "not_before" not in client.store.status().get("ygoprodeck", {})
+    assert asyncio.run(client.json(URL)) == [1]
+
+
+@pytest.mark.parametrize("body", [b"", b"<html>Forbidden", b"{", b"[1]", b'{"error":"no"}', b'{"error":{"code":"autoblocked"}}', b'{"error":{"code":"readapidenied"}}',
+                                  b'{"error":{"code":"ratelimited"}}', b'{"error":{"code":"blocked"}}'])
+def test_a_refusal_that_may_mean_the_app_is_one(body):
+    assert sources.refused_question(403, body) is None
+
+
+@pytest.fixture
+def asked_by_hand(tmp_path, monkeypatch):
+    """``fetch``, with the answers in order: ``(status, body)``."""
+    monkeypatch.setattr(sources, "SOURCES_DIR", str(tmp_path))
+    monkeypatch.setattr(sources.time, "sleep", lambda _seconds: None)
+    answers, asked = [], []
+
+    def get(url, params=None, headers=None, timeout=None, stream=False):
+        asked.append(url)
+        status, body = answers.pop(0)
+        response = requests.Response()
+        response.status_code, response.raw = status, io.BytesIO(body)
+        return response
+
+    monkeypatch.setattr(requests, "get", get)
+    return answers, asked
+
+
+def test_a_person_may_ask_once_while_a_source_waits_after_a_refusal(asked_by_hand):
+    answers, asked = asked_by_hand
+    answers += [(403, b""), (403, b"")]
+    assert sources.fetch(URL).status_code == sources.fetch(URL).status_code == 403
+    for _ in range(2):
+        with pytest.raises(SourceError, match="waiting"):
+            sources.fetch(URL)
+    assert len(asked) == 2
+    status = SourceStore().status()["ygoprodeck"]
+    assert status["refusals"] == 1  # what a person tries does not make the wait longer
+
+
+def test_a_source_that_answers_a_person_again_is_asked_as_before(asked_by_hand):
+    answers, asked = asked_by_hand
+    answers += [(403, b""), (200, b"[1]"), (200, b"[1]")]
+    assert [sources.fetch(URL).status_code for _ in range(3)] == [403, 200, 200]
+    assert not {"not_before", "refusals", "last_error", "asked_in"} & set(SourceStore().status()["ygoprodeck"])
+
+
+def test_a_question_by_hand_that_nobody_gets_an_answer_to_stops_nothing_else(asked_by_hand):
+    answers, asked = asked_by_hand
+    answers += [(403, THUMBSIZE)] * 2 + [(200, b"[1]")]
+    assert [sources.fetch(URL).status_code for _ in range(3)] == [403, 403, 200]
+
+
+def test_a_too_large_answer_is_not_read(asked_by_hand):
+    answers, asked = asked_by_hand
+    answers += [(200, b"x" * 300_000), (200, b"x" * 1000)]
+    assert sources.fetch(URL, most=100_000).content == b"" and len(sources.fetch(URL, most=1000).content) == 1000
 
 
 def test_a_download_that_shrinks_is_refused(make):

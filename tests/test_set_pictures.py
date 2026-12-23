@@ -29,6 +29,10 @@ def picture(shade=0, height=300):
     return out.getvalue()
 
 
+def loaded(shade=0):
+    return set_pictures._scaled(picture(shade))
+
+
 def answer(content=b"", status=200, doc=None):
     return SimpleNamespace(status_code=status, content=content, json=lambda: doc)
 
@@ -41,7 +45,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(image_manager, "sets_dir", str(tmp_path / "sets"))
     world = SimpleNamespace(asked=[], answers={}, stored=[], tmp=tmp_path)
 
-    def fetch(url, params=None, timeout=0):
+    def fetch(url, params=None, timeout=0, most=None):
         world.asked.append((url, params))
         found = world.answers.get(url, answer(picture()))
         if isinstance(found, BaseException):
@@ -97,7 +101,7 @@ def test_the_list_and_only_what_is_missing(world):
     world.answers[SETS[1]["image"]] = answer(picture(height=100))  # too small to be worth it
     run = world.run(set_pictures._from_ygoprodeck)
     assert (run.state, run.done, run.total, dict(run.counts)) == ("done", 3, 3, {"there": 1, "without": 1, "loaded": 1}), run.error
-    assert file_of("AAA") == picture(9) and file_of("CCC") == picture() and world.stored
+    assert file_of("AAA") == picture(9) and file_of("CCC") == loaded() and world.stored
     [entry] = audit.query(entity_type="images")["items"]
     assert entry["summary"] == "Loaded 1 set pictures from YGOPRODeck"
 
@@ -108,8 +112,8 @@ def yugipedia(shade):
         assert titles == ["First Set", "Second Set", "Third   Set"]
         return answer(doc={"query": {
             "normalized": [{"from": "Third   Set", "to": "Third Set"}], "redirects": [{"from": "First Set", "to": "First Set (TCG)"}],
-            "pages": [{"title": "First Set (TCG)", "thumbnail": {"source": f"https://ms.yugipedia.com/{shade}-a.png"}},
-                      {"title": "Second Set", "missing": True}, {"title": "Third Set", "thumbnail": {"source": f"https://ms.yugipedia.com/{shade}-c.png"}}]}})
+            "pages": [{"title": "First Set (TCG)", "original": {"source": f"https://img.yugipedia.com/{shade}-a.png"}},
+                      {"title": "Second Set", "missing": True}, {"title": "Third Set", "original": {"source": f"https://img.yugipedia.com/{shade}-c.png"}}]}})
     return pages
 
 
@@ -118,14 +122,14 @@ def test_yugipedia_takes_the_place_of_the_others_and_only_loads_new_ones_later(w
     for code in ("AAA", "BBB", "CCC"):
         (world.tmp / "sets" / f"{code}.jpg").write_bytes(picture(9))
     world.answers[set_pictures.YUGIPEDIA_API] = yugipedia(1)
-    world.answers["https://ms.yugipedia.com/1-a.png"] = answer(picture(50))
-    world.answers["https://ms.yugipedia.com/1-c.png"] = answer(b"<html>not a picture")
+    world.answers["https://img.yugipedia.com/1-a.png"] = answer(picture(50))
+    world.answers["https://img.yugipedia.com/1-c.png"] = answer(b"<html>not a picture")
     run = world.run(set_pictures._from_yugipedia)
     assert (run.state, dict(run.counts)) == ("done", {"loaded": 1, "without": 2}), run.error
-    assert file_of("AAA") == picture(50) and file_of("BBB") == file_of("CCC") == picture(9)  # nothing is lost
+    assert file_of("AAA") == loaded(50) and file_of("BBB") == file_of("CCC") == picture(9)  # nothing is lost
     world.asked.clear()
     assert dict(world.run(set_pictures._from_yugipedia).counts) == {"there": 1, "without": 2}
-    assert [url for url, _ in world.asked] == [set_pictures.YUGIPEDIA_API, "https://ms.yugipedia.com/1-c.png"]
+    assert [url for url, _ in world.asked] == [set_pictures.YUGIPEDIA_API, "https://img.yugipedia.com/1-c.png"]
 
 
 @pytest.mark.parametrize("refusal", [answer(status=403), answer(status=503), sources.SourceError("ygoprodeck", "waiting")])
@@ -230,11 +234,11 @@ def test_the_chosen_picture_of_each_set_stays(world, shared, monkeypatch):
 def test_yugipedia_has_one_for_every_set_and_the_file_of_the_code_goes(world, shared):
     (world.tmp / "sets" / "ALP.jpg").write_bytes(picture(9))
     world.answers[set_pictures.YUGIPEDIA_API] = answer(doc={"query": {"pages": [
-        {"title": one["name"], "thumbnail": {"source": f"https://ms.yugipedia.com/{one['id']}.png"}} for one in SHARING.values()]}})
+        {"title": one["name"], "original": {"source": f"https://img.yugipedia.com/{one['id']}.png"}} for one in SHARING.values()]}})
     for shade, one in enumerate(SHARING, 50):
-        world.answers[f"https://ms.yugipedia.com/{one}.png"] = answer(picture(shade))
+        world.answers[f"https://img.yugipedia.com/{one}.png"] = answer(picture(shade))
     assert dict(world.run(set_pictures._from_yugipedia).counts) == {"loaded": 3}
-    assert [shared(one) for one in SHARING] == [picture(50), picture(51), picture(52)] and shared("ALP") == picture(50)
+    assert [shared(one) for one in SHARING] == [loaded(50), loaded(51), loaded(52)] and shared("ALP") == loaded(50)
     assert not (world.tmp / "sets" / "ALP.jpg").exists()
 
 
@@ -259,6 +263,24 @@ def test_a_picture_from_an_unknown_site_is_not_asked_for(world, monkeypatch):
     monkeypatch.setitem(SETS[0], "image", "http://192.168.1.1/a.jpg")
     assert world.run(set_pictures._from_ygoprodeck).state == "done"
     assert "http://192.168.1.1/a.jpg" not in [url for url, _ in world.asked]
+
+
+def test_yugipedia_is_asked_for_originals_which_are_scaled_here(world):
+    large = io.BytesIO()
+    Image.new("RGBA", (2000, 3300), (9, 9, 9, 0)).save(large, "PNG")
+    world.answers[set_pictures.YUGIPEDIA_API] = yugipedia(1)
+    world.answers["https://img.yugipedia.com/1-a.png"] = world.answers["https://img.yugipedia.com/1-c.png"] = answer(large.getvalue())
+    assert dict(world.run(set_pictures._from_yugipedia).counts) == {"loaded": 2, "without": 1}
+    [asked] = [params for _, params in world.asked if params]
+    assert asked["piprop"] == "original" and not any("size" in name for name in asked)
+    with Image.open(io.BytesIO(file_of("AAA"))) as stored:
+        assert stored.size == (630, 1040) and stored.getpixel((5, 5))[3] == 0  # still transparent
+
+
+def test_a_busy_wiki_does_not_mean_that_no_set_has_a_picture(world):
+    world.answers[set_pictures.YUGIPEDIA_API] = answer(doc={"error": {"code": "maxlag"}})
+    run = world.run(set_pictures._from_yugipedia)
+    assert run.state == "failed" and "busy" in run.error and not run.counts
 
 
 def test_only_an_admin_starts_it(server, monkeypatch):  # noqa: F811

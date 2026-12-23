@@ -277,6 +277,7 @@ def to_jpeg(data: bytes, width: Optional[int] = None) -> bytes:
         return out.getvalue()
 
 
+NORMAL_WIDTH = 421  # what the largest tile needs on a sharp screen
 REPLACED_DIR = ".replaced"  # inside the images folder: backups of files the sync replaced
 
 
@@ -333,7 +334,9 @@ async def fetch_images(images_dir: str, url_map: Mapping[int, str], high: bool,
             if info is None:
                 logger.warning("Image %s from %s: HTTP %s, not a complete image", image_id, url, response.status)
             else:
-                data = response.body if info[0] == "JPEG" else await io_bound(to_jpeg, response.body)
+                width = None if high else NORMAL_WIDTH  # some sources only have the original
+                fits = info[0] == "JPEG" and (width is None or info[1] <= width)
+                data = response.body if fits else await io_bound(to_jpeg, response.body, width)
                 await io_bound(write_image, images_dir, filename, data)
                 ok = True
         except Exception as exc:  # one bad image must not stop the page

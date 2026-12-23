@@ -31,6 +31,7 @@ FROM_YGOPRODECK, FROM_YUGIPEDIA = "set_pictures", "set_pictures_yugipedia"
 MIN_HEIGHT = 240  # smaller ones are not worth showing, see ``ImageManager.check_image_resolution``
 MAX_BYTES = 15 * 1024 * 1024
 MAX_PIXELS = 40_000_000
+SIZE = (640, 1040)  # sharp on the set page at double resolution
 TITLES_PER_REQUEST = 50
 WIDTH = 500
 YUGIPEDIA_API = "https://yugipedia.com/api.php"
@@ -110,6 +111,17 @@ def _good(content: bytes) -> bool:
         return False
 
 
+def _scaled(content: bytes) -> bytes:
+    """As large as it is shown, with a transparent background if it has one. The originals have up to 10 million pixels."""
+    with Image.open(io.BytesIO(content)) as picture:
+        clear = "A" in picture.getbands() or "transparency" in picture.info
+        found = picture.convert("RGBA" if clear else "RGB")
+        found.thumbnail(SIZE, Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        found.save(out, "WEBP", quality=88)
+        return out.getvalue()
+
+
 def _save(one: Mapping[str, Any], content: bytes) -> None:
     path, earlier = image_manager.get_set_image_path(_key(one)), image_manager.get_set_image_path(one["code"])
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -132,12 +144,12 @@ def _fetch_picture(url: str) -> Optional[bytes]:
     except ValueError:
         logger.warning("A set picture is on an unknown site: %s", urlsplit(url).hostname)
         return None
-    response = sources.fetch(url)
+    response = sources.fetch(url, most=MAX_BYTES)
     if response.status_code in (401, 403, 429) or response.status_code >= 500:
         raise RuntimeError(f"{urlsplit(url).hostname} answered with an error ({response.status_code}). Try again later")
-    if response.status_code != 200 or len(response.content) > MAX_BYTES or not _good(response.content):
+    if response.status_code != 200 or not _good(response.content):
         return None
-    return response.content
+    return _scaled(response.content)
 
 
 def _go_on(job: JobRun, todo: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -196,15 +208,17 @@ def _known() -> Dict[str, str]:
 
 
 def _addresses(sets: List[Dict[str, Any]]) -> Dict[str, str]:
-    """The picture of each set's article, by picture key."""
+    """The picture of each set's article, by picture key. Always the original: Yugipedia makes no scaled ones for programs."""
     titles = {one["key"]: one["name"].replace("|", " ") for one in sets}
     response = sources.fetch(YUGIPEDIA_API, {
         "action": "query", "format": "json", "formatversion": 2, "redirects": 1, "prop": "pageimages",
-        "pithumbsize": WIDTH, "pilimit": TITLES_PER_REQUEST, "titles": "|".join(titles.values())})
+        "piprop": "original", "maxlag": 5, "pilimit": TITLES_PER_REQUEST, "titles": "|".join(titles.values())})
     if response.status_code != 200:
         raise RuntimeError(f"Yugipedia answered with an error ({response.status_code}). Try again later")
-    query = response.json().get("query") or {}
-    pictures = {page["title"]: page["thumbnail"]["source"] for page in query.get("pages") or [] if page.get("thumbnail")}
+    query = response.json().get("query")
+    if query is None:
+        raise RuntimeError("Yugipedia is busy. Try again later")
+    pictures = {page["title"]: page["original"]["source"] for page in query.get("pages") or [] if page.get("original")}
     for step in ("normalized", "redirects"):
         moved = {move["from"]: move["to"] for move in query.get(step) or []}
         titles = {key: moved.get(title, title) for key, title in titles.items()}

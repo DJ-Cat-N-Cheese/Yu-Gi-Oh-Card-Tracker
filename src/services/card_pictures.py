@@ -24,7 +24,6 @@ from src.services.scanner.catalog_print import is_limited_edition_code
 
 logger = logging.getLogger(__name__)
 
-NORMAL_WIDTH = 421  # what the largest tile needs on a sharp screen
 LARGE_WIDTH = 2000
 SMALLEST_SIDE = 100
 MOST_PIXELS = 40_000_000
@@ -210,7 +209,7 @@ def prepare_artwork(normal: bytes, large: Optional[bytes]) -> Tuple[bytes, bytes
     for data in (normal, large):
         if data is not None:
             check(data)
-    return image_sync.to_jpeg(normal, NORMAL_WIDTH), image_sync.to_jpeg(large or normal, LARGE_WIDTH)
+    return image_sync.to_jpeg(normal, image_sync.NORMAL_WIDTH), image_sync.to_jpeg(large or normal, LARGE_WIDTH)
 
 
 def store_artwork(cards: Iterable[ApiCard], normal: bytes, large: bytes) -> int:

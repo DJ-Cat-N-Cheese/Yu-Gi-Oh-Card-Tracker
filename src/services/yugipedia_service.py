@@ -602,16 +602,15 @@ class YugipediaService:
 
     async def get_card_images(self, page_title: str) -> Tuple[Optional[str], Optional[str]]:
         """
-        Fetches the high and low resolution image URLs for a card page.
-        Returns (high_res_url, low_res_url).
+        The addresses of the picture of a card page, for the large and the normal size. Both are the original:
+        Yugipedia makes no scaled pictures for programs, so they are scaled here.
         """
         params = {
             "action": "query",
             "titles": page_title,
             "prop": "pageimages",
             "format": "json",
-            "piprop": "original|thumbnail",
-            "pithumbsize": 300 # Matches typical Yugipedia thumb size
+            "piprop": "original",
         }
 
         try:
@@ -624,25 +623,8 @@ class YugipediaService:
                 for pid, page in pages.items():
                     if pid == "-1": continue
 
-                    high_res = None
-                    low_res = None
-
-                    # Original
-                    if "original" in page:
-                         high_res = page["original"].get("source")
-                    elif "thumbnail" in page:
-                         # Fallback if original property not directly present but nested?
-                         # Yugipedia API output showed original inside thumbnail sometimes or separate?
-                         # My test showed 'original' as separate property when piprop=original is set.
-                         # But let's check thumbnail['original'] too as backup
-                         if "original" in page["thumbnail"]:
-                              high_res = page["thumbnail"]["original"]
-
-                    # Thumbnail
-                    if "thumbnail" in page:
-                        low_res = page["thumbnail"].get("source")
-
-                    return high_res, low_res
+                    original = (page.get("original") or {}).get("source")
+                    return original, original
 
             return None, None
         except Exception as e:
