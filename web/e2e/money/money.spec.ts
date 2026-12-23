@@ -685,7 +685,7 @@ test("ordered copies arrive, and one that got lost on the way brings money back"
   const wrong = dialog(page, "Something went wrong");
   await wrong.getByLabel("Money back, if any").fill("3");
   await button(wrong, "Save").click();
-  await expect(message(page).getByText(/^Did not arrive:/)).toBeVisible();
+  await expect(message(page).getByText(/^Missing:/)).toBeVisible();
   await expect.poll(async () => (await entryOf(page, id)).not_received).toBe(0);
   expect((await entryOf(page, id)).on_the_way).toBe(0);
 });
@@ -720,7 +720,7 @@ test("right after an arrival, what went wrong is asked about the item that is st
   const wrong = await somethingWrong(page);
   await expect(chosen(wrong)).toContainText(/8$/);
   await button(wrong, "Save").click();
-  await expect(message(page).getByText(/^Did not arrive:/)).toBeVisible();
+  await expect(message(page).getByText(/^Missing:/)).toBeVisible();
   expect(await neverCame(page, id)).toEqual([0, 1]);
 });
 

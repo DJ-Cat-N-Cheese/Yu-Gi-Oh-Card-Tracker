@@ -15779,7 +15779,7 @@ export interface components {
             without_prices?: boolean | null;
             /**
              * Again
-             * @description Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Its costs are never recorded twice
+             * @description Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Or for one with `duplicate_day` that is another order after all. Its costs are never recorded twice
              */
             again?: boolean | null;
             /**
@@ -19517,6 +19517,8 @@ export interface components {
             unpriced: number;
             /** Places */
             places: components["schemas"]["PlaceOut"][];
+            /** Similar */
+            similar: number;
             /** Added Copies */
             added_copies: number;
             /** Before Quantity */

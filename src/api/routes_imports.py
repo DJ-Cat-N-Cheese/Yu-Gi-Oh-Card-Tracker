@@ -177,7 +177,7 @@ class MoneyOut(BaseModel):
     ordered_total: Optional[str]  # what the document's own rows and costs come to, before anything was changed; null: a price is missing
     paid: str  # total less refunded
     left_out: str  # rows you left out, with their share of the extras
-    not_received: str  # articles that did not arrive: the refund to expect, only a suggestion
+    not_received: str  # articles that did not arrive and whose refund is not entered yet: what to expect, only a suggestion
     refunded: str  # what you entered, for rows and for the whole order
     rows_without_price: int
     rows_in_other_currencies: int  # not in these sums
@@ -359,6 +359,7 @@ class RowOut(BaseModel):
     found: int  # of the copies that came, so many are in the collection already, in ``places``
     unpriced: int  # of ``found``, without a price
     places: List[PlaceOut]
+    similar: int  # if some were not found: copies of the same printing in another condition, language, edition or storage
     added_copies: int  # saving puts so many into the collection
     before_quantity: Optional[int]
     after_quantity: Optional[int]
@@ -389,7 +390,7 @@ class RowOut(BaseModel):
             target_storage=plan.storage, unit_amount=text(row.unit_amount), line_amount=text(row.line_amount),
             extras=text(plan.extras), cost=text(plan.cost), market_amount=text(row.market_amount, market_currency), currency=currency, market_currency=market_currency,
             priced_copies=row.priced, unit_rate=plan.rates.get("unit"), market_rate=plan.rates.get("market"),
-            there=row.there, found=plan.found, unpriced=plan.unpriced, places=[PlaceOut(storage=name, copies=count) for name, count in plan.places], added_copies=plan.added,
+            there=row.there, found=plan.found, unpriced=plan.unpriced, similar=plan.similar, places=[PlaceOut(storage=name, copies=count) for name, count in plan.places], added_copies=plan.added,
             before_quantity=plan.before, after_quantity=plan.after,
             was=row.was and OrderedOut(**row.was.model_dump(include={"replaced", "kind", "name", "language", "condition", "first_edition", "quantity"}),
                                        printing=row.was.printing, unit_amount=text(row.was.unit_amount)),

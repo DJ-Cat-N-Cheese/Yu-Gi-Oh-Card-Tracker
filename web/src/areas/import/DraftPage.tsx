@@ -18,7 +18,7 @@ import { Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { useArrived } from "../../ui/useArrived";
 import { countQuery, type Draft, type Kind, saveOpenLines, useAddDates, useDiscard, useDraftChange, useSaveImport, useUndoImport } from "./data";
-import { OrderDetails, OrderKind, SaveTo, Target, useTargetOf } from "./Options";
+import { OrderArrival, OrderDetails, OrderKind, OrderNumber, SaveTo, Target, useTargetOf } from "./Options";
 import { amountName, OrderExtras } from "./OrderChanges";
 import { Rows } from "./Rows";
 import { SaveButton, SaveNotes } from "./SaveImport";
@@ -118,9 +118,14 @@ function OrderPage({ draft, library, save }: WithSave) {
     (field ?? aside.current)?.focus({ preventScroll: true });
   };
   return (
-    <Page title={titleOf(draft)} intro={[order.seller, order.reference && `order ${order.reference}`, order.date && longDate(order.date)].filter(Boolean).join(", ")}>
+    <Page title={titleOf(draft)} intro={[order.seller, order.date && longDate(order.date)].filter(Boolean).join(", ")}>
       <div className="import-page">
-        <div className="import-main"><Earlier draft={draft} /><Rows draft={draft} library={library} />{draft.state === "ready" && !hasNews && <OrderExtras draft={draft} library={library} />}</div>
+        <div className="import-main">
+          <Earlier draft={draft} />
+          <OrderNumber draft={draft} />
+          {draft.state === "ready" && !hasNews && <><OrderKind draft={draft} /><OrderExtras draft={draft} library={library} /></>}
+          <Rows draft={draft} library={library} />
+        </div>
         <section className="import-aside" aria-label="Order" ref={aside} tabIndex={-1}>
           <h2>Order</h2>
           <Facts label="Order" facts={[
@@ -136,9 +141,9 @@ function OrderPage({ draft, library, save }: WithSave) {
           ]} />
           {order.adds_up === false && <Sums draft={draft} />}
           {draft.block_reason && (order.duplicate_of && draft.options.record_purchase ? <Duplicate draft={draft} /> : draft.block_reason.startsWith(AGAIN) && <Again draft={draft} />)}
-          {draft.options.again && draft.options.mode === "add" && <Note kind="warn">The cards of this order are added a second time.</Note>}
+          {draft.options.again && draft.options.mode === "add" && <Note kind="warn">The cards of this order are added, also if they are there already.</Note>}
           {lost && <Note kind="warn">Not received: {sum(money.not_received)} to claim back.</Note>}
-          {!hasNews && <OrderKind draft={draft} />}
+          {!hasNews && <OrderArrival draft={draft} />}
           <SaveNotes draft={draft} save={save} />
           <div className="import-buttons import-buttons--order"><SaveButton draft={draft} save={save} wide /><Discard draft={draft} /></div>
           <Fold title={<>Where the cards go<small>{into ? collectionName(into) : "Choose a collection"}</small></>} open={!into}>
@@ -201,8 +206,19 @@ function Duplicate({ draft }: { draft: Draft }) {
   const change = useDraftChange(draft.id);
   const add = useAddDates(draft.id);
   const news = stepWords(draft.order.new_dates);
-  const code = draft.order.new_dates["tracking"];
+  const { duplicate_day: likely, new_dates: { tracking: code, reference } } = draft.order;
   const save = useIsMutating() > 0;
+  const other = likely && <Button small look="quiet" busy={change.busy} onClick={() => change.run({ draft: { options: { again: true } } })}>It is another order</Button>;
+  if (likely && (reference || news.length > 0 || code)) {
+    return (
+      <>
+        <Note kind="warn" action={<><Button small look="main" busy={add.busy || save} onClick={() => add.run({ revision: draft.revision, base: draft.base })}>Add to that order</Button>{other}</>}>
+          This looks like the order of {longDate(likely)}, saved without a number. Add {[reference && "the number", ...news.map(([label, at]) => `${label.toLowerCase()} ${at}`), code && `tracking ${code}`].filter(Boolean).join("; ")}? No card and no cost is added again.
+        </Note>
+        <NotSavedNote change={add} /><NotSavedNote change={change} />
+      </>
+    );
+  }
   if (news.length > 0 || code) {
     return (
       <>
@@ -215,7 +231,7 @@ function Duplicate({ draft }: { draft: Draft }) {
   }
   return (
     <>
-      <Note kind="warn" action={<Button small busy={change.busy} onClick={() => change.run({ draft: { options: { mode: "prices_only", record_purchase: false } } })}>Only fill in prices</Button>}>This order is recorded already. It is not added again.</Note>
+      <Note kind="warn" action={<Button small busy={change.busy} onClick={() => change.run({ draft: { options: { mode: "prices_only", record_purchase: false } } })}>Only fill in prices</Button>}>This order is recorded already. It is not added again.</Note>{other}
       <NotSavedNote change={change} />
     </>
   );
@@ -276,7 +292,7 @@ function Done({ draft, save }: WithSave) {
     return (
       <Page title={titleOf(draft)} intro={[draft.order.seller, draft.order.reference && `order ${draft.order.reference}`].filter(Boolean).join(", ")}>
         <div className="import-start">
-          <Note kind="good">The dates were added to the order. Its cards and costs stay as they were.</Note>
+          <Note kind="good">Added to the order. Its cards and costs stay as they were.</Note>
           <NotSavedNote change={undo} />
           <div className="import-buttons">
             <ButtonLink look="main" to={`/money/purchases/${draft.dated}`}>Show the order</ButtonLink>

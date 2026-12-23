@@ -162,7 +162,7 @@ function LineRow({ line, currency, change, onOpen }: { line: EntryLine; currency
   return (
     <Row
       before={<span className={isGone ? "order-gone" : undefined}><Thumb picture={picture} icon={old.icon} /></span>} title={isGone ? wasOrdered(name) : name}
-      detail={<span className="money-detail"><Facts item={item} />{there === 0 ? <span className="order-why">Not available</span> : change && <span className="order-why">{wantedWords(line, change, currency)}</span>}</span>}
+      detail={<span className="money-detail"><Facts item={item} />{there === 0 ? <span className="order-why">Missing</span> : change && <span className="order-why">{wantedWords(line, change, currency)}</span>}</span>}
       figure={isGone ? wasOrdered(figure) : figure} {...(there > 0 && { actions: <Changeable />, onOpen })}
     />
   );

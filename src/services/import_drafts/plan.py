@@ -46,6 +46,7 @@ class RowPlan:
     # Cards only, of the copies that came:
     found: int = 0  # so many are in the collection; copies that a row before stands for do not count again
     unpriced: int = 0  # of those, nobody has said what they cost
+    similar: int = 0  # if some were not found: copies of the same printing in another condition, language, edition or storage
     places: List[Tuple[Optional[str], int]] = field(default_factory=list)  # storage and copies of ``found``
     there: int = 0  # they are not added: they get their price and date
     added: int = 0  # these go into the collection
@@ -237,6 +238,7 @@ class _Planner:
         self.entries: Dict[StackKey, List[CollectionEntry]] = defaultdict(list)  # as they are now; shared, never changed
         self.after: Dict[StackKey, List[CollectionEntry]] = {}  # the same, as they will be
         self.alike: Dict[Tuple[Any, ...], List[StackKey]] = defaultdict(list)  # the same copies, whatever the storage
+        self.printed: Dict[Tuple[Any, ...], List[StackKey]] = defaultdict(list)  # the same printing
         self.places: Dict[int, List[StackKey]] = {}  # prices_only: the stacks of each row
         self.revalued: Dict[StackKey, List[str]] = {}
         self.claimed: Dict[StackKey, int] = Counter()  # copies that rows stand for, to name each only once
@@ -258,6 +260,7 @@ class _Planner:
                                                  entry.priced_quantity, entry.storage_position, entry.scanned_at])
                         if not self.entries[key]:
                             self.alike[key[:5]].append(key)
+                            self.printed[key[:2]].append(key)
                         self.entries[key].append(entry)
         self.before = dict(self.stacks)
         self.sealed = dict(state.sealed_stock)
@@ -410,6 +413,9 @@ class _Planner:
                 self.claimed[key] += here
                 left -= here
         out.found = row.arrived - left
+        if left:
+            mine = set(self.same_copies(row))
+            out.similar = sum(self.before[key] - self.claimed[key] for key in self.printed[self.key(row, None)[:2]] if key not in mine)
 
     def add_rest(self, row: Row, out: RowPlan, key: StackKey) -> RowPlan:
         """The copies that are not there yet, besides those that only get their price."""
@@ -596,7 +602,7 @@ def _money(draft: Draft, rows: List[RowPlan]) -> Money:
         row = plan.row
         if row.lost and row.quantity:
             plan.refund_share = portion(row.line_amount, row.quantity, row.arrived, row.quantity)
-            if not row.excluded:
+            if not row.excluded and row.refunded is None:  # otherwise what came back is entered
                 out.not_received += plan.refund_share
         if row.excluded:
             out.left_out += plan.cost

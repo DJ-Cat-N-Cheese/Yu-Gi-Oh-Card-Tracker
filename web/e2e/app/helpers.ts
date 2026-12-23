@@ -26,6 +26,7 @@ export interface TestCopy {
   card_id: number;
   set_code: string;
   rarity: string;
+  variant_id?: string;
   quantity?: number;
   condition?: string;
   language?: string;

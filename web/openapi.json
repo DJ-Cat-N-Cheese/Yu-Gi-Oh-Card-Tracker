@@ -55825,7 +55825,7 @@
               }
             ],
             "title": "Again",
-            "description": "Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Its costs are never recorded twice"
+            "description": "Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Or for one with `duplicate_day` that is another order after all. Its costs are never recorded twice"
           },
           "arrived": {
             "anyOf": [
@@ -66384,6 +66384,10 @@
             "type": "array",
             "title": "Places"
           },
+          "similar": {
+            "type": "integer",
+            "title": "Similar"
+          },
           "added_copies": {
             "type": "integer",
             "title": "Added Copies"
@@ -66498,6 +66502,7 @@
           "found",
           "unpriced",
           "places",
+          "similar",
           "added_copies",
           "before_quantity",
           "after_quantity",

@@ -106,7 +106,7 @@ class OptionsInput(_Input):
     record_purchase: Optional[bool] = Field(None, description="Also record a purchase in the ledger")
     without_prices: Optional[bool] = Field(None, description="Save although prices without an exchange rate stay empty")
     again: Optional[bool] = Field(None, description="Only for an order that was saved before, and only if somebody really got its cards twice: add them "
-                                  "a second time. Its costs are never recorded twice")
+                                  "a second time. Or for one with `duplicate_day` that is another order after all. Its costs are never recorded twice")
     arrived: Optional[bool] = Field(None, description="False: still on its way; copies count as expected until confirmed")
 
 

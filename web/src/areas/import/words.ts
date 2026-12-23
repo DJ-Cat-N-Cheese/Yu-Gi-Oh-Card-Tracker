@@ -1,7 +1,7 @@
 import type { components } from "../../api/schema";
 import { longDate, money } from "../../data/money";
 import { collectionName } from "../../data/openCollection";
-import { insteadWords, type Thing, withNote } from "../../data/orderWords";
+import { insteadWords, missingWords, type Thing, withNote } from "../../data/orderWords";
 import { plain } from "../../data/reading";
 
 type Schemas = components["schemas"];
@@ -51,8 +51,9 @@ export const amount = (price: string, currency: string): string => money(Number(
 export function saveLabel({ options: { mode }, saves, preview }: Pick<Draft, "options" | "saves" | "preview">): string {
   if (mode === "replace") return preview.before === 0 ? `Import ${copies(preview.after)}` : `Replace ${copies(preview.before)}`;
   if (mode === "subtract") return `Take away ${copies(saves.removed)}`;
-  if (mode === "prices_only" && (saves.prices > 0 || !saves.purchase)) return `Fill in ${some(saves.prices, "stack")}`;
-  if (saves.copies > 0) return `Import ${copies(saves.copies)}`;
+  const stacks = some(saves.prices, "stack");
+  if (saves.copies > 0) return `Import ${copies(saves.copies)}${saves.prices > 0 ? `, fill in ${stacks}` : ""}`;
+  if (saves.prices > 0 || (mode === "prices_only" && !saves.purchase)) return `Fill in ${stacks}`;
   return saves.purchase ? "Save the order" : saves.new_storages > 0 ? `Create ${some(saves.new_storages, "storage")}` : "Import";
 }
 
@@ -151,15 +152,29 @@ type Had = Pick<ImportRow, "name" | "printing" | "language" | "condition" | "fir
 const thingOf = ({ name, printing, language, condition, first_edition: first }: Had): Thing =>
   ({ name: printing?.name || name, code: printing?.set_code ?? "", rarity: printing?.rarity ?? "", language: language ?? "", condition: condition ?? "", first: printing ? first : undefined });
 
-/** What came instead of what the order names, what was not there, and the money that came back for it. */
+/** Copies that did not come. Why they did not is no matter of the page. */
+export const goneOf = ({ not_received: lost }: Pick<ImportRow, "not_received">): number => lost.missing + lost.not_sent + lost.cancelled;
+
+/** Which copies of an order are in the collection already, and what becomes of the others. "" if nobody said that they are. */
+export function foundWords(row: Pick<ImportRow, "there" | "found" | "places" | "added_copies" | "arrived" | "kind" | "unpriced" | "similar">, { mode, overwrite_prices: over }: Pick<Draft["options"], "mode" | "overwrite_prices">): string {
+  if (row.kind !== "card" || row.arrived === 0 || (row.there ?? (mode === "prices_only" ? row.arrived : 0)) === 0) return "";
+  const names = [...new Set(row.places.map(({ storage }) => storage))];
+  const where = names.length > 2 ? `in ${names.length} places` : names.every((name) => name === null) ? "" : `in ${names.map((name) => name ?? "no storage").join(" and ")}`;
+  const found = row.found === 0 ? "Not found" : `${number(row.found)} of ${number(row.arrived)} found ${where}`.trim();
+  if (row.added_copies === 0 && row.found > 0 && row.unpriced === 0 && !over) return `${found}, with a price already`;
+  if (row.added_copies > 0) return `${found}, ${number(row.added_copies)} will be added`;
+  return row.similar > 0 ? `${found}, but ${number(row.similar)} with another condition, language or edition` : found;
+}
+
+/** What came instead of what the order names, what was not there, and the money that came back. For copies that are missing the money stands beside the row. */
 export function changeWords(row: Had & Pick<ImportRow, "was" | "added" | "note" | "not_received" | "refunded_on" | "quantity" | "unit_amount" | "currency">): string {
   const { was, not_received: lost, quantity } = row;
-  const part = (count: number, words: string) => count > 0 && (quantity > 1 && count < quantity ? `${number(count)} ${words.toLowerCase()}` : words);
+  const gone = goneOf(row);
   const instead = was ? insteadWords(thingOf(was), thingOf(row), was.replaced) : "";
   const parts = [
     row.added && "Added", instead, was && !instead && was.unit_amount !== row.unit_amount && was.unit_amount !== null && `${amount(was.unit_amount, row.currency)} on the order`,
-    part(lost.not_sent, "Not available"), part(lost.missing, "Missing"), part(lost.cancelled, "Cancelled"),
-    lost.refunded !== null && Number(lost.refunded) > 0 && `${amount(lost.refunded, row.currency)} back${row.refunded_on ? ` on ${longDate(row.refunded_on)}` : ""}`,
+    gone > 0 && missingWords(gone, quantity),
+    gone === 0 && lost.refunded !== null && Number(lost.refunded) > 0 && `${amount(lost.refunded, row.currency)} back${row.refunded_on ? ` on ${longDate(row.refunded_on)}` : ""}`,
   ];
   return withNote(parts.filter(Boolean).join(", "), row.note);
 }

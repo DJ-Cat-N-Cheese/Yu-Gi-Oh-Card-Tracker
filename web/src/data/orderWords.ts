@@ -48,3 +48,6 @@ export function insteadWords(was: Thing, now: Thing, replaced = false): string {
 
 /** What somebody wrote, behind what is said anyway. */
 export const withNote = (words: string, note: string): string => (!note || note === words ? words : words ? `${words}. ${note}` : note);
+
+/** One word for copies that did not come, whatever the reason: "Missing", or "1 of 2 missing". */
+export const missingWords = (gone: number, all: number): string => (gone >= all ? "Missing" : `${gone.toLocaleString("en-US")} of ${all.toLocaleString("en-US")} missing`);

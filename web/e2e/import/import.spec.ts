@@ -115,19 +115,21 @@ test("an order: what is unclear is decided, missing copies are not counted", asy
   await expect(rows(page).filter({ hasText: "Unknown Thing" })).toContainText("Left out");
   await rows(page).getByRole("button", { name: "Hollow Dragon 4" }).click();
   const hollow = page.getByRole("dialog", { name: "Hollow Dragon 4" });
-  await hollow.getByRole("radio", { name: "Not available", exact: true }).check();
+  await hollow.getByRole("radio", { name: "Missing", exact: true }).check();
   await hollow.getByRole("checkbox", { name: "Not back yet" }).check();
   await hollow.getByRole("button", { name: "Done" }).click();
-  await expect(rows(page).filter({ hasText: "Hollow Dragon 4" })).toContainText("Not available");
+  await expect(rows(page).filter({ hasText: "Hollow Dragon 4" })).toContainText("Missing");
+  await expect(rows(page).getByRole("button", { name: "Create refund for Hollow Dragon 4" })).toBeVisible();
   await expect(page.getByText(/to claim back/).filter({ visible: true }).first()).toBeVisible();
   await rows(page).getByRole("button", { name: "Crimson Dragon 3" }).click();
   const dialog = page.getByRole("dialog", { name: "Crimson Dragon 3" });
-  await dialog.getByRole("radio", { name: "Not available", exact: true }).check();
+  await dialog.getByRole("radio", { name: "Missing", exact: true }).check();
   await dialog.getByRole("button", { name: "One less" }).click();
   await expect(dialog.getByLabel("Money back", { exact: true })).toHaveValue("3.00");
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(dialog).toBeHidden();
-  await expect(rows(page).filter({ hasText: "Crimson Dragon 3" })).toContainText("1 not available, €3.00 back on 3 November 2026");
+  await expect(rows(page).filter({ hasText: "Crimson Dragon 3" })).toContainText("1 of 2 missing");
+  await expect(rows(page).getByRole("button", { name: "€3.00 back for Crimson Dragon 3, change" })).toBeVisible();
   const { saves } = await draftOf(page, id);
   expect(saves).toMatchObject({ cards: 1, sealed: 3 });
   await saveButton(page, "Import 4 copies").click(); // one card and three boxes
@@ -357,21 +359,20 @@ const entriesIn = async (page: Page, file: string) => ((await (await page.reques
 
 test("an order for cards that are there: prices and dates are filled in, chosen on the page, in every storage", async ({ page }) => {
   const own = { card_id: 1003, set_code: "DS13-EN003", rarity: "Ultra Rare", variant_id: "v3-0", image_id: 1003, first_edition: true };
-  const file = await ownFile(page, "Prices", [{ ...own, quantity: 1, storage_location: "Blue Binder" }, { ...own, quantity: 1 }], ["Blue Binder"]);
+  const file = await ownFile(page, "Prices", [{ ...own, quantity: 1, storage_location: "Blue Binder", purchase_price: 9 }, { ...own, quantity: 1 }], ["Blue Binder"]);
   const id = await makeImport(page, file, order(reference()));
   for (const row of [2, 3, 4, 5]) await change(page, "PATCH", `/imports/${id}/rows/${row}`, { exclude: true });
   await page.goto(`/import/${id}`);
-  await page.getByLabel("The cards of this order").selectOption("prices_only");
-  await expect(rows(page).first()).toContainText("Sets the price and date of 2 copies.");
-  await page.getByText("Where the cards go").click();
-  await page.getByRole("switch", { name: /^Also replace/ }).click();
+  await page.getByRole("radio", { name: /^They are already in my collection/ }).check();
+  await expect(rows(page).first()).toContainText("2 of 2 found in Blue Binder and no storage");
+  await page.getByRole("switch", { name: /^Also replace/ }).click(); // of the copy that has one
   await expect(page.getByText("2 copies get the new price.")).toBeVisible();
   await expectNoSidewaysScroll(page);
   await saveButton(page, "Fill in 2 stacks").click();
   await expect(message(page).getByText("2 stacks filled in")).toBeVisible();
   expect(await entriesIn(page, file)).toMatchObject([{ quantity: 1, purchase_price: 3, purchase_date: "2026-11-03" }, { quantity: 1, purchase_price: 3 }]);
   await page.getByRole("button", { name: "Undo import" }).click();
-  await expect.poll(async () => (await entriesIn(page, file)).map(({ purchase_price: price }) => price)).toEqual([null, null]);
+  await expect.poll(async () => (await entriesIn(page, file)).map(({ purchase_price: price }) => price)).toEqual([9, null]);
 });
 
 test("prices in another currency are not lost without a word", async ({ page }) => {

@@ -83,6 +83,9 @@ def test_missing_copies_a_refund_and_the_way_fit_with_it(imports, there):  # noq
     view = imports.change_rows(view.draft.id, RowChange(not_sent=1, refunded="1.00"), row_ids=[knight])
     row = view.plan.rows[1]
     assert (row.found, row.there, row.added) == (1, 1, 0) and view.plan.block_reason is None
+    assert (view.plan.money.not_received, view.plan.money.refunded) == (0, 100)  # it came back, so nobody owes it any more
+    owed = imports.change_rows(view.draft.id, RowChange(refunded=None), row_ids=[knight])
+    assert (owed.plan.money.not_received, owed.plan.money.refunded) == (100, 0)
     waits = imports.change(view.draft.id, DraftChange(options=OptionsInput(arrived=False)))
     assert waits.plan.block_reason == "Only copies that have arrived can get their price."
     none = imports.change_rows(view.draft.id, RowChange(not_sent=2, refunded="2.00"), row_ids=[knight])
@@ -95,6 +98,11 @@ def test_missing_copies_a_refund_and_the_way_fit_with_it(imports, there):  # noq
 def test_two_lines_do_not_name_the_same_copy_twice(imports, there):  # noqa: F811
     view = read(imports, ORDER.replace("2 Lonely Knight 004 EN NM TLK R 1,00", "1 Test Dragon 001 EN NM TDE UR 2,00"), record_purchase=True, collection="main.json")
     assert [p.found for p in view.plan.rows] == [2, 0]
+
+
+def test_a_copy_in_another_condition_is_not_taken_for_it_but_said(imports, there):  # noqa: F811
+    view = read(imports, ORDER.replace("001 EN NM", "001 EN EX"), record_purchase=True, collection="main.json", mode="prices_only")
+    assert (view.plan.rows[0].found, view.plan.rows[0].similar) == (0, 2)
 
 
 def test_the_api_says_it_per_line(imports, there, api):  # noqa: F811

@@ -49,7 +49,7 @@ export const textOf = (cents: number | null): string | null => (cents === null ?
 export const sum = (values: readonly (string | null)[]): string | null => (values.includes(null) ? null : textOf(values.reduce((all, one) => all + centsOf(one)!, 0)));
 
 export const REASONS: Record<string, string> = {
-  missing: "Did not arrive", not_sent: "Not sent", cancelled: "Cancelled", lost: "Lost", damaged: "Damaged", given_away: "Given away", refund: "Money back", found: "Found", opening_balance: "Opening amount",
+  missing: "Missing", not_sent: "Missing", cancelled: "Missing", lost: "Lost", damaged: "Damaged", given_away: "Given away", refund: "Money back", found: "Found", opening_balance: "Opening amount",
 };
 
 const nameOf = ({ item, label }: { item: Schemas["ItemRef"] | null; label: string }): string => (typeof item?.info?.["name"] === "string" && item.info["name"]) || label || item?.label || "";

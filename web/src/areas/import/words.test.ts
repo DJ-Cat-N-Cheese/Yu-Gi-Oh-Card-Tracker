@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { amountOf, askedElsewhere, askWords, centsOf, changeWords, checkWords, ratesUsed, readWords, rowRate, rowWords, saveLabel, savedWords, stepWords } from "./words";
+import { amountOf, askedElsewhere, askWords, centsOf, changeWords, foundWords, checkWords, ratesUsed, readWords, rowRate, rowWords, saveLabel, savedWords, stepWords } from "./words";
 
 const saves = { copies: 0, removed: 0, removed_stacks: 0, prices: 0, expected: 0, sealed: 0, purchase: false, open_rows: 0, left_out: 0, new_storages: 0, new_prices: 0, kept_storages: 0 } as unknown as Parameters<typeof savedWords>[0];
 const label = (mode: string, more: object = {}, before = 5) => saveLabel({ options: { mode }, saves: { ...saves, ...more }, preview: { before, after: 7 } } as Parameters<typeof saveLabel>[0]);
@@ -62,6 +62,18 @@ test("the dates of a document are named in their order, with the time if it is k
   expect(askedElsewhere("This order was saved before, so its cards may be there already.")).toBe(true);
 });
 
+test("a line says which of its cards are there already", () => {
+  const row = { kind: "card", arrived: 2, there: null, similar: 0, found: 1, unpriced: 1, added_copies: 0, places: [{ storage: "Binder A", copies: 1 }] } as unknown as Parameters<typeof foundWords>[0];
+  const [there, add] = [{ mode: "prices_only" as const, overwrite_prices: false }, { mode: "add" as const, overwrite_prices: false }];
+  expect(foundWords(row, add)).toBe("");
+  expect(foundWords(row, there)).toBe("1 of 2 found in Binder A");
+  expect(foundWords({ ...row, there: 1, added_copies: 1 }, add)).toBe("1 of 2 found in Binder A, 1 will be added");
+  expect(foundWords({ ...row, found: 2, unpriced: 0, places: [{ storage: "Binder A", copies: 1 }, { storage: null, copies: 1 }] }, there)).toBe("2 of 2 found in Binder A and no storage, with a price already");
+  expect(foundWords({ ...row, found: 0, unpriced: 0, places: [] }, there)).toBe("Not found");
+  expect(foundWords({ ...row, found: 0, similar: 2, places: [] }, there)).toBe("Not found, but 2 with another condition, language or edition");
+  expect(foundWords({ ...row, there: 0 }, there)).toBe("");
+});
+
 test("a line of an order says what came instead, what was not there and what came back", () => {
   const printing = { card_id: 5, variant_id: "v", name: "Emerald Dragon 5", set_code: "DS15-DE005", rarity: "Common", image_id: null } as unknown as NonNullable<Parameters<typeof changeWords>[0]["printing"]>;
   const row = {
@@ -73,6 +85,8 @@ test("a line of an order says what came instead, what was not there and what cam
   expect(changeWords({ ...row, was })).toBe("German instead of English");
   expect(changeWords({ ...row, was: { ...was, replaced: true, name: "Frozen Dragon 6", printing: null }, note: "Sold out" })).toBe("Instead of Frozen Dragon 6. Sold out");
   expect(changeWords({ ...row, was: { ...was, language: "DE", printing, unit_amount: "4.00" } })).toBe("€4.00 on the order");
-  expect(changeWords({ ...row, not_received: { ...row.not_received, not_sent: 1, refunded: "3.20" }, refunded_on: "2026-12-04" })).toBe("1 not available, €3.20 back on 4 December 2026");
+  expect(changeWords({ ...row, not_received: { ...row.not_received, not_sent: 1, refunded: "3.20" }, refunded_on: "2026-12-04" })).toBe("1 of 2 missing");
+  expect(changeWords({ ...row, not_received: { ...row.not_received, cancelled: 1, missing: 1 } })).toBe("Missing");
+  expect(changeWords({ ...row, not_received: { ...row.not_received, refunded: "3.20" }, refunded_on: "2026-12-04" })).toBe("€3.20 back on 4 December 2026");
   expect(changeWords({ ...row, added: true, note: "A gift" })).toBe("Added. A gift");
 });
