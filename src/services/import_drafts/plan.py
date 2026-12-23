@@ -233,6 +233,7 @@ class _Planner:
     def __init__(self, draft: Draft, state: State) -> None:
         self.draft, self.state, self.options = draft, state, draft.options
         self.stacks: Dict[StackKey, int] = Counter()
+        self.new_prices = 0  # copies that a purchase gives a price to, which can be a part of their stack
         self.prices: Dict[StackKey, List[Any]] = defaultdict(list)
         self.stack_rows: Dict[StackKey, List[RowPlan]] = defaultdict(list)  # replace and prices_only: one result per stack
         self.entries: Dict[StackKey, List[CollectionEntry]] = defaultdict(list)  # as they are now; shared, never changed
@@ -464,7 +465,8 @@ class _Planner:
         copies = {key: self.after.get(key) or [entry.model_copy() for entry in self.entries[key]] for key in keys}
         done = fill_in(self.draft, row, [entry for entries in copies.values() for entry in entries], [entry for key in keys for entry in self.entries[key]], bought=bought)
         found = f"{plan.found} of {_count(row.arrived)} found. " if bought and plan.found < row.arrived else ""
-        no_day = f" {'The others get no date' if done.date else 'No date'}: a stack has one for all of its copies." if done.not_dated else ""
+        no_day = f" {'The others get no date' if done.date else 'No date'}: equal copies in one place share one." if done.not_dated else ""
+        self.new_prices += done.price if bought else 0
         if not done.price and not done.date:
             plan.status = "skipped" if not plan.added else plan.status
             says = plan.reason
@@ -667,7 +669,7 @@ def make_plan(draft: Draft, state: State) -> Plan:
     if mode == "replace":
         gone = sum(1 for key, count in planner.before.items() if count and not planner.replaced.get(key))
         if gone:
-            warnings.append(f"{gone} stacks of the collection are not among these rows and would be removed.")
+            warnings.append(f"{gone} entries of the collection are not among these rows and would be removed.")
     saves = _saves(draft, planner, rows, counts)
     removals = planner.removals()
     saves.removed_stacks = len(removals)
@@ -703,7 +705,7 @@ def _saves(draft: Draft, planner: _Planner, rows: List[RowPlan], counts: Dict[st
     out.lost_prices, out.prices = _lost_prices(draft, rows), len(planner.revalued)
     out.rates = _rates_used(draft, rows)
     if options.mode in ("add", "prices_only"):
-        out.new_prices = sum(entry.quantity for key in planner.revalued for old, entry in zip(planner.entries[key], planner.after[key])
+        out.new_prices = planner.new_prices if options.record_purchase else sum(entry.quantity for key in planner.revalued for old, entry in zip(planner.entries[key], planner.after[key])
                              if entry_cost(old) != entry_cost(entry))
     if options.mode == "replace":
         named = {key[5] for key, count in planner.replaced.items() if count} | planner.listed_storages

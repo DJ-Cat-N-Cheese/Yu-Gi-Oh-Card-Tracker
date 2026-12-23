@@ -50,7 +50,7 @@ def test_what_is_there_is_shown_and_never_chosen_silently(imports, there):  # no
 def test_cards_that_are_there_get_their_price_and_what_is_not_found_can_be_added(imports, there):  # noqa: F811
     view = read(imports, ORDER, record_purchase=True, collection="main.json", mode="prices_only", default_storage="New")
     before = there()
-    assert (view.plan.saves.cards, view.plan.saves.prices) == (0, 2)
+    assert (view.plan.saves.cards, view.plan.saves.prices, view.plan.saves.new_prices) == (0, 2, 3)
     knight = view.plan.rows[1]
     assert (knight.there, knight.found, knight.added) == (2, 1, 0) and knight.reason.startswith("1 of 2 copies found.")
     view = imports.change_rows(view.draft.id, RowChange(there=1), row_ids=[knight.row.id])

@@ -368,8 +368,8 @@ test("an order for cards that are there: prices and dates are filled in, chosen 
   await page.getByRole("switch", { name: /^Also replace/ }).click(); // of the copy that has one
   await expect(page.getByText("2 copies get the new price.")).toBeVisible();
   await expectNoSidewaysScroll(page);
-  await saveButton(page, "Fill in 2 stacks").click();
-  await expect(message(page).getByText("2 stacks filled in")).toBeVisible();
+  await saveButton(page, "Fill in prices for 2 cards").click();
+  await expect(message(page).getByText("prices for 2 cards filled in")).toBeVisible();
   expect(await entriesIn(page, file)).toMatchObject([{ quantity: 1, purchase_price: 3, purchase_date: "2026-11-03" }, { quantity: 1, purchase_price: 3 }]);
   await page.getByRole("button", { name: "Undo import" }).click();
   await expect.poll(async () => (await entriesIn(page, file)).map(({ purchase_price: price }) => price)).toEqual([9, null]);
@@ -515,10 +515,10 @@ test("a backup brings back prices too, and the page says so", async ({ page }) =
   const id = await makeImport(page, file, JSON.stringify(there), {}, "backup.json");
   await page.goto(`/import/${id}`);
   await page.getByLabel("What to do").selectOption("replace");
-  await expect(page.getByText("Stacks with other values")).toBeVisible();
+  await expect(page.getByText("Entries with other values")).toBeVisible();
   await expect(page.getByText("1 storage is not in the file. It stays, empty.")).toBeVisible();
   await saveButton(page, "Replace 2 copies").click();
-  await expect(message(page).getByText("1 stack changed, 1 empty storage kept")).toBeVisible();
+  await expect(message(page).getByText("1 entry changed, 1 empty storage kept")).toBeVisible();
   expect(await entriesIn(page, file)).toMatchObject([{ quantity: 2, purchase_price: 55, priced_quantity: 1, purchase_date: "2020-05-05", market_value: 70, storage_position: "P1-S2" }]);
 });
 

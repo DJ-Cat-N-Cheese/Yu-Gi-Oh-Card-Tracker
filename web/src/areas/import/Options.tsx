@@ -113,7 +113,7 @@ export function OrderKind({ draft }: { draft: Draft }) {
     <div className="import-form import-kind">
       <RadioList
         label="The cards of this order" value={options.mode} onChange={(mode) => set({ mode, ...(mode !== "add" && { arrived: true }) })}
-        options={[{ value: "add", label: "Add these cards" }, { value: "prices_only", label: <>They are already in my collection<small>{draft.saves.cards > 0 && isThere ? "Adds only what is chosen below" : "Adds no card, only price, date and purchase"}</small></> }] satisfies { value: Mode; label: ReactNode }[]}
+        options={[{ value: "add", label: "Add these cards" }, { value: "prices_only", label: <>They are already in my collection<small>Fills in prices and dates. Adds only what you choose below.</small></> }] satisfies { value: Mode; label: ReactNode }[]}
       />
       {!isThere && unpriced > 0 && unpriced * 2 >= all && <Note>{unpriced === all ? (all === 1 ? "This card is" : `All ${all} cards are`) : `${unpriced} of ${all} cards are`} in your collection already, without a price.</Note>}
       {isThere && (priced > 0 || options.overwrite_prices) && <Switch label={`Also replace the price of ${some(priced, "copy", "copies")} that ${priced === 1 ? "has" : "have"} one`} checked={options.overwrite_prices} onChange={({ target }) => set({ overwrite_prices: target.checked })} />}

@@ -73,7 +73,7 @@ test("an order whose cards are partly there: found, added, missing, and a refund
   await expect(page.getByText(/to claim back/)).toHaveCount(0);
   expect([(await send<{ money: { paid: string } }>(page, "GET", `/imports/${id}`)).money.paid, saves.cards, saves.prices]).toEqual(["11.85", 1, 2]);
 
-  await seen(page.getByRole("button", { name: "Import 1 copy, fill in 2 stacks" })).click();
+  await seen(page.getByRole("button", { name: "Save: 1 card added, prices for 3 cards" })).click();
   await expect(page.getByText(/^Imported: /)).toBeVisible();
   expect(await copiesIn(page, file)).toBe(4);
   const [entry] = (await entriesOf(page, reference)).entries;

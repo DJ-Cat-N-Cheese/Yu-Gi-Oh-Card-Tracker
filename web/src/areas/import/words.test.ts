@@ -12,7 +12,9 @@ test("the button says what it does", () => {
   expect(label("replace")).toBe("Replace 5 copies");
   expect(label("replace", {}, 0)).toBe("Import 7 copies"); // there is nothing to replace
   expect(label("subtract", { removed: 2 })).toBe("Take away 2 copies");
-  expect(label("prices_only", { prices: 1 })).toBe("Fill in 1 stack");
+  expect(label("prices_only", { prices: 1, new_prices: 2 })).toBe("Fill in prices for 2 cards");
+  expect(label("prices_only", { prices: 1 })).toBe("Fill in dates");
+  expect(label("prices_only", { prices: 2, new_prices: 3, copies: 1 })).toBe("Save: 1 card added, prices for 3 cards");
 });
 
 test("what the page asks for itself is not said twice", () => {
@@ -20,8 +22,8 @@ test("what the page asks for itself is not said twice", () => {
   expect(askedElsewhere("2 prices are in GBP and USD. Enter the rate, or import without them.")).toBe(true);
   expect(askedElsewhere("Choose the collection.")).toBe(false);
   expect(label("prices_only", { purchase: true })).toBe("Save the order");
-  expect(savedWords({ ...saves, prices: 2 }, "replace")).toBe("2 stacks changed");
-  expect(savedWords({ ...saves, prices: 2, kept_storages: 1 }, "replace")).toBe("2 stacks changed, 1 empty storage kept");
+  expect(savedWords({ ...saves, prices: 2 }, "replace")).toBe("2 entries changed");
+  expect(savedWords({ ...saves, prices: 2, kept_storages: 1 }, "replace")).toBe("2 entries changed, 1 empty storage kept");
 });
 
 test("what was saved, and what is still open", () => {
