@@ -14,19 +14,24 @@ const back = (page: Page, title: string | RegExp) => page.getByRole(isPhone(page
 const scrolled = (page: Page) => page.evaluate(() => window.scrollY);
 const tiles = (page: Page) => page.locator("#content .wall:not(.wall--measure) .tile");
 
-/** Presses the first tile that is wholly in view, as somebody would after scrolling. */
-async function pressOneInView(page: Page): Promise<string> {
-  const height = page.viewportSize()!.height;
+/** Scrolls until a card stands in the middle, as somebody would, and presses it. Says which one, and where the page stood. */
+async function pressOneInView(page: Page): Promise<{ href: string; place: number }> {
   await expect(tiles(page).first()).toBeVisible();
-  const href = await tiles(page).evaluateAll((all, bottom) => {
-    const one = all.find((tile) => tile.getBoundingClientRect().top > 130 && tile.getBoundingClientRect().bottom < bottom - 90);
-    return one?.querySelector("a.tile-open, a")?.getAttribute("href") ?? "";
-  }, height);
+  const href = await tiles(page).evaluateAll((all) => {
+    const middle = window.innerHeight / 2;
+    const away = (tile: Element) => Math.abs(tile.getBoundingClientRect().top + tile.getBoundingClientRect().height / 2 - middle);
+    const one = all.reduce((best, tile) => (away(tile) < away(best) ? tile : best));
+    one.scrollIntoView({ block: "center", behavior: "instant" });
+    return one.querySelector("a.tile-open")?.getAttribute("href") ?? "";
+  });
   expect(href).not.toBe("");
-  await page.locator(`#content a[href="${href}"]`).first().click();
+  const card = page.locator(`#content a.tile-open[href="${href}"]`).first();
+  await card.click({ trial: true }); // it stands still, and nothing needs to be scrolled for the press
+  const place = await scrolled(page);
+  await card.click();
   await expect(page).toHaveURL(/\/cards\/\d+/);
   await expect(page.locator("#content h1")).toBeVisible();
-  return href;
+  return { href, place };
 }
 
 async function addOneCopy(page: Page): Promise<void> {
@@ -37,6 +42,7 @@ async function addOneCopy(page: Page): Promise<void> {
 }
 
 test("from a set to a card, copies added, another printing: one press leads back to the same place in the set", async ({ page }) => {
+  test.slow(); // WebKit on a busy machine needs seconds for each picture of a wall
   await ownCollection(page, "Way of a set", [WIZARD]);
   await openSignedIn(page, "/sets");
   await page.locator("#content a[href^='/sets/']").first().click();
@@ -48,8 +54,8 @@ test("from a set to a card, copies added, another printing: one press leads back
   await expect(tiles(page).nth(5)).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 700));
   await expect.poll(() => scrolled(page)).toBeGreaterThan(300);
-  const [address, place] = [page.url(), await scrolled(page)];
-  const href = await pressOneInView(page);
+  const address = page.url();
+  const { href, place } = await pressOneInView(page);
 
   const way = back(page, set);
   await expect(way).toBeVisible();
@@ -77,8 +83,8 @@ test("from the collection with many cards: the same place, search and choice are
   await expect.poll(() => scrolled(page)).toBeGreaterThan(15_000);
   await expect(tiles(page).nth(3)).toBeVisible();
   await page.waitForTimeout(300); // the rows in view are measured
-  const [address, place] = [page.url(), await scrolled(page)];
-  const href = await pressOneInView(page);
+  const address = page.url();
+  const { href, place } = await pressOneInView(page);
   await addOneCopy(page);
   const way = back(page, "Collection");
   // Every picture of the way back: the place is right in the first one that shows the list.
