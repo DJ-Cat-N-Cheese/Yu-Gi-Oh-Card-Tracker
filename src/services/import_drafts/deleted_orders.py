@@ -10,6 +10,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Set, Tuple
 
+from src.core import rarities
 from src.services.import_drafts.model import Draft
 from src.services.ledger.journal import Journal
 from src.services.ledger.model import Transaction
@@ -20,7 +21,11 @@ from src.services.purchase_orders import KIND, OrderRecord
 from src.services.sellers import same_seller, same_site
 
 Amounts = Counter  # (copies, what they cost) of each line
-Printed = Tuple[int, str]  # card and printing
+Printed = Tuple[int, str, str]  # card, set code, rarity: the inner id of a printing can be another one since
+
+
+def printed(card_id: int, set_code: str, rarity: str) -> Printed:
+    return card_id, set_code.upper(), rarities.key(rarity)
 
 
 @dataclass(frozen=True)
@@ -93,14 +98,17 @@ def _present(draft: Draft, held: Dict[str, Optional[Mapping[Printed, int]]]) -> 
     wanted: Dict[Printed, int] = Counter()
     for row in cards:
         if row.printing is not None:
-            wanted[row.printing.card_id, row.printing.variant_id] += row.arrived
+            wanted[printed(row.printing.card_id, row.printing.set_code, row.printing.rarity)] += row.arrived
     found = {file: sum(min(copies, has.get(one, 0)) for one, copies in wanted.items()) for file, has in held.items() if has is not None}
     file = max(found, key=lambda name: found[name], default=None)
     file = file if file is not None and found[file] else None
     there = sum(min(copies, sum(has.get(one, 0) for has in held.values() if has is not None)) for one, copies in wanted.items())
     total, is_sure = sum(wanted.values()), all(row.printing is not None for row in cards) and None not in held.values()
     if not there and is_sure:
-        return None, None
+        ids = {card_id for card_id, _, _ in wanted}
+        near = next((name for name, has in held.items() if has and any(copies and one[0] in ids for one, copies in has.items())), None)
+        # A printing can have been corrected since, so nobody can say that these are others.
+        return (None, None) if near is None else ("Its cards are only there in another printing. They are only added if you choose it at their line.", near)
     if there >= total or not there:  # not there: some printings are still open, or a collection cannot be read
         words = "Its cards were kept."
     else:

@@ -1,7 +1,12 @@
 """An order that was deleted, and its import too, is known again, and its cards never come twice by themselves. All data is invented."""
 
+import os
+import threading
+from contextlib import contextmanager
+
 import pytest
 
+from src.core.file_locks import lock_for
 from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant
 from src.services.import_drafts.service import ConflictError, DraftChange, OptionsInput, RowChange
 from src.services.purchase_import import delete_order_with_cards
@@ -174,3 +179,55 @@ def test_looking_at_an_import_never_waits_for_the_operations_with_the_journal(sh
     view = read(imports, ARRIVED)
     imports.get(view.draft.id)
     assert seen and not any(seen)
+
+
+def test_a_change_waits_for_the_operations_before_the_drafts(shop, imports, gone, monkeypatch):  # noqa: F811
+    """The same with the lock of the drafts: saving an import holds that of the operations when it takes it."""
+    gone()
+    view, seen = read(imports, ARRIVED), []
+    drafts, theirs = lock_for(os.path.join(imports.directory, ".lock")), imports.operations.reading()
+    listed = imports.operations.list
+
+    def watched(*args, **more):
+        if drafts._is_owned():
+            got = []
+            other = threading.Thread(target=lambda: got.append(theirs.acquire(blocking=False)))  # held here already, so nobody else gets it
+            other.start(), other.join()
+            seen.append(theirs._is_owned() and got == [False])
+        return listed(*args, **more)
+
+    real = imports._writing
+
+    @contextmanager
+    def writing():
+        with real():
+            order.append(theirs._is_owned())
+            yield
+
+    order = []
+    monkeypatch.setattr(imports.operations, "list", watched)
+    monkeypatch.setattr(imports, "_writing", writing)
+    imports.change_rows(view.draft.id, RowChange(there=0), row_ids=[view.plan.rows[0].row.id])
+    imports.change(view.draft.id, DraftChange(options=OptionsInput(mode="add")))
+    assert order == [True, True] and seen and all(seen)
+    seen.clear()
+    imports.create(ARRIVED.encode(), "", request_id="one")
+    assert imports.create(ARRIVED.encode(), "", request_id="one")[1] and seen == []
+
+
+@pytest.mark.parametrize("change", ["inner id", "printing"])
+def test_cards_whose_printing_is_called_otherwise_since_do_not_come_twice(shop, imports, gone, change):  # noqa: F811
+    gone()
+
+    def other(collection):
+        for card in collection.cards:
+            for variant in card.variants:
+                variant.variant_id = "own-" + variant.variant_id
+                if change == "printing":
+                    variant.set_code, variant.rarity = "XYZ-EN099", "Common"
+    shop.change(other)
+    view, before = read(imports, ARRIVED, collection="main.json"), shop.copies()
+    assert view.draft.options.mode == "prices_only" and view.plan.saves.cards == 0
+    assert view.plan.known_again == (KEPT if change == "inner id" else KEPT.replace("Its cards were kept.", "Its cards are only there in another printing. They are only added if you choose it at their line."))
+    save(imports, view)
+    assert shop.copies() == before

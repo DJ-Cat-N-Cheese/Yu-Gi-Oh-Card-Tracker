@@ -36,7 +36,7 @@ from src.core.persistence import PersistenceManager, locks_before_moving, persis
 from src.services.changed_orders import is_to_come
 from src.services.exchange_rates import exchange_rates, is_close
 from src.services.import_drafts import prices_paid
-from src.services.import_drafts.deleted_orders import KnownAgain, known_again
+from src.services.import_drafts.deleted_orders import KnownAgain, Printed, known_again, printed
 from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
 from src.services.import_drafts.model import ORDERS, Draft, Kind, Mode, Options, Order, OrderAmount, Ordered, Place, Printing, Row, RowKind
 from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, card_input, make_plan, only_rates_differ, question_of
@@ -281,7 +281,7 @@ class ImportDraftService:
         self._owned_copies = owned_copies or ResultsService(ledger, store).owned_copies
         self._plans: Dict[str, Tuple[Any, Plan]] = {}
         self._collection: Optional[Tuple[Any, Collection]] = None  # last one compared with, only read
-        self._copies: Dict[str, Tuple[Any, Dict[Tuple[int, str], int]]] = {}  # of each printing, by collection
+        self._copies: Dict[str, Tuple[Any, Dict[Printed, int]]] = {}  # of each printing, by collection
         self._drafts: Dict[str, Tuple[Any, Draft]] = {}  # recently read, shared: never changed
         self._heads: Dict[str, Tuple[Any, Draft, Tuple[int, int]]] = {}  # every draft without its rows, and :func:`_bulk`
         self._tidied, self._depth = False, 0
@@ -389,14 +389,15 @@ class ImportDraftService:
         self._view(draft)  # before saving, so that nothing impossible is stored
         with self._writing():
             earlier = self._earlier(request_id, mark)
-            if earlier is not None:
-                return self._view(earlier), True
             try:
-                self._write(self._folder(draft.id), "source.bin", kept)
-                self._save(draft)
+                if earlier is None:
+                    self._write(self._folder(draft.id), "source.bin", kept)
+                    self._save(draft)
             except BaseException:  # nothing of the document stays behind that nobody can see or delete
                 shutil.rmtree(self._folder(draft.id), ignore_errors=True)
                 raise
+        if earlier is not None:
+            return self._view(earlier), True
         audit.record("import_draft", draft.id, "create", summary=f"Read {draft.filename or 'pasted text'} for import",
                      metadata={"kind": draft.kind, "rows": len(draft.rows)})
         return self._view(draft), False
@@ -413,21 +414,24 @@ class ImportDraftService:
                 draft.options.collection = known.collection
 
     def _known_again(self, draft: Draft) -> KnownAgain:
-        """Never call it while holding the lock of the journal: saving takes that of the operations first."""
+        """Reads the operations. Whoever holds the lock of the drafts or of the journal must hold theirs already, as saving takes it first."""
         if draft.kind not in ORDERS or draft.state == "committed" or self._duplicate(draft):
             return KnownAgain()
         self.ledger.book()  # catches up with the file
         return known_again(draft, _days(draft.order), self.ledger.journal, self.operations, self._held)
 
-    def _held(self) -> Dict[str, Optional[Dict[Tuple[int, str], int]]]:
+    def _held(self) -> Dict[str, Optional[Dict[Printed, int]]]:
         """Copies of each printing in each collection. ``None``: it cannot be read."""
-        out: Dict[str, Optional[Dict[Tuple[int, str], int]]] = {}
+        out: Dict[str, Optional[Dict[Printed, int]]] = {}
         for name in self.store.list_collections():
             try:
                 signature = _signature(os.path.join(self.store.data_dir, name))
                 if name not in self._copies or self._copies[name][0] != signature:
-                    self._copies[name] = signature, {(card.card_id, variant.variant_id): sum(entry.quantity for entry in variant.entries)
-                                                     for card in self.store.load_collection(name).cards for variant in card.variants}
+                    copies: Dict[Printed, int] = Counter()
+                    for card in self.store.load_collection(name).cards:
+                        for variant in card.variants:
+                            copies[printed(card.card_id, variant.set_code, variant.rarity)] += sum(entry.quantity for entry in variant.entries)
+                    self._copies[name] = signature, copies
                 out[name] = self._copies[name][1]
             except (OSError, ValueError, yaml.YAMLError):
                 out[name] = None
@@ -679,7 +683,7 @@ class ImportDraftService:
     def _change(self, draft_id: str, revision: Optional[int], change: Callable[[Draft], str], action: str,
                 request_id: Optional[str], payload: Any) -> DraftView:
         mark = fingerprint([action, revision, payload])
-        with self._writing():
+        with self.operations.reading(), self._writing():  # the plan reads the operations: their lock comes first, see ``file_locks.py``
             before = self._load(draft_id)
             if request_id and request_id in before.requests:
                 if before.requests[request_id] != mark:
