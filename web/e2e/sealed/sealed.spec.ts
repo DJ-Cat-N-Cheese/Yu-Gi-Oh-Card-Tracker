@@ -383,6 +383,7 @@ for (const look of ["tiles", "list"]) {
     expect(await inPage()).toBeLessThan(200);
     await packs.nth(60).scrollIntoViewIfNeeded();
     await expect(packs.nth(60).getByRole("listitem")).toHaveCount(9);
+    await expect(packs.nth(60)).toBeInViewport(); // the places above it had the right height, so nothing has moved it away
     await expect(packs.first().getByRole("listitem")).toHaveCount(0);
     expect(await inPage()).toBeLessThan(200);
     await expectAccessible(page);
