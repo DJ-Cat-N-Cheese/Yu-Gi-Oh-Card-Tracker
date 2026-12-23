@@ -36,7 +36,6 @@
 .sealed-spark polyline { fill: none; stroke: var(--mute); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .sealed-details { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); padding: var(--s4); border: 1px solid var(--line); border-radius: var(--r2); }
 .sealed-photo { max-width: 100%; max-height: 320px; justify-self: start; border-radius: var(--r); object-fit: contain; }
-.sealed-chart { min-height: 320px; }
 @media (max-width: 1099px) { .sealed-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 .sealed-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s4); align-items: start; }

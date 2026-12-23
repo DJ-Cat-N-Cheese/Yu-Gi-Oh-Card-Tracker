@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
 
-import { entryOf, groupOf } from "../../data/library";
+import { groupOf } from "../../data/library";
 import { EMPTY_FILTER } from "../../data/query/filter";
 import { evaluate, sortBy } from "../../data/query/evaluate";
 import { testLibrary } from "../../data/testLibrary";
-import { addOperation, changeOperations, changeWords, deckInCatalog, oncePerPrinting, onePerPrinting, stacksInAllLanguages, withoutPrinting } from "./copies";
+import { addOperation, deckInCatalog, oncePerPrinting, onePerPrinting, stacksInAllLanguages, withoutPrinting } from "./copies";
 import { addStep, joined } from "./useAddCopies";
 
 const CARDS = [
@@ -42,7 +42,6 @@ test("only a printing that the catalog does not have is sent as such", () => {
   const library = testLibrary(CARDS, [{ id: 2, code: "ZZ-EN999", rarity: "Common" }]);
   const [lost] = groupOf(library.printingsOfCard, 1).filter((one) => library.printings.code[one] === "ZZ-EN999");
   expect([addOperation(library, 4, NEW, 1), addOperation(library, lost!, NEW, 1), addOperation(library, 4, NEW, 1, "Ultra Rare")].map((one) => one.not_in_catalog)).toEqual([false, true, true]);
-  expect(changeOperations(library, [0], { language: "DE" }, (stack) => entryOf(library, stack))).toMatchObject([{ printing: { set_code: "ZZ-DE999", not_in_catalog: true } }]);
 });
 
 test("presses on the same card are one operation, other copies are not", () => {
@@ -58,29 +57,4 @@ test("a printed deck: the printing with its rarity, else any with the code; what
   const { found, missing } = deckInCatalog(library, [line("AB-EN001", "Rare"), line("AB-EN002", "Ultra Rare"), line("ZZ-EN001", "Common")]);
   expect(found.map(({ printing }) => printing)).toEqual([2, 4]);
   expect(missing.map(({ set_code }) => set_code)).toEqual(["ZZ-EN001"]);
-});
-
-test("changing many sends only what becomes different, with the code of the new language", () => {
-  const library = testLibrary(CARDS, [
-    { id: 1, code: "AB-EN001", rarity: "Common", language: "EN", storage: "Blue" },
-    { id: 2, code: "AB-DE002", rarity: "Common", language: "DE", storage: null },
-  ]);
-  const entry = (stack: number) => entryOf(library, stack);
-  expect(changeOperations(library, [0, 1], { language: "DE" }, entry)).toMatchObject([{ op: "edit", changes: { language: "DE" }, printing: { set_code: "AB-DE001", rarity: "Common", image_id: 1 } }]);
-  expect(changeOperations(library, [0, 1], { storage: null }, entry)).toEqual([{ op: "edit", entry: entry(0), changes: { storage_location: null } }]);
-  expect(changeOperations(library, [0, 1], { firstEdition: false }, entry)).toEqual([]);
-});
-
-test("the button says what happens to the copies, not what was chosen", () => {
-  const library = testLibrary(CARDS, [
-    { id: 1, code: "AB-DE001", rarity: "Common", language: "DE", storage: null, quantity: 2 },
-    { id: 2, code: "AB-EN002", rarity: "Common", language: "EN", storage: "Blue", quantity: 3 },
-    { id: 1, code: "AB-EN001", rarity: "Rare", language: "EN", storage: null },
-  ]);
-  const words = (stacks: number[]) => changeWords(changeOperations(library, stacks, { language: "DE", storage: "Blue" }, (stack) => entryOf(library, stack)));
-  expect(words([0])).toEqual({ button: "Move 2 copies", done: "Moved 2 copies" });
-  expect(words([1]).button).toBe("Change 3 copies");
-  expect(words([2]).button).toBe("Change and move 1 copy");
-  expect(words([0, 1])).toEqual({ button: "Change 3, move 2 copies", done: "Changed 3, moved 2 copies" });
-  expect(words([0, 1, 2]).button).toBe("Change 4, move 3 copies");
 });

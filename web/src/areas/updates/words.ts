@@ -26,6 +26,15 @@ export function whenShort(iso: string): string {
   return ago === 0 ? clock.format(time) : ago === 1 ? "yesterday" : shortDate(day);
 }
 
+/** `2.9 GB`, `340 MB`; never 0. */
+export const sizeWords = (bytes: number): string => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
+
+/** `5 hours`, `12 minutes`: for an estimate. */
+export function timeNeeded(seconds: number): string {
+  const [count, unit] = seconds >= 5400 ? [Math.round(seconds / 3600), "hour"] : [Math.max(1, Math.round(seconds / 60)), "minute"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+
 /** What the server says about an error, as a sentence. */
 export const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 

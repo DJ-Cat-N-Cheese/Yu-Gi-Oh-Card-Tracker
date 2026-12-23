@@ -2,6 +2,8 @@
 
 What a name or a list says is taken over: the kind, the set if its name is there word for word, the boxes of a case.
 Nothing else is filled in (contents are never guessed, see ``products``).
+
+:func:`of_set` goes the other way, from a set to its products, and is stricter: see :mod:`src.services.set_products`.
 """
 
 from __future__ import annotations
@@ -10,11 +12,14 @@ import os
 import re
 import threading
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from src.services import market_links
 from src.services.catalog_sets import name_key
-from src.services.sealed.products import type_from_text
+from src.services.market_values import PriceBook
+from src.services.sealed.products import Stock, closed_quote, product_service, type_from_text
+from src.services.shown_price import Shown, ShownPrices
 from src.services.sources import SourceStore
 
 CATEGORIES = {"Yugioh Display": "booster_box", "Yugioh Booster": "booster_pack", "Yugioh Structure Deck": "structure_deck",
@@ -91,6 +96,65 @@ def search(products: Iterable[ShopProduct], text: str = "", set_code: Optional[s
     fits = [p for p in products if (kind is None or p.type == kind) and (set_code is None or (p.set_code or "").upper() == set_code.upper())
             and all(any(have.startswith(word) for have in p.found_by) for word in wanted)]
     return sorted(fits, key=lambda p: (p.foreign, -len(wanted & p.found_by), len(p.name), p.name, p.id))
+
+
+# What a set is mostly bought as comes first. A case holds what stands above it.
+ORDER = ("booster_box", "booster_pack", "structure_deck", "starter_deck", "tin", "special_edition", "bundle", "other", "case")
+
+
+def _in_order(rows: Iterable[Mapping[str, Any]]) -> List[Tuple[Mapping[str, Any], str]]:
+    """The products of a set with their kinds."""
+    kinds = [(row, _kind(row["name"], row["category"])) for row in rows]
+    return sorted(kinds, key=lambda one: (ORDER.index(one[1]), len(one[0]["name"]), one[0]["name"]))
+
+
+def names_by_set(book: Optional[PriceBook]) -> Dict[str, List[Dict[str, str]]]:
+    """What the catalog says about the sealed products of each set: all but what changes with the day."""
+    return {ref: [{"id": f"cm-{row['id']}", "name": row["name"], "type": kind} for row, kind in _in_order(rows)]
+            for ref, rows in (book.products_of_sets() if book else {}).items()}
+
+
+@dataclass(frozen=True)
+class SetProduct:
+    id: str
+    name: str
+    type: str
+    price: Shown
+    url: str
+    own: Tuple[Stock, ...] = ()  # the same product can be there in several languages; those with copies come first
+
+
+def of_set(shown: ShownPrices, set_id: str) -> Optional[List[SetProduct]]:
+    """The sealed products that surely belong to this set, with the price of today. None: not worked out yet."""
+    rows = shown.book.products_of_set(set_id) if shown.book else None
+    if rows is None:
+        return None
+    if not rows:
+        return []
+    stock = product_service.stock(with_prices=False)
+    mine = {one.product.id: one.product for one in stock}
+    own: Dict[Optional[str], List[Stock]] = {}
+    for one in sorted(stock, key=lambda one: one.sealed + one.expected == 0):
+        own.setdefault(one.product.external_ids.get("cardmarket"), []).append(one)
+    table, day, found = shown.table({}), date.today().isoformat(), []
+    for row, kind in _in_order(rows):
+        same, price = tuple(own.get(str(row["id"]), ())), table.of_sealed(row["id"])
+        if price.cents is None or price.state == "offer_only":  # as on the page of the own products: a price entered by hand is more than an offer
+            said = next((said for said in (closed_quote(mine, one.product.item(), day) for one in same) if said.amount is not None), None)
+            if said:
+                price = Shown(said.amount, {"high": "normal", "medium": "medium"}.get(said.confidence, "low"), date=said.price_date)
+        found.append(SetProduct(f"cm-{row['id']}", row["name"], kind, price, market_links.product_page(row["id"]), same))
+    return found
+
+
+def offers(shown: ShownPrices, rows: Iterable[Stock]) -> Dict[str, Shown]:
+    """The cheapest offer for each own product without a price, as the page of its set shows it. It is no value and part of no sum."""
+    without = [row.product for row in rows if row.price is not None and row.price.amount is None]
+    if not without or shown.book is None:
+        return {}
+    table = shown.table({})
+    found = {one.id: table.of_sealed(shown.book.sealed_number(one.id)) for one in without}
+    return {ref: offer for ref, offer in found.items() if offer.state == "offer_only" and offer.cents is not None}
 
 
 class ShopProducts:

@@ -35,7 +35,7 @@ Lists load on while you scroll, so there is no page size to set any more. `deck_
 
 ## Card images
 
-**System → Updates** fetches pictures by itself. **Updates → Do it by hand → Card pictures** has two buttons, described below. File names stay as they were: `data/images/<image id>.jpg` (lists and grids) and
+**System → Updates** fetches pictures by itself. **Updates → Offline use** loads all of them in one go (see [Updates.md](Updates.md)). **Updates → Do it by hand → Card pictures** has two buttons, described below. File names stay as they were: `data/images/<image id>.jpg` (lists and grids) and
 `data/images/<image id>_high.jpg` (detail views, with **Large ones too**).
 
 - **Only look** reports, for every image id the catalog (all languages) and the

@@ -119,17 +119,27 @@ class HttpClient(Protocol):
                   max_bytes: int = MAX_IMAGE_BYTES) -> HttpResponse: ...
 
 
+MAX_REDIRECTS = 4
+
+
+class WrongAddress(ValueError):
+    """The picture is somewhere the client may not ask."""
+
+
 class AiohttpClient:
     """The real HTTP client: one session, a User-Agent, a timeout and a body cap."""
 
-    def __init__(self, user_agent: str, timeout: float = 30.0):
+    def __init__(self, user_agent: str, timeout: float = 30.0, allowed: Optional[Callable[[str], bool]] = None):
+        self.allowed = allowed  # with it, every address is checked, also after a redirect
         self.user_agent = user_agent
         self.timeout = timeout
         self._session = None
 
     async def get(self, url: str, params: Optional[Mapping[str, Any]] = None,
                   max_bytes: int = MAX_IMAGE_BYTES) -> HttpResponse:
+        """``WrongAddress`` if ``allowed`` does not take the address, or one that it leads on to."""
         import aiohttp
+        from yarl import URL
 
         from src.services.remote_picture import public_connector  # a card of one's own can name any address
 
@@ -137,16 +147,29 @@ class AiohttpClient:
             self._session = aiohttp.ClientSession(
                 connector=public_connector(),
                 headers={"User-Agent": self.user_agent}, timeout=aiohttp.ClientTimeout(total=self.timeout))
+        if self.allowed is not None:
+            for _ in range(MAX_REDIRECTS + 1):
+                if not self.allowed(url):
+                    raise WrongAddress(f"Refusing to load from {urlsplit(url).hostname}")
+                async with self._session.get(url, params=params, allow_redirects=False) as response:
+                    if response.status not in (301, 302, 303, 307, 308) or not response.headers.get("Location"):
+                        return await self._read(response, max_bytes)
+                    url, params = str(response.url.join(URL(response.headers["Location"]))), None
+            raise WrongAddress("The address leads on to too many others")
         async with self._session.get(url, params=params, allow_redirects=True) as response:
-            # read(n) returns what has arrived so far, not n bytes: read until the end or the cap.
-            chunks: List[bytes] = []
-            size = 0
-            async for chunk in response.content.iter_chunked(64 * 1024):
-                chunks.append(chunk)
-                size += len(chunk)
-                if size > max_bytes:
-                    break
-            return HttpResponse(response.status, dict(response.headers), b"".join(chunks))
+            return await self._read(response, max_bytes)
+
+    @staticmethod
+    async def _read(response: Any, max_bytes: int) -> HttpResponse:
+        # read(n) returns what has arrived so far, not n bytes: read until the end or the cap.
+        chunks: List[bytes] = []
+        size = 0
+        async for chunk in response.content.iter_chunked(64 * 1024):
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > max_bytes:
+                break
+        return HttpResponse(response.status, dict(response.headers), b"".join(chunks))
 
     async def close(self) -> None:
         if self._session is not None:
@@ -321,6 +344,35 @@ def write_image(images_dir: str, filename: str, data: bytes, replace: bool = Fal
     return True
 
 
+LEAST_WIDTH = 100  # the pictures that the sources of the catalog have are wider
+
+
+def _is_linked(image_id: int, url: str) -> bool:
+    """The owner chose this address, for a card of their own: any size is right."""
+    from src.services.sources import SourceClient
+    from src.services.ygo_api import ygo_service
+
+    try:
+        SourceClient.source_for(url)
+    except ValueError:
+        return True
+    doc, _ = ygo_service.overlay.load_with_fallback()
+    own = (entry.get("card") for cards in doc["languages"].values() for entry in (cards.get("cards") or {}).values())
+    return any(image_id in (card.get("id"), *(image.get("id") for image in card.get("card_images") or [])) for card in own if card)
+
+
+def store_picture(images_dir: str, filename: str, body: bytes, high: bool, url: str) -> bool:
+    """Keep a downloaded card picture as the pages show it: JPEG, the small one not too wide. False: it is not a
+    complete picture, or too small to be a card of the catalog."""
+    info = image_info(body) if len(body) <= MAX_IMAGE_BYTES else None
+    if info is None or info[1] < LEAST_WIDTH and not _is_linked(validate_image_filename(filename)[0], url):
+        return False
+    width = None if high else NORMAL_WIDTH  # some sources only have the original
+    fits = info[0] == "JPEG" and (width is None or info[1] <= width)
+    write_image(images_dir, filename, body if fits else to_jpeg(body, width))
+    return True
+
+
 # The views fetch a page of images while the user waits: higher limits for YGOPRODeck's CDN.
 VIEW_HOST_LIMITS = {"ygoprodeck": (8, 0.05), "yugipedia": (1, 1.0), "ygoresources": (2, 0.5), "konami": (1, 6.0),
                     "other": (2, 0.5)}
@@ -344,15 +396,9 @@ async def fetch_images(images_dir: str, url_map: Mapping[int, str], high: bool,
         try:
             filename = image_filename(image_id, high)
             response = await fetcher.get(url)
-            info = image_info(response.body) if response.status == 200 and len(response.body) <= MAX_IMAGE_BYTES else None
-            if info is None:
-                logger.warning("Image %s from %s: HTTP %s, not a complete image", image_id, url, response.status)
-            else:
-                width = None if high else NORMAL_WIDTH  # some sources only have the original
-                fits = info[0] == "JPEG" and (width is None or info[1] <= width)
-                data = response.body if fits else await io_bound(to_jpeg, response.body, width)
-                await io_bound(write_image, images_dir, filename, data)
-                ok = True
+            ok = response.status == 200 and await io_bound(store_picture, images_dir, filename, response.body, high, url)
+            if not ok:
+                logger.warning("Image %s from %s: HTTP %s, not a complete image of a card", image_id, url, response.status)
         except Exception as exc:  # one bad image must not stop the page
             logger.warning("Image %s from %s failed: %s", image_id, url, exc)
             note_error(exc)

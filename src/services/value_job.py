@@ -9,8 +9,10 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, Callable, Dict, List, Optional
 
+from src.services import catalog_sets
 from src.services.collection_values import CollectionTotals
 from src.services.market_values import CardRef, PriceBook
 from src.services.offload import Check, io_bound, never, stoppable
@@ -46,7 +48,9 @@ class ValueJob:
 
     def signature(self) -> str:
         service = self.catalog()
-        return self.book.signature([self.book.changed_at(p) for p in (service._get_db_file("en"), service.overlay.path)])
+        db = service._get_db_file("en")
+        sets = os.path.join(os.path.dirname(db), catalog_sets.FILENAME)
+        return self.book.signature([self.book.changed_at(p) for p in (db, service.overlay.path, sets)])
 
     def due(self, moment: datetime, last: Optional[datetime]) -> bool:
         if last and moment - last < PAUSE:
@@ -69,6 +73,13 @@ class ValueJob:
         return (self._state().get("signature") == signature
                 and os.path.exists(self.book.current_path) and os.path.exists(self.book.links_path))
 
+    async def _sets(self) -> List[Dict[str, Any]]:
+        try:
+            return await self.catalog().get_all_sets_info()
+        except Exception as exc:  # the values do not need them, and what is known of the products stays
+            logger.warning("The list of sets cannot be read: %s", exc)
+            return []
+
     async def run(self, progress: Callable[[str], None] = lambda _: None) -> Dict[str, Any]:
         signature, stamps = await io_bound(self.signature), await io_bound(self.totals.stamps)
         result: Dict[str, Any] = {}
@@ -77,7 +88,8 @@ class ValueJob:
             cards = await self.catalog().load_card_database("en")
             owned = await stoppable(collection_refs, self.totals.persistence())
             names = await io_bound(self.catalog().source_set_names)
-            result = await stoppable(self.book.build, cards, signature, owned, names)
+            sets = await self._sets()
+            result = await stoppable(partial(self.book.build, registry=sets), cards, signature, owned, names)
         progress("value of the collections")
         totals = await stoppable(self.totals.record)
         # Last: after a stop anywhere before this, the next start does it all again.

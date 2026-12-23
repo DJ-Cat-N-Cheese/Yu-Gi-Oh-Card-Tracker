@@ -15,6 +15,8 @@ export interface Rarity {
   known: boolean;
 }
 
+export type SetProduct = components["schemas"]["CatalogProduct"];
+
 export interface CardSet {
   /** Stable for addresses: the code, with the name if several sets share it. */
   id: string;
@@ -26,6 +28,8 @@ export interface CardSet {
   picture: string | null;
   /** What Yugipedia and the others call it; `name` can be corrected. */
   sourceName: string;
+  /** Its sealed products. What they cost comes from `productsOfSetQuery`. */
+  products: readonly SetProduct[];
 }
 
 /** Items grouped by a number: those of group `g` are `items[start[g]]` up to before `items[start[g + 1]]`. */
@@ -202,7 +206,7 @@ function catalogPart({ cards, printings, vocabulary }: Pick<Sources, "cards" | "
   const sharedCodes = new Set<string>();
   const seen = new Set<string>();
   for (const { code } of printings.sets) (seen.has(code) ? sharedCodes : seen).add(code);
-  const sets = printings.sets.map(({ code, name, released, code_released, picture, cover, source_name }) => ({
+  const sets = printings.sets.map(({ code, name, released, code_released, picture, cover, source_name, products }) => ({
     id: sharedCodes.has(code) || code === "" ? `${code}:${name}` : code,
     code,
     name,
@@ -210,6 +214,7 @@ function catalogPart({ cards, printings, vocabulary }: Pick<Sources, "cards" | "
     codeReleased: code_released ?? null,
     picture: picture ? ownSetPicture(picture) : cover ? setPicture(cover) : null,
     sourceName: source_name ?? name,
+    products: products ?? [],
   }));
 
   const rarities = new RarityTable(vocabulary);
@@ -287,7 +292,7 @@ export function buildLibrary(sources: Sources): Library {
 
   function setFor(code: string): number {
     const found = sets.findIndex((set) => set.code === code);
-    return found >= 0 ? found : sets.push({ id: code, code, name: code || "No set code", released: null, codeReleased: null, picture: null, sourceName: code }) - 1;
+    return found >= 0 ? found : sets.push({ id: code, code, name: code || "No set code", released: null, codeReleased: null, picture: null, sourceName: code, products: [] }) - 1;
   }
 
   /** The printing of a stack: same card, number and rarity; then the same artwork, then the same region. */

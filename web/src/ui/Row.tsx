@@ -35,7 +35,7 @@ interface RowProps {
   /** In words what the marks of the row mean, for the keyboard. */
   tip?: string | undefined;
   /** With a tick box in front; `name` is what it is called. Without `to` and `onOpen` the whole row ticks it. */
-  select?: { name: string; checked: boolean; onChange: (checked: boolean) => void } | undefined;
+  select?: { name: string; checked: boolean; some?: boolean; onChange: (checked: boolean) => void } | undefined;
   /** The address of the card for its summary, where the row does not lead there. */
   card?: string | undefined;
   /** What else the mouse does on the whole row, e.g. a right click. Never the only way. */

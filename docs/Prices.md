@@ -88,6 +88,21 @@ collection are kept in the file under `closed` and never mix with a new collecti
 `collection_totals.json` and `recorded_links.json` cannot be built again. If one of them cannot be read, nothing is
 written to it: calls that need it answer 503, the job shows the reason, and a damaged file is also copied aside.
 
+## Sealed products of a set
+
+The values job also works out which of Cardmarket's sealed products belong to which set (`src/services/set_products.py`,
+kept in `links.json.gz`). A wrong product under a set is worse than a missing one, so a part of a name is never enough:
+
+- **By name:** all words of the product's name, without those of the packaging ("Booster Box", "Case"), are the name of
+  exactly one set, and the cards that Cardmarket files with it do not contradict.
+- **By cards:** those cards belong to one set only, and the names agree or at least 15 cards are the same.
+
+A product of "Alpha Set: Special Edition" is also shown under "Alpha Set" if both have the same code. Asian editions,
+opened products, value boxes, tickets and lots are left out.
+
+The names are part of the catalog the browser keeps, so the page of a set can lay the products out at once. Their prices
+follow in an answer of their own.
+
 ## Files in `data/prices/`
 
 | File | Can be built again |

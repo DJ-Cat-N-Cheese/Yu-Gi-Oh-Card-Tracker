@@ -204,6 +204,9 @@ class SetMatcher:
             if entry.get("primary", True):
                 self.primary.setdefault(code, sid)
 
+    def exact(self, set_code: Optional[str], set_name: Optional[str]) -> Optional[str]:
+        """Only by its name; None if no set of this prefix is called so."""
+        return self.by_name.get((prefix_of(set_code or "").upper(), name_key(set_name)))
+
     def set_id(self, set_code: Optional[str], set_name: Optional[str]) -> Optional[str]:
-        prefix = prefix_of(set_code or "").upper()
-        return self.by_name.get((prefix, name_key(set_name))) or self.primary.get(prefix)
+        return self.exact(set_code, set_name) or self.primary.get(prefix_of(set_code or "").upper())

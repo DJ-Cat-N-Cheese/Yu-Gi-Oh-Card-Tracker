@@ -35,7 +35,7 @@ function Window({ entry, onClose }: { entry: EntryDetail; onClose: () => void })
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [asks, setAsks] = useState<Asks>();
   const changes = changesOf(wanted, entry.line_list);
-  const { data: preview, error, isFetching, refetch } = useQuery(orderPreviewQuery(entry.id, { changes, answers }));
+  const { data: preview, error, isPending, refetch } = useQuery(orderPreviewQuery(entry.id, { changes, answers }));
   const save = useChangeOrder(entry, onClose);
   const { currency } = entry;
   const back = () => setAsks(undefined);
@@ -79,9 +79,12 @@ function Window({ entry, onClose }: { entry: EntryDetail; onClose: () => void })
       </Dialog>
     );
   }
-  const questions = isFetching ? [] : (preview?.questions ?? []);
+  // While it is asked again, because something was saved elsewhere, the preview somebody looks at stays, and Save with it:
+  // the server saves only what this preview showed.
+  const questions = preview?.questions ?? [];
   const words = [...new Set(preview?.steps.flatMap((step) => step.words) ?? [])];
-  const token = isFetching ? null : preview?.token;
+  // As long as nobody knows whether it was saved, only "Try again" is left: a new preview would put it on top of itself.
+  const token = error || save.problem?.saved === "unknown" ? null : preview?.token;
   return (
     <Dialog
       open onClose={onClose} title="Change order"
@@ -122,8 +125,8 @@ function Window({ entry, onClose }: { entry: EntryDetail; onClose: () => void })
           ) : null))}
         </List>
         <div className="money-flush money-buttons"><Button look="quiet" small onClick={() => setAsks({ add: null })}>Add an item</Button><Button look="quiet" small onClick={() => setAsks({ money: null })}>Tip or refund</Button></div>
-        {wanted.length > 0 && isFetching && <Loading lines={2} label="Looking what changes" />}
-        {wanted.length > 0 && !isFetching && preview && questions.length === 0 && (
+        {wanted.length > 0 && isPending && <Loading lines={2} label="Looking what changes" />}
+        {wanted.length > 0 && !error && preview && questions.length === 0 && (
           <div className="money-outcome">
             <Sums
               currency={currency} document={centsOf(preview.original_total) ?? null} documentLabel={entry.documents.length > 0 ? "On the PDF" : "As ordered"}

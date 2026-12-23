@@ -55,6 +55,8 @@ function useOneChange(entry: EntryDetail, onClose: () => void) {
   const problem = wanted && !isFetching && (error ? reasonOf(error) : preview?.questions[0]?.words);
   return {
     busy: save.busy || (wanted !== undefined && isFetching),
+    /** Nobody knows whether it was saved. Only "Try again" is left: a new preview would put it on top of itself. */
+    isOpen: save.problem?.saved === "unknown",
     run: setWanted,
     notes: <>{problem && <Note kind="bad">{problem}</Note>}<MoneyNotSaved change={save} onClose={onClose} /></>,
   };
@@ -65,7 +67,7 @@ function NewRefund({ line, entry, onClose }: Asked) {
   const change = useOneChange(entry, onClose);
   const each = centsOf(line.unit_amount);
   return (
-    <Dialog open onClose={onClose} title="Create refund" actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={form} busy={change.busy}>Create</Button></>}>
+    <Dialog open onClose={onClose} title="Create refund" actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={form} busy={change.busy} disabled={change.isOpen}>Create</Button></>}>
       <p>{lineWords(line).name}, {missingWords(line.never_came, line.quantity).toLowerCase()}</p>
       <RefundForm
         id={form} currency={entry.currency} ordered={entry.date} due={each === undefined ? null : each * line.never_came} day={today()}
@@ -83,7 +85,7 @@ function Waiting({ line, entry, onClose }: Asked) {
   const each = centsOf(line.unit_amount) ?? null;
   const done = (value: LineChange) => change.run(changesOf([{ line: line.id, change: value }], entry.line_list)[0]!);
   return (
-    <Dialog open onClose={onClose} title={`${name} is missing`} actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={form} busy={change.busy}>Save</Button></>}>
+    <Dialog open onClose={onClose} title={`${name} is missing`} actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={form} busy={change.busy} disabled={change.isOpen}>Save</Button></>}>
       <LineForm
         id={form} library={undefined} currency={entry.currency} ordered={entry.date} day={today()} onNothing={onClose} onDone={done}
         line={{ ...lineOf(line, entry.currency), here: 0, ordered: line.expected, all: each === null ? null : each * line.expected }}

@@ -22,7 +22,13 @@ The switch at the top right has two positions:
 
 ## Many cards at once
 
-**Select several** is in the menu with the three dots. Tap the cards, then move them or take them out together. You can undo it.
+**Select several** is in the menu with the three dots. Tap the cards, then change their language, condition or edition, move them or remove them together. Every step has one undo.
+
+- What you selected stays while you search, filter or change the view, so you can gather cards over several searches. It goes when you open another collection or leave the page.
+- The bar at the bottom always says how many copies are selected, and how many of them the search does not show. Tap the number to see them all, to take some out, or to choose only some of several equal copies.
+- A tile only selects the copies that it shows. With the filter "Blue Binder" these are the copies in that binder.
+- **Change** leaves every field as it is that you do not touch. Storage, price, dates and scans stay with the copies. With the language, the set code changes too (LOB-EN001 becomes LOB-DE001).
+- If somebody changed one of the cards meanwhile, nothing is saved, and a message names the card.
 
 ## One card
 

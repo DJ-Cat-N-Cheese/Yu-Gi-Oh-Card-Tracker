@@ -165,6 +165,113 @@ test("a saved order: one change of everything, seen before it is saved, and one 
   expect(await copiesIn(page, file)).toEqual(before);
 });
 
+for (const [where, isSaved] of [["another order", true], ["the same order", false]] as const) {
+  test(`${where} is changed elsewhere while somebody looks at the preview: Save ${isSaved ? "still saves" : "is refused and says so"}`, async ({ page }) => {
+    const id = await record(page, { type: "buy", counterparty: ownName("Shop"), lines: [line(5, 2, "6.40")] });
+    const changed = isSaved ? await record(page, { type: "buy", counterparty: ownName("Elsewhere"), lines: [line(1, 1, "2.00")] }) : id;
+    await openSignedIn(page, `/money/purchases/${id}`);
+    await button(page, "Change order").click();
+    const window = dialog(page, "Change order");
+    await button(items(window), /^Emerald Dragon 5/).click();
+    const emerald = dialog(page, "Emerald Dragon 5");
+    await emerald.getByRole("radio", { name: "Missing", exact: true }).check();
+    await button(emerald, "One less").click();
+    await button(emerald, "Done").click();
+    const save = button(window, "Save 1 change");
+    await expect(save).toBeEnabled();
+
+    // The preview is asked again because of the other change, and its answer takes long.
+    let [asked, answer] = [0, () => undefined as void];
+    const answered = new Promise<void>((done) => (answer = done));
+    await page.route("**/api/v1/money/orders/change", async (route) => {
+      if (!(route.request().postDataJSON() as { token?: string }).token) {
+        asked++;
+        await answered;
+      }
+      await route.continue();
+    });
+    const refund = { order: { id: changed }, changes: [{ do: "refund", amount: "0.50", date: "2026-12-01", line: null, note: "Elsewhere" }], answers: {} };
+    const { preview } = await send<{ preview: { token: string } }>(page, "POST", "/money/orders/change", refund);
+    await send(page, "POST", "/money/orders/change", { ...refund, token: preview.token });
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    await expect(window.locator(".money-bullets")).toContainText("1 copy not sent");
+    await expect(save).toBeEnabled({ timeout: 1000 });
+    await save.click();
+    if (isSaved) {
+      await expect(message(page).getByText("Order changed")).toBeVisible();
+      await expect(window).toHaveCount(0);
+    } else {
+      await expect(window).toContainText("Something is different from what the preview showed. Nothing was saved");
+      await expect(message(page).getByText("Order changed")).toHaveCount(0);
+    }
+    expect((await entryOf(page, id)).refunded).toBe(isSaved ? "3.20" : "0.50"); // for the missing copy, or only what came back elsewhere
+    answer();
+    if (isSaved) return;
+    await expect(window).toContainText("€5.90 €2.70"); // the preview has the other change
+    await save.click();
+    await expect(message(page).getByText("Order changed")).toBeVisible();
+    expect((await entryOf(page, id)).refunded).toBe("3.70");
+  });
+}
+
+for (const place of ["Change order", "Create refund"] as const) {
+  test(`${place}: if the answer is lost, only the same request can be sent again, and it is done once`, async ({ page }) => {
+    const id = await record(page, { type: "buy", counterparty: ownName("Shop"), lines: [line(5, 3, "9.60")] });
+    const isOrder = place === "Change order";
+    if (!isOrder) {
+      const missing = { order: { id }, changes: [{ do: "remove", line: "1", quantity: 1, refund: null, date: "2026-12-01", note: "" }], answers: {} };
+      const { preview } = await send<{ preview: { token: string } }>(page, "POST", "/money/orders/change", missing);
+      await send(page, "POST", "/money/orders/change", { ...missing, token: preview.token });
+    }
+    await openSignedIn(page, `/money/purchases/${id}`);
+    await page.getByRole("button", { name: isOrder ? place : /^Create refund for/ }).click();
+    const window = dialog(page, place);
+    if (isOrder) {
+      await button(items(window), /^Emerald Dragon 5/).click();
+      const emerald = dialog(page, "Emerald Dragon 5");
+      await emerald.getByRole("radio", { name: "Missing", exact: true }).check();
+      await button(emerald, "One less").click();
+      await button(emerald, "One less").click();
+      await button(emerald, "Done").click();
+    }
+
+    const sent: (string | undefined)[] = [];
+    let previews = 0;
+    await page.route("**/api/v1/money/orders/change", async (route) => {
+      if (!(route.request().postDataJSON() as { token?: string }).token) {
+        await route.continue();
+        if (sent.length > 0) previews++;
+        return;
+      }
+      sent.push(route.request().headers()["idempotency-key"]);
+      const response = await route.fetch(); // it is saved
+      await (sent.length === 1 ? route.abort("connectionreset") : route.fulfill({ response }));
+    });
+    const save = button(window, isOrder ? /^Save \d/ : "Create");
+    await save.click();
+    await expect(window).toContainText("Trying again is safe");
+    expect((await entryOf(page, id)).refunded).toBe("3.20");
+    await expect.poll(() => previews).toBeGreaterThan(0); // now with the same change on top of the saved one
+    await page.waitForTimeout(500);
+    await expect(save).toBeDisabled();
+    if (isOrder) {
+      await button(window, "Tip or refund").click(); // something else in the window makes no new change of it either
+      const money = dialog(page, "Tip or refund");
+      await money.getByLabel("Amount").fill("1");
+      await button(money, "Add").click();
+      await expect(window).toContainText("Trying again is safe");
+      await page.waitForTimeout(500);
+      await expect(save).toBeDisabled();
+    }
+    await button(window, "Try again").click();
+    await expect(message(page).getByText("Order changed")).toBeVisible();
+    await expect(window).toHaveCount(0);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toBe(sent[1]);
+    expect((await entryOf(page, id)).refunded).toBe("3.20");
+  });
+}
+
 test("a copy that was sold is asked about, and nothing is guessed", async ({ page }) => {
   const shop = ownName("Shop");
   const id = await record(page, { type: "buy", counterparty: shop, lines: [line(5, 2, "6.40")] });

@@ -2249,6 +2249,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/images/offline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Offline Pictures
+         * @description What a download of everything would load. Asks nobody and loads nothing.
+         */
+        get: operations["get_offline_pictures_api_v1_images_offline_get"];
+        put?: never;
+        /**
+         * Load Offline Pictures
+         * @description Load all card pictures and set pictures that are missing, one at a time. Takes hours; the answer is the job, see
+         *     `/jobs`. If it runs already, that is the answer. Stopped, it goes on with the next call.
+         */
+        post: operations["load_offline_pictures_api_v1_images_offline_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/images/{filename}": {
         parameters: {
             query?: never;
@@ -5440,6 +5465,26 @@ export interface paths {
          * @description The catalog's cards of the product's sets, as a list to check and save as ``fixed_cards``.
          */
         get: operations["propose_contents_api_v1_sealed_products__product_id__contents_proposal_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/db/sets/{set_code}/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Set Products
+         * @description The sealed products of a set, with the price of today. Only those that surely belong to it: some are left out.
+         */
+        get: operations["set_products_api_v1_db_sets__set_code__products_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8737,6 +8782,21 @@ export interface components {
              */
             image: (number | null)[];
         };
+        /** CatalogProduct */
+        CatalogProduct: {
+            /**
+             * Id
+             * @description As in `/db/sets/{set_code}/products`, which has the price
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "booster_box" | "booster_pack" | "case" | "structure_deck" | "starter_deck" | "tin" | "special_edition" | "bundle" | "other";
+        };
         /**
          * CatalogQuestion
          * @description Something the sources disagree on or do not say. Nothing was changed; the answer becomes a local edit.
@@ -8853,6 +8913,11 @@ export interface components {
              * @description What the sources call it, if somebody gave it another name
              */
             source_name?: string | null;
+            /**
+             * Products
+             * @description Its sealed products, so that a page can lay them out before their prices are there. Only where some are known
+             */
+            products?: components["schemas"]["CatalogProduct"][] | null;
         };
         /** CatalogStatus */
         CatalogStatus: {
@@ -15156,6 +15221,53 @@ export interface components {
              */
             player: "p1" | "p2";
         };
+        /** OfferOut */
+        OfferOut: {
+            /** Amount */
+            amount: string;
+            /**
+             * Currency
+             * @default EUR
+             */
+            currency: string;
+            /** Date */
+            date: string | null;
+        };
+        /** OfflinePictures */
+        OfflinePictures: {
+            /**
+             * Pictures
+             * @description Card pictures, small and large, and set pictures that are not here yet
+             */
+            pictures: number;
+            /**
+             * Not Available
+             * @description Missing too, but no source had them lately; not asked for again for three weeks
+             */
+            not_available: number;
+            /**
+             * Has Lists
+             * @description False: the list of cards or of sets is not here, so more may be missing
+             */
+            has_lists: boolean;
+            /**
+             * Bytes
+             * @description Their size, estimated
+             */
+            bytes: number;
+            /**
+             * Seconds
+             * @description How long that takes, estimated
+             */
+            seconds: number;
+            /** Free Bytes */
+            free_bytes: number;
+            /**
+             * Needed Bytes
+             * @description Must be free before it starts: more than the size, so that the disk is never full
+             */
+            needed_bytes: number;
+        };
         /**
          * OldEdit
          * @description One card or printing of the old card database that was not as in the sources.
@@ -16231,6 +16343,26 @@ export interface components {
             /** At */
             at: string | null;
         };
+        /** OwnSetProduct */
+        OwnSetProduct: {
+            /**
+             * Id
+             * @description For `/sealed/products/{id}`
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Copies
+             * @description Closed ones that are here or ordered
+             */
+            copies: number;
+            /**
+             * Picture
+             * @description File of the own picture, `GET /sealed/products/{id}/image`
+             */
+            picture: string | null;
+        };
         /** OwnershipLineModel */
         OwnershipLineModel: {
             /** Card Id */
@@ -17289,6 +17421,8 @@ export interface components {
             missing: string[];
             stock: components["schemas"]["StockOut"];
             price: components["schemas"]["PriceOut"] | null;
+            /** @description The cheapest offer of one copy, only where no price is known. To show, not to count: it is in no sum */
+            offer?: components["schemas"]["OfferOut"] | null;
         };
         /** ProductPatch */
         ProductPatch: {
@@ -21277,6 +21411,16 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SetOfCode */
+        SetOfCode: {
+            /**
+             * Id
+             * @description For `set_code`
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** SetPhase */
         SetPhase: {
             /**
@@ -21345,6 +21489,73 @@ export interface components {
             is_new_card: boolean;
             /** Is Known */
             is_known: boolean;
+        };
+        /** SetProductOut */
+        SetProductOut: {
+            /**
+             * Id
+             * @description `sealed:<id>` is the item for `/prices/history`
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "booster_box" | "booster_pack" | "case" | "structure_deck" | "starter_deck" | "tin" | "special_edition" | "bundle" | "other";
+            price: components["schemas"]["SetProductPrice"];
+            /**
+             * Url
+             * @description Its page at Cardmarket
+             */
+            url: string;
+            /**
+             * Own
+             * @description The same product in the own list of sealed products, once per entry there, those with copies first
+             */
+            own: components["schemas"]["OwnSetProduct"][];
+        };
+        /** SetProductPrice */
+        SetProductPrice: {
+            /**
+             * Amount
+             * @description Of one piece; null: no price is known, never 0. With `offer_only` the cheapest offer
+             */
+            amount: string | null;
+            /**
+             * Currency
+             * @default EUR
+             * @constant
+             */
+            currency: "EUR";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "normal" | "medium" | "low" | "none" | "offer_only" | "converted" | "card";
+            /**
+             * Date
+             * @description Day of the price
+             */
+            date: string | null;
+        };
+        /** SetProducts */
+        SetProducts: {
+            /** @description The set these products are of. Null: no set has the given name */
+            set: components["schemas"]["SetOfCode"] | null;
+            /**
+             * Same Code
+             * @description Other sets with the same code. Their products are not here: ask with their id
+             */
+            same_code: components["schemas"]["SetOfCode"][];
+            /**
+             * Ready
+             * @description False: the updates have not worked it out yet
+             */
+            ready: boolean;
+            /** Products */
+            products: components["schemas"]["SetProductOut"][];
         };
         /** SetView */
         SetView: {
@@ -29269,6 +29480,89 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["JobOut"];
                 };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_offline_pictures_api_v1_images_offline_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfflinePictures"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    load_offline_pictures_api_v1_images_offline_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Not enough free space, or the image sync is running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused */
             "4XX": {
@@ -37883,6 +38177,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FixedCardProposal"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_products_api_v1_db_sets__set_code__products_get: {
+        parameters: {
+            query?: {
+                /** @description Name of the set, if `set_code` is only the code: several sets can share one. A name that is not known has no products */
+                name?: string | null;
+            };
+            header?: never;
+            path: {
+                set_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetProducts"];
                 };
             };
             /** @description The request was refused */

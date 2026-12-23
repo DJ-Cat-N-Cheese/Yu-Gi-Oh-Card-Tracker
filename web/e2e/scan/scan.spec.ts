@@ -827,6 +827,8 @@ test("a second line of the same card is asked about, and only a yes saves it", a
   await startScanning(page);
   await lay(page, 60);
   await expect(recent(page)).toHaveCount(1);
+  // The line is there before its picture is at the server, and a page that is loaded again forgets what it has not sent.
+  await expect.poll(async () => (await items(page)).map(({ state }) => state)).toEqual(["ready"]);
   await startScanningAgain(page); // loaded again, and the card still lies there
   await lay(page, 60);
   await expect(recent(page)).toHaveCount(2);

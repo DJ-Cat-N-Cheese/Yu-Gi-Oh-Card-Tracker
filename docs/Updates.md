@@ -55,10 +55,17 @@ that was missed cannot be fetched again: the files only exist for one day.
   answering altogether, the app can hang when it is closed and has to be ended by force.
 - **One name and one spacing.** The first download of a card database, the set list and the pages of precon decks go through the same
   place as the daily jobs (`src/services/sources.py`), so they share the name, the pauses and a refusal.
+- **Offline use.** The button **Download everything for offline use** at the end of the page loads every card picture (small and
+  large) and set picture that is missing, to the same files as the pages. It says the size before, never starts by itself, needs
+  1 GB more free space than that, and asks for one picture at a time with the usual pause, so it takes hours. After a refusal it
+  waits 5 to 30 minutes, and ends after the fifth in a row. Stopped or interrupted, also by a restart, it goes on with
+  the next press. What a source does not have is counted as not available and asked for again after three weeks
+  (`data/sources/offline_pictures.json`). After 20 of these in a row it asks for up to three pictures that did come before; if
+  none of them comes either, it ends and notes nothing.
 - **Structure and starter decks** and what is in each opened one are kept in `data/sources/decks.json`. They show at once,
   also without a connection, and are asked for again in the background when somebody opens them after a week.
-- **A site that does not answer holds no page.** A missing picture is waited for 2.5 seconds; its download goes on, and for a minute
-  nothing new is asked of that site. The page asks again by itself, after 2 seconds, after 6 more
+- **A site that does not answer holds no page.** A missing picture is waited for 2.5 seconds; its download goes on. After two
+  pictures in a row without an answer nothing new is asked of that site for a minute. The page asks again by itself, after 2 seconds, after 6 more
   and then four times every 65.
 - **Pages fetched on request** (a deck from YGOPRODeck, a price page) use the same honest name. A site that
   refuses it is not asked again for a day, and the app says so.

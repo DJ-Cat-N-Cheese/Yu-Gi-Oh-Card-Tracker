@@ -267,7 +267,7 @@ test("the whole collection: find many, change them together, remove them, each w
   await some.getByLabel("Language").selectOption("DE");
   await some.getByLabel("Condition").selectOption("Good");
   await expect(some.getByRole("button", { name: "Change and move 14 copies" })).toBeVisible(); // Red is still chosen
-  await some.getByLabel("Storage").selectOption("Keep");
+  await some.getByLabel("Storage").selectOption("Leave as is");
   await some.getByRole("button", { name: "Change 14 copies" }).click();
   await expect(toast(page, "Changed 14 copies")).toBeVisible();
   await expect(main(page).getByText(/-DE001/).first()).toBeVisible();
@@ -473,6 +473,48 @@ test("the minus takes copies out, fast and never too many; the list shows them, 
   await line.getByRole("button", { name: "One less" }).click();
   await expect(list.getByRole("heading", { name: "Removed −2 cards" })).toBeVisible();
   await expect.poll(async () => (await places(page, file)).filter((one) => one.endsWith("Blue - x1")).length).toBe(2);
+});
+
+test("in a small window a press on the summary never adds a copy or takes one out", async ({ page }) => {
+  test.skip(page.viewportSize()!.width < 700, "a mouse");
+  const file = await stored(page, "Covered", [{ name: "Blue" }]);
+  await openSignedIn(page, "/add?q=wizard&storage=Blue");
+  await page.setViewportSize({ width: 460, height: 360 });
+  const tile = page.locator(".wall:not(.wall--measure) .tile").nth(1);
+  for (let time = 0; time < 2; time++) await tile.locator(".tile-open").click();
+  await expect.poll(async () => (await places(page, file)).map((one) => one.slice(-2))).toEqual(["x2"]);
+  const before = await places(page, file);
+  const summary = page.locator(".card-summary");
+  for (const covered of [".tile-take", ".tile-look", ".tile-open"]) {
+    let spot: number[] | null = null;
+    await expect(async () => {
+      await page.mouse.move(2, 2);
+      await expect(summary).toHaveCount(0);
+      await tile.evaluate((one) => one.scrollIntoView({ block: "center", behavior: "instant" }));
+      const box = (await tile.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.45);
+      await expect(summary).toBeVisible({ timeout: 1500 });
+      await page.waitForTimeout(400);
+      // Where the summary lies over this part of the tile.
+      spot = await tile.locator(covered).first().evaluate((part) => {
+        const { left, right, top, bottom } = part.getBoundingClientRect();
+        for (let y = bottom - 1; y > top; y -= 3) for (let x = right - 1; x > left; x -= 3) {
+          const all = document.elementsFromPoint(x, y);
+          if (all[0]?.closest(".card-summary") && part.contains(all.find((one) => !one.closest(".card-summary")) ?? null)) return [x, y];
+        }
+        return null;
+      });
+      expect(spot).not.toBeNull();
+    }).toPass({ timeout: 15_000 });
+    await page.mouse.move(spot![0]!, spot![1]!, { steps: 8 });
+    await page.waitForTimeout(400);
+    await expect(summary).toBeVisible();
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForTimeout(1200); // a change would be saved by now
+    expect(await places(page, file)).toEqual(before);
+    await expect(page).toHaveURL(/\/add/);
+  }
 });
 
 test("quick presses on the minus after the last copy do not add one", async ({ page }) => {
@@ -698,8 +740,8 @@ test("with a finger no hint lies over the cards, and the list opens without a ke
   await page.waitForTimeout(700); // longer than a hint waits
   await expect(hint).toHaveCount(0);
   await tile.locator(".tile-open").tap();
-  await expect(button(page, "Changed +1 −1")).toBeVisible(); // the test stores its copies without an artwork, so they are two stacks
   await expect(tile.locator(".count")).toContainText("3");
+  await expect(button(page, /^Changed /)).toHaveCount(0); // the copy is back in the stack it came from
   await page.waitForTimeout(700);
   await expect(hint).toHaveCount(0);
   await tile.getByRole("button", { name: /^Remove one / }).tap();
@@ -818,7 +860,7 @@ test("the order of the added copies and what is changed together are remembered"
   await page.goto("/add/collection");
   await expect(button(page, "Sort: Price")).toBeVisible();
   await expect(form.getByLabel("Language")).toHaveValue("DE");
-  await expect(form.getByLabel("Condition").locator("option:checked")).toHaveText("Keep");
+  await expect(form.getByLabel("Condition").locator("option:checked")).toHaveText("Leave as is");
   await expect(form.getByLabel("Storage").locator("option:checked")).toHaveText("Blue");
 });
 

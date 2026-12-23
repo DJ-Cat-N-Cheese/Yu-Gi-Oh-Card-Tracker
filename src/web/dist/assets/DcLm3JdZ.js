@@ -1,1 +1,0 @@
-import{in as e}from"./DhWBKCz4.js";var t=e();function n({label:e,done:n,total:r,text:i}){let a=r!==void 0&&r>0;return(0,t.jsxs)(`div`,{className:`progress`,children:[(0,t.jsxs)(`div`,{children:[(0,t.jsx)(`span`,{children:e}),(0,t.jsx)(`span`,{children:i??(a?`${n} of ${r}`:n)})]}),(0,t.jsx)(`progress`,{"aria-label":e,max:a?r:void 0,value:a?Math.min(n,r):void 0})]})}export{n as t};

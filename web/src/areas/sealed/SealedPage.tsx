@@ -32,7 +32,7 @@ import { ProductDetails } from "./ProductDetails";
 import { ProductDialog, StockDialog } from "./ProductDialog";
 import { ProductPicture } from "../../ui/ProductPicture";
 import { Sparkline } from "./Sparkline";
-import { closedLots, countOf, euro, euroOf, isWhole, languageOf, leftText, priceOf, type Product, TYPES, worthOf } from "./words";
+import { closedLots, countOf, euro, euroOf, isWhole, languageOf, leftText, shownPrice, type Product, TYPES, worthOf } from "./words";
 
 type Window = "add" | "edit" | "stock" | "open" | "unpack" | "contents" | "stored" | "picture" | "price" | "old";
 const TABS = ["closed", "open", "opened", "sold"] as const;
@@ -221,11 +221,12 @@ function Run({ opening }: { opening: Opening }) {
 }
 
 function Tile({ item, entries, isOpen, onShow, onOpen }: { item: Product; entries: MenuEntry[]; isOpen: boolean; onShow: () => void; onOpen: () => void }) {
-  const { product, stock, price } = item;
+  const { product, stock, price, offer } = item;
   const worth = worthOf(item);
   const languages = [...new Set(closedLots(stock.lots).flatMap((lot) => languageOf(lot) ?? []))];
   const many = stock.sealed > 1;
   const each = centsOf(price?.amount);
+  const offered = each === null ? centsOf(offer?.amount) : null;
   return (
     <>
       <article className={isOpen ? "sealed-tile sealed-tile--open" : "sealed-tile"}>
@@ -235,8 +236,8 @@ function Tile({ item, entries, isOpen, onShow, onOpen }: { item: Product; entrie
           <p>{languages.map((language) => <span key={language}><Flag language={language} /><span className="sr">{language} </span></span>)}{TYPES[product.type]}{stock.expected > 0 && `, ${stock.expected} on the way`}</p>
           {stock.sealed > 0 ? (
             <>
-              <p className="sealed-price"><Price price={priceOf(price, stock.sealed)} />{worth.difference !== undefined && <Difference cents={worth.difference} />}</p>
-              <p>{[many && each !== null && `${euro(each)} each`, worth.paid === undefined ? "price paid unknown" : `paid ${euro(worth.paid)}${stock.unknown_cost_copies > 0 ? `, ${stock.unknown_cost_copies} unknown` : ""}`].filter(Boolean).join(", ")}</p>
+              <p className="sealed-price"><Price price={shownPrice(item)} />{worth.difference !== undefined && <Difference cents={worth.difference} />}</p>
+              <p>{[many && each !== null && `${euro(each)} each`, many && offered !== null && `from ${euro(offered)} each`, worth.paid === undefined ? "price paid unknown" : `paid ${euro(worth.paid)}${stock.unknown_cost_copies > 0 ? `, ${stock.unknown_cost_copies} unknown` : ""}`].filter(Boolean).join(", ")}</p>
             </>
           ) : stock.expected === 0 && <p>No copies</p>}
           <div className="sealed-foot">

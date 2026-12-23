@@ -14,6 +14,11 @@ const tile = (page: Page, name: string) => tiles(page).filter({ hasText: name })
 const summary = (page: Page) => page.locator(".card-summary");
 const show = (page: Page, what: RegExp) => page.locator("main label").filter({ hasText: what }).first().click();
 
+const choose = async (page: Page, menu: string, entry: string) => {
+  await page.locator("main").getByRole("button", { name: menu, exact: true }).click();
+  await page.getByRole("menu").getByText(entry, { exact: true }).click();
+};
+
 test("the summary tells about all printings of a card, or about just the one", async ({ page }) => {
   test.skip(isPhone(page), "a mouse");
   await stored(page, "Summary", [{ name: "Blue Binder", type: "Binder", layout_type: "binder", pages: 6, rows: 3, cols: 3 }], [
@@ -92,6 +97,98 @@ test("the mouse can go into the summary, scroll and mark text there; leaving bot
   await expect(summary(page)).toBeVisible();
   const bar = (await page.locator(".top").boundingBox())!;
   expect((await summary(page).boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+});
+
+test("in a small window it is high enough to read, inside the window, and its end can be reached", async ({ page }) => {
+  test.skip(isPhone(page), "a mouse");
+  await page.route(/\/catalog\/[^/]+\/texts/, async (route) => {
+    const answer = await route.fetch();
+    const texts = (await answer.json()) as { text: (string | null)[] };
+    await route.fulfill({ response: answer, json: { ...texts, text: texts.text.map((one) => one && `${one} `.repeat(80)) } });
+  });
+  await ownCollection(page, "Small window", [WIZARD]);
+  await openSignedIn(page, "/cards?owned=all");
+  await page.setViewportSize({ width: 460, height: 360 });
+  await expect(tiles(page).first()).toBeVisible();
+  const card = tiles(page).nth(2);
+  await card.evaluate((one) => one.scrollIntoView({ block: "center", behavior: "instant" }));
+  await card.hover();
+  await expect(summary(page)).toBeVisible();
+  const box = (await summary(page).boundingBox())!;
+  const bar = (await page.locator(".top").boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(270);
+  expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+  expect(box.y + box.height).toBeLessThanOrEqual(360);
+  const words = page.locator(".card-summary-words");
+  await page.waitForTimeout(300);
+  const at = (await words.locator("b").first().boundingBox())!;
+  await page.mouse.move(at.x + 1, at.y + 8, { steps: 8 });
+  await page.waitForTimeout(500); // the mouse on it keeps it
+  await page.mouse.down();
+  await page.mouse.move(at.x + 80, at.y + 8, { steps: 5 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => getSelection()!.toString())).not.toBe("");
+  await expect(page).toHaveURL(/\/cards\?/);
+  await expect(summary(page)).toBeVisible();
+  await words.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  const end = (await words.locator("> :last-child").boundingBox())!;
+  expect(end.y + end.height).toBeLessThanOrEqual(box.y + box.height);
+});
+
+for (const [width, height] of [[460, 360], [700, 480], [720, 700]] as const) {
+  for (const view of ["pictures", "list"] as const) {
+    test(`a press opens the card while its summary shows, ${view} at ${width}x${height}`, async ({ page }) => {
+      test.skip(isPhone(page), "a mouse");
+      await ownCollection(page, `Press ${view} ${width}`, [WIZARD]);
+      await openSignedIn(page, "/cards?owned=all");
+      if (view === "list") await choose(page, "What is shown", "List");
+      await page.setViewportSize({ width, height });
+      const cards = page.locator("#content [data-card]:not(.wall--measure *)");
+      const card = cards.nth(3);
+      await expect(card).toBeVisible();
+      const number = (await card.getAttribute("data-card"))!;
+      for (const part of [0.25, 0.5, 0.75]) {
+        await expect(async () => { // coming back, the page still scrolls to where it was, which closes the summary
+          await page.mouse.move(2, 2);
+          await card.evaluate((one) => one.scrollIntoView({ block: "center", behavior: "instant" }));
+          const box = (await card.boundingBox())!;
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height * part, { steps: 3 });
+          await expect(summary(page)).toBeVisible({ timeout: 1500 });
+          await page.waitForTimeout(500); // the first moment lets every press through
+          await expect(summary(page)).toBeVisible({ timeout: 1 });
+        }).toPass({ timeout: 15_000 });
+        await page.mouse.down();
+        await page.mouse.up();
+        await expect(page).toHaveURL((url) => url.href.includes(`/cards/${number}`));
+        await expect(summary(page)).toHaveCount(0);
+        await page.goBack();
+        await expect(card).toBeVisible();
+      }
+    });
+  }
+}
+
+test("while selecting, a press on the summary over the card ticks it once", async ({ page }) => {
+  test.skip(isPhone(page), "a mouse");
+  await ownCollection(page, "Press ticks", [WIZARD]);
+  await openSignedIn(page, "/cards");
+  await page.locator("main").getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Select several" }).click();
+  await page.setViewportSize({ width: 460, height: 360 });
+  const card = tiles(page).first();
+  await expect(async () => {
+    await page.mouse.move(2, 2);
+    await card.evaluate((one) => one.scrollIntoView({ block: "center", behavior: "instant" }));
+    const box = (await card.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await expect(summary(page)).toBeVisible({ timeout: 1500 });
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(([left, top]) => !!document.elementFromPoint(left!, top!)?.closest(".card-summary"), [x, y])).toBe(true);
+  }).toPass({ timeout: 15_000 });
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(card.locator("input").first()).toBeChecked();
 });
 
 test("moving quickly over the cards opens nothing, resting does, then the next comes at once; the texts are asked for once", async ({ page }) => {

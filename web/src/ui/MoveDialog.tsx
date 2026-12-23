@@ -1,6 +1,6 @@
 import "./MoveDialog.css";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 
 import type { Library } from "../data/library";
 import { copiesIn, type Target } from "../data/move";
@@ -26,6 +26,8 @@ interface MoveProps {
   copies?: number | undefined;
   /** The sections of the storage that is open, as places of their own above the storages. */
   sections?: { storage: string; names: readonly string[] } | undefined;
+  /** What to know about them before. */
+  note?: ReactNode;
   onMove: (target: Target) => void;
 }
 
@@ -41,7 +43,7 @@ export function MoveDialog({ open, onClose, ...rest }: MoveProps & { open: boole
   );
 }
 
-function Places({ library: { storages }, sections, onMove }: MoveProps) {
+function Places({ library: { storages }, sections, note, onMove }: MoveProps) {
   const last = usePreferences()?.recent_storages ?? [];
   const [text, setText] = useState("");
   const [creating, setCreating] = useState(storages.length === 0);
@@ -62,6 +64,7 @@ function Places({ library: { storages }, sections, onMove }: MoveProps) {
   };
   return (
     <div className="move">
+      {note}
       {sections && !text && (
         <section aria-label={`In ${sections.storage}`}>
           <h3>In {sections.storage}</h3>

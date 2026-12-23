@@ -38,6 +38,7 @@ import { CardSummaries } from "../../ui/summary/CardSummaries";
 import { Cover } from "./Cover";
 import { isSoon, rarestOf } from "./list";
 import { Owned } from "./Owned";
+import { Sealed } from "./Sealed";
 
 const windows = loadLater(() => import("./windows"));
 const CHIPS: ListFilter[] = ["rarities"];
@@ -146,6 +147,7 @@ function SetView({ state: { open, isOld, pricesError, retry }, library, set, pos
       }}
     >
       {pricesError && <Note kind="warn" action={<Button small onClick={retry}>Try again</Button>}>The prices could not be loaded. {messageOf(pricesError)}</Note>}
+      <Sealed set={set} showPrices={showPrices} />
       <div className="sets-bar">
         <Segmented label="Show" value={view} onChange={(next) => put({ by: next === "cards" ? "card" : undefined })} options={[{ value: "cards", label: "By card" }, { value: "printings", label: "By printing" }]} />
         <SearchInput label="Search this set" value={typed} onChange={search} />

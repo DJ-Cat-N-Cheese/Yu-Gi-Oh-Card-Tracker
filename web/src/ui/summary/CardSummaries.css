@@ -1,6 +1,6 @@
 .summaries { display: contents; }
 .card-summary {
-  position: fixed; z-index: var(--z-toast); display: flex; gap: 14px; padding: 14px; border: 1px solid var(--line2); border-radius: var(--r2);
+  position: fixed; z-index: var(--z-toast); display: flex; overflow: hidden; gap: 14px; padding: 14px; border: 1px solid var(--line2); border-radius: var(--r2);
   background: var(--up2); box-shadow: var(--shadow-pop); font-size: var(--t-small); cursor: auto; user-select: text; -webkit-user-select: text;
   /* As it opens, a press still reaches the card that was aimed at. */
   animation: card-summary var(--d-hover) linear, card-summary-through 250ms step-end;

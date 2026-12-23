@@ -59,12 +59,30 @@ export async function makeCollection(page: Page, name: string, copies: TestCopy[
 
 /** Something changes behind the back of the page: another device, the scanner, an agent. */
 export async function change(page: Page, method: string, path: string, data: unknown): Promise<void> {
+  const undo = renaming(page, method, path, data);
   const answer = await page.request.fetch(`/api/v1${path}`, { method, data, headers: WEB });
+  if (!answer.ok()) undo();
   expect(answer.ok(), await answer.text()).toBe(true);
+}
+
+/** What the stand-in below remembers, for each browser. */
+const remembered = new WeakMap<object, Record<string, unknown>>();
+
+/** The choice follows a new name, as on the server (`collection_renamed`). Before the request is sent: the page may ask
+ * as soon as the list has the new name. The answer takes it back, for a rename that was refused. */
+function renaming(page: Page, method: string, path: string, data: unknown): () => void {
+  const from = /^\/collections\/([^/]+)\/rename$/.exec(path)?.[1];
+  const stored = remembered.get(page.context());
+  if (method !== "POST" || !from || !stored) return () => undefined;
+  const [old, before] = [decodeURIComponent(from), { ...stored }];
+  const now = (file: unknown) => (file === old ? `${(data as { new_name: string }).new_name.replace(/\.json$/, "")}.json` : file);
+  Object.assign(stored, { collection: now(stored.collection), ...(stored.former_collections ? { former_collections: (stored.former_collections as unknown[]).map(now) } : {}) });
+  return () => void Object.assign(stored, { collection: before.collection, former_collections: before.former_collections });
 }
 
 export async function ownPreferences(page: Page, start: Record<string, unknown>): Promise<void> {
   const stored: Record<string, unknown> = { cards: {}, new_copies: {}, ...start };
+  remembered.set(page.context(), stored);
   await page.context().route("**/api/v1/preferences", async (route) => {
     const changes = (route.request().method() === "PATCH" ? route.request().postDataJSON() : {}) as Record<string, unknown>;
     // As the server does: which ones were open before.
@@ -72,6 +90,13 @@ export async function ownPreferences(page: Page, start: Record<string, unknown>)
     if (changes.collection) Object.assign(stored, { former_collections: [...new Set([was, ...former])].filter((one) => one && one !== changes.collection), replaced_collection: null });
     for (const [key, value] of Object.entries(changes)) stored[key] = typeof value === "object" && value !== null ? { ...(stored[key] as object), ...value } : value;
     await route.fulfill({ json: stored });
+  });
+  await page.context().route(/\/api\/v1\/collections\/[^/?]+\/rename$/, async (route) => {
+    const request = route.request();
+    const undo = renaming(page, request.method(), new URL(request.url()).pathname.replace("/api/v1", ""), request.postDataJSON());
+    const answer = await route.fetch();
+    if (!answer.ok()) undo();
+    return route.fulfill({ response: answer });
   });
   // The page deletes the open one: the one before it is open now, and what was open is remembered.
   await page.context().route(/\/api\/v1\/collections\/[^/?]+(\?|$)/, async (route) => {

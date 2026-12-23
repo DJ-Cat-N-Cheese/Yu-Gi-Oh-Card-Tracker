@@ -28,6 +28,12 @@ export function priceOf(price: Schemas["PriceOut"] | null, count = 1): PriceValu
   return { amount: (cents * count) / 100, currency: price.currency, state: price.confidence === "none" ? "low" : STATES[price.confidence], date: price.price_date };
 }
 
+/** What the line of a product shows. A mere offer is shown as one, but it counts in no sum: `worthOf` does not know it. */
+export function shownPrice({ price, offer, stock }: Pick<Product, "price" | "offer" | "stock">): PriceValue {
+  const cents = centsOf(price?.amount) === null ? centsOf(offer?.amount) : null;
+  return offer && cents !== null ? { amount: (cents * stock.sealed) / 100, currency: offer.currency, state: "offer_only", date: offer.date } : priceOf(price, stock.sealed);
+}
+
 /** What closed copies cost and are worth. Undefined parts are not known, never 0. */
 export function worthOf({ stock, price }: Pick<Product, "stock" | "price">): { paid: number | undefined; today: number | undefined; difference: number | undefined } {
   const each = centsOf(price?.amount);

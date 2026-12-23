@@ -86,11 +86,13 @@ test("a rate by hand counts, reaches saved orders only when asked, and each step
 test("the rate of the European Central Bank can be used again", async ({ page }) => {
   const [currency, listed] = own();
   await openRates(page);
-  await enter(page, currency, "2.11.2026", listed + (listed.includes(".") ? "5" : ".5"));
+  const value = listed + (listed.includes(".") ? "5" : ".5");
+  await enter(page, currency, "2.11.2026", value);
   await save(page);
   const row = byHand(page).getByRole("listitem").filter({ hasText: `${currency}, 2 Nov 2026` });
   await expectSaved(page);
   await expect(row).toContainText(`ECB: ${listed}`);
+  await expect(row.getByText(value, { exact: true })).toBeVisible();
   await expectAccessible(page);
   await expectNoSidewaysScroll(page);
   await row.evaluate((element) => element.scrollIntoView({ block: "center" }));
@@ -102,6 +104,28 @@ test("the rate of the European Central Bank can be used again", async ({ page })
   await row.getByRole("button", { name: `${currency}, 2 Nov 2026`, exact: true }).click();
   await dialog(page).getByRole("button", { name: `Use the ECB rate again: ${listed}` }).click();
   await expect(row).toHaveCount(0);
+});
+
+test("a rate typed just when the known one comes is the typed one", async ({ page }) => {
+  const [currency, listed] = own();
+  await openRates(page);
+  let answer!: () => void;
+  const answered = new Promise<void>((done) => (answer = done));
+  await page.route(/exchange-rates\/[A-Z]+\?date=2026-11-03/, async (route) => {
+    await answered;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Enter a rate" }).click();
+  await dialog(page).getByLabel("Currency").selectOption(currency);
+  await dialog(page).getByLabel("Day").fill("3.11.2026");
+  const field = dialog(page).getByLabel(`${currency} for 1 €`);
+  await expect(field).toHaveValue("");
+  await field.focus();
+  answer();
+  await expect(field).toHaveValue(listed);
+  const typed = `${Number(listed) + 0.25}`;
+  await page.keyboard.type(typed);
+  await expect(field).toHaveValue(typed);
 });
 
 test("a currency the bank does not have, and what is no rate", async ({ page }) => {

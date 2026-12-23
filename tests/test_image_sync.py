@@ -182,7 +182,7 @@ class FakeHttp:
             return HttpResponse(200, {}, picture("PNG", size=(256, 372)))
         if "images.ygoprodeck.com" in url:
             # small files are small, large files are large: tells them apart in the tests
-            return HttpResponse(200, {}, picture(size=(16, 23) if "cards_small" in url else (60, 87)))
+            return HttpResponse(200, {}, picture(size=(160, 230) if "cards_small" in url else (600, 870)))
         if "ms.yugipedia.com" in url:
             return HttpResponse(200, {}, picture("PNG", size=(300, 437)))
         return HttpResponse(404, {}, b"not found")
@@ -373,8 +373,8 @@ def test_card_without_artwork_falls_back_to_ygoprodeck_by_passcode(folder):
 def test_small_and_large_files_come_from_the_matching_ygoprodeck_folders(folder):
     http = FakeHttp()
     run_sync(folder, {"en": [DMG]}, http, dry_run=False, high_res=True)
-    assert size_of(folder.images / "38033122.jpg")[1] == (16, 23)
-    assert size_of(folder.images / "38033122_high.jpg")[1] == (60, 87)
+    assert size_of(folder.images / "38033122.jpg")[1] == (160, 230)
+    assert size_of(folder.images / "38033122_high.jpg")[1] == (600, 870)
     urls = [u for u, _ in http.calls]
     assert f"{YGO}/cards_small/38033125.jpg" in urls and f"{YGO}/cards/38033125.jpg" in urls
 
@@ -926,6 +926,19 @@ def test_views_on_demand_downloads_are_checked_and_polite(tmp_path, monkeypatch)
     assert asyncio.run(manager.ensure_image(6, "https://example.org/broken.jpg")) is None
 
 
+def test_only_a_picture_that_the_owner_linked_may_be_tiny(tmp_path, monkeypatch):
+    from src.services.ygo_api import ygo_service
+
+    own = {"id": 900000001, "card_images": [{"id": 900000002}]}
+    doc = {"languages": {"en": {"cards": {"900000001": {"card": own}, "5": {"fields": {"name": "Changed"}}}}}}
+    monkeypatch.setattr(ygo_service, "overlay", SimpleNamespace(load_with_fallback=lambda: (doc, None)))
+    tiny = picture(size=(40, 58))
+    keep = lambda number, url: image_sync.store_picture(str(tmp_path), f"{number}.jpg", tiny, False, url)  # noqa: E731
+    assert not keep(5, f"{YGO}/cards_small/5.jpg") and not keep(6, "https://ms.yugipedia.com/a.png")
+    assert keep(900000001, "https://example.org/a.jpg") and keep(900000002, "https://ms.yugipedia.com/a.png")
+    assert sorted(one.name for one in tmp_path.iterdir()) == ["900000001.jpg", "900000002.jpg"]
+
+
 def test_a_picture_without_a_number_does_not_stop_the_others(tmp_path, monkeypatch, caplog):
     """An old scan had no picture number; the whole page of pictures was given up."""
     from src.services.image_manager import ImageManager
@@ -970,3 +983,36 @@ def test_a_url_change_alone_replaces_nothing(folder):
     json.dump(index, open(folder.index, "w"))
     _, report = run_sync(folder, {"en": [BIGFOOT]}, FakeHttp(), dry_run=False)
     assert report["images"]["replace"] == 0 and not (folder.images / image_sync.REPLACED_DIR).exists()
+
+
+@pytest.mark.parametrize("to, comes", [("/end", True), ("//other.test/end", False), ("/round", False)])
+def test_with_allowed_addresses_every_redirect_is_checked(monkeypatch, to, comes):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    from src.services import remote_picture
+    monkeypatch.setattr(remote_picture, "is_public", lambda address: True)  # the test server is on this computer
+    asked = []
+
+    async def handler(request):
+        asked.append(request.path)
+        if request.path == "/end":
+            return web.Response(body=b"picture")
+        raise web.HTTPFound(to if request.path == "/start" else "/round")
+
+    async def main():
+        app = web.Application()
+        app.router.add_get("/{path}", handler)
+        async with TestServer(app, host="127.0.0.1") as server:
+            client = image_sync.AiohttpClient("OpenYuGi/test", allowed=lambda url: url.startswith(str(server.make_url("/"))))
+            try:
+                return await client.get(str(server.make_url("/start")))
+            finally:
+                await client.close()
+
+    if comes:
+        assert asyncio.run(main()).body == b"picture" and asked == ["/start", "/end"]
+    else:
+        with pytest.raises(image_sync.WrongAddress):
+            asyncio.run(main())
+        assert asked == (["/start"] if "other" in to else ["/start", *["/round"] * image_sync.MAX_REDIRECTS])

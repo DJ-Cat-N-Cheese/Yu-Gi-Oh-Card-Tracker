@@ -1,1 +1,0 @@
-var e=e=>e.startsWith(`/cards/`)?e.slice(7):void 0;function t(e){let[t,n]=e.split(`?`);return{id:Number(t),printing:n===void 0||n.endsWith(`&by=card`)?void 0:n}}export{t as n,e as t};

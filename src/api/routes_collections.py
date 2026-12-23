@@ -30,6 +30,7 @@ from src.api.models import (
     BatchResponse,
     BatchSet,
     CardAddRequest,
+    CardMutationRequest,
     CardSetQuantityRequest,
     CardsListResponse,
     CollectionCreateRequest,
@@ -120,7 +121,7 @@ class _TypedCodes:
     async def of(cls, requests: Iterable[Any]) -> "_TypedCodes":
         requests = list(requests)
         typed = {found[0] for found in map(_typed_code, requests) if found}
-        wanted = typed | {found[0] for found in map(_named_printing, requests) if found}
+        wanted = typed | {found[0] for found in map(_named_printing, requests) if found} | {one.card_id for one in requests if _lacks_picture(one)}
         cards: Dict[int, Dict[str, List[Any]]] = {card_id: {} for card_id in wanted}
         if wanted:
             try:
@@ -137,11 +138,35 @@ class _TypedCodes:
                         cards[card.id].setdefault(name, []).append(card)
         return cls(cards)
 
+    def standard_image(self, card_id: int) -> Optional[int]:
+        """The picture that a printing without a picture number has."""
+        return next((card.card_images[0].id for card in self._cards.get(card_id, {}).get("loaded", ()) if card.card_images), None)
+
     def meant(self, collection: Collection, request: Any) -> Any:
         """The request with the code that is stored."""
         request = self._lettered(collection, request)
         self._refuse_unknown(collection, request)
-        return request
+        return self._with_picture(collection, request) if _lacks_picture(request) else request
+
+    def _with_picture(self, collection: Collection, request: CardMutationRequest) -> CardMutationRequest:
+        """Without a picture number the same copies would be another stack than with it. If there is such a stack
+        already, it is the one that is meant."""
+        code, rarity, first = code_of(request.set_code), _same_rarity(request.rarity), self.standard_image(request.card_id)
+        held = [variant for card in collection.cards if card.card_id == request.card_id for variant in card.variants
+                if code_of(variant.set_code) == code and _same_rarity(variant.rarity) == rarity]
+        if isinstance(request, CardSetQuantityRequest) and len({variant.image_id or first for variant in held}) > 1:
+            # Adding is safe to guess; a new number would replace that of another artwork.
+            which = " or ".join(f"{variant.variant_id} (image_id {variant.image_id or 'none'})" for variant in held)
+            raise ops.OperationError(f"The collection has {code} ({request.rarity}) with more than one artwork, so nothing was changed. "
+                                     f"Send variant_id or image_id to say which one: {which}", status=409)
+        bare = generate_variant_id(request.card_id, request.set_code, request.rarity)
+        if any(variant.variant_id == bare for variant in held):
+            return request
+        lines = [one for one in Printings(lambda: self._cards.get(request.card_id, {})).with_code(request.card_id, code) if _same_rarity(one.rarity) == rarity]
+        every = {one.image_id for one in lines}
+        if every - {None} and first not in ({one.image_id for one in lines if one.source != "region"} or every):
+            first = every.pop() if len(every) == 1 else None  # only printed with another artwork, or not clear
+        return request if first is None else request.model_copy(update={"image_id": first})
 
     def _refuse_unknown(self, collection: Collection, request: Any) -> None:
         found = _named_printing(request)
@@ -196,6 +221,10 @@ class _TypedCodes:
             assert request.printing is not None
             return request.model_copy(update={"printing": request.printing.model_copy(update={"set_code": stored})})
         return request.model_copy(update={"set_code": stored})
+
+
+def _lacks_picture(request: Any) -> bool:
+    return isinstance(request, CardMutationRequest) and request.image_id is None and request.variant_id is None and bool(request.set_code.strip())
 
 
 def _same_rarity(name: str) -> str:
@@ -610,7 +639,7 @@ def _stand_in_api_card(collection: Collection, card_id: int) -> ApiCard:
     return ApiCard(id=card.card_id, name=card.name, type="", frameType="", desc="")
 
 
-def _edit(collection: Collection, request: EntryEditRequest) -> ops.OperationResult:
+def _edit(collection: Collection, request: EntryEditRequest, codes: _TypedCodes) -> ops.OperationResult:
     try:
         changes = request.changes.provided()
     except ValueError as exc:
@@ -618,7 +647,8 @@ def _edit(collection: Collection, request: EntryEditRequest) -> ops.OperationRes
     if not changes and not request.printing:
         raise ops.OperationError("No changes given")
     return ops.edit_entry(collection, _entry_ref(request.entry), changes, copies=request.copies,
-                          printing=request.printing and ops.Printing(**request.printing.model_dump(exclude={"exact_code", "not_in_catalog"})))
+                          printing=request.printing and ops.Printing(**request.printing.model_dump(exclude={"exact_code", "not_in_catalog"}),
+                                                                     standard_image=codes.standard_image(request.entry.card_id)))
 
 
 def _move(collection: Collection, request: EntryMoveRequest) -> ops.OperationResult:
@@ -710,7 +740,7 @@ async def edit_collection_entry(filename: str, request: EntryEditRequest) -> Any
     """
     await _refuse_if_gone(filename)
     codes = await _TypedCodes.of([request])
-    collection = await _apply_edits(filename, lambda col: _edit(col, codes.meant(col, request)), "API entry edit", request.printing is not None)
+    collection = await _apply_edits(filename, lambda col: _edit(col, codes.meant(col, request), codes), "API entry edit", request.printing is not None)
     return common.saved_summary(codes.warnings) or EditedCollection(**dict(collection), warnings=codes.warnings)
 
 
@@ -767,7 +797,7 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> A
         total = ops.OperationResult(changed=request.new_storage is not None and make_storage(collection, request.new_storage))
         for index, op in enumerate(operations):
             with _naming(index, op, collection, api_cards):
-                result = _apply_batch_op(collection, _without_expectation(op), api_cards)
+                result = _apply_batch_op(collection, _without_expectation(op), api_cards, codes)
             total.changed = total.changed or result.changed
             total.records.extend(result.records)
             total.corrections.extend(result.corrections)
@@ -810,7 +840,7 @@ def _without_expectation(op: Any) -> Any:
     return op.model_copy(update={"entry": op.entry.model_copy(update={"expected_quantity": None})})
 
 
-def _apply_batch_op(collection: Collection, op: Any, api_cards: Dict[int, ApiCard]) -> ops.OperationResult:
+def _apply_batch_op(collection: Collection, op: Any, api_cards: Dict[int, ApiCard], codes: _TypedCodes) -> ops.OperationResult:
     if isinstance(op, (BatchAdd, BatchSet)):
         return ops.apply_quantity_change(
             collection, api_cards[op.card_id], mode="ADD" if op.op == "add" else "SET",
@@ -827,5 +857,5 @@ def _apply_batch_op(collection: Collection, op: Any, api_cards: Dict[int, ApiCar
             raise ops.OperationError(f"Only {entry.quantity} copies to remove")
         return ops.edit_entry(collection, ref, {"quantity": remaining})
     if isinstance(op, BatchEdit):
-        return _edit(collection, op)
+        return _edit(collection, op, codes)
     return _move(collection, op)

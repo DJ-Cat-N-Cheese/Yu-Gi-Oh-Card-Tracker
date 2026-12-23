@@ -9,6 +9,7 @@ from typing import Annotated, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from src.core.models import StorageDefinition
+from src.services.sealed.products import ProductType
 
 PriceState = Literal["normal", "medium", "low", "none", "offer_only", "converted", "card"]
 
@@ -62,6 +63,12 @@ class CatalogCards(BaseModel):
     images: List[List[int]] = Field(..., description="Every artwork, the main one first")
 
 
+class CatalogProduct(BaseModel):
+    id: str = Field(..., description="As in `/db/sets/{set_code}/products`, which has the price")
+    name: str
+    type: ProductType
+
+
 class CatalogSet(BaseModel):
     code: str = Field(..., description="The part of the set codes before the dash. Several sets can share one")
     name: str
@@ -70,6 +77,7 @@ class CatalogSet(BaseModel):
     picture: Optional[str] = Field(None, description="File name of the picture somebody chose for exactly this set, for `/media/own-sets`")
     cover: Optional[str] = Field(None, description="What shows this set under `/media/sets`: its code, or its id if it is not the main set of the code. Null: only another set of the code is known")
     source_name: Optional[str] = Field(None, description="What the sources call it, if somebody gave it another name")
+    products: Optional[List[CatalogProduct]] = Field(None, description="Its sealed products, so that a page can lay them out before their prices are there. Only where some are known")
 
 
 class CatalogPrintings(BaseModel):

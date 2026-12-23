@@ -45,4 +45,6 @@
 .updates-question-scan figure { margin: 0; }
 .updates-question-scan img { display: block; width: 100%; max-height: 62vh; object-fit: contain; border-radius: 8px; }
 .updates-question-scan figcaption { padding-top: var(--s2); text-align: center; color: var(--mute); }
+.updates-offline { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--s3); }
+.updates-offline > :is(.job, .note) { width: 100%; }
 .updates-rates-fold { scroll-margin-top: 80px; }

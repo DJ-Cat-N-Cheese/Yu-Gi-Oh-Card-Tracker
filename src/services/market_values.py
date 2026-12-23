@@ -30,7 +30,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 from src.core import rarities
 from src.core.audit import audit
 from src.core.file_locks import lock_for
-from src.services import market_links, price_rule
+from src.services import market_links, price_rule, set_products
 from src.services.art_sources import code_key, same_print
 from src.services.market_links import OPEN, RECORDED, Link, Printing
 from src.services.offload import Check, never
@@ -42,7 +42,7 @@ from src.services.sources import SourceStore, iso, now, read_original, write_ato
 
 logger = logging.getLogger(__name__)
 
-LINKS_VERSION = 1
+LINKS_VERSION = 2
 CURRENT_VERSION = 2
 LISTED = ("products", "idProduct", "name", "idExpansion", "categoryName")
 PRICE_AGE = 7  # a collected price is used for this many days when a later day is missing
@@ -198,16 +198,19 @@ class PriceBook:
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:20]
 
     def build(self, cards: Iterable[Any], signature: str, owned: Iterable[CardRef] = (),
-              source_names: Mapping[Tuple[str, str], str] = MappingProxyType({}), check: Check = never) -> Dict[str, Any]:
+              source_names: Mapping[Tuple[str, str], str] = MappingProxyType({}), check: Check = never,
+              registry: Sequence[Mapping[str, Any]] = ()) -> Dict[str, Any]:
         """Links and today's values for the whole catalog. ``cards``: the English catalog as the app shows it,
-        ``owned``: printings of other languages that should have a value too."""
+        ``owned``: printings of other languages that should have a value too, ``registry``: all sets, to say which
+        sealed products are theirs."""
         self.recorded()  # raises if it cannot be read: better yesterday's values than values without the stated links
         self.series.catch_up(check)
-        self._build_links(cards, source_names, check)  # its product lists are gone from memory before the values are calculated
+        self._build_links(cards, source_names, registry, check)  # its product lists are gone from memory before the values are calculated
         return self._build_current(signature, owned, self._recorded_printings([
             ref for ref in (*references(cards), *owned) if not rarities.is_junk(ref.rarity)]), check)
 
-    def _build_links(self, cards: Iterable[Any], source_names: Mapping[Tuple[str, str], str], check: Check) -> None:
+    def _build_links(self, cards: Iterable[Any], source_names: Mapping[Tuple[str, str], str],
+                     registry: Sequence[Mapping[str, Any]], check: Check) -> None:
         # One list after the other: each is large as Python objects and only needed for its own step.
         day, us_day = (max(self.series.days(s), default=None) for s in ("cardmarket", "tcgplayer"))
         sets = market_links.sets_of(cards, source_names)
@@ -225,6 +228,13 @@ class PriceBook:
         check()
         singles = self._listed("cardmarket_singles")
         expansions = market_links.match_expansions(singles, sealed, sets)
+        if registry:
+            of_sets: Optional[Dict[int, List[str]]] = set_products.products_of_sets(sealed, singles, sets, expansions, registry)
+        else:  # the list of sets could not be read: what was known stays, and "none" is never made of it
+            before = self._link_index()
+            of_sets = None if before["of_set"] is None else {i: row["sets"] for i, row in before["sealed"].items()}
+        for row in sealed_rows if of_sets is not None else ():
+            row["sets"] = of_sets.get(row["id"], [])
         check()
         guide = self.series.table("cardmarket", day) if day else {}
         europe = {i: g["avg30"] or g["trend"] or 0.0 for i, g in guide.items()}
@@ -372,8 +382,22 @@ class PriceBook:
                 for card_id, code, rarity, products, method, tcg in document["printings"]:
                     cards.setdefault(card_id, []).append(
                         (code, sys.intern(rarity), Products(Link(tuple(products), sys.intern(method)), tcg)))
-                self._links = (stamp, {"cards": cards, "sealed": {p["id"]: p for p in document["sealed"]}})
+                of_set: Dict[str, List[Dict[str, Any]]] = {}
+                for row in document["sealed"]:
+                    for ref in row.get("sets") or ():
+                        of_set.setdefault(ref, []).append(row)
+                self._links = (stamp, {"cards": cards, "sealed": {p["id"]: p for p in document["sealed"]},
+                                       "of_set": of_set if document["sealed"] and all("sets" in row for row in document["sealed"]) else None})
             return self._links[1]
+
+    def products_of_set(self, ref: str) -> Optional[List[Dict[str, Any]]]:
+        """The sealed products that surely belong to a set (its id): number, name, category. None: not worked out yet."""
+        found = self._link_index()["of_set"]
+        return None if found is None else found.get(ref, [])
+
+    def products_of_sets(self) -> Dict[str, List[Dict[str, Any]]]:
+        """The same for every set that has some."""
+        return self._link_index()["of_set"] or {}
 
     def _products(self, ref: CardRef) -> Optional[Products]:
         rows = self._link_index()["cards"].get(ref.card_id, ())

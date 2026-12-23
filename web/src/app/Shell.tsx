@@ -41,7 +41,15 @@ export function Shell() {
   const back = useWayBack(here);
   return (
     <div className="shell">
-      <a className="skip btn btn--main" href="#content">
+      {/* The browser would make a step in its history of it, and the way back goes by those. */}
+      <a
+        className="skip btn btn--main"
+        href="#content"
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById("content")?.focus();
+        }}
+      >
         Skip to content
       </a>
       <SideMenu here={here} path={pathname} />

@@ -1,1 +1,0 @@
-import{Ct as e,It as t,wt as n,xt as r}from"./DhWBKCz4.js";var i=t({queryKey:[`history`,`home`],queryFn:({signal:t})=>n(e.GET(`/api/v1/home`,{signal:t}))});function a(e,t){let{queryKey:n}=i;(e.getQueryData(n)?.scans_to_check!==t||e.isFetching({queryKey:n})>0)&&r(e,{queryKey:n})}export{a as n,i as t};

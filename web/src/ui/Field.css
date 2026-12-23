@@ -41,7 +41,7 @@
   border: 1.7px solid var(--field); border-radius: 6px; color: transparent;
 }
 .check i .icon { width: 15px; height: 15px; stroke-width: 3; }
-.check input:checked + i { background: var(--act); border-color: var(--act); color: var(--on); }
+.check input:is(:checked, :indeterminate):not([type="radio"]) + i, .check input:checked + i { background: var(--act); border-color: var(--act); color: var(--on); }
 .check input:focus-visible + i, .switch input:focus-visible + i { outline: 2px solid var(--focus); outline-offset: 2px; }
 .check input:disabled ~ *, .switch:has(:disabled) > * { opacity: .5; }
 
@@ -65,5 +65,5 @@
 
 @media (forced-colors: active) {
   .check i, .switch i { border: 1px solid ButtonText; }
-  .check input:checked + i, .switch input:checked + i { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .check input:checked + i, .check input[type="checkbox"]:indeterminate + i, .switch input:checked + i { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }

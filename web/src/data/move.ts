@@ -199,7 +199,7 @@ export function useMove() {
       if (refused.current.delete(file)) void reload(client, { queryKey: collectionKey(file) });
     },
   });
-  const place = (library: Library, places: readonly Place[], text?: string, make?: Move["make"]) => {
+  const place = (library: Library, places: readonly Place[], text?: string, make?: Move["make"], after?: Pick<Batch, "onDone" | "onNotSaved">) => {
     const { collection } = library;
     const asked = places.filter(({ stack, to, position = null }) => (library.storages[library.stacks.storage[stack]!]?.name ?? null) !== to || library.stacks.position[stack] !== position);
     if (asked.length === 0 || !collection) return;
@@ -221,7 +221,11 @@ export function useMove() {
       same: sameMove(library, left, count),
       cards: cardsIn(library, left.map(({ stack }) => stack)),
       ...(make && { newStorage: { ...make, description: "", layout_type: "none", dividers: [] } }),
-      onDone: () => to !== null && remember({ recent_storages: withStorage(preferences, to) }),
+      onDone: () => {
+        if (to !== null) remember({ recent_storages: withStorage(preferences, to) });
+        after?.onDone?.();
+      },
+      ...(after?.onNotSaved && { onNotSaved: after.onNotSaved }),
     };
     wheres.current.set(batch, moves);
     off(file);
@@ -234,8 +238,8 @@ export function useMove() {
     ...change,
     /** Each of these copies to its own place, as one step. */
     place,
-    /** Whole stacks to one storage. Those that are there already keep their place in it. */
-    move: (library: Library, stacks: readonly number[], { to, make }: Target) =>
-      place(library, toMove(library, stacks, to).map((stack) => ({ stack, to })), undefined, make && to !== null ? { name: to, type: make } : undefined),
+    /** Stacks to one storage, whole or `copiesOf` each. Those that are there already keep their place in it. */
+    move: (library: Library, stacks: readonly number[], { to, make }: Target, copiesOf?: (stack: number) => number, after?: Pick<Batch, "onDone" | "onNotSaved">) =>
+      place(library, toMove(library, stacks, to).map((stack) => ({ stack, to, ...(copiesOf && { copies: copiesOf(stack) }) })), undefined, make && to !== null ? { name: to, type: make } : undefined, after),
   };
 }

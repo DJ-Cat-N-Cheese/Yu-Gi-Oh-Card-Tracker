@@ -206,13 +206,13 @@ collection (`file#number`) has no record: a second time it says 409 `already_und
 
 ### Cards and entries
 
-A `set_code` without letters that neither the catalog nor the collection has, but whose sister the catalog lists (`DS11-012`, there `DS11-EN012`), means that sister, written in the language of the copy (`DS11-DE012`). This holds for adding, setting and correcting copies, alone and in a batch; `warnings` says it, also in the summary. If the collection has that sister already, setting is refused (`409`), so that its number is not replaced by mistake. `exact_code: true` stores the code as written. A printing (`set_code` and `rarity`) that neither the catalog nor the collection has for the card is refused with `422` and `code: unknown_printing`; `current.printings` names the ones the catalog has. Send `not_in_catalog: true` (for a correction inside `printing`) if there is such a card all the same. If the card database cannot be read, the copies are stored and `warnings` says that nobody checked.
+A `set_code` without letters that neither the catalog nor the collection has, but whose sister the catalog lists (`DS11-012`, there `DS11-EN012`), means that sister, written in the language of the copy (`DS11-DE012`). This holds for adding, setting and correcting copies, alone and in a batch; `warnings` says it, also in the summary. If the collection has that sister already, setting is refused (`409`), so that its number is not replaced by mistake. `exact_code: true` stores the code as written. Copies added or set without `image_id` get the picture of the catalog, so that they are one stack with those sent with it; not if the collection has this printing without a picture already, or the catalog does not know the card or is not clear about the artwork. If the collection holds the printing with more than one artwork, setting without `image_id` or `variant_id` is refused (`409`), and the message names them. A printing (`set_code` and `rarity`) that neither the catalog nor the collection has for the card is refused with `422` and `code: unknown_printing`; `current.printings` names the ones the catalog has. Send `not_in_catalog: true` (for a correction inside `printing`) if there is such a card all the same. If the card database cannot be read, the copies are stored and `warnings` says that nobody checked.
 
 - `GET/POST /collections/{f}/cards`
 - `GET/PATCH/DELETE /collections/{f}/cards/{card_id}`
 - `PATCH /collections/{f}/entries` (`{entry, changes, copies, printing}`: condition, language, edition, storage, position, quantity, purchase price/date, market value; merges into a matching stack; `copies` changes only so many of the stack; `printing` (`set_code`, `rarity`, `image_id`) corrects the printing: cost, dates and links of scans stay, and the purchase in the ledger goes along, for exactly these copies; its `undo_id` then names an operation, not a change of the file. Not in one batch with `set`, `remove` or a new `quantity`)
 - `POST /collections/{f}/entries/move` (`{entry, to_storage, to_position, quantity}`)
-- `POST /collections/{f}/batch` (`add`/`set`/`remove`/`edit`/`move`, up to 1000, all or nothing, one history operation; `new_storage` is made first and undone with it)
+- `POST /collections/{f}/batch` (`add`/`set`/`remove`/`edit`/`move`, up to 10,000, all or nothing, one history operation; to change picked copies, one `edit` per stack with `changes`, `copies` for a part of the stack, `expected_quantity` in `entry`, and for another language `printing` with the set code of that language; `new_storage` is made first and undone with it)
 - `GET /collections/{f}/last-changes` (when each card and printing was changed last)
 
 ### Storage
@@ -267,6 +267,7 @@ A `set_code` without letters that neither the catalog nor the collection has, bu
 - `GET /db/cards/{id}`
 - `GET /db/sets` (`?q=`, `released=yes|announced|unknown`, `kind=`; with the address of the `picture`)
 - `GET /db/sets/{code}`
+- `GET /db/sets/{code}/products` (its sealed products with the price of today; `{code}` can be the id of a set, or give `?name=` where several sets share a code; `set` says which one was taken, `same_code` which others there are. Only those that surely belong to it, see [Prices.md](Prices.md#sealed-products-of-a-set))
 - `POST /db/import/card|set` (**admin**)
 
 ### Catalog administration
@@ -413,7 +414,7 @@ Whole tables as columns, for clients that keep a copy:
 ### Sealed products
 
 - `GET /catalog/products?q=&set=&type=` (finds products in the lists of Cardmarket and TCGplayer; its fields go into `POST /sealed/products`)
-- `GET/POST /sealed/products`
+- `GET/POST /sealed/products` (`offer`: the cheapest offer where no `price` is known; it is in no sum)
 - `GET/PUT/PATCH/DELETE /sealed/products/{id}` (`PUT ?revision=` with the revision you looked at: 409 `revision_changed` if the product changed since, `current` holds it as it is now and in `seen` as you saw it; `PATCH`: only the given fields, null empties one)
 - `GET/POST/DELETE /sealed/products/{id}/image` (the own picture, sent like that of a storage; undo works; the file of an earlier one stays. The photo of a converted storage becomes it)
 - `POST /sealed/products/{id}/stock`
@@ -457,6 +458,7 @@ Storages of the old type:
 - `POST /images/sync` (**admin**: `{dry_run: true, high_res, max_downloads, max_lookups, yugipedia, konami, wait}`; `202` in the background or the report with `wait`; `409` while one runs)
 - `POST /images/sync/cancel` (**admin**)
 - `POST /images/sets` (**admin**: `{source}`: `ygoprodeck` for the list of sets and missing set pictures, `yugipedia` for its pictures in their place; `202` with the job). See `docs/Settings.md`, "Card images"
+- `GET /images/offline`, `POST /images/offline` (**admin**: how many pictures are missing for offline use, their size and the free space; `POST` loads them, `202` with the job, `409` without enough space; stop with `/jobs/{id}/cancel`)
 
 ### Jobs
 

@@ -20,6 +20,15 @@ for (const part of PARTS) {
   });
 }
 
+test("the grey places of a loading page change nothing but their opacity, so they are not painted anew in every frame", async ({ page }) => {
+  await open(page, "basics");
+  const bones = page.locator(".bone:not(.price .bone)");
+  await expect(bones.first()).toBeVisible();
+  const changed = await bones.evaluateAll((all) => all.flatMap((one) => one.getAnimations().flatMap((animation) =>
+    (animation.effect as KeyframeEffect).getKeyframes().flatMap((frame) => Object.keys(frame).filter((name) => !["offset", "computedOffset", "easing", "composite"].includes(name))))));
+  expect([...new Set(changed)]).toEqual(["opacity"]);
+});
+
 test("a long price has room in a tile at every width (N-06), and only the mark is there (N-07)", async ({ page }) => {
   await open(page, "cards");
   for (const text of ["about €12,345.00, uncertain", "€12,345.00"]) {
