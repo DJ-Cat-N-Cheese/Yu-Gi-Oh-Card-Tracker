@@ -3,6 +3,9 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "../quiet";
 import { change, expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn } from "./helpers";
 
+// One after the other: while one test holds its collection as in use, the list of kept edits waits for it, in the other tests too.
+test.describe.configure({ mode: "default" });
+
 const WIZARD = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", quantity: 2 };
 
 /** Edits that could not be saved when the app stopped; see e2e/server.py. */
