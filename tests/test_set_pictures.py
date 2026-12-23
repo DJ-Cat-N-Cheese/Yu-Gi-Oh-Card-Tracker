@@ -122,13 +122,13 @@ def yugipedia(shade):
 def test_yugipedia_takes_the_place_of_the_others_and_only_loads_new_ones_later(world):
     (world.tmp / "sets").mkdir()
     for code in ("AAA", "BBB", "CCC"):
-        (world.tmp / "sets" / f"{code}.jpg").write_bytes(picture(9))
+        (world.tmp / "sets" / f"{code}.jpg").write_bytes(picture(9, 150, 100))
     world.answers[set_pictures.YUGIPEDIA_API] = yugipedia(1)
     world.answers[choice.address("AAA1-BoosterEN.png")] = answer(picture(50))
     world.answers[choice.address("CCC1-BoosterEN.png")] = answer(b"<html>not a picture")
     run = world.run(set_pictures._from_yugipedia)
     assert (run.state, dict(run.counts)) == ("done", {"loaded": 1, "without": 2}), run.error
-    assert file_of("AAA") == loaded(50) and file_of("BBB") == file_of("CCC") == loaded(9)  # nothing is lost
+    assert file_of("AAA") == loaded(50) and file_of("BBB") == file_of("CCC") == set_pictures._prepared(picture(9, 150, 100))  # nothing is lost
     world.asked.clear()
     assert dict(world.run(set_pictures._from_yugipedia).counts) == {"there": 1, "without": 2}
     assert [url for url, _ in world.asked] == [set_pictures.YUGIPEDIA_API, choice.address("CCC1-BoosterEN.png")]
@@ -275,7 +275,7 @@ def test_the_chosen_picture_of_each_set_stays(world, shared, monkeypatch):
 
 
 def test_yugipedia_has_one_for_every_set(world, shared):
-    (world.tmp / "sets" / "ALP.jpg").write_bytes(picture(9))
+    (world.tmp / "sets" / "ALP.jpg").write_bytes(picture(9, 150, 100))
     adopt(world)
     world.answers[set_pictures.YUGIPEDIA_API] = answer(doc={"query": {"pages": [
         {"title": one["name"], "pageimage": f"{one['id']}-BoosterEN.png"} for one in SHARING.values()]}})
@@ -389,11 +389,11 @@ def test_every_day_a_few_sets_get_their_picture_by_themselves(world, daily, monk
     monkeypatch.setitem(SETS[1], "picture", "chosen.jpg")
     monkeypatch.setattr(set_pictures, "A_DAY", 1)
     (world.tmp / "sets").mkdir()
-    (world.tmp / "sets" / "CCC.jpg").write_bytes(picture(9))
+    (world.tmp / "sets" / "CCC.jpg").write_bytes(picture(9, 150, 100))
     world.answers[set_pictures.YUGIPEDIA_API] = pages(AAA=["AAA-BoosterEN.png"], CCC=["CCC-BoosterEN.png"])
     first = date(2026, 1, 1)
     # First what shows nothing. A set with a chosen picture needs none.
-    assert daily(first) == ({"loaded": 1}, ["First Set", "Third Set"]) and file_of("CCC") == picture(9)
+    assert daily(first) == ({"loaded": 1}, ["First Set", "Third Set"]) and file_of("CCC") == picture(9, 150, 100)
     assert daily(first) == ({"loaded": 1}, ["Third Set"]) and file_of("CCC") == loaded()
     assert daily(first + timedelta(days=400)) == ({}, [])
 
@@ -501,6 +501,45 @@ def test_a_product_may_reach_the_edges_and_packs_may_touch_at_their_corners():
     size, corner = drawing((300, 400), [(0, 20, 300, 380), (20, 0, 280, 400)], **WHITE_AROUND)
     assert size == (300, 400) and corner < 255
     assert drawing((340, 200), [(0, 0, 110, 200), (115, 0, 225, 200), (230, 0, 340, 200), (0, 0, 340, 10)], **CLEAR_AROUND)[0] == (110, 200)
+
+
+@sees_edges
+def test_an_open_box_stands_free_if_it_is_dark_all_around_and_stays_whole_if_not():
+    steps = [(50, 50, 350, 250), (200, 250, 350, 350)]
+    size, corner = drawing((400, 400), steps, **WHITE_AROUND)
+    assert size == (300, 300) and corner < 255
+    out, drawn = io.BytesIO(), Image.new("RGB", (400, 400), (255, 255, 255))
+    for box in steps:
+        drawn.paste((235, 235, 235), box)
+    drawn.save(out, "PNG")
+    with Image.open(io.BytesIO(product_picture.prepare(out.getvalue()))) as stored:
+        assert stored.size == (300, 300) and stored.mode == "RGB"
+
+
+def offers(**by_source):
+    return {source: [set_pictures.Offer(f"https://img.yugipedia.com/{source}-{name}.png", worth) for name, worth in listed] for source, listed in by_source.items()}
+
+
+def test_the_better_picture_is_taken_whatever_source_it_is_from(world):
+    one = {**SETS[0], "key": "AAA"}
+    world.answers.update({"https://img.yugipedia.com/one-small.png": answer(picture(1, 150, 100)), "https://img.yugipedia.com/two-large.png": answer(picture(2, 900, 500)),
+                          "https://img.yugipedia.com/three-other.png": answer(picture(3, 900, 500)), "https://img.yugipedia.com/one-german.png": answer(picture(4, 900, 500))})
+    both = offers(one=[("small", 1.0)], two=[("large", 1.0)])
+    assert set_pictures._load(one, both, [one]) == "loaded" and file_of("AAA") == set_pictures._prepared(picture(2, 900, 500))
+    world.asked.clear()
+    assert set_pictures._load(one, both, [one]) == "there" and world.asked == []  # nothing is loaded twice
+    more = {**both, **offers(three=[("other", 1.0)])}  # a further source: only its picture is loaded, and one just as good changes nothing
+    assert set_pictures._load(one, more, [one]) == "there" and [address for address, _ in world.asked] == ["https://img.yugipedia.com/three-other.png"]
+    assert set_pictures._known()["AAA"]["from"] == "https://img.yugipedia.com/two-large.png"
+
+
+def test_an_english_picture_takes_the_place_of_one_in_another_language(world):
+    one = {**SETS[0], "key": "AAA"}
+    world.answers.update({"https://img.yugipedia.com/one-german.png": answer(picture(4, 900, 500)), "https://img.yugipedia.com/one-english.png": answer(picture(5, 900, 500))})
+    german = ("german", set_pictures.FOREIGN)
+    assert set_pictures._load(one, offers(one=[german]), [one]) == "loaded"
+    assert set_pictures._load(one, offers(one=[("english", 1.0), german]), [one]) == "loaded"
+    assert file_of("AAA") == set_pictures._prepared(picture(5, 900, 500))
 
 
 def test_a_busy_wiki_does_not_mean_that_no_set_has_a_picture(world):

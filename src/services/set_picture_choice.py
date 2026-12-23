@@ -35,12 +35,16 @@ PART = re.compile(r"[\s:,(-]*(sneak peek|premiere|launch event|special (edition|
 KINDS = ("booster", "box", "tin", "deck", "promo")
 
 
+def is_foreign(name: str) -> bool:
+    return bool(OTHER.search(name)) and not ENGLISH.search(name)
+
+
 def _rank(name: str, main: bool) -> Optional[Tuple[int, ...]]:
     """Smaller is better. ``None``: shows nothing of the set."""
     if NOT_IT.search(name):
         return None
     sign = bool(SIGN.search(name))
-    foreign = bool(OTHER.search(name)) and not ENGLISH.search(name)
+    foreign = is_foreign(name)
     kind = next((at for at, word in enumerate(KINDS) if word in name.lower()), len(KINDS))
     return sign, foreign, not main, kind, not ENGLISH.search(name)
 

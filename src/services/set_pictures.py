@@ -16,6 +16,7 @@ import logging
 import os
 import tempfile
 import threading
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
 from urllib.parse import urlsplit
@@ -36,7 +37,8 @@ FROM_YGOPRODECK, FROM_YUGIPEDIA = "set_pictures", "set_pictures_yugipedia"
 MAX_BYTES = 15 * 1024 * 1024
 MAX_PIXELS = 40_000_000
 SMALLEST = 130  # the longer side: a small picture of the right product is better than none
-LARGER = 1.5  # YGOPRODeck's picture stays if it shows the same that much larger
+BETTER = 1.1  # a new picture takes the place of the one that is here if it is that much better
+GOOD, FOREIGN, SIGN = 1.0, 0.6, 0.3  # what counts of a picture of the product, of one in another language, of a mere logo
 LOOK_AGAIN = timedelta(days=21)  # a new set often gets its picture weeks later
 NEW = timedelta(days=200)  # until then its first picture may be of the announcement
 A_DAY = 60  # pictures that are loaded by themselves
@@ -127,13 +129,6 @@ def _prepared(content: bytes) -> Optional[bytes]:
         return None
 
 
-def _much_larger(this: bytes, other: bytes) -> bool:
-    """Whether ``this`` shows the same as ``other`` and is much larger. A box around the product is no gain."""
-    with Image.open(io.BytesIO(this)) as mine, Image.open(io.BytesIO(other)) as yours:
-        same = 0.8 < (mine.width / mine.height) / (yours.width / yours.height) < 1.25
-        return same and mine.height > LARGER * yours.height and ("A" in mine.getbands() or "A" not in yours.getbands())
-
-
 def _save(one: Mapping[str, Any], content: bytes) -> None:
     path = image_manager.get_set_image_path(_key(one))
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -208,8 +203,8 @@ _noting = threading.Lock()
 
 
 def _known_path() -> str:
-    """What was found for each set: ``from`` which address its picture came (``null``: none was found), ``at`` which day,
-    and whether it is ``good``. Up to version 1 only the address."""
+    """What was found for each set: ``from`` which address its picture came, how much of it counts (``worth``), what was
+    ``tried`` last at each source, and ``at`` which day. In earlier versions only the address."""
     return os.path.join(sources.SOURCES_DIR, set_picture_files.KNOWN)
 
 
@@ -220,10 +215,10 @@ def _known() -> Dict[str, Dict[str, Any]]:
     return {key: entry if isinstance(entry, dict) else {"from": entry} for key, entry in known.items()}
 
 
-def _note(key: str, address: Optional[str], good: bool = False) -> None:
+def _note(key: str, entry: Mapping[str, Any]) -> None:
     with _noting:
         known = _known()
-        known[key] = {"from": address, "at": date.today().isoformat(), "good": good}
+        known[key] = {**entry, "at": date.today().isoformat()}
         sources.write_json(_known_path(), known)
 
 
@@ -258,50 +253,94 @@ def _pages(sets: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     return {key: found[title] for key, title in titles.items() if title in found}
 
 
-def _files(one: Mapping[str, Any], page: Mapping[str, Any], sets: Iterable[Mapping[str, Any]]) -> Tuple[List[str], bool]:
-    """The files to try, the best first, and whether they show a product. A mere logo is none for a set that is a part of
-    another one: the product of that one says more."""
+@dataclass(frozen=True)
+class Offer:
+    """A picture that a source has for a set, before it is loaded."""
+
+    address: str
+    worth: float = GOOD
+
+
+Offers = Dict[str, List[Offer]]  # by key of the set, the best first
+
+
+def _of_yugipedia(some: List[Dict[str, Any]], sets: List[Dict[str, Any]]) -> Offers:
+    pages = _pages(some)
+    return {one["key"]: _files(one, pages.get(one["key"]) or {}, sets) for one in some}
+
+
+# Every source says for up to 50 sets what it has. A picture is then taken for how good it is, whatever source it is from.
+# A source that is new here is asked for every set, also where another one had something before.
+SOURCES: Dict[str, Callable[[List[Dict[str, Any]], List[Dict[str, Any]]], Offers]] = {"yugipedia": _of_yugipedia}
+
+
+def _files(one: Mapping[str, Any], page: Mapping[str, Any], sets: Iterable[Mapping[str, Any]]) -> List[Offer]:
+    """Two files to try, the best first. A mere logo is none for a set that is a part of another one: the product of that
+    one says more."""
     products, signs = choice.files_of(page)
     chosen = choice.CHOSEN.get(one["key"])
-    if chosen or products:
-        return list(dict.fromkeys([*([chosen] if chosen else []), *products]))[:2], True
-    return ([] if choice.main_of(one, sets) else signs[:1]), False
+    names = list(dict.fromkeys([*([chosen] if chosen else []), *products]))[:2]
+    if names:
+        return [Offer(choice.address(name), FOREIGN if choice.is_foreign(name) else GOOD) for name in names]
+    return [] if choice.main_of(one, sets) else [Offer(choice.address(name), SIGN) for name in signs[:1]]
 
 
-def _load(one: Dict[str, Any], page: Mapping[str, Any], sets: List[Dict[str, Any]]) -> str:
-    """Load the picture of one set if it is not here: ``loaded``, ``there`` or ``without``."""
-    key, before = one["key"], _known()
-    here = loaded_path(one)
-    earlier = before.get(key) or {}
-    files, good = _files(one, page, sets)
-    addresses = [choice.address(name) for name in files]
-    same = next((one for one in addresses if _same_file(earlier.get("from"), one)), None) if here else None
-    if here and same:
-        if "good" not in earlier:  # stored before pictures were prepared
-            _prepare_again(one, here)
-        _note(key, same, good)
-        return "there"
-    for address in addresses:
-        content = _fetch_picture(address)
-        if content is None:  # an article can name a file that nobody has uploaded
-            continue
-        if here and not earlier.get("from"):
-            with open(here, "rb") as handle:
-                other = _prepared(handle.read())
-            if other and _much_larger(other, content):
-                content = other
-        _save(one, content)
-        _note(key, address, good)
-        return "loaded"
-    if here and not files and earlier.get("from"):  # a logo from an earlier version, where the main set shows the product
-        main = choice.main_of(one, sets)
-        if main and _stored_path(main):
-            os.unlink(here)
-            here = None
-    if here and "good" not in earlier:
+def _load(one: Dict[str, Any], offers: Mapping[str, List[Offer]], sets: List[Dict[str, Any]]) -> str:
+    """Load the picture of one set if there is a better one than what is here: ``loaded``, ``there`` or ``without``.
+    ``offers`` by source."""
+    key, here = one["key"], loaded_path(one)
+    entry = {"from": None, "worth": GOOD, "tried": {}, **(_known().get(key) or {})} if here else {"from": None, "worth": 0.0, "tried": {}}
+    if here and not entry.get("at"):  # stored before pictures were prepared
         _prepare_again(one, here)
-    _note(key, earlier.get("from") if here else None)
-    return "without"
+    for listed in offers.values():
+        same = next((offer for offer in listed if _same_file(entry["from"], offer.address)), None)
+        if here and same:
+            entry.update({"from": same.address, "worth": same.worth})
+    if here and not any(offers.values()) and entry["from"] and _main_shows(one, sets):
+        os.unlink(here)  # a logo from an earlier version, where the main set shows the product
+        here, entry = None, {"from": None, "worth": 0.0, "tried": {}}
+    best, content, tried = _quality(here) * entry["worth"], None, dict(entry["tried"])
+    for source, listed in offers.items():
+        # An English one that comes later is looked at, also if the one in another language is still listed.
+        addresses = [offer.address for offer in listed if offer.worth >= listed[0].worth]
+        if here and entry["from"] in addresses or tried.get(source) in addresses:
+            continue
+        tried[source] = None
+        for offer in listed:
+            found = _fetch_picture(offer.address)
+            if found is None:  # a source can name a file that nobody has uploaded
+                continue
+            tried[source] = offer.address
+            value = product_picture.quality(found) * offer.worth
+            if value > best * BETTER:
+                best, content = value, found
+                entry.update({"from": offer.address, "worth": offer.worth})
+            break
+    if content:
+        _save(one, content)
+    _note(key, {**entry, "tried": tried})
+    return "loaded" if content else "there" if here and any([entry["from"], *tried.values()]) else "without"
+
+
+def _main_shows(one: Mapping[str, Any], sets: List[Dict[str, Any]]) -> bool:
+    main = choice.main_of(one, sets)
+    return main is not None and _stored_path(main) is not None
+
+
+def _quality(path: Optional[str]) -> float:
+    if path is None:
+        return 0.0
+    try:
+        with open(path, "rb") as handle:
+            return product_picture.quality(handle.read())
+    except (OSError, ValueError, SyntaxError):  # what cannot be read is worth nothing
+        return 0.0
+
+
+def _offers(some: List[Dict[str, Any]], sets: List[Dict[str, Any]]) -> Dict[str, Dict[str, List[Offer]]]:
+    """By key of the set and source."""
+    answers = {source: ask(some, sets) for source, ask in SOURCES.items()}
+    return {one["key"]: {source: answer.get(one["key"]) or [] for source, answer in answers.items()} for one in some}
 
 
 def _same_file(earlier: Optional[str], address: str) -> bool:
@@ -323,10 +362,10 @@ def _from_yugipedia(job: JobRun) -> Iterator[None]:
     try:
         for start in range(0, len(todo), TITLES_PER_REQUEST):
             some = todo[start:start + TITLES_PER_REQUEST]
-            pages = _pages(some)
+            offers = _offers(some, sets)
             yield
             for one in some:
-                _next(job, one, _load(one, pages.get(one["key"]) or {}, sets))
+                _next(job, one, _load(one, offers[one["key"]], sets))
                 yield
     finally:
         _tell_history(job, "Yugipedia")
@@ -345,8 +384,9 @@ def _due(sets: List[Dict[str, Any]], today: date) -> List[Dict[str, Any]]:
         except ValueError:
             looked = None
         fresh = str(one.get("date") or "9999") > (today - NEW).isoformat()
-        settled = entry.get("good") and not fresh
-        if one.get("name") and not one.get("picture") and (looked is None or not settled and today - looked >= LOOK_AGAIN):
+        settled = entry.get("worth") == GOOD and entry.get("from") and not fresh
+        asked = looked is not None and set(entry.get("tried") or {}) >= set(SOURCES)
+        if one.get("name") and not one.get("picture") and (not asked or not settled and today - looked >= LOOK_AGAIN):
             due.append(one)
     due.sort(key=lambda one: str(one.get("date") or ""), reverse=True)
     return sorted(due, key=lambda one: (one["key"] not in _viewed, loaded_path(one) is not None))
@@ -358,10 +398,10 @@ def _some(job: JobRun) -> Iterator[None]:
     try:
         for start in range(0, len(todo), TITLES_PER_REQUEST):
             some = todo[start:start + TITLES_PER_REQUEST]
-            pages = _pages(some)
+            offers = _offers(some, sets)
             yield
             for one in some:
-                job.counts[_load(one, pages.get(one["key"]) or {}, sets)] += 1
+                job.counts[_load(one, offers[one["key"]], sets)] += 1
                 yield
                 if job.counts["loaded"] >= A_DAY:
                     return

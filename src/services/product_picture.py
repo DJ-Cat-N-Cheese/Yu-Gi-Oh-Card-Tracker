@@ -3,8 +3,9 @@
 * A plain white background becomes transparent, so that the picture has no box on a dark page.
 * A picture of several packs side by side becomes that of the first one.
 
-Both only happen if the edges are found for sure: a pack or a box has no hollows, so an outline with one means that the
-search has run into the product. The picture then stays as it is, and so does every one on a machine without OpenCV.
+Both only happen if the edges are found for sure: either the outline has no hollows, as with a pack or a box, or only small
+ones, as with an open box, and the product is darker than the background all around it. If neither is true, the search may have run into a white part of the product.
+The picture then stays as it is, and so does every one on a machine without OpenCV.
 """
 
 from __future__ import annotations
@@ -21,10 +22,12 @@ except ImportError:  # an installation without scanning
     cv2 = None
 
 SIZE = (640, 1040)  # sharp on the set page at double resolution
+LARGE = 520  # the middle of width and height that is enough there
 WORK = 1600  # nothing is gained by looking for edges in more pixels than this
 WHITE = 246  # a background that was saved as JPEG is not quite white
 CLEAR = 24  # less alpha than this is nothing, or a shadow
-SOLID = 0.94  # how much of its hull a product covers
+SOLID, OPEN = 0.94, 0.88  # how much of its hull a product covers, and an open box
+DARKER, ALL_AROUND = 215, 0.92  # an edge that is this dark for this much of its length is that of the product
 PACK = (0.44, 0.66)  # width by height of a booster pack
 ALIKE = 0.06
 SHADOW = 0.15  # packs side by side can touch at their corners and with their shadows
@@ -46,7 +49,8 @@ def prepare(content: bytes) -> bytes:
         if background is None:
             return _saved(picture)
         packs = _packs(~background)
-        if not packs and not _solid(~background):  # it stays white, but without an empty border
+        sure = _solid(~background) or _solid(~background, OPEN) and _sharp(pixels[..., :3], ~background)
+        if not packs and not sure:  # it stays white, but without an empty border
             box = _bounds(~background)
             return _saved(picture.crop(box) if box else picture)
         picture.putalpha(_soft(~background))
@@ -90,14 +94,32 @@ def _bounds(seen: np.ndarray) -> Optional[Box]:
     return (int(columns[0]), int(rows[0]), int(columns[-1]) + 1, int(rows[-1]) + 1) if len(rows) else None
 
 
-def _solid(seen: np.ndarray) -> bool:
+def _solid(seen: np.ndarray, least: float = SOLID) -> bool:
     points = cv2.findNonZero(seen.astype(np.uint8))
     if points is None:
         return False
     outlines, _ = cv2.findContours(seen.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     biggest = max(outlines, key=cv2.contourArea)
     hull = cv2.contourArea(cv2.convexHull(points))
-    return hull > 0 and cv2.contourArea(biggest) / hull >= SOLID
+    return hull > 0 and cv2.contourArea(biggest) / hull >= least
+
+
+def _sharp(pixels: np.ndarray, seen: np.ndarray) -> bool:
+    """Whether what lies three pixels inside the outline is darker than the background."""
+    kernel = np.ones((3, 3), np.uint8)
+    inside = cv2.erode(seen.astype(np.uint8), kernel, iterations=3, borderValue=1)
+    rim = (inside == 1) & (cv2.erode(inside, kernel, borderValue=1) == 0)
+    return bool(rim.any()) and float((pixels.min(axis=2)[rim] < DARKER).mean()) >= ALL_AROUND
+
+
+def quality(content: bytes) -> float:
+    """How good a prepared picture looks, from 0 to 1: how large the product is in it, and whether it stands free."""
+    with Image.open(io.BytesIO(content)) as picture:
+        size = min(1.0, (picture.width * picture.height) ** 0.5 / LARGE)
+        if "A" in picture.getbands():
+            return size
+        corners = [picture.convert("RGB").getpixel((x, y)) for x in (1, picture.width - 2) for y in (1, picture.height - 2)]
+    return size * (0.3 if sum(min(corner) >= WHITE - 10 for corner in corners) >= 3 else 0.85)
 
 
 def _runs(used: np.ndarray, gap: int) -> List[Tuple[int, int]]:
