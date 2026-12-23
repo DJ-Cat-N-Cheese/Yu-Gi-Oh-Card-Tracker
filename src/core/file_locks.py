@@ -11,7 +11,8 @@ several threads (API requests, UI handlers) write the same file.
 2. ``operations/.lock`` (processes): one change of several stores (``services/operations.py``)
 3. ``imports/.lock`` (processes): import drafts
 4. the scan session (``ScanSession.lock``, threads only)
-5. collection files (processes), several of them sorted by path (``persistence.exclusive_files``)
+5. collection files (processes), several of them sorted by path (``persistence.exclusive_files``); before them the record in
+   ``deleted_collections/`` of one that comes back
 6. ``db/overlay.json``, then the card databases
 7. ``ledger/journal.jsonl`` (processes)
 8. the decks folder, then its details file and single decks
