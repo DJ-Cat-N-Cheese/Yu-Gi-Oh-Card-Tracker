@@ -194,7 +194,7 @@ def shared(world, monkeypatch):
     async def sets():
         return list(SHARING.values())
 
-    async def once(key, download):
+    async def once(key, download, _address=""):
         world.asked.append((key, None))
         return await download()
 

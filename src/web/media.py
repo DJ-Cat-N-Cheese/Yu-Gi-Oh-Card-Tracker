@@ -7,6 +7,9 @@ browser asks again, and gets ``304`` if nothing changed. So it does without one,
 except for cards and flags: those it keeps for an hour, and shows for a week more
 while it asks. A person never replaces such a picture, only the app does when it
 repairs one; an own artwork gets a new number and so a new address. The pictures of sets and storage can be replaced.
+
+A browser has six connections to this server. A site that does not answer must not hold them, or no other page opens:
+after a moment the answer is "no picture", and the page asks again later.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ import asyncio
 import os
 import time
 from typing import Awaitable, Callable, Dict, Optional
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import FileResponse, Response
@@ -24,7 +28,7 @@ from src.api.auth import require_scope
 from src.api.common import not_found
 from src.services import set_pictures, storage
 from src.services.async_utils import io_bound
-from src.services.image_manager import image_manager
+from src.services.image_manager import CARD_BACK, FLAG, image_manager
 from src.services.ygo_api import ygo_service
 
 router = APIRouter(prefix="/media", include_in_schema=False, dependencies=[Depends(require_scope("read"))])
@@ -33,6 +37,8 @@ IMMUTABLE = "private, max-age=31536000, immutable"
 REVALIDATE = "private, no-cache"
 KEEP = "private, max-age=3600, stale-while-revalidate=604800"
 RETRY_AFTER_SECONDS = 600  # a picture that could not be fetched is not asked for again for this long
+PATIENCE_SECONDS = 2.5  # a page waits this long for a picture that is not here yet; the download goes on without it
+SILENCE_SECONDS = 60  # so long nobody waits for a site that did not answer, and it is asked for nothing new
 MAX_REMEMBERED_FAILURES = 10_000
 STORAGE_SUFFIXES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
                     ".webp": "image/webp"}
@@ -43,29 +49,50 @@ class MissingPictures:
 
     def __init__(self) -> None:
         self._running: Dict[str, asyncio.Task] = {}
-        self._failed: Dict[str, float] = {}
+        self._failed: Dict[str, float] = {}  # until when
+        self._silent: Dict[str, float] = {}  # by site: until when
+        self._answered: Dict[str, float] = {}  # by site: when the last picture arrived
 
-    async def fetch(self, key: str, download: Callable[[], Awaitable[Optional[str]]]) -> Optional[str]:
-        failed_at = self._failed.get(key)
-        if failed_at is not None and time.monotonic() - failed_at < RETRY_AFTER_SECONDS:
+    def failed(self, key: str) -> bool:
+        return time.monotonic() < self._failed.get(key, 0.0)
+
+    def note_failure(self, key: str, seconds: float = RETRY_AFTER_SECONDS) -> None:
+        if len(self._failed) >= MAX_REMEMBERED_FAILURES:
+            self._failed.clear()
+        self._failed[key] = time.monotonic() + seconds
+
+    async def fetch(self, key: str, download: Callable[[], Awaitable[Optional[str]]], url: str = "",
+                    patient: bool = False) -> Optional[str]:
+        """``url``: where the picture is; its site counts. ``patient``: for work in the background, that holds no page."""
+        site, began = urlsplit(url).hostname or "", time.monotonic()
+        if self.failed(key) or not patient and began < self._silent.get(site, 0.0):
             return None
         task = self._running.get(key)
         if task is None:
-            task = self._running[key] = asyncio.create_task(self._run(key, download))
+            task = self._running[key] = asyncio.create_task(self._run(key, site, download))
         # A browser that scrolls on and drops its request must not stop the download for others.
-        return await asyncio.shield(task)
+        if patient:
+            return await asyncio.shield(task)
+        done, _ = await asyncio.wait({task}, timeout=PATIENCE_SECONDS)
+        if done:
+            return task.result()
+        if self._answered.get(site, 0.0) < began:  # one large picture does not make a site silent
+            self._silent[site] = time.monotonic() + SILENCE_SECONDS
+        return None
 
-    async def _run(self, key: str, download: Callable[[], Awaitable[Optional[str]]]) -> Optional[str]:
+    async def _run(self, key: str, site: str, download: Callable[[], Awaitable[Optional[str]]]) -> Optional[str]:
+        began = time.monotonic()
         try:
             path = await download()
         finally:
             self._running.pop(key, None)
-        if path is None:
-            if len(self._failed) >= MAX_REMEMBERED_FAILURES:
-                self._failed.clear()
-            self._failed[key] = time.monotonic()
+        ended = time.monotonic()
+        if path is None:  # where no answer came it may only be the connection
+            self.note_failure(key, RETRY_AFTER_SECONDS if ended - began < PATIENCE_SECONDS else SILENCE_SECONDS)
         else:
+            self._answered[site] = ended
             self._failed.pop(key, None)
+            self._silent.pop(site, None)
         return path
 
     def forget_failures(self) -> None:
@@ -108,18 +135,21 @@ def _card_image_url(image_id: int, high: bool) -> Optional[str]:
     return None
 
 
-async def _fetch_card_picture(image_id: int, high: bool) -> Optional[str]:
-    async def download() -> Optional[str]:
-        await ygo_service.load_card_database()
-        url = await io_bound(_card_image_url, image_id, high)
-        return await image_manager.ensure_image(image_id, url, high_res=high) if url else None
-
-    return await missing_pictures.fetch(f"card/{image_id}/{'large' if high else 'normal'}", download)
+async def _fetch_card_picture(image_id: int, high: bool, patient: bool = False) -> Optional[str]:
+    key = f"card/{image_id}/{'large' if high else 'normal'}"
+    if missing_pictures.failed(key):
+        return None
+    await ygo_service.load_card_database()
+    url = await io_bound(_card_image_url, image_id, high)
+    if not url:
+        missing_pictures.note_failure(key)
+        return None
+    return await missing_pictures.fetch(key, lambda: image_manager.ensure_image(image_id, url, high_res=high), url, patient)
 
 
 async def small_picture(image_id: int) -> Optional[str]:
     """For work in the background: fetched together with a page that asks for the same one."""
-    return await _fetch_card_picture(image_id, False)
+    return await _fetch_card_picture(image_id, False, patient=True)
 
 
 @router.get("/cards/{image_id}")
@@ -135,7 +165,9 @@ async def card_picture(request: Request, image_id: int = Path(..., ge=1, lt=10 *
 @router.get("/card-back")
 async def card_back(request: Request, v: Optional[str] = None) -> Response:
     """The back of every card. ``404`` as long as it could not be fetched; pages then draw a plain one."""
-    path = await missing_pictures.fetch("card-back", image_manager.ensure_card_back)
+    path = await io_bound(image_manager.stored_card_back)
+    if path is None:
+        path = await missing_pictures.fetch("card-back", image_manager.ensure_card_back, CARD_BACK)
     return await _send(request, path, v, "image/jpeg", KEEP)
 
 
@@ -158,7 +190,7 @@ async def flag_picture(request: Request, country: str = Path(..., pattern=r"^[A-
     path = image_manager.get_flag_image_path(country)
     if not await io_bound(os.path.isfile, path):
         path = await missing_pictures.fetch(f"flag/{country.lower()}",
-                                            lambda: image_manager.ensure_flag_image(country))
+                                            lambda: image_manager.ensure_flag_image(country), FLAG)
     return await _send(request, path, v, "image/png", KEEP)
 
 

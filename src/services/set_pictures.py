@@ -81,9 +81,9 @@ def _stored_path(one: Mapping[str, Any]) -> Optional[str]:
     return own_path(one["picture"]) if one.get("picture") else loaded_path(one)
 
 
-async def shown_path(ref: str, once: Callable[[str, Callable[[], Awaitable[Optional[str]]]], Awaitable[Optional[str]]]) -> Optional[str]:
+async def shown_path(ref: str, once: Callable[..., Awaitable[Optional[str]]]) -> Optional[str]:
     """The picture for a code or the id of a set: its own, or that of the main set it is a part of, else ``None``.
-    ``once`` runs a download, by key."""
+    ``once`` runs a download, by key, and is told its address."""
     try:
         one = await ygo_service.get_set_info(ref)
     except (OSError, ValueError):  # the list of sets is not here and cannot be loaded; a stored picture needs none
@@ -119,7 +119,7 @@ def _is_sign(one: Mapping[str, Any]) -> bool:
 async def _own(one: Mapping[str, Any], once: Callable[..., Awaitable[Optional[str]]]) -> Optional[str]:
     path = await io_bound(_stored_path, one)
     if path is None and _is_main(one) and one.get("image"):
-        path = await once(f"set/{_key(one)}", lambda: image_manager.ensure_set_image(_key(one), one["image"]))
+        path = await once(f"set/{_key(one)}", lambda: image_manager.ensure_set_image(_key(one), one["image"]), one["image"])
     return path
 
 

@@ -328,3 +328,18 @@ test("a set without a picture shows its rarest cards, and the import by link is 
   await byLink.getByRole("button", { name: "Cancel" }).click();
   await expect(byLink).toBeHidden();
 });
+
+test("a picture that came too late shows without a reload", async ({ page }) => {
+  const { code } = await start(page);
+  await page.clock.install();
+  let here = false;
+  await page.route(`**/media/sets/${code}*`, (route) => here
+    ? route.fulfill({ contentType: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='400'/>" })
+    : route.fulfill({ status: 404, body: "" }));
+  await page.goto("/sets");
+  const cover = tile(page, nameOf(code));
+  await expect(cover.locator(".sets-plain")).toBeVisible();
+  here = true;
+  await page.clock.runFor(70_000);
+  await expect(cover.locator(`.sets-cover > img`)).toBeVisible();
+});

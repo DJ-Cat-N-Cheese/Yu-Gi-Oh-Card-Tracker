@@ -15,6 +15,7 @@ import { Price } from "./Price";
 import { RarityStamp } from "./Rarity";
 import { useSharpPicture } from "./sharpPicture";
 import { useHold } from "./useHold";
+import { useFailedPicture } from "./failedPicture";
 
 /** Tiles side by side, as many as fit; three on a phone. */
 export function Wall({ label, children }: { label: string; children: ReactNode }) {
@@ -57,7 +58,7 @@ export interface CardTileProps {
 
 /** A card. The card itself is the tile; there is no box around it. */
 export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, press, take, add, facts, place, onHold, drag, first = false }: CardTileProps) {
-  const [failed, setFailed] = useState<string>();
+  const [failed, setFailed] = useFailedPicture();
   const shown = picture !== undefined && picture !== failed;
   const image = useRef<HTMLImageElement>(null);
   const address = useSharpPicture(shown ? picture : undefined, image);

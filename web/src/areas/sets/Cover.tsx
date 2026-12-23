@@ -3,10 +3,11 @@ import { type CSSProperties, useState } from "react";
 import { cardPicture } from "../../data/addresses";
 import type { CardSet } from "../../data/library";
 import type { Rarest } from "./list";
+import { useFailedPicture } from "../../ui/failedPicture";
 
 /** The picture of a set. Without one its code with a fan of its rarest cards, or its name while no card is known. */
 export function Cover({ set: { id, code, name, picture }, rarest, soon = false, first = false }: { set: CardSet; rarest: Rarest; soon?: boolean; first?: boolean }) {
-  const [failed, setFailed] = useState<string>();
+  const [failed, setFailed] = useFailedPicture();
   return (
     <span className="sets-cover">
       {!picture || picture === failed

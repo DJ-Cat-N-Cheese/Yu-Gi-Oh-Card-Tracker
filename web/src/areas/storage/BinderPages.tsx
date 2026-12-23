@@ -19,6 +19,7 @@ import { RarityStamp } from "../../ui/Rarity";
 import { useMedia } from "../../ui/useMedia";
 import { cardOfAddress } from "../../ui/summary/card";
 import { type Binder, freeSlots } from "./layout";
+import { useFailedPicture } from "../../ui/failedPicture";
 
 /** On the cards: language, edition, condition and code, as on every tile. */
 export interface Signs {
@@ -181,7 +182,7 @@ const signsOf = (library: Library, stacks: number[], signs: Signs | undefined): 
 
 /** `labelled`: what is around it says the code and language itself. */
 function Face({ address, name, quantity, signs, labelled = false }: { address: string | undefined; name: string; quantity: number; signs: FaceSigns | undefined; labelled?: boolean }) {
-  const [failed, setFailed] = useState<string>();
+  const [failed, setFailed] = useFailedPicture();
   const shown = address !== undefined && address !== failed;
   return (
     <>
