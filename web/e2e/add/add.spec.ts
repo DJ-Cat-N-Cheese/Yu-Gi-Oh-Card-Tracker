@@ -740,8 +740,8 @@ test("with a finger no hint lies over the cards, and the list opens without a ke
   await page.waitForTimeout(700); // longer than a hint waits
   await expect(hint).toHaveCount(0);
   await tile.locator(".tile-open").tap();
-  await expect(button(page, "Changed +1 −1")).toBeVisible(); // the test stores its copies without an artwork, so they are two stacks
   await expect(tile.locator(".count")).toContainText("3");
+  await expect(button(page, /^Changed /)).toHaveCount(0); // the copy is back in the stack it came from
   await page.waitForTimeout(700);
   await expect(hint).toHaveCount(0);
   await tile.getByRole("button", { name: /^Remove one / }).tap();
