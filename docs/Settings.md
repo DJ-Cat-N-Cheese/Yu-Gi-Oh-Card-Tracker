@@ -127,7 +127,8 @@ YGOPRODeck, that of the set it is a part of (the booster for its Sneak Peek card
 
 - **Download backup**: one zip with `manifest.json` (format version, app version, every file with
   size and sha256, counts per entity) and everything under `data/`: collections and storage
-  photos, decks and folders, card databases and `overlay.json`, prices, banlists, sets, flags,
+  photos, decks and folders, card databases and `overlay.json`, prices, banlists, sets with
+  what is known about their pictures (`sets/pictures.json`, at home `data/sources/set_pictures.json`), flags,
   scans, the photos of scanned cards that wait for a look (they can show what is around the card; untick them to leave them out), history and legacy changelogs. Card images are optional (on by default). Never included:
   `config.json`, `data/sessions.json`, `data/api_keys.json` and its lock, `data/.storage_secret` and
   `.nicegui/` of earlier versions,

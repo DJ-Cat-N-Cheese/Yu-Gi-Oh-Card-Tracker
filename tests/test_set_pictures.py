@@ -194,7 +194,7 @@ def shared(world, monkeypatch):
     async def sets():
         return list(SHARING.values())
 
-    async def once(key, download):
+    async def once(key, download, _address=""):
         world.asked.append((key, None))
         return await download()
 
@@ -732,6 +732,15 @@ def test_an_english_picture_takes_the_place_of_one_in_another_language(world):
     assert set_pictures._load(one, offers(one=[german])) == "loaded"
     assert set_pictures._load(one, offers(one=[("english", 1.0), german])) == "loaded"
     assert file_of("AAA") == set_pictures._prepared(picture(5, 900, 500))
+
+
+def test_an_english_picture_takes_the_place_of_a_much_larger_one_in_another_language(world):
+    one = {**SETS[0], "key": "AAA"}
+    world.answers.update({"https://img.yugipedia.com/one-german.png": answer(picture(4, 900, 500)), "https://img.yugipedia.com/one-english.png": answer(picture(5, 200, 150))})
+    german = ("german", set_pictures.FOREIGN)
+    set_pictures._load(one, offers(one=[german]))
+    assert set_pictures._load(one, offers(one=[("english", 1.0), german])) == "loaded"
+    assert file_of("AAA") == set_pictures._prepared(picture(5, 200, 150))
 
 
 def test_a_busy_wiki_does_not_mean_that_no_set_has_a_picture(world):

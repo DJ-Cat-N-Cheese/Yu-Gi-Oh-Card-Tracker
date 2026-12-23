@@ -2,6 +2,7 @@ import os
 import aiohttp
 import asyncio
 from src.services.async_utils import io_bound
+from src.services.image_sync import note_error
 from src.services.sources import app_user_agent
 import logging
 from typing import Dict, List, Optional, Callable
@@ -12,6 +13,8 @@ IMAGES_DIR = os.path.join(DATA_DIR, "images")
 SETS_DIR = os.path.join(DATA_DIR, "sets")
 FLAGS_DIR = os.path.join(DATA_DIR, "flags")
 CARD_BACK = "https://images.ygoprodeck.com/images/cards/back_high.jpg"
+FLAG = "https://flagcdn.com/h24/{}.png"
+TIMEOUT = aiohttp.ClientTimeout(total=30)  # for one picture
 
 class ImageManager:
     def __init__(self, images_dir: str = IMAGES_DIR):
@@ -67,7 +70,7 @@ class ImageManager:
         # Download
         from src.services.remote_picture import public_connector
         try:
-            async with aiohttp.ClientSession(connector=public_connector(), headers={"User-Agent": app_user_agent()}) as session:
+            async with aiohttp.ClientSession(connector=public_connector(), timeout=TIMEOUT, headers={"User-Agent": app_user_agent()}) as session:
                 # Reuse the internal downloader logic but with string ID
                 async with session.get(url) as response:
                     if response.status == 200:
@@ -92,6 +95,7 @@ class ImageManager:
                         return None
         except Exception as e:
             self.logger.error(f"Error downloading set image {set_code}: {e}")
+            note_error(e)
             return None
 
     def get_local_path(self, card_id: int, high_res: bool = False) -> str:
@@ -146,6 +150,12 @@ class ImageManager:
     def card_back_path(self) -> str:
         return os.path.join(DATA_DIR, "img", "card_back.jpg")
 
+    def stored_card_back(self) -> Optional[str]:
+        from src.services import image_sync
+
+        path = self.card_back_path
+        return path if os.path.isfile(path) and image_sync.file_is_valid(path) else None
+
     async def ensure_card_back(self) -> Optional[str]:
         """The back of a card, fetched once from the site that also has the card pictures. None: it could not be had."""
         from src.services import image_sync
@@ -153,7 +163,7 @@ class ImageManager:
         from src.services.sources import source_enabled, write_atomic
 
         path = self.card_back_path
-        if await io_bound(lambda: os.path.isfile(path) and image_sync.file_is_valid(path)):
+        if await io_bound(self.stored_card_back):
             return path
         try:
             if not await io_bound(source_enabled, "ygoprodeck"):
@@ -162,6 +172,7 @@ class ImageManager:
             await io_bound(write_atomic, path, picture)
         except (ValueError, OSError) as error:
             self.logger.warning("The card back could not be fetched: %s", error)
+            note_error(error)
             return None
         return path
 
@@ -194,10 +205,10 @@ class ImageManager:
         if os.path.exists(local_path):
             return local_path
 
-        url = f"https://flagcdn.com/h24/{country_code.lower()}.png"
+        url = FLAG.format(country_code.lower())
 
         try:
-            async with aiohttp.ClientSession(headers={"User-Agent": app_user_agent()}) as session:
+            async with aiohttp.ClientSession(timeout=TIMEOUT, headers={"User-Agent": app_user_agent()}) as session:
                 async with session.get(url) as response:
                     if response.status == 200:
                         data = await response.read()
@@ -208,6 +219,7 @@ class ImageManager:
                         return None
         except Exception as e:
             self.logger.error(f"Error downloading flag {country_code}: {e}")
+            note_error(e)
             return None
 
 # Global instance

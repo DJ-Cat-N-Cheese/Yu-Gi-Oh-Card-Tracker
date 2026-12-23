@@ -42,6 +42,7 @@ import re
 import shutil
 import tempfile
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
@@ -98,6 +99,19 @@ class HttpResponse:
     status: int
     headers: Mapping[str, str]
     body: bytes
+
+
+unanswered: ContextVar[Optional[List[str]]] = ContextVar("unanswered", default=None)
+
+
+def note_error(error: BaseException) -> None:
+    """Tell whoever wants a picture that its site gave no answer at all, not even that there is none."""
+    import aiohttp
+
+    told = unanswered.get()
+    causes = (error, error.__cause__)
+    if told is not None and any(isinstance(one, (aiohttp.ClientError, TimeoutError)) and not isinstance(one, ValueError) for one in causes):
+        told.append(type(error).__name__)
 
 
 class HttpClient(Protocol):
@@ -341,6 +355,7 @@ async def fetch_images(images_dir: str, url_map: Mapping[int, str], high: bool,
                 ok = True
         except Exception as exc:  # one bad image must not stop the page
             logger.warning("Image %s from %s failed: %s", image_id, url, exc)
+            note_error(exc)
         results[image_id] = ok
         done += 1
         if progress:

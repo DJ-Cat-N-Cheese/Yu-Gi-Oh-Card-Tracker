@@ -1,17 +1,18 @@
 import "./Row.css";
 
-import { type HTMLAttributes, type ReactNode, useState } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 import { Link } from "./Link";
 
 import { Icon } from "./Icon";
 import type { IconShape } from "./icons";
 import { Tick } from "./Field";
 import { cardOfAddress } from "./summary/card";
+import { useFailedPictures } from "./failedPicture";
 
 /** A small picture, or an icon where there is none or it cannot be loaded. */
 export function Thumb({ picture, icon = "cards" }: { picture?: string | undefined; icon?: IconShape }) {
-  const [failed, setFailed] = useState<string>();
-  return picture && picture !== failed ? <img className="thumb" src={picture} alt="" loading="lazy" decoding="async" onError={() => setFailed(picture)} /> : <span className="thumb"><Icon name={icon} /></span>;
+  const [failed, fail] = useFailedPictures();
+  return picture && !failed.has(picture) ? <img className="thumb" src={picture} alt="" loading="lazy" decoding="async" onError={() => fail(picture)} /> : <span className="thumb"><Icon name={icon} /></span>;
 }
 
 export function List({ label, children }: { label?: string; children: ReactNode }) {
