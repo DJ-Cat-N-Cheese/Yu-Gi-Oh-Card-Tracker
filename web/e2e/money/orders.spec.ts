@@ -95,6 +95,34 @@ test("an imported order can take its cards along when it is deleted", async ({ p
   expect((await entriesOf(page, reference)).entries).toHaveLength(1);
 });
 
+test("a deleted order whose cards stayed is known again, and its cards come twice only if somebody says so", async ({ page }) => {
+  await openSignedIn(page, "/import");
+  const file = await ownFile(page, "Known");
+  const reference = numbered();
+  const text = purchase(reference, ownName("Kartenhaus Nord"), "arrived");
+  const read = () => send<{ id: string; revision: number; base: string }>(page, "POST", "/imports", { text, options: { collection: file } });
+  const first = await read();
+  await send(page, "POST", `/imports/${first.id}/commit`, { revision: first.revision, base: first.base });
+  const [entry] = (await entriesOf(page, reference)).entries;
+  await send(page, "DELETE", `/purchases/${entry!.id}?remove_cards=false`);
+  await send(page, "DELETE", `/imports/${first.id}`);
+  expect(await copiesIn(page, file)).toBe(4);
+
+  const second = await read();
+  await page.goto(`/import/${second.id}`);
+  await expect(page.getByText("You had this order before and deleted it. Its cards were kept. They are not added a second time.")).toBeVisible();
+  await expect(page.getByRole("radio", { name: /They are already in my collection/ })).toBeChecked();
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  await page.getByText("Add these cards a second time").click();
+  await expect(page.getByText("The cards of this order are added, also if they are there already.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Import 4 copies/ }).filter({ visible: true }).first()).toBeVisible();
+  await page.getByText("They are already in my collection").click();
+  await page.getByRole("button", { name: /^(Fill in|Save the order)/ }).filter({ visible: true }).first().click();
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(4);
+});
+
 test("the same order again brings its new dates, and never its cards", async ({ page }) => {
   await openSignedIn(page, "/import");
   const file = await ownFile(page, "Again");

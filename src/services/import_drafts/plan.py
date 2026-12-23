@@ -159,6 +159,7 @@ class Plan:
     new_dates: Dict[str, str] = field(default_factory=dict)  # what the order that is there already does not know yet
     # replace and prices_only: what each stack holds afterwards. No entry: it is not touched, or with replace it goes.
     stacks: Dict[StackKey, List[CollectionEntry]] = field(default_factory=dict)
+    known_again: Optional[str] = None  # the order was deleted, and its cards are still there: in words
 
 
 @dataclass
@@ -172,6 +173,7 @@ class State:
     duplicate_of: Optional[str] = None
     duplicate_day: Optional[str] = None  # recognised without its number
     saved_before: bool = False  # the same file was saved by another import
+    known_again: Optional[str] = None  # it was deleted since, and its cards are still there: in words
     new_dates: Dict[str, str] = field(default_factory=dict)
     # Per printing ("card/variant"), for an order whose cards are there already:
     owned: Dict[str, int] = field(default_factory=dict)  # copies in all collections
@@ -695,6 +697,8 @@ def make_plan(draft: Draft, state: State) -> Plan:
         warnings.append("Some rows name another day; the purchase as a whole gets the date of the order.")
     if draft.csv and draft.state == "needs_columns":
         warnings.append("The columns of this file are not known; say which one holds the card.")
+    if state.known_again:
+        warnings.insert(0, state.known_again)
     total_before = sum(planner.before.values())
     mode = draft.options.mode
     if draft.state == "committed":
@@ -714,9 +718,9 @@ def make_plan(draft: Draft, state: State) -> Plan:
     digest = "".join(hashlib.sha256(json.dumps(part).encode()).hexdigest()[:BASE_PART] for part in (
         [[p.row.id, p.status, p.reason, p.before, p.after, p.storage, p.there, p.added, p.product.model_dump(mode="json") if p.product else None]
          for p in rows]
-        + [planner.touched(), total_before, after, block, state.duplicate_of, state.saved_before, storages, state.new_dates], [[p.row.id, p.rates] for p in _priced(draft, rows) if p.rates]))
+        + [planner.touched(), total_before, after, block, state.duplicate_of, state.saved_before, storages, state.new_dates, *([state.known_again] if state.known_again else [])], [[p.row.id, p.rates] for p in _priced(draft, rows) if p.rates]))
     return Plan(rows, counts, kinds, saves, money, total_before, after, storages, warnings, block, state.duplicate_of, digest, removals, _present(draft, rows),
-                state.duplicate_day, state.new_dates, planner.after)
+                state.duplicate_day, state.new_dates, planner.after, state.known_again)
 
 
 # --------------------------------------------------------------------------- what is saved
@@ -840,6 +844,8 @@ def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[st
             return f"Enter the {' and the '.join(order.unclear)}: the document cannot be read for certain."
     elif not options.arrived:
         return "Copies on their way can only be recorded as a purchase."
+    if state.known_again and options.mode == "add" and not options.again:
+        return f"{state.known_again} Say whether they are to be added a second time."
     if (state.duplicate_of or state.saved_before) and draft.kind in ORDERS and options.mode == "add" and not options.again:
         return "This order was saved before, so its cards may be there already."
     if saves.open_rows and (options.record_purchase or draft.kind in ORDERS):

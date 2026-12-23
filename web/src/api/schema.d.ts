@@ -15999,6 +15999,8 @@ export interface components {
             moments: components["schemas"]["Moments"];
             /** Duplicate Day */
             duplicate_day: string | null;
+            /** Known Again */
+            known_again: string | null;
             /** New Dates */
             new_dates: {
                 [key: string]: string;

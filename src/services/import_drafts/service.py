@@ -22,7 +22,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import date as date_type
 from datetime import datetime, timezone
-from typing import Any, Callable, ContextManager, Dict, Iterator, List, Literal, NamedTuple, Optional, Set, Tuple
+from typing import AbstractSet, Any, Callable, ContextManager, Dict, Iterator, List, Literal, NamedTuple, Optional, Set, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -35,6 +35,7 @@ from src.core.persistence import PersistenceManager, locks_before_moving, persis
 from src.services.changed_orders import is_to_come
 from src.services.exchange_rates import exchange_rates, is_close
 from src.services.import_drafts import prices_paid
+from src.services.import_drafts.deleted_orders import KnownAgain, known_again
 from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
 from src.services.import_drafts.model import ORDERS, Draft, Kind, Mode, Options, Order, OrderAmount, Ordered, Printing, Row, RowKind
 from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, card_input, make_plan, only_rates_differ, question_of
@@ -368,6 +369,7 @@ class ImportDraftService:
             self._set_options(draft, options)
         if draft.options.collection is None and (options is None or "collection" not in options.model_fields_set):  # named as null: ask
             draft.options.collection = where_cards_go(files=self.store.list_collections()).collection
+        self._as_known(draft, options)
         if request_id:
             draft.requests[request_id] = mark
         self._view(draft)  # before saving, so that nothing impossible is stored
@@ -384,6 +386,24 @@ class ImportDraftService:
         audit.record("import_draft", draft.id, "create", summary=f"Read {draft.filename or 'pasted text'} for import",
                      metadata={"kind": draft.kind, "rows": len(draft.rows)})
         return self._view(draft), False
+
+    def _as_known(self, draft: Draft, said: Optional[OptionsInput]) -> None:
+        """An order that was deleted while its cards stayed: they are taken as there, unless somebody says otherwise."""
+        given = said.model_fields_set if said is not None else set()
+        if draft.kind not in ORDERS or draft.options.again or "mode" in given:
+            return
+        with self.ledger.journal.lock:
+            self.ledger.book()  # catches up with the file
+            known = self._known_again(draft)
+        if known.message:
+            draft.options.mode, draft.options.arrived = "prices_only", True
+            if "collection" not in given and known.collection in self.store.list_collections():
+                draft.options.collection = known.collection
+
+    def _known_again(self, draft: Draft) -> KnownAgain:
+        if draft.kind not in ORDERS or draft.state == "committed" or self._duplicate(draft):
+            return KnownAgain()
+        return known_again(draft, _days(draft.order), self.ledger.journal, self.operations)
 
     def _earlier(self, request_id: Optional[str], mark: str) -> Optional[Draft]:
         for head in self.list() if request_id else ():
@@ -446,7 +466,6 @@ class ImportDraftService:
             path = os.path.join(self.store.data_dir, name)
             signature = (path, *_signature(path)) if os.path.exists(path) else (path,)
         owned, unread = (), None
-        saved_before = self._saved_before(draft)
         if draft.options.mode == "prices_only" and draft.options.record_purchase:
             try:
                 owned = self._owned()
@@ -455,8 +474,10 @@ class ImportDraftService:
         with self.ledger.journal.lock:  # one consistent state
             book = self.ledger.book()
             products = self.ledger.records("product", SealedProduct)
+            again = self._known_again(draft)
+            saved_before = self._saved_before(draft, again.settled)
             key = (draft.revision, draft.updated_at, signature, self.ledger.path, len(self.ledger.journal.operations),
-                   self._duplicate(draft), len(draft.warnings), owned, unread, saved_before, exchange_rates.version(), date_type.today())
+                   self._duplicate(draft), len(draft.warnings), owned, unread, saved_before, again, exchange_rates.version(), date_type.today())
             known = self._plans.get(draft.id)
             if known is not None and known[0] == key:
                 return known[1]
@@ -470,7 +491,7 @@ class ImportDraftService:
                 if lot.item.kind == "card" and lot.on_hand > 0:
                     bought[lot.item.identity[2]] = bought.get(lot.item.identity[2], 0) + lot.on_hand
         day, new_dates = self._new_dates(draft, key[5])
-        state = State(products=products, sealed_stock=stock, duplicate_of=key[5], saved_before=saved_before, duplicate_day=day, new_dates=new_dates, owned=dict(owned), bought=bought, collection_problem=unread)
+        state = State(products=products, sealed_stock=stock, duplicate_of=key[5], saved_before=saved_before, known_again=again.message, duplicate_day=day, new_dates=new_dates, owned=dict(owned), bought=bought, collection_problem=unread)
         if name:
             try:
                 if self._collection is None or self._collection[0] != signature:
@@ -509,13 +530,13 @@ class ImportDraftService:
             writer.writerow([*line, *[""] * (len(draft.csv.headers) - len(line)), plan.row.line, plan.reason])
         return f"{name}-open.csv", out.getvalue()
 
-    def _saved_before(self, draft: Draft) -> bool:
+    def _saved_before(self, draft: Draft, settled: AbstractSet[str] = frozenset()) -> bool:
         """Another import saved this order: the same file, or the same order in another state or form. The ledger does not
-        always know it: the purchase was not recorded, or was deleted since."""
+        always know it: the purchase was not recorded, or was deleted since. ``settled``: imports of which nothing is left."""
         if draft.kind not in ORDERS or draft.state == "committed":
             return False
         for head in self.list():
-            if head.id == draft.id or not head.operation_id or head.dated:
+            if head.id == draft.id or head.id in settled or not head.operation_id or head.dated:
                 continue
             if draft.sha256 and head.sha256 == draft.sha256:
                 return True

@@ -121,6 +121,7 @@ class OrderOut(BaseModel):
     duplicate_of: Optional[str]  # this purchase is recorded already: the same number, or without one the same day, seller, copies and prices
     moments: Moments  # when it was ordered, paid, sent and arrived, as the source says it
     duplicate_day: Optional[str]  # it was saved without its number and is only very likely the same: its day. Options `again`: it is another order
+    known_again: Optional[str]  # it was here before and was deleted, but its cards are still there: in words. Then `mode` starts as prices_only, and add needs `again`
     new_dates: Dict[str, str]  # of these, and its number (`reference`), what the recorded order does not know yet: ``POST /imports/{id}/dates`` adds them
 
 
@@ -262,7 +263,7 @@ class ImportOut(ImportHead):
                 fx_day=listed and listed.day, rates=order.rates, missing_rates=order.missing_rates, shipping=text(order.shipping), fees=text(order.fees),
                 amounts=[AmountOut(kind=one.kind, amount=text(one.amount), date=one.date, note=one.note) for one in order.amounts],
                 stated_articles=text(order.stated_articles), stated_total=text(order.stated_total), adds_up=money.adds_up,
-                difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of, duplicate_day=plan.duplicate_day, moments=order.moments, new_dates=plan.new_dates),
+                difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of, duplicate_day=plan.duplicate_day, known_again=plan.known_again, moments=order.moments, new_dates=plan.new_dates),
             saves=SavesOut.model_validate(plan.saves),
             money=MoneyOut(currency=order.currency, articles=text(money.articles), extras=text(money.extras), others=text(money.others), total=text(money.total),
                            ordered_total=text(money.ordered_total), paid=text(money.total - money.refunded),
