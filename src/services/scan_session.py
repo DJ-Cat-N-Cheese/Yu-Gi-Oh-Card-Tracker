@@ -975,7 +975,7 @@ class ScanSession:
         now = draft.state.items
         for item in [item for item in now.values() if item.state == "ready" and old.items.get(item.id) is not item]:
             before = old.items.get(item.id)
-            if (item.source != "camera" or item.is_copy or not _is_new(item) or before and before.state == "saved"
+            if (item.source != "camera" or item.card_id is None or item.is_copy or not _is_new(item) or before and before.state == "saved"
                     or before and before.state == "ready" and _printing(before) == _printing(item)):
                 continue
             twin = _twin(sorted((one for one in now.values() if one.source == "camera" and one.state != "removed" and _is_new(one)), key=lambda one: one.order), item)
