@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import threading
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -610,3 +611,59 @@ def test_a_record_from_before_scans_could_be_hidden_is_read(store, env):  # noqa
     module._folders.clear()
     assert [one["scan_id"] for one in store.all()] == [scan["scan_id"]]
     assert store.delete(scan["scan_id"])["deleted_at"]
+
+
+@pytest.mark.parametrize("moment", ["the folder is listed", "the records are put together"])
+def test_what_is_written_while_another_request_reads_is_there_afterwards(store, monkeypatch, moment):
+    first, second = "ab" + "0" * 30, "ab" + "1" * 30
+    store.add(picture(), 1, scan_id=first)
+    module._folders.clear()
+    module._stores.clear()
+    folder = os.path.join(store.records, "ab")
+    reading, go_on = threading.Event(), threading.Event()
+    listdir, look, index = os.listdir, os.stat, CardScans._index
+
+    def wait_here():
+        if threading.current_thread() is reader and not reading.is_set():
+            reading.set()
+            go_on.wait(10)
+
+    def slow_listdir(path="."):
+        names = listdir(path)
+        if path == folder:
+            wait_here()
+        return names
+
+    def slow_index(kept, record):
+        wait_here()
+        index(kept, record)
+
+    def coarse_stat(path, *args, **kwargs):  # Linux moves the time stamp of a folder only every few milliseconds
+        found = look(path, *args, **kwargs)
+        return SimpleNamespace(st_mtime_ns=1, st_mode=found.st_mode) if path == folder else found
+
+    def write():
+        if moment == "the folder is listed":
+            store.add(picture("blue"), 1, scan_id=second)
+        else:
+            store.delete(first)
+
+    if moment == "the folder is listed":
+        monkeypatch.setattr(os, "listdir", slow_listdir)
+        monkeypatch.setattr(os, "stat", coarse_stat)
+    else:
+        monkeypatch.setattr(CardScans, "_index", staticmethod(slow_index))
+    reader = threading.Thread(target=lambda: store.get(first))
+    writer = threading.Thread(target=write)
+    reader.start()
+    assert reading.wait(10)
+    writer.start()
+    writer.join(1)  # it may have to wait for the reader
+    go_on.set()
+    reader.join(10)
+    writer.join(10)
+    assert not reader.is_alive() and not writer.is_alive()
+    if moment == "the folder is listed":
+        assert {record["scan_id"] for record in store.all()} == {first, second}
+    else:
+        assert store.get(first)["deleted_at"]
