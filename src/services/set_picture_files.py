@@ -13,7 +13,7 @@ from src.services.image_manager import image_manager
 logger = logging.getLogger(__name__)
 
 KNOWN = "set_pictures.json"  # in the folder of the sources: which address the picture of a set came from
-EARLIER = ".earlier"  # the picture of a code whose main set has one of its own already
+EARLIER = ".earlier"  # what a picture is called that another one has taken the place of
 
 
 def name_by_id(sets: Iterable[Mapping[str, Any]], data_dir: str) -> None:
@@ -26,15 +26,32 @@ def name_by_id(sets: Iterable[Mapping[str, Any]], data_dir: str) -> None:
     waiting = [one for one in waiting if os.path.isfile(one[2])]
     if not waiting:
         return
+    path = os.path.join(sources.SOURCES_DIR, KNOWN)
     try:
-        path = os.path.join(sources.SOURCES_DIR, KNOWN)
-        known = sources.read_json(path)
-        if isinstance(known, dict):
-            found = {key: known[code] for key, code, _ in waiting if code in known and key not in known}
-            if found:
-                sources.write_json(path, {**known, **found})
-        for key, _, file in waiting:
+        for key, code, file in waiting:
+            known = sources.read_json(path)
+            known = known if isinstance(known, dict) else {}
             own = image_manager.get_set_image_path(key)
-            os.replace(file, file + EARLIER if os.path.exists(own) else own)
+            if os.path.exists(own):
+                if key in known or code not in known:
+                    put_aside(file)
+                    continue
+                put_aside(own)  # only of the other one is known where it came from
+            here = {name: address for name, address in known.items() if name != key}  # that was of a file that is gone
+            if code in known:
+                here[key] = known[code]
+            if here != known:
+                sources.write_json(path, here)
+            os.replace(file, own)
     except OSError:
         logger.exception("The pictures of sets could not get their new names; the next start tries it again")
+
+
+def put_aside(file: str) -> None:
+    if not os.path.exists(file):
+        return
+    kept, number = file + EARLIER, 1
+    while os.path.exists(kept):
+        number += 1
+        kept = f"{file}{EARLIER}{number}"
+    os.replace(file, kept)

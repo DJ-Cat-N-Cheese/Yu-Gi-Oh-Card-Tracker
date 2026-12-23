@@ -191,9 +191,9 @@ def test_a_block_that_comes_with_status_200_is_one(make, asked_by_hand, code):
     with pytest.raises(SourceError, match="refused"):
         asyncio.run(make(Response(200, {}, error(code))).get(URL))
     asked_by_hand[0].extend([(403, b""), (200, error(code))])
-    sources.fetch(URL)
+    sources.fetch(URL, early=True)
     waits = SourceStore().status()["ygoprodeck"]["not_before"]
-    sources.fetch(URL)
+    sources.fetch(URL, early=True)
     assert SourceStore().status()["ygoprodeck"]["not_before"] == waits  # it is no success either
 
 
@@ -211,11 +211,11 @@ def test_nothing_but_a_real_answer_ends_or_shortens_the_wait(asked_by_hand, monk
         entry.update(refusals=2)
     until = client.note_failure("ygoprodeck", f"{sources.REFUSED} (HTTP 403)", refused=True)
     answers.append(answer)
-    assert sources.fetch(URL).status_code == answer[0]
+    assert sources.fetch(URL, early=True).status_code == answer[0]
     status = SourceStore().status()["ygoprodeck"]
     assert sources.parse_iso(status["not_before"]) >= until.replace(microsecond=0) and status["refusals"] == 3
     with pytest.raises(SourceError, match="waiting"):  # and it was the only early question
-        sources.fetch(URL)
+        sources.fetch(URL, early=True)
 
 
 def test_an_answer_that_was_on_its_way_before_a_refusal_does_not_end_the_wait(asked_by_hand):
@@ -248,26 +248,36 @@ def asked_by_hand(tmp_path, monkeypatch):
 def test_a_person_may_ask_once_while_a_source_waits_after_a_refusal(asked_by_hand):
     answers, asked = asked_by_hand
     answers += [(403, b""), (403, b"")]
-    assert sources.fetch(URL).status_code == sources.fetch(URL).status_code == 403
+    assert sources.fetch(URL, early=True).status_code == sources.fetch(URL, early=True).status_code == 403
     for _ in range(2):
         with pytest.raises(SourceError, match="waiting"):
-            sources.fetch(URL)
+            sources.fetch(URL, early=True)
     assert len(asked) == 2
     status = SourceStore().status()["ygoprodeck"]
     assert status["refusals"] == 1  # what a person tries does not make the wait longer
 
 
+def test_what_runs_by_itself_leaves_the_early_question_to_a_person(asked_by_hand):
+    answers, asked = asked_by_hand
+    answers += [(403, b""), (200, b"[1]")]
+    sources.fetch(URL)
+    for _ in range(2):
+        with pytest.raises(SourceError, match="waiting"):
+            sources.fetch(URL)
+    assert sources.fetch(URL, early=True).status_code == 200 and len(asked) == 2
+
+
 def test_a_source_that_answers_a_person_again_is_asked_as_before(asked_by_hand):
     answers, asked = asked_by_hand
     answers += [(403, b""), (200, b"[1]"), (200, b"[1]")]
-    assert [sources.fetch(URL).status_code for _ in range(3)] == [403, 200, 200]
+    assert [sources.fetch(URL, early=True).status_code for _ in range(3)] == [403, 200, 200]
     assert not {"not_before", "refusals", "last_error", "asked_in"} & set(SourceStore().status()["ygoprodeck"])
 
 
 def test_a_question_by_hand_that_nobody_gets_an_answer_to_stops_nothing_else(asked_by_hand):
     answers, asked = asked_by_hand
     answers += [(403, THUMBSIZE)] * 2 + [(200, b"[1]")]
-    assert [sources.fetch(URL).status_code for _ in range(3)] == [403, 403, 200]
+    assert [sources.fetch(URL, early=True).status_code for _ in range(3)] == [403, 403, 200]
 
 
 def test_a_too_large_answer_is_not_read(asked_by_hand):

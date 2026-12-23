@@ -45,7 +45,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(image_manager, "sets_dir", str(tmp_path / "sets"))
     world = SimpleNamespace(asked=[], answers={}, stored=[], tmp=tmp_path)
 
-    def fetch(url, params=None, timeout=0, most=None):
+    def fetch(url, params=None, timeout=0, most=None, early=False):
         world.asked.append((url, params))
         found = world.answers.get(url, answer(picture()))
         if isinstance(found, BaseException):
@@ -241,6 +241,39 @@ def test_new_names_for_pictures_can_be_interrupted_and_delete_nothing(world, sha
     for _ in range(2):
         adopt(world, [ALPHA, beta])
         assert files(world) == {"ALPalpha.jpg": picture(1), "BET.jpg.earlier": picture(2), "BETbeta.jpg": picture(3), "UNKNOWN.jpg": picture(4)}
+
+
+def test_an_address_stays_with_the_picture_that_came_from_it(world, shared):
+    name, both = ALPHA["id"], {"ALP.jpg": picture(1), "ALPalpha.jpg": picture(2)}
+    for known, shown, after in (({}, picture(2), {}), ({"ALP": "a"}, picture(1), {"ALP": "a", name: "a"}), ({"ALP": "a", name: "b"}, picture(2), {"ALP": "a", name: "b"})):
+        for file, content in both.items():
+            (world.tmp / "sets" / file).write_bytes(content)
+        sources.write_json(set_pictures._known_path(), known)
+        for _ in range(2):
+            adopt(world)
+            assert shared(name) == shown and set_pictures._known() == after
+    assert sorted(files(world).values()) == sorted([picture(2), picture(1), picture(2), picture(1)])  # each that was put aside is still there
+
+
+def test_an_address_of_a_picture_that_is_gone_is_not_that_of_the_next_one(world, shared):
+    (world.tmp / "sets" / "ALP.jpg").write_bytes(picture(1))
+    sources.write_json(set_pictures._known_path(), {ALPHA["id"]: "gone"})
+    adopt(world)
+    assert shared(ALPHA["id"]) == picture(1) and set_pictures._known() == {}
+
+
+def test_an_imported_set_that_shares_its_code_shows_its_picture_at_once(world, shared, monkeypatch):
+    async def ensure(key, _url):
+        path = image_manager.get_set_image_path(key)
+        if not (world.tmp / "sets" / path.rsplit("/", 1)[1]).exists():
+            set_pictures._save(OTHER, picture(7))
+        return path
+
+    monkeypatch.setattr(image_manager, "ensure_set_image", ensure)
+    set_pictures._save(OTHER, picture(9))  # an earlier version kept the picture of the main set here
+    for _ in range(2):
+        asyncio.run(set_pictures.keep_imported(OTHER, "https://img.yugipedia.com/x.png"))
+        assert shared(OTHER["id"]) == picture(7) and list(set_pictures._known()) == [OTHER["id"]]
 
 
 def test_pictures_of_another_folder_are_left_alone(world, shared):

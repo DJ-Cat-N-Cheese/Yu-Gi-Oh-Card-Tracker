@@ -86,6 +86,16 @@ async def shown_path(ref: str, once: Callable[[str, Callable[[], Awaitable[Optio
     return path
 
 
+async def keep_imported(one: Mapping[str, Any], address: str) -> None:
+    """Load the picture of a set that somebody imports, if it has none."""
+    if await io_bound(loaded_path, one):
+        return
+    key = _key(one)
+    await io_bound(set_picture_files.put_aside, image_manager.get_set_image_path(key))  # that of another set, from an earlier version
+    if await image_manager.ensure_set_image(key, address):
+        await io_bound(lambda: sources.write_json(_known_path(), {**_known(), key: address}))
+
+
 def own_path(name: str) -> str:
     return os.path.join(image_manager.sets_dir, "own", name)
 
@@ -172,7 +182,7 @@ def _from_ygoprodeck(job: JobRun) -> Iterator[None]:
     if job.position is None:
         job.step = "Loading the list of sets"
         yield
-        response = sources.fetch(SETS_API_URL)
+        response = sources.fetch(SETS_API_URL, early=True)
         if response.status_code != 200:
             raise RuntimeError(f"YGOPRODeck answered with an error ({response.status_code}). Try again later")
         asyncio.run(ygo_service.store_set_list(response.json()))
@@ -210,7 +220,7 @@ def _addresses(sets: List[Dict[str, Any]]) -> Dict[str, str]:
     titles = {one["key"]: one["name"].replace("|", " ") for one in sets}
     response = sources.fetch(YUGIPEDIA_API, {
         "action": "query", "format": "json", "formatversion": 2, "redirects": 1, "prop": "pageimages",
-        "piprop": "original", "maxlag": 5, "pilimit": TITLES_PER_REQUEST, "titles": "|".join(titles.values())})
+        "piprop": "original", "maxlag": 5, "pilimit": TITLES_PER_REQUEST, "titles": "|".join(titles.values())}, early=True)
     if response.status_code != 200:
         raise RuntimeError(f"Yugipedia answered with an error ({response.status_code}). Try again later")
     query = response.json().get("query")

@@ -188,7 +188,7 @@ def test_a_list_that_is_there_before_its_day_keeps_the_one_before_it(world, tmp_
     assert world.files() == before
 
 
-@pytest.mark.parametrize("status, wait", [(429, timedelta(hours=2)), (503, timedelta(hours=2)), (403, timedelta(days=1)), (401, timedelta(days=1))])
+@pytest.mark.parametrize("status, wait", [(429, timedelta(hours=2)), (503, timedelta(hours=2)), (403, timedelta(minutes=15)), (401, timedelta(minutes=15))])
 def test_a_busy_or_refusing_site_is_not_asked_a_second_time(world, status, wait):
     world.site.status, world.site.headers = {"TCG": status}, {"Retry-After": "7200"}
     assert world.fails().startswith("YGOPRODeck: ")
