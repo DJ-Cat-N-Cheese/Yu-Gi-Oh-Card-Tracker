@@ -30,7 +30,11 @@ _without, _was_on = 0, True
 def without_collector() -> Iterator[None]:
     """For work that makes very many objects. Python's garbage collector then looks at every object of the process again
     and again, with a loaded catalog up to a second each time, and nothing else runs meanwhile. Objects are freed as always
-    when nobody refers to them; only circles wait. At the end, what is there is set aside, so that the next look is short."""
+    when nobody refers to them; only circles wait, until the collector runs again.
+
+    It does not set aside (``gc.freeze``) what is there at the end: the work's own result and whatever its caller still
+    holds would be set aside with it, and a set-aside circle is never freed, so every run kept a whole catalog view or a
+    download in memory for good. :func:`settle` sets aside what lasts, when no such work runs."""
     global _without, _was_on
     with _collector:
         _without += 1
@@ -43,8 +47,20 @@ def without_collector() -> Iterator[None]:
         with _collector:
             _without -= 1
             if not _without and _was_on:
-                gc.freeze()
                 gc.enable()
+
+
+def settle() -> bool:
+    """Free the circles left by finished work, then set aside what is still there (the loaded catalogs, the price book),
+    so that the collector's next looks are short. Call it when expensive work has finished, not while it runs: what it
+    sets aside too early is looked at again the next time. Returns whether it ran (not while such work runs)."""
+    with _collector:
+        if _without:
+            return False
+        gc.unfreeze()
+        gc.collect()
+        gc.freeze()
+        return True
 
 
 async def heavy(work: Callable[..., Any], *args: Any) -> Any:
