@@ -361,6 +361,7 @@ class EditionLine:
     first: float        # how much better a "1st" explains the place before it than the end of another word
     other: float        # how much better a line such as "Limited Edition" explains the whole
     strongest: float = 99.  # ``word`` in the strip where it is highest, also where it is too weak to say anything
+    at_bottom: bool = False     # seen at the bottom of the card, not under the picture
 
     @property
     def has_word(self) -> bool:
@@ -394,11 +395,11 @@ def read_edition(gray, matrix, net: GlyphNet, only_bottom: bool = False) -> Edit
         for row in rows:
             word = lead(explain(_EDITION_WORD, left, row, (*_EDITION_WORDS, "")), _EDITION_WORDS, ("",))
             strongest = max(strongest, word)
-            if word < EDITION_WORD or word < best.word:
+            if word < EDITION_WORD or word <= best.word:
                 continue
             first = explain(_EDITION_FIRST, left, row, (*_FIRST_TEXTS, *_NOT_FIRST_TEXTS))
             line = explain(_EDITION_LINE, left, row, (*_OTHER_LINES, *whole))
-            best = EditionLine(word, lead(first, _FIRST_TEXTS, _NOT_FIRST_TEXTS), lead(line, _OTHER_LINES, whole))
+            best = EditionLine(word, lead(first, _FIRST_TEXTS, _NOT_FIRST_TEXTS), lead(line, _OTHER_LINES, whole), at_bottom=left == 0)
             if best.is_first or best.is_other:
                 return best
     return replace(best, strongest=strongest)
@@ -418,6 +419,7 @@ class PrintLook:
     edition_read: bool = False                  # by the text reader, the whole "1st Edition"
     edition_word: bool = False                  # by the network: the word at its place ...
     edition_first: bool = False                 # ... and the "1st" before it
+    edition_at_bottom: bool = False             # ... at the bottom of the card, not under the picture
     edition_other: bool = False                 # another line, such as "Limited Edition"
     edition_limited: bool = False               # ... and it was read in full
     edition_empty: bool = False                 # nothing is printed there, on a card whose passcode was read
@@ -570,15 +572,16 @@ class PrintEvidence:
         lines = _edition_lines(lower, self._pendulum)
         read = _is_first_edition(lines) or beside[0]
         other = any(says_other(reading) for line in lines for reading in line.readings)
-        word = first = empty = trace = False
+        word = first = at_bottom = empty = trace = False
         if self._net is not None and not (read and proof):   # in full: needs no second opinion
             seen = read_edition(gray, matrix, self._net, self._link or self._pendulum)
             word, first, other = seen.has_word, seen.is_first, other or seen.is_other
+            at_bottom = word and seen.at_bottom
             trace = seen.strongest > EDITION_EMPTY
             empty = not trace and _shows_passcode(lower, self._passcodes) and _evenly_lit(gray, matrix)
         readings = [reading for line in lines for reading in line.readings]
         limited = any(map(says_limited, readings)) and not any(map(says_first, readings))
-        return PrintLook(set(), True, found, free, letters, views, values, supported, read, word, first,
+        return PrintLook(set(), True, found, free, letters, views, values, supported, read, word, first, at_bottom,
                          other or beside[1], limited, empty, trace, proof)
 
     def add(self, *picture, **options) -> None:
@@ -770,13 +773,14 @@ class PrintEvidence:
             # Whatever may be the line in any picture, of this copy or not, makes it a question.
             seen = any(look.edition_trace or look.edition_read or look.edition_word for look in self._editions)
             return None if seen or not _ENGLISH_CODE.fullmatch(self._own_code() or "") else False
-        # The word at its place is enough. In "Limited Edition" the word starts much further to the right (measured: 89 to
-        # 97 instead of 56 to 66), so it is not found here, even if glare hides what stands before it. "Édition Limitée"
-        # begins with the word, so there and where the language is not known a clear "1st" is needed, too.
+        # At the bottom of the card the word at its place is enough. In "Limited Edition" it starts much further to the
+        # right there (measured: 89 to 97 instead of 56 to 66), so it is not found, even if glare hides what stands before
+        # it. Under the picture nobody has measured that, and "Édition Limitée" begins with the word: there, and where the
+        # language is not known, a clear "1st" is needed, too.
         code = self._own_code()
         known = code and code_language(code) or self.language or ("EN" if code else None)
-        clear = any(look.edition_first for look in looks) or known in ("EN", "DE")
-        return True if any(look.edition_word and clear or look.edition_read and look.proof for look in looks) else None
+        clear, second = any(look.edition_first for look in looks), known in ("EN", "DE")
+        return True if any(look.edition_word and (clear or second and look.edition_at_bottom) or look.edition_read and look.proof for look in looks) else None
 
     def edition_seen(self) -> bool:
         """Whether any picture shows the line of a first edition, or its word without a readable "1st"."""

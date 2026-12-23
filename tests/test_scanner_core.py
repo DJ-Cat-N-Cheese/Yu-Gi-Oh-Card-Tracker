@@ -25,7 +25,7 @@ from src.services.scanner.core.readers import Line, ReaderUnavailable
 from src.services.scanner.core.second import SecondLook, Waiting
 from src.services.scanner.core.helper import Answer
 from src.services.scanner.core.session import FrameMeta, Known, ScanSession
-from src.services.scanner.core.small_print import GlyphNet, PrintEvidence, PrintLook, ctc_score
+from src.services.scanner.core.small_print import GlyphNet, PrintEvidence, PrintLook, ctc_score, read_edition
 
 LANTERN = "Reveal one lantern from your hand; every harbour keeper gains brightness until the evening tide returns"
 CLOCK = "Wind this clockwork heron twice, then banish any rusted spring found beneath the northern observatory"
@@ -1756,6 +1756,7 @@ def test_a_place_lit_differently_from_the_rest_is_not_taken_for_empty(left, top,
 
 def edition_look(code="TSTA-EN001", hints=(), **seen):
     from src.services.scanner.core.small_print import PrintLook
+    seen = {"edition_at_bottom": seen.get("edition_word", False), **seen}
     return PrintLook(set(hints), True, {code} if code else set(), supported={code} if code else set(), **seen)
 
 
@@ -1781,6 +1782,28 @@ def test_where_the_word_comes_first_in_every_line_a_clear_first_is_needed(code, 
     assert (evidence.code(), evidence.first_edition(), evidence.edition_hint()) == (code, first, True)
     evidence.count(edition_look(code, edition_word=True, edition_first=True))
     assert evidence.first_edition() is True
+
+
+@pytest.mark.parametrize("bottom, first", [(True, True), (False, None)])
+def test_under_the_picture_a_clear_first_is_needed(bottom, first):
+    """Nobody has measured where the word stands in a "Limited Edition" there."""
+    evidence = PrintEvidence({"TSTA-EN001": "TSTA-EN001"}, False, None)
+    for _ in range(2):
+        evidence.count(edition_look(edition_word=True, edition_at_bottom=bottom))
+    assert (evidence.first_edition(), evidence.edition_hint()) == (first, True)
+    evidence.count(edition_look(edition_word=True, edition_first=True, edition_at_bottom=bottom))
+    assert evidence.first_edition() is True
+
+    class Net(SeesText):
+        calls = 0
+
+        def explain(self, views, texts, worst=-20.):
+            if "" in texts and "1st" not in texts and "Edition" in texts:
+                Net.calls += 1
+                return {text: (30. if bottom or Net.calls > 6 else -30.) if text == "Edition" else 0. if text == "" else -50. for text in texts}
+            return {text: 0. if text in ("", "1st", "1stEdition") else -50. for text in texts}
+    seen = read_edition(np.zeros((1564, 1072), np.uint8), np.diag([4., 4., 1.]), Net({}))
+    assert (seen.has_word, seen.is_first, seen.at_bottom) == (True, False, bottom)
 
 
 @pytest.mark.parametrize("shown, other, first", [
