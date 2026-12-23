@@ -265,10 +265,10 @@ class CollectionMerges:
                     for name in names:
                         self.store.delete_collection(name)
                         done.append(name)
-            except BaseException:
+            except BaseException as error:
                 if done:
                     self.restore_sources(merge_id)
-                if set(names) <= set(self.store.list_collections()):  # nothing is deleted, so the next start must not go on with it
+                if isinstance(error, Exception) and set(names) <= set(self.store.list_collections()):  # nothing is deleted, so the next start must not go on with it
                     self._forget(self._get(merge_id), "deleting")
                 raise
             self._forget(self._get(merge_id), "deleting")
