@@ -3,7 +3,7 @@
 import pytest
 
 from src.services.review_desk import Answer
-from tests.scan_helpers import EngineError, value
+from tests.scan_helpers import EngineError, seen, shows, value
 from tests.test_scan_every_card import in_order, nothing, reads, scanner  # noqa: F401
 from tests.test_scan_filing import box, copies, packs, tde  # noqa: F401
 from tests.test_scan_session_api import API, app, now, send  # noqa: F401
@@ -148,6 +148,12 @@ def test_one_more_copy_is_never_asked_about(scanner):  # noqa: F811
     assert states(scanner) == [YES, YES]
     lay(scanner, reads(1), 2)
     assert states(scanner) == [YES, YES, AGAIN]
+
+
+def test_a_picture_sent_as_one_more_copy_is_not_asked_about(scanner):  # noqa: F811
+    for _ in range(2):
+        scanner.scan(shows(seen(f"card{scanner.count}")), placement="1", force=True, at=5.0)
+    assert states(scanner) == [YES, YES]
 
 
 def test_an_opened_product_does_not_get_it_twice(box):  # noqa: F811

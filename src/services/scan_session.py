@@ -1573,7 +1573,7 @@ class ScanSession:
                 return False  # only a picture brings a new card
             taken = any(item.order == capture.order for item in draft.state.items.values())
             draft.add(card.id, **fields, **draft.place(capture), device=capture.meta.get("device"), laid_at=capture.meta.get("at"),
-                      laid_clearly=capture.meta.get("began") == "laid",
+                      laid_clearly=capture.meta.get("began") == "laid", is_copy=bool(capture.meta.get("force")),
                       order=draft.order() if taken else capture.order)
         else:
             if old.unseen and card.card_id is not None:

@@ -228,7 +228,7 @@ def test_equal_cards_in_one_stack_do_not_stand_in_the_way(box, answers):
     for ref in ("a", "b"):
         unclear(box, ref)
     answered(box, "a")
-    box.desk.scan(tde("c"))  # the same card in the same stack, later
+    box.desk.scan(tde("c"), began="laid")  # the same card in the same stack, later
     assert copies(box) == 2
     box.session.undo(scope="review")
     box.desk.work()
