@@ -240,6 +240,13 @@ test("prices whose version just ended are loaded again without a word, and nothi
     // The first one names prices that the server no longer has.
     return route.fulfill({ response: now, json: { ...manifest, prices: { ...manifest.prices, version: "0".repeat(16) } } });
   });
+  // Another test may change the catalog just now. Then its version has ended too, and the page would need the answer that is held back.
+  await page.route("**/api/v1/app/catalog/*/*", async (route) => {
+    const response = await route.fetch();
+    if (response.status() !== 404) return route.fulfill({ response });
+    const { catalog } = (await (await page.request.get("/api/v1/app/manifest")).json()) as { catalog: { version: string } };
+    return route.fulfill({ response: await route.fetch({ url: route.request().url().replace(/catalog\/[^/]+/, `catalog/${catalog.version}`) }) });
+  });
   await page.goto(`/sets/${other}`);
   await asked.promise;
   const choice = page.getByRole("group", { name: "Show" });
