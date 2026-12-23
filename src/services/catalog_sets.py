@@ -177,11 +177,16 @@ def image_key(entry: Mapping[str, Any]) -> str:
     return entry["code"] if entry.get("primary", True) or not entry.get("id") else entry["id"]
 
 
+def stem(name: Optional[str]) -> str:
+    """A name to compare without what stands in brackets at its end, "(TCG)"."""
+    return re.sub(r"\s*\([^()]*\)$", "", name_key(name))
+
+
 def belongs_to(name: Optional[str], main_name: Optional[str]) -> bool:
     """Whether a set is a part of the main set of its code, so that the picture of that one stands for it: "Alpha Set:
     Special Edition" of "Alpha Set". "Alpha Volume 2" is no part of "Alpha Volume 1", although they share a code, and an
     anniversary edition is a product of its own."""
-    main, whole = re.sub(r"\s*\([^()]*\)$", "", name_key(main_name)), name_key(name)
+    main, whole = stem(main_name), name_key(name)
     return bool(main) and re.match(re.escape(main) + r"(?!\w)", whole) is not None and "anniversary" not in whole[len(main):]
 
 

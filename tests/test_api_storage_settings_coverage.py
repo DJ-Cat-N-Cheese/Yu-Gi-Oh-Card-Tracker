@@ -191,7 +191,7 @@ def test_the_size_in_the_header_counts_before_a_picture_is_reduced(client, env, 
             card_pictures.check(data)
         with pytest.raises(card_scans.ScanError, match="million pixels"):
             card_scans._webp(data, (100, 100))
-        assert not set_pictures._good(data)
+        assert set_pictures._prepared(data) is None
 
 
 def test_a_picture_that_would_fill_the_memory_is_refused_unpacked(client, env, images, monkeypatch):

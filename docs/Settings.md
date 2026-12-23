@@ -112,6 +112,17 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
 `max_downloads`, `max_lookups`, `wait`), `GET /api/v1/images/sync`, `POST /api/v1/images/sync/cancel`
 (admin); MCP `images_sync`, `images_sync_status`, `images_get`.
 
+**Pictures of sets.** Every set shows the first of these that there is: the picture somebody chose for it, its own from Yugipedia or
+YGOPRODeck, that of the set it is a part of (the booster for its Sneak Peek card or special edition), or a cover drawn from its rarest cards.
+
+- On Yugipedia the app takes the picture of the set's article, and another file of it if that one is a logo, a poster or from another
+  language. It goes by the names of the files, so new sets need no list. The few exceptions are in
+  `src/services/set_picture_choice.py`, as names of files; no picture comes with the app.
+- An empty border goes, a plain white background becomes transparent, and of several packs side by side one stays. If the edges are not
+  certain, the picture stays whole.
+- Every day up to 60 sets get theirs, first those that somebody has looked at. A set without a picture is looked for again after three
+  weeks. An old picture stays until the new one is there. **Use Yugipedia's** under System → Updates loads all of them in one go.
+
 ## Backup & restore
 
 - **Download backup**: one zip with `manifest.json` (format version, app version, every file with

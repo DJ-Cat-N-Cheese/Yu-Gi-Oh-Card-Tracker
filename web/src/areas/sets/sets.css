@@ -21,11 +21,12 @@
 .sets-tile b { color: var(--ink); font-size: var(--t-body); font-weight: var(--w-strong); overflow-wrap: anywhere; }
 .sets-tile .progress { margin-top: 5px; gap: 4px; }
 .sets-cover { position: relative; display: grid; place-items: center; aspect-ratio: .62; margin-bottom: var(--s2); padding: 16px; overflow: hidden; border-radius: 14px; background: var(--bar); transition: transform var(--d-pop) var(--e-out); }
-.sets-cover img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
-.sets-plain { display: flex; flex-direction: column; justify-content: space-between; position: absolute; inset: 0; padding: 18px 16px; color: var(--soft); font-size: var(--t-body); background: linear-gradient(165deg, var(--up3), var(--bar)); box-shadow: inset 0 0 0 1px var(--line2); border-radius: 14px; overflow-wrap: anywhere; }
+.sets-cover img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: scale-down; }
+.sets-plain { display: flex; flex-direction: column; justify-content: space-between; position: absolute; inset: 0; padding: 18px 16px; overflow: hidden; color: var(--soft); font-size: var(--t-body); background: linear-gradient(165deg, hsl(var(--hue) 32% 27%), hsl(var(--hue) 38% 12%)); box-shadow: inset 0 0 0 1px var(--line2); border-radius: 14px; overflow-wrap: anywhere; }
 .sets-tile .sets-plain b, .sets-plain b { color: var(--ink); font-size: var(--t-title); line-height: 1.1; }
 .sets-fan { position: absolute; inset: 30% 0 0; }
 .sets-cover .sets-fan img { position: absolute; left: 27%; top: 0; width: 46%; height: auto; aspect-ratio: 59/86; object-fit: cover; border-radius: 4px; box-shadow: var(--shadow-card); transform: translateX(calc(var(--at) * 24%)) rotate(calc(var(--at) * 9deg)); transform-origin: 50% 110%; }
+.sets-cover .sets-fan--one img { left: 17%; width: 66%; }
 @media (hover: hover) { .sets-tile > a:hover .sets-cover { transform: translateY(-4px); } }
 .sets-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; }
 .sets-line > span { display: inline-flex; align-items: center; gap: 5px; }
@@ -48,7 +49,10 @@
 .sets-hero { display: flex; align-items: center; gap: 30px; padding: 34px 0; }
 .sets-hero > * { position: relative; }
 .sets-hero .sets-blur { position: absolute; inset: -60px; width: calc(100% + 120px); height: calc(100% + 120px); object-fit: cover; filter: blur(38px) brightness(.36) saturate(1.2); }
-.sets-hero .sets-cover { flex: none; width: 206px; margin: 0; padding: 0; background: none; box-shadow: var(--shadow-card); }
+.sets-hero .sets-cover { flex: none; width: 206px; margin: 0; padding: 0; background: none; overflow: visible; }
+/* The shadow follows the product, whatever its shape. */
+.sets-hero .sets-cover > img { filter: drop-shadow(0 10px 22px rgb(0 0 0 / .45)); }
+.sets-hero .sets-plain { box-shadow: var(--shadow-card); }
 .sets-hero > div { flex: 1; display: grid; gap: var(--s3); align-content: center; min-width: 0; color: var(--ink); }
 .sets-hero h1, .sets-hero p { margin: 0; }
 .sets-hero .sets-line .icon { color: inherit; }

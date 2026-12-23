@@ -17,6 +17,7 @@ hand**.
 | TCGplayer product list | TCGCSV, one small file per set | Weekly | `data/sources/tcgplayer_products.json.gz` |
 | Set lists, regional codes, release dates | Yugipedia, one listing (about 18 requests) and the pages that changed | Daily; the first time some minutes, about 100 requests | `data/sources/yugipedia_sets.json.gz` |
 | New sets, cards, artworks and rarities | YGOPRODeck, one version question; the set list and one file per card database language only when the version changed. Yugipedia for changed names and stats, ten cards per request | Daily | `data/db/`, see [Catalog.md](Catalog.md) |
+| Pictures of sets | Yugipedia, one question for 50 sets, then up to 60 pictures a day, one at a time; the largest one that stands free is kept | Daily; for sets without a good picture again after 3 weeks | `data/sets/`, `data/sources/set_pictures.json` |
 | Ban lists: TCG, OCG, Goat, Genesys points | YGOPRODeck, three requests; Konami for the Genesys page and, only if the TCG list is new, for its date | Weekly | `data/banlists/` |
 | Values of cards and collections | nobody, works with the files above | After every change, at most once an hour, and once on a new day | `data/prices/`, see [Prices.md](Prices.md) |
 
