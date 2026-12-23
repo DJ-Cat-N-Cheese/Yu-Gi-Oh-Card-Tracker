@@ -22,7 +22,7 @@ test("every place opens at its address, without errors or requests to other site
   page.on("request", (request) => !/^(data|blob):/.test(request.url()) && !request.url().startsWith(baseURL ?? "?") && problems.push(request.url()));
   // The same of a file: only if the browser itself broke it off, and not if the server gave no file.
   const brokenOff = new Set<string>();
-  page.on("requestfailed", (request) => /cancell?ed|aborted/i.test(request.failure()?.errorText ?? "") && brokenOff.add(request.url()));
+  page.on("requestfailed", (request) => /cancell?ed|ERR_ABORTED/i.test(request.failure()?.errorText ?? "") && brokenOff.add(request.url()));
   const isBrokenOff = (problem: string) => brokenOff.has(/Unable to preload CSS for (\S+)$/.exec(problem)?.[1] ?? "");
   await openSignedIn(page, "/");
   for (const [address, title] of PLACES) {
