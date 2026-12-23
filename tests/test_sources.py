@@ -267,6 +267,35 @@ def test_what_runs_by_itself_leaves_the_early_question_to_a_person(asked_by_hand
     assert sources.fetch(URL, early=True).status_code == 200 and len(asked) == 2
 
 
+def test_what_a_person_asks_for_by_a_button_or_a_link_may_ask_early_and_nothing_else(asked_by_hand, monkeypatch):
+    from src.api import routes_catalog, routes_db
+    from src.services.ygo_api import ygo_service
+    from src.services.yugipedia_service import yugipedia_service
+
+    answers, asked = asked_by_hand
+    monkeypatch.setattr(ygo_service, "_overlay_to_read", lambda: None)
+    refresh = lambda: routes_catalog.refresh_database(routes_catalog.RefreshRequest())  # noqa: E731
+    links = [lambda: routes_db._page_of_card("https://yugipedia.com/wiki/A"), lambda: routes_db._page_of_set("https://yugipedia.com/wiki/A")]
+    others = [lambda: ygo_service.fetch_card_database("en"), lambda: yugipedia_service.get_all_decks(), lambda: yugipedia_service.get_card_data_by_name("A")]
+
+    def ask(question):
+        asked.clear()
+        answers[:] = [(503, b"")] * 9
+        try:
+            asyncio.run(question())
+        except Exception:  # each says in its own way that there is no answer
+            pass
+        return len(asked)
+
+    for person in (refresh, *links):
+        for source in ("ygoprodeck", "yugipedia"):
+            with SourceStore().edit_status(source) as entry:
+                entry.clear()
+            SourceClient().note_failure(source, f"{sources.REFUSED} (HTTP 403)", refused=True)
+        assert [ask(other) for other in others] == [0, 0, 0]
+        assert [ask(person) for _ in range(2)] == [1, 0]
+
+
 def test_a_source_that_answers_a_person_again_is_asked_as_before(asked_by_hand):
     answers, asked = asked_by_hand
     answers += [(403, b""), (200, b"[1]"), (200, b"[1]")]

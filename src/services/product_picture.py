@@ -27,6 +27,7 @@ WORK = 1600  # nothing is gained by looking for edges in more pixels than this
 WHITE = 246  # a background that was saved as JPEG is not quite white
 CLEAR = 24  # less alpha than this is nothing, or a shadow
 SOLID, OPEN = 0.94, 0.88  # how much of its hull a product covers, and an open box
+BITE = 0.05  # of the longer side: the silver ends of a pack can be as white as the background
 DARKER, ALL_AROUND = 215, 0.92  # an edge that is this dark for this much of its length is that of the product
 PACK = (0.44, 0.66)  # width by height of a booster pack
 ALIKE = 0.06
@@ -49,8 +50,10 @@ def prepare(content: bytes) -> bytes:
         if background is None:
             return _saved(picture)
         packs = _packs(~background)
-        sure = _solid(~background) or _solid(~background, OPEN) and _sharp(pixels[..., :3], ~background)
-        if not packs and not sure:  # it stays white, but without an empty border
+        solid = not packs and _solid(~background)
+        if solid:
+            background = ~_closed(~background)
+        elif not packs and not (_solid(~background, OPEN) and _sharp(pixels[..., :3], ~background)):  # it stays white, but without an empty border
             box = _bounds(~background)
             return _saved(picture.crop(box) if box else picture)
         picture.putalpha(_soft(~background))
@@ -102,6 +105,13 @@ def _solid(seen: np.ndarray, least: float = SOLID) -> bool:
     biggest = max(outlines, key=cv2.contourArea)
     hull = cv2.contourArea(cv2.convexHull(points))
     return hull > 0 and cv2.contourArea(biggest) / hull >= least
+
+
+def _closed(seen: np.ndarray) -> np.ndarray:
+    """Without the bites that the search has taken out of the outline."""
+    size = round(max(seen.shape) * BITE) | 1
+    room = np.pad(seen.astype(np.uint8), size)
+    return cv2.morphologyEx(room, cv2.MORPH_CLOSE, np.ones((size, size), np.uint8))[size:-size, size:-size] == 1
 
 
 def _sharp(pixels: np.ndarray, seen: np.ndarray) -> bool:

@@ -37,8 +37,9 @@ FROM_YGOPRODECK, FROM_YUGIPEDIA = "set_pictures", "set_pictures_yugipedia"
 MAX_BYTES = 15 * 1024 * 1024
 MAX_PIXELS = 40_000_000
 SMALLEST = 130  # the longer side: a small picture of the right product is better than none
+NO_THUMBNAIL = 200  # YGOPRODeck has pictures of 100 pixels width for most sets
 BETTER = 1.1  # a new picture takes the place of the one that is here if it is that much better
-GOOD, FOREIGN, SIGN = 1.0, 0.6, 0.3  # what counts of a picture of the product, of one in another language, of a mere logo
+PICKED, GOOD, FOREIGN, SIGN = 1.5, 1.0, 0.6, 0.3  # what counts of a picture somebody has picked, of the product, in another language, of a mere logo
 LOOK_AGAIN = timedelta(days=21)  # a new set often gets its picture weeks later
 NEW = timedelta(days=200)  # until then its first picture may be of the announcement
 A_DAY = 60  # pictures that are asked for by themselves
@@ -103,10 +104,11 @@ def _mains(sets: List[Dict[str, Any]]) -> Mapping[str, Mapping[str, Any]]:
     """Which set stands for which other one, worked out once per list."""
     global _worked_out
     seen = hash(tuple((one.get("id"), one.get("code"), one.get("name"), one.get("primary")) for one in sets))
-    if _worked_out[0] != seen:
-        _worked_out = seen, {key: _key(main) for key, main in choice.mains(sets).items()}
+    found = _worked_out
+    if found[0] != seen:
+        found = _worked_out = seen, {key: _key(main) for key, main in choice.mains(sets).items()}
     by_key = {_key(one): one for one in sets if one.get("code")}
-    return {key: by_key[main] for key, main in _worked_out[1].items() if main in by_key}
+    return {key: by_key[main] for key, main in found[1].items() if main in by_key}
 
 
 def _is_sign(one: Mapping[str, Any]) -> bool:
@@ -145,11 +147,11 @@ def store_own(content: bytes) -> str:
     return name
 
 
-def _prepared(content: bytes) -> Optional[bytes]:
+def _prepared(content: bytes, smallest: int = SMALLEST) -> Optional[bytes]:
     """The picture as it is stored. ``None`` if it cannot be read or is too small or too large."""
     try:
         with Image.open(io.BytesIO(content)) as picture:
-            if picture.width * picture.height > MAX_PIXELS or max(picture.size) < SMALLEST:
+            if picture.width * picture.height > MAX_PIXELS or max(picture.size) < smallest:
                 return None
         return product_picture.prepare(content)
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
@@ -169,7 +171,7 @@ def _save(one: Mapping[str, Any], content: bytes) -> None:
         raise
 
 
-def _fetch_picture(url: str) -> Optional[bytes]:
+def _fetch_picture(url: str, smallest: int = SMALLEST) -> Optional[bytes]:
     """``None`` if there is none at this address. A source that refuses or is away ends the run (``SourceError``)."""
     try:
         sources.SourceClient.source_for(url)
@@ -179,7 +181,7 @@ def _fetch_picture(url: str) -> Optional[bytes]:
     response = sources.fetch(url, most=MAX_BYTES)
     if response.status_code in (401, 403, 429) or response.status_code >= 500:
         raise RuntimeError(f"{urlsplit(url).hostname} answered with an error ({response.status_code}). Try again later")
-    return _prepared(response.content) if response.status_code == 200 else None
+    return _prepared(response.content, smallest) if response.status_code == 200 else None
 
 
 def _go_on(job: JobRun, todo: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -204,7 +206,7 @@ def _from_ygoprodeck(job: JobRun) -> Iterator[None]:
     if job.position is None:
         job.step = "Loading the list of sets"
         yield
-        response = sources.fetch(SETS_API_URL, early=True)
+        response = sources.fetch(SETS_API_URL, early=not job.by_itself)
         if response.status_code != 200:
             raise RuntimeError(f"YGOPRODeck answered with an error ({response.status_code}). Try again later")
         asyncio.run(ygo_service.store_set_list(response.json()))
@@ -214,7 +216,7 @@ def _from_ygoprodeck(job: JobRun) -> Iterator[None]:
             if loaded_path(one):
                 _next(job, one, "there")
             else:
-                content = _fetch_picture(one["image"]) if one.get("image") else None
+                content = _fetch_picture(one["image"], NO_THUMBNAIL) if one.get("image") else None
                 if content:
                     _save(one, content)
                 _next(job, one, "loaded" if content else "without")
@@ -310,9 +312,11 @@ SOURCES: Dict[str, Callable[[List[Dict[str, Any]], bool], Offers]] = {"yugipedia
 def _files(key: str, page: Mapping[str, Any]) -> List[Offer]:
     """Two files to try, the best first, or a mere logo."""
     products, signs = choice.files_of(page)
+    if key in choice.CHOSEN and choice.CHOSEN[key] is None:
+        return []
     chosen = [choice.CHOSEN[key]] if key in choice.CHOSEN else []
     names = list(dict.fromkeys([*chosen, *products]))[:2] or signs[:1]
-    return [Offer(address, GOOD if name in chosen else _worth(address)) for name in names if (address := choice.address(name))]
+    return [Offer(address, PICKED if name in chosen else _worth(address)) for name in names if (address := choice.address(name))]
 
 
 def _load(one: Dict[str, Any], offers: Mapping[str, List[Offer]], asked: Optional[List[str]] = None) -> str:
@@ -321,7 +325,10 @@ def _load(one: Dict[str, Any], offers: Mapping[str, List[Offer]], asked: Optiona
     key, here = one["key"], loaded_path(one)
     nothing = {"from": None, "worth": GOOD, "tried": {}}
     entry = {**nothing, **(_known().get(key) or {})} if here else nothing
-    if here and not entry.get("at"):  # stored before pictures were prepared
+    if here and entry["from"] and key in choice.CHOSEN and choice.CHOSEN[key] is None:  # a card, from an earlier version
+        set_picture_files.put_aside(here)
+        here, entry = None, nothing
+    if here and (not entry.get("at") or not _is_webp(here)):  # not prepared yet
         _prepare_again(one, here)
     for listed in offers.values():
         same = next((offer for offer in listed if _same_file(entry["from"], offer.address)), None)
@@ -332,11 +339,14 @@ def _load(one: Dict[str, Any], offers: Mapping[str, List[Offer]], asked: Optiona
     for source, listed in offers.items():
         # An English one that comes later is looked at, also if the one in another language is still listed.
         addresses = [offer.address for offer in listed if offer.worth >= listed[0].worth]
-        if here and entry["from"] in addresses or here and tried.get(source) in addresses:
+        known = next((address for address in (entry["from"], tried.get(source)) if address in addresses), None)
+        if here and known:
+            tried[source] = known
             continue
         tried[source] = None
         for offer in listed:
-            if offer.worth == SIGN and (here or content):  # a logo only fills an empty place
+            # A logo only fills an empty place, another language also that of a logo or of another language.
+            if (here or content) and (offer.worth == SIGN or offer.worth == FOREIGN and entry["worth"] > FOREIGN):
                 break
             if asked is not None:
                 asked.append(offer.address)
@@ -377,6 +387,11 @@ def _same_file(earlier: Optional[str], address: str) -> bool:
     return bool(earlier) and (earlier == address or f"/{address.rsplit('/', 1)[1]}/" in earlier)
 
 
+def _is_webp(path: str) -> bool:
+    with open(path, "rb") as handle:
+        return handle.read(12)[8:] == b"WEBP"
+
+
 def _prepare_again(one: Mapping[str, Any], path: str) -> None:
     with open(path, "rb") as handle:
         content = _prepared(handle.read())
@@ -391,7 +406,7 @@ def _from_yugipedia(job: JobRun) -> Iterator[None]:
     try:
         for start in range(0, len(todo), TITLES_PER_REQUEST):
             some = todo[start:start + TITLES_PER_REQUEST]
-            offers = _offers(some, parts, early=True)
+            offers = _offers(some, parts, early=not job.by_itself)
             yield
             for one in some:
                 _next(job, one, _load(one, offers[one["key"]]))
@@ -413,7 +428,7 @@ def _due(sets: List[Dict[str, Any]], today: date) -> List[Dict[str, Any]]:
         except ValueError:
             looked = None
         fresh = str(one.get("date") or "9999") > (today - NEW).isoformat()
-        settled = entry.get("worth") == GOOD and entry.get("from") and not fresh
+        settled = entry.get("worth", 0) >= (PICKED if choice.CHOSEN.get(one["key"]) else GOOD) and entry.get("from") and not fresh
         asked = looked is not None and set(entry.get("tried") or {}) >= set(SOURCES)
         if one.get("name") and not one.get("picture") and (not asked or not settled and today - looked >= LOOK_AGAIN):
             due.append(one)

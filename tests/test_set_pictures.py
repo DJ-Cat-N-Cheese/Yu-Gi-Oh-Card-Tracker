@@ -45,10 +45,11 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(persistence_module, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(sources, "SOURCES_DIR", str(tmp_path / "sources"))
     monkeypatch.setattr(image_manager, "sets_dir", str(tmp_path / "sets"))
-    world = SimpleNamespace(asked=[], answers={}, stored=[], tmp=tmp_path)
+    world = SimpleNamespace(asked=[], answers={}, stored=[], early=[], tmp=tmp_path)
 
     def fetch(url, params=None, timeout=0, most=None, early=False):
         world.asked.append((url, params))
+        world.early.append(early)
         found = world.answers.get(url, answer(picture()))
         if isinstance(found, BaseException):
             raise found
@@ -166,6 +167,16 @@ def test_an_interrupted_run_goes_on_and_a_stopped_one_does_not(world):
     world.asked.clear()
     world.run(set_pictures._from_ygoprodeck, resume=True)
     assert [url for url, _ in world.asked] == [SETS[2]["image"]]  # not the list, not the ones before
+
+
+@pytest.mark.parametrize("handler", [set_pictures._from_ygoprodeck, set_pictures._from_yugipedia])
+def test_only_a_run_that_a_person_starts_asks_a_source_that_refused_before_its_time(world, handler):
+    world.answers[set_pictures.YUGIPEDIA_API] = world.answers[set_pictures.SETS_API_URL] = answer(status=503)
+    run = world.run(handler)
+    assert run.state == "failed" and world.early == [True]
+    (world.tmp / "jobs" / "pictures.json").write_text(json.dumps({**run.saved(), "state": "running"}))  # the app ended before the run did
+    world.early.clear()
+    assert world.run(handler, resume=True).state == "failed" and world.early == [False]
 
 
 ALPHA = {"id": "ALP~alpha", "code": "ALP", "name": "Alpha", "primary": True, "image": "https://images.ygoprodeck.com/images/sets/ALP.jpg"}
@@ -565,6 +576,16 @@ def test_a_white_background_goes_only_where_the_edge_is_sure():
 
 
 @sees_edges
+def test_bites_in_the_silver_ends_of_a_pack_are_filled():
+    out, drawn = io.BytesIO(), Image.new("RGB", (300, 500), (255, 255, 255))
+    drawn.paste((20, 40, 90), (30, 30, 270, 470))
+    drawn.paste((255, 255, 255), (120, 30, 128, 60))
+    drawn.save(out, "PNG")
+    with Image.open(io.BytesIO(product_picture.prepare(out.getvalue()))) as stored:
+        assert stored.size == (240, 440) and stored.getpixel((94, 15))[3] == 255 and stored.getpixel((0, 0))[3] < 255
+
+
+@sees_edges
 def test_a_product_may_reach_the_edges_and_packs_may_touch_at_their_corners():
     size, corner = drawing((300, 400), [(0, 20, 300, 380), (20, 0, 280, 400)], **WHITE_AROUND)
     assert size == (300, 400) and corner < 255
@@ -595,6 +616,56 @@ def test_nothing_that_is_here_is_lost(world, shared):
             set_pictures._load(one, {"yugipedia": listed})
             assert open(set_pictures.loaded_path(one), "rb").read() == set_pictures._prepared(good)
     assert world.asked == []
+
+
+def test_another_language_replaces_no_english_picture(world):
+    one = {**SETS[0], "key": "AAA"}
+    out, drawn = io.BytesIO(), Image.new("RGB", (400, 700), (255, 255, 255))
+    drawn.paste((235, 235, 235), (0, 0, 200, 600))  # it stays on white, which counts little
+    drawn.save(out, "PNG")
+    set_pictures._save(one, out.getvalue())
+    world.answers["https://img.yugipedia.com/yugipedia-AAA-BoosterJP.png"] = answer(picture(5, 900, 500))
+    for known in ({}, {"AAA": choice.address("AAA-BoosterEN.png")}):
+        sources.write_json(set_pictures._known_path(), known)
+        set_pictures._load(one, offers(yugipedia=[("AAA-BoosterJP", set_pictures.FOREIGN)]))
+        assert world.asked == [] and file_of("AAA") == set_pictures._prepared(out.getvalue())
+
+
+def test_what_an_earlier_version_loaded_is_not_asked_for_every_day(world, daily, monkeypatch):
+    monkeypatch.setattr(set_pictures, "_sets", lambda: [{**SETS[0], "key": "AAA", "date": "2010-01-01"}])
+    set_pictures._save(SETS[0], picture(1))
+    sources.write_json(set_pictures._known_path(), {"AAA": choice.address("AAA-BoosterEN.png")})
+    world.answers[set_pictures.YUGIPEDIA_API] = pages(AAA=["AAA-BoosterEN.png"])
+    assert daily(date(2026, 1, 1)) == ({"there": 1}, ["First Set"])
+    assert daily(date(2026, 1, 2)) == ({}, [])
+
+
+def test_a_picture_that_a_page_loaded_after_a_look_is_prepared_too(world):
+    one = {**SETS[0], "key": "AAA"}
+    set_pictures._load(one, {"yugipedia": []})
+    set_pictures._save(one, picture(3))  # as YGOPRODeck sends it
+    set_pictures._load(one, {"yugipedia": []})
+    assert file_of("AAA") == set_pictures._prepared(picture(3))
+
+
+def test_a_picked_file_replaces_the_one_that_the_rule_found(world, daily, monkeypatch):
+    monkeypatch.setattr(choice, "CHOSEN", {"AAA": "AAA-DeckAU.png", "CCC": None})
+    sets = [{**one, "key": one["code"], "date": "2010-01-01"} for one in (SETS[0], SETS[2])]
+    monkeypatch.setattr(set_pictures, "_sets", lambda: sets)
+    for one, name in zip(sets, ("AAA-DeckEN.png", "CCC-EN001.png")):
+        set_pictures._save(one, picture(1))
+        sources.write_json(set_pictures._known_path(), {**set_pictures._known(), one["key"]: {"from": choice.address(name), "at": "2025-12-01", "tried": {"yugipedia": choice.address(name)}, "worth": 1.0}})
+    world.answers[set_pictures.YUGIPEDIA_API] = pages(AAA=["AAA-DeckEN.png", "AAA-DeckAU.png"], CCC=["CCC-EN001.png"])
+    world.answers[choice.address("AAA-DeckAU.png")] = answer(picture(7))
+    daily(date(2026, 1, 1))
+    assert file_of("AAA") == loaded(7)
+    world.run(set_pictures._from_yugipedia)
+    assert set_pictures.loaded_path(sets[1]) is None and file_of("AAA") == loaded(7)  # a card is no picture of the product
+
+
+def test_a_thumbnail_of_ygoprodeck_is_not_kept(world):
+    world.answers[SETS[1]["image"]] = answer(picture(height=178, width=100))
+    assert dict(world.run(set_pictures._from_ygoprodeck).counts)["without"] == 1
 
 
 def test_a_look_that_finds_nothing_brings_no_wrong_picture_back(world, shared):

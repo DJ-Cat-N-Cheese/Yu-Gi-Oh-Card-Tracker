@@ -17,19 +17,36 @@ from src.services.catalog_sets import belongs_to, name_key, stem
 FILES = "https://img.yugipedia.com"
 LITERAL = "',()*;:@&=+$-_.~"  # what stays as it is in these addresses
 
-# For articles whose files the rule reads wrong: set id -> name of the file. Only the name; every installation loads it.
-CHOSEN: Mapping[str, str] = {
+# Files somebody has looked at: set id -> name of the file. Only the name; every installation loads it. The rule reads the
+# article wrong, or a larger or cleaner file stands further down in it. ``None``: the article has no picture of the product.
+CHOSEN: Mapping[str, Optional[str]] = {
+    "BLMM~battles-of-legend-monster-mayhem": "BLMM-4PackBoxNA-Blue.png",
+    "BP01~battle-pack-epic-dawn": "BP01-BoosterBoxEN.png",
+    "CT09~collectible-tins-2012-wave-1": "CT09-PromoEN-Ver1.png",
+    "GFTP~ghosts-from-the-past": None,
     "JOTL~judgment-of-the-light-deluxe-edition": "JOTL-DeluxeEdition-PromoEN.png",
+    "LOB~legend-of-blue-eyes-white-dragon": "LOB-BoosterNA.png",
     "MOV2~yu-gi-oh-3d-bonds-beyond-time-theater-distribution-card": "B2 YGO3D Poster-edit.jpg",
     "PT03~pharaoh-tour-2007-promotional-cards": "Pharaoh Tour logo.png",
+    "RP01~retro-pack": "RP01-BoosterNA.png",
+    "SD09~structure-deck-dinosaur-s-rage": "SD09-DeckEN2.png",
+    "SD3~structure-deck-blaze-of-destruction": "SD3-DeckEN2.png",
+    "SD5~structure-deck-warrior-s-triumph": "SD5-DeckEN2.png",
+    "SD6~structure-deck-spellcaster-s-judgment": "SD6-DeckEN2.png",
+    "SD7~structure-deck-invincible-fortress": "SD7-CoverEN.png",
+    "SD8~structure-deck-lord-of-the-storm": "SD8-DeckEN2.png",
+    "SDK~starter-deck-kaiba": "SDK-DeckAU.png",
+    "SDY~starter-deck-yugi": "SDY-DeckAU.png",
+    "YSDJ~starter-deck-jaden-yuki": "YSDJ-DeckEN2.png",
+    "YSDS~starter-deck-syrus-truesdale": "YSDS-DeckEN2.png",
 }
 
-ENGLISH = re.compile(r"(?<![A-Za-z])(EN|NA|EU|AE|OC)(?![a-z])|(?<=[a-z])(EN|NA|EU|AE|OC)(?![a-z])")
+ENGLISH = re.compile(r"(?<![A-Za-z])(EN|NA|EU|AU|OC)(?![a-z])|(?<=[a-z])(EN|NA|EU|AU|OC)(?![a-z])")
 OTHER = re.compile(r"(?<![A-Z])(JP|JA|KR|DE|FR|IT|ES|SP|PT|TC|SC|AS|FC|LA)(?![A-Za-z])")
 # What is no picture of a product, but still says which set it is.
 SIGN = re.compile(r"logo|poster|sneak|symbol|backing|banner|onlinead|\bback\b|\bad\b", re.I)
-# What stands in articles for any reason, but not for the set.
-NOT_IT = re.compile(r"^(Yu-Gi-Oh! (TCG|OCG|Trading)|Yugioh logo|Zexal|Asian|Flag|Yugipedia|Ambox|Icon)|\.(svg|gif|ogg|pdf)$", re.I)
+# What stands in articles for any reason, but not for the set. AE is the Asian edition, with the Japanese logo.
+NOT_IT = re.compile(r"^(Yu-Gi-Oh! (TCG|OCG|Trading)|Yugioh logo|Zexal|Asian|Flag|Yugipedia|Ambox|Icon)|(?<![A-Z])AE(?![A-Za-z])|\.(svg|gif|ogg|pdf)$", re.I)
 # How the name of a set goes on that is only another way to get the same one.
 PART = re.compile(r"[\s:,(-]*(sneak peek|premiere|launch event|special (edition|set)|(super|deluxe|advance) edition|mega pack|plus$|por\))")
 KINDS = ("booster", "box", "tin", "deck", "promo")

@@ -97,6 +97,7 @@ class JobRun:
     ended_at: Optional[str] = None
     can_cancel: bool = True
     cancel_asked: bool = False  # saved, so that a job that was cancelled does not come back after a crash
+    by_itself: bool = False  # started or goes on with the app, not because a person has just asked for it
     told: float = 0.0  # when the pages last heard of it
 
     def public(self) -> Dict[str, Any]:
@@ -286,6 +287,7 @@ class JobService:
         elif kind.version is not None:
             run = JobRun(kind.kind, kind.title, version=kind.version)
         if run is not None:
+            run.by_itself = True
             self._runs[kind.kind] = run
             self._wake.notify_all()
 

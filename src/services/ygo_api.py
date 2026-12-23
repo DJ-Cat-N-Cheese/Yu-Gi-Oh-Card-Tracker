@@ -76,9 +76,9 @@ def migration_deferred_by_setting() -> bool:
     return os.environ.get(MIGRATION_SETTING, "").strip().lower() == "defer"
 
 
-def _download_upstream_cards(params: Dict[str, str]) -> List[ApiCard]:
+def _download_upstream_cards(params: Dict[str, str], early: bool = False) -> List[ApiCard]:
     """The upstream cards with printings; the response body is dropped before returning."""
-    response = fetch(API_URL, params)
+    response = fetch(API_URL, params, early=early)
     if response.status_code != 200:
         raise RuntimeError(f"API Error: {response.status_code}")
     raw = response.json().get("data", [])
@@ -472,27 +472,27 @@ class YugiohService:
         return await io_bound(func, *args, **kwargs)
 
     @audited("Card database refresh")
-    async def fetch_card_database(self, language: str = "en") -> int:
+    async def fetch_card_database(self, language: str = "en", early: bool = False) -> int:
         """Downloads the full database from the API, merges it with local data and
-        applies the catalog overlay, so local edits survive the refresh.
+        applies the catalog overlay, so local edits survive the refresh. ``early``: see ``sources.fetch``.
 
         Raises ``OverlayError`` (and changes nothing) if the overlay is damaged and has no good copy."""
         async with self._catalog_write(language):
             try:
-                return await self._fetch_card_database_locked(language)
+                return await self._fetch_card_database_locked(language, early)
             except (catalog_overlay.OverlayError, catalog_base.CatalogGuardError) as exc:
                 audit.record("catalog", f"card_db/{language}", "refresh_failed", before=None, after=None,
                              summary=f"Card database refresh ({language}) stopped: {exc}",
                              metadata={"language": language, "error": str(exc)})
                 raise
 
-    async def _fetch_card_database_locked(self, language: str = "en") -> int:
+    async def _fetch_card_database_locked(self, language: str = "en", early: bool = False) -> int:
         # Without the own changes the refresh stops before anything changes.
         await self._run_off_loop(self._overlay_to_read)
         logger.info(f"Fetching card database for language: {language}")
         params = {"language": language} if language != "en" else {}
         # ``cards`` hands on the only reference, so that the download is gone from memory when it is no longer needed.
-        cards = [await self._run_off_loop(_download_upstream_cards, params)]
+        cards = [await self._run_off_loop(_download_upstream_cards, params, early)]
         logger.info(f"Fetched {len(cards[0])} cards with printings from the API.")
 
         # One-time: move edits made before overlays existed into the overlay.

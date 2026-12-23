@@ -11,7 +11,8 @@ export function Cover({ set: { id, code, name, picture }, rarest, soon = false, 
     <span className="sets-cover">
       {!picture || picture === failed
         ? <Drawn code={code} name={soon ? undefined : name} images={rarest(id)} />
-        : <img src={picture} alt="" loading={first ? "eager" : "lazy"} decoding="async" onError={() => setFailed(picture)} />}
+        // 1.6x: about its real size on a sharp screen. The style makes a larger one smaller, but none larger.
+        : <img src={picture} srcSet={`${picture} 1.6x`} alt="" loading={first ? "eager" : "lazy"} decoding="async" onError={() => setFailed(picture)} />}
     </span>
   );
 }
