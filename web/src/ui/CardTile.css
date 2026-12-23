@@ -1,7 +1,7 @@
 /* Cards side by side. In a row the lines below the names stand level, also where only one name needs two lines. */
 .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(160px, 13.2vw, 300px), 1fr)); gap: 26px 20px; margin: 0; padding: 0; list-style: none; }
 .wall--small { grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); }
-@media (max-width: 1099px) { .wall--small { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); } }
+@media (max-width: 1099px) { .wall--small { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); } }
 @media (max-width: 699px) { .wall, .wall--small { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 14px; } }
 .tile { position: relative; display: flex; flex-direction: column; min-width: 0; -webkit-touch-callout: none; }
 .tile-open { display: block; margin-bottom: auto; border-radius: 8px; color: inherit; text-decoration: none; cursor: pointer; }
@@ -45,8 +45,15 @@ button.tile-open { width: 100%; padding: 0; border: 0; background: none; font: i
 }
 .tile-facts { margin-top: 4px; color: var(--mute); font-size: var(--t-tiny); line-height: 1.35; }
 .tile .meta { display: flex; min-height: 20px; flex-wrap: wrap; align-items: center; gap: 3px 7px; margin-top: 5px; }
-.tile .meta--one, .tile .meta--one .marks { flex-wrap: nowrap; }
-.tile .meta--one .marks { flex: none; }
+.tile .meta--one { flex-wrap: nowrap; }
+/* Beside a long price only the flags that fit: the rest falls into a second line, which is cut off. */
+.tile .meta--one > .marks:not(.tile-scans) { flex: 1 1 0; }
+.tile .meta--one > .tile-scans { flex: none; }
+/* A small tile has no room for the scans beside flags and price: they get the next line. */
+.wall--small .meta--one { flex-wrap: wrap; }
+.wall--small .meta--one > .tile-scans { flex-basis: 100%; order: 1; }
+@media (max-width: 699px) { .tile .meta--one { flex-wrap: wrap; } .tile .meta--one > .tile-scans { flex-basis: 100%; order: 1; } }
+.tile .meta--one > .marks:not(.tile-scans) > span:not(.sr) { flex-wrap: wrap; align-content: start; height: 18px; margin: -1px; padding: 1px; overflow: hidden; }
 .tile .price { margin-left: auto; font-size: var(--t-small); text-align: right; white-space: normal; } /* "from" gets a line of its own where it has to */
 .tile .code { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin-top: 5px; color: var(--mute); font-size: var(--t-tiny); overflow-wrap: anywhere; }
 .tile .check { position: absolute; left: 8px; top: 8px; z-index: 1; min-height: 0; }
