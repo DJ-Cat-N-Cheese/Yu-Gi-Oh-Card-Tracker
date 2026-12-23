@@ -20,7 +20,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tup
 from src.core.actor_context import Actor, acting_as
 from src.core.audit import audit
 from src.core.file_locks import lock_for
-from src.services.offload import io_bound
+from src.services.offload import io_bound, settle
 from src.services.update_lock import UpdateLock
 from src.services.sources import SOURCES, SourceError, SourceStore, UpdateSettings, iso, now, parse_iso, read_json, reason, write_json
 
@@ -182,6 +182,7 @@ class UpdateScheduler:
             finally:
                 self.running, self.progress = None, ""
                 self._tell(job, **ended)
+                settle()  # free what the job left in reference circles; skipped while other heavy work runs
 
     async def _work(self, job: Job) -> Dict[str, Any]:
         """What to note about the run. A failure of the job is a result too."""
