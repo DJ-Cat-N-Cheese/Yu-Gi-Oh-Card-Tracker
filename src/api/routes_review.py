@@ -53,7 +53,7 @@ async def list_review_items(
     reason: Optional[m.QuestionField] = Query(None, description="What is asked"), source: Optional[Literal["scan", "import"]] = None,
     q: str = Query("", max_length=200), limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0),
 ) -> m.ReviewList:
-    """Oldest first, with the number of cards per question and source."""
+    """Oldest first, with the number of cards per question and source. No card is `skipped` any more; those that were are `pending`."""
     def work() -> m.ReviewList:
         found, counts = scanning.review_desk.list(status=None if state == "all" else state, question=reason, source=source, q=q)
         totals = scanning.scan_session.counts()
@@ -99,10 +99,10 @@ async def resolve_review_item(request: m.ResolveRequest, item_id: str = ITEM_ID)
     return await one_step(work)
 
 
-@router.post("/review/items/{item_id}/skip", response_model=m.ReviewItem)
+@router.post("/review/items/{item_id}/skip", response_model=m.ReviewItem, deprecated=True)
 @answers
 async def skip_review_item(item_id: str = ITEM_ID) -> m.ReviewItem:
-    """Later. The card is not saved until it is answered."""
+    """Outdated: does nothing any more. The card stays open, and is not saved until it is answered."""
     return await one_step(lambda: m.ReviewItem(**_fields(scanning.review_desk.skip(item_id))))
 
 
@@ -120,7 +120,7 @@ async def discard_review_item(request: m.DiscardRequest, item_id: str = ITEM_ID)
 @router.post("/review/items/{item_id}/reopen", response_model=m.ReviewItem)
 @answers
 async def reopen_review_item(item_id: str = ITEM_ID) -> m.ReviewItem:
-    """Ask about a skipped or discarded card again."""
+    """Ask about a discarded card again."""
     return await one_step(lambda: m.ReviewItem(**_fields(scanning.review_desk.reopen(item_id))))
 
 
@@ -162,5 +162,5 @@ async def delete_review_frames(completed: bool = Query(..., description="Has to 
 @router.post("/review/undo", response_model=ScanUndone)
 @answers
 async def undo_review(request: ScanUndoRequest) -> ScanUndone:
-    """Take back an answer, a skip or a discard; with an `id` any step, as `/scan/session/undo` does."""
+    """Take back an answer or a discard; with an `id` any step, as `/scan/session/undo` does."""
     return ScanUndone(**await _io_bound(scanning.scan_session.undo, request.id, "review"))

@@ -57,7 +57,7 @@ class Answer:
 
 def status_of(item: ScanItem) -> Optional[str]:
     if item.state == "needs_review":
-        return "skipped" if item.skipped else "pending"
+        return "pending"
     if not item.asked:
         return None
     return {"ready": "resolved", "saved": "resolved", "removed": "discarded"}.get(item.state)
@@ -303,7 +303,7 @@ class ReviewDesk:
             if for_all is not None:
                 self.session.say_edition(draft, for_all, others)
             for item, fields in planned:
-                fields = {**fields, "state": "ready", "certain": PARTS, "question": item.question, "skipped": False, "edited": True, "for_all": ()}
+                fields = {**fields, "state": "ready", "certain": PARTS, "question": item.question, "edited": True, "for_all": ()}
                 answered = draft.change(item, **fields, quantity=1)
                 done.append(answered)
                 extra = answered.model_dump(exclude={"id", "order", "revision", "created_at", "changed_at", "position", *OF_ONE_SAVE})
@@ -478,26 +478,22 @@ class ReviewDesk:
             return self.session.confirm_copies([item.id for item in self._pending(item_ids, seen)], seen)
 
     def skip(self, item_id: str) -> ScanItem:
+        """Does nothing any more, for old scripts: the card stays open."""
         with self.session.lock:
-            (item,) = self._pending([item_id])
-            if item.skipped:
-                return item
-            with self.session.change(summary_of("Skipped", [item]), undo="review") as draft:
-                # A person decided: later pictures do not change it any more.
-                return draft.change(item, state="needs_review", asked=True, skipped=True, edited=True)
+            return self._pending([item_id])[0]
 
     def discard(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None) -> int:
         with self.session.lock:
             return self.session.remove([item.id for item in self._pending(item_ids, seen)], scope="review")
 
     def reopen(self, item_id: str) -> ScanItem:
-        """A skipped or discarded card is asked about again."""
+        """A discarded card is asked about again."""
         with self.session.lock:
             item = self.question(item_id)
-            if status_of(item) not in ("skipped", "discarded"):
-                raise SessionError("not_closed", "Only a skipped or discarded card can be opened again.")
+            if status_of(item) != "discarded":
+                raise SessionError("not_closed", "Only a discarded card can be opened again.")
             with self.session.change(summary_of("Opened again:", [item]), undo="review") as draft:
-                return draft.change(item, state="needs_review", skipped=False, asked=True, edited=True)
+                return draft.change(item, state="needs_review", asked=True, edited=True)
 
     def groups(self) -> List[Dict[str, Any]]:
         """Cards with the same question, the largest group first."""

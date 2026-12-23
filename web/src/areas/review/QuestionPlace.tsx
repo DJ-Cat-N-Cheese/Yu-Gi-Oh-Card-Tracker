@@ -17,6 +17,7 @@ interface PlaceProps {
   isAnswered: OneQuestionProps["isAnswered"];
   edition: EditionForAll;
   onDone: (ids: string[]) => void;
+  onNext: (() => void) | undefined;
   onDiscard: (items: readonly Question[], again?: boolean) => void;
   discarding: boolean;
 }
