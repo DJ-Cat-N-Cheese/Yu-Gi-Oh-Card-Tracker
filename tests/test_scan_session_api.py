@@ -16,7 +16,10 @@ from src.core.persistence import PersistenceManager
 from src.services import operations as operations_module
 from src.services import scanning
 from src.services.card_scans import CardScans
+from src.services.review_desk import ReviewDesk
+from src.services.review_queue import ReviewQueueService
 from src.services.scan_saving import ScanSaver
+from src.services.ygo_api import ygo_service
 from tests.scan_helpers import EngineError, Scanner, catalog, jpeg, seen, shows, value
 from tests.scan_saving_helpers import operations_for
 from tests.web_helpers import WEB, server  # noqa: F401
@@ -375,3 +378,40 @@ def test_the_collection_for_new_cards_keeps_its_place_under_a_new_name(app):
     assert scanning.scan_session.state.settings.collection == "main.json"
     scanning._collection_renamed("main.json", "new.json")
     assert scanning.scan_session.state.settings.collection == "new.json"
+
+
+OLD_GERMAN = {  # what the older scanner kept of a German card
+    "rarities compared with the English printing": {
+        "localized": {"language": "DE", "title_language": "DE", "physical_code": "AAA-DE001", "reference_code": "AAA-EN001"},
+        "finish": {"card_id": 1, "set_code": "AAA-DE001", "suggested": [], "printings": [
+            {"set_code": "AAA-DE001", "rarity": rarity, "image_id": 1, "variant_id": None} for rarity in ("Common", "Ultra Rare")]}},
+    "only the name was read": {"localized": {"language": "DE", "title_language": "DE"}, "signals": ["title"]},
+}
+
+
+@pytest.mark.parametrize("listed", [False, True])
+@pytest.mark.parametrize("kept", OLD_GERMAN.values(), ids=OLD_GERMAN)
+def test_an_old_question_whose_rarities_are_known_from_the_english_printing_can_be_answered(app, monkeypatch, kept, listed):
+    """``listed``: the catalog has the German printing by now, so saving the card must not add it."""
+    cards = catalog()
+    if listed:
+        cards["en"][0].card_sets.append(cards["en"][0].card_sets[1].model_copy(update={"set_code": "AAA-DE001", "variant_id": "german"}))
+    queue = ReviewQueueService(str(app.tmp / "review_queue.json"))
+    entry = queue.enqueue(card_id=1, name="Test Dragon", language="DE", field_confidences={"language": 1.0}, reason="ambiguous_rarity", raw_metadata={"hybrid": kept})
+    scanner = Scanner(app.tmp / "old", old_queue=lambda: queue)
+    desk = ReviewDesk(scanner.session, lambda: cards, lambda: queue)
+    monkeypatch.setattr(scanning, "scan_session", scanner.session)
+    monkeypatch.setattr(scanning, "review_desk", desk)
+    monkeypatch.setattr(ygo_service, "_cards_cache", cards)  # what the older rules ask
+    url = f"{API}/review/items/review-{entry.id}"
+    answer = app.client.get(url)
+    assert answer.status_code == 200, answer.text
+    choices = {choice["rarity"]: choice for choice in answer.json()["choices"] if choice["set_code"] == "AAA-DE001"}
+    if listed:
+        assert choices["Common"]["source"] in ("saved", "catalog")
+    else:
+        assert {rarity: choice["source"] for rarity, choice in choices.items()} == {"Common": "region", "Ultra Rare": "region"}
+    done = app.client.post(f"{url}/resolve", json={"choice_id": choices["Common"]["id"], "first_edition": False, "image_id": 1, "revision": answer.json()["revision"]})
+    assert done.status_code == 200, done.text
+    [item] = done.json()["items"]
+    assert (item["set_code"], item["rarity"], item["language"], item["new_printing"]) == ("AAA-DE001", "Common", "DE", not listed)

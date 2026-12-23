@@ -175,12 +175,21 @@ class ReviewDesk:
         rows = [row for row in review_options(entry, self._cards()) if concrete_rarity(row["rarity"])]
         if rows:
             best = recommended_index(entry, rows)
-            found = [Printing(row["card_id"], row["name"], code_of(row["set_code"]), row["rarity"], row["image_id"], row["variant_id"],
-                              row.get("set_name") or "", row.get("provenance") or "saved") for row in rows]
+            found = [self._sourced(Printing(row["card_id"], row["name"], code_of(row["set_code"]), row["rarity"], row["image_id"], row["variant_id"],
+                                            row.get("set_name") or "", row.get("provenance") or "saved")) for row in rows]
             return found[:MAX_CHOICES], found[best] if best is not None and best < MAX_CHOICES else None
         found = [Printing(c.card_id, c.name, code_of(c.set_code), c.rarity, c.image_id, c.variant_id, "", "saved")
                  for c in entry.candidates if c.card_id and c.set_code and concrete_rarity(c.rarity)]
         return found, found[0] if self.safe(entry) else None
+
+    def _sourced(self, printing: Printing) -> Printing:
+        """The older scanner calls a rarity of a German card that it only knows from the English printing a ``reference``. That is a
+        ``region``, unless the catalog has the German printing by now."""
+        if printing.source != "reference":
+            return printing
+        listed = any(p.set_code == printing.set_code and p.rarity.casefold() == printing.rarity.casefold() and (printing.image_id is None or p.image_id in (None, printing.image_id))
+                     for p in self.printings.of(printing.card_id))
+        return replace(printing, source="saved" if listed else "region")
 
     def offered(self, item: ScanItem, best: Optional[Printing]) -> Dict[str, Any]:
         """Language and edition to show first. ``complete``: the scanner has an answer for everything, so one press on
