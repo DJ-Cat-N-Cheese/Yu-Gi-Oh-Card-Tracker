@@ -1,0 +1,1 @@
+.changed{outline:0;gap:10px;display:grid}.changed:empty{display:none}.changed dl{gap:4px;margin:6px 0 0;display:grid}.changed dt{color:var(--mute)}.changed dd{max-height:7.5em;color:var(--ink);white-space:pre-line;overflow-wrap:anywhere;margin:0;overflow:auto}.changed dd small{color:var(--mute);display:block}

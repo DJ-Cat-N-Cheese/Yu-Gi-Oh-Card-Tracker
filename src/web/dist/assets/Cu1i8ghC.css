@@ -1,0 +1,1 @@
+.artworks{grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:10px;display:grid}.artworks button{cursor:pointer;background:0 0;border:0;border-radius:6px;padding:0}.artworks img{aspect-ratio:59/86;object-fit:cover;border-radius:5px;width:100%;display:block}.artworks [aria-pressed=true]{outline:3px solid var(--act);outline-offset:2px}

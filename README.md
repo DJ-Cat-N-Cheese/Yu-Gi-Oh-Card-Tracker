@@ -105,14 +105,6 @@ Run the application from the repository root so its relative data paths resolve 
 python main.py
 ```
 
-The pages are a separate build. If OpenYuGi says that the web app has not been built, install [Node.js](https://nodejs.org) 22.12 or newer and run once, and again after each update:
-
-```bash
-cd web
-npm ci --ignore-scripts
-npm run build
-```
-
 `--host`, `--port` (or `OPENYUGI_HOST`, `OPENYUGI_PORT`) change the address; the default is `0.0.0.0:8080`, reachable from your home network. `--no-browser` keeps the browser closed. OpenYuGi normally opens it by itself. Otherwise, visit <http://localhost:8080>, sign in with `admin` / `admin`, and choose your own password when OpenYuGi asks for it. Stop the server with `Ctrl+C` in the terminal. It first finishes changes that are still being saved, and says so in the log; a second `Ctrl+C` stops it at once and names what is lost. Services and containers end it by force after a time of their own (systemd 90 seconds, Docker 10 seconds); allow it more, with `TimeoutStopSec=300` or `docker run --stop-timeout 300`.
 
 ### Updating
@@ -124,12 +116,12 @@ git pull
 python -m pip install -r requirements.txt
 ```
 
-Build the pages again as above, and start OpenYuGi. Your data stays in `data/`; see [Backing up](#-backing-up).
+Then start it again. Your data stays in `data/`; see [Backing up](#-backing-up).
 
 ### Updating from a version before December 2026
 
 1. Stop OpenYuGi and **copy `data/` and `config.json`** to another disk. That is your way back.
-2. Get the new version, run `python -m pip install -r requirements.txt` again with Python 3.11, and build the pages as above. The ready-made builds for Windows and Linux have everything in them; on a Mac, run it from the source.
+2. Get the new version, and run `python -m pip install -r requirements.txt` again with Python 3.11. The ready-made builds for Windows and Linux have everything in them; on a Mac, run it from the source.
 3. Start it. Before anything is changed, OpenYuGi makes a backup in `data/backups/` by itself. With a few GB this takes minutes, and the pages open only afterwards; the console says so. Please do not stop it.
 
 - Everybody signs in once more. Collections, decks and API keys stay as they are. Your last choices are taken over, once; [Settings](docs/Settings.md#coming-from-a-version-before-the-web-app) lists which.
@@ -367,7 +359,7 @@ The web app needs [Node.js](https://nodejs.org) 22.12 or newer and has its own c
 | Command | What it does |
 | --- | --- |
 | `npm run types`, `npm run lint`, `npm test` | Types, rules for the code, unit tests |
-| `npm run build` | Builds the pages into `src/web/dist` and checks their size |
+| `npm run build` | Builds the pages into `src/web/dist` and checks their size. After a change to the pages, commit the result too, built with Node 22 |
 | `npm run e2e` | Browser tests against a server of their own with invented data |
 | `npm run e2e -- e2e/money --project=chromium-390` | Only one folder, in one browser and width |
 
@@ -381,7 +373,7 @@ Tests must isolate user data in temporary directories. Mock OpenCV, network requ
 
 ### Build a distributable application
 
-The repository's cross-platform workflows package OpenYuGi with PyInstaller. To make the same one-directory build locally, build the pages first (`npm run build`, see above), then:
+The repository's cross-platform workflows package OpenYuGi with PyInstaller. To make the same one-directory build locally, run:
 
 ```bash
 python -m pip install pyinstaller

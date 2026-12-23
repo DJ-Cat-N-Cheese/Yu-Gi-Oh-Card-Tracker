@@ -1,0 +1,1 @@
+.job{align-items:end;gap:var(--s3);grid-template-columns:1fr auto;display:grid}.job>:only-child,.job>[role=alert]{grid-column:1/-1}
