@@ -175,7 +175,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(read_only=True)
     async def catalog_list_sets(
-        query: Annotated[Optional[str], Field(description="Filter by set name or code")] = None,
+        query: Annotated[Optional[str], Field(description="Set name or code")] = None,
         limit: Annotated[int, Field(ge=1, le=1000)] = 50,
     ) -> Dict[str, Any]:
         """Known sets (code, name, release date)."""
@@ -184,7 +184,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(read_only=True)
     async def catalog_get_set(
-        set_code: Annotated[str, Field(description="Set code or prefix, e.g. LOB")],
+        set_code: Annotated[str, Field(description="Set code, e.g. LOB")],
         sealed: bool = False,
     ) -> Dict[str, Any]:
         """A set with its cards, or with `sealed` its sealed products and prices."""
@@ -538,8 +538,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
     async def collection_batch(
         collection: COLLECTION,
         operations: Annotated[List[Dict[str, Any]], Field(description=(
-            "Up to 10,000, each with op = add | set | remove | edit | move and that operation's "
-            "fields (edit: entry, changes, and copies for only a part of the stack); see info_describe_route('POST', '/collections/{filename}/batch')"))],
+            "Up to 10,000, op = add | set | remove | edit | move and its fields "
+            "(edit: entry, changes, copies for a part of the stack); see info_describe_route('POST', '/collections/{filename}/batch')"))],
         description: Annotated[Optional[str], Field(description="Shown in the undo list")] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
@@ -989,11 +989,11 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(read_only=True, needs=("GET", "/catalog/products", SEALED))
     async def sealed_find(
-        query: Annotated[str, Field(description="Words of the name, or a set code, e.g. 'phantom darkness booster box'")],
+        query: Annotated[str, Field(description="Words of the name, or a set code, e.g. 'phantom darkness box'")],
         type: Annotated[Optional[str], Field(description="One of those of sealed_create")] = None,
         limit: Annotated[int, Field(ge=1, le=200)] = 20,
     ) -> Dict[str, Any]:
-        """Find a sealed product in the lists of Cardmarket and TCGplayer, for sealed_create. `known_as`: it is in the own list already."""
+        """Find a sealed product in the lists of Cardmarket and TCGplayer, for sealed_create. `known_as`: already in the own list."""
         return (await call("GET", "/catalog/products", params={"q": query, "limit": limit, **({"type": type} if type else {})})).data
 
     @tool(needs=("POST", "/sealed/products", SEALED))

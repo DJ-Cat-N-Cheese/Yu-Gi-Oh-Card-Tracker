@@ -1,1 +1,0 @@
-import{Z as e,in as t}from"./CJk8s8eU.js";var n=t(),r={plain:`info`,good:`check`,warn:`warning`,bad:`warning`};function i({kind:t=`plain`,action:i,children:a}){return(0,n.jsxs)(`div`,{className:t===`plain`?`note`:`note note--${t}`,children:[(0,n.jsx)(e,{name:r[t]}),(0,n.jsx)(`div`,{children:a}),i]})}export{i as t};
