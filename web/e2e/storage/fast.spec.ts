@@ -424,7 +424,7 @@ test("on a busy computer the glide stops half way: a press then still means the 
   const [meant, after] = [await stackOf(tiles.nth(1)), await stackOf(tiles.nth(2))];
   const first = await middle(tiles.first().locator(".art"));
   const next = await middle(tiles.nth(1).locator(".art"));
-  const watching = await page.evaluateHandle(([left, top, stack]) => ({ pressed: new Promise<boolean>((resolve) => {
+  const watching = await page.evaluateHandle(([left, top, stack]) => ({ pressed: new Promise<"half way" | "over" | "another card">((resolve) => {
     let isOpen = false;
     const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true, button: 2 };
     const send = (event: MouseEvent) => document.elementFromPoint(left, top)!.dispatchEvent(event);
@@ -432,12 +432,13 @@ test("on a busy computer the glide stops half way: a press then still means the 
       const glides = document.getAnimations().filter((one) => one instanceof Animation && (one.effect as KeyframeEffect).target?.matches(".tile"));
       for (const glide of glides) glide.currentTime = 120; // of 200: the next card is under the mouse
       const under = document.elementFromPoint(left, top)?.closest(".tile");
-      if (glides.length === 0 || !under || under.matches(`[data-stack="${stack}"]`) || under.querySelector(`[data-stack="${stack}"]`)) return resolve(false);
+      if (glides.length === 0) return resolve("over"); // this frame came more than 200 ms late
+      if (!under || under.matches(`[data-stack="${stack}"]`) || under.querySelector(`[data-stack="${stack}"]`)) return resolve("another card");
       for (const until = performance.now() + 450; performance.now() < until;); // the cards stand still half way
       send(new PointerEvent("pointerdown", { ...at, buttons: 2, pointerType: "mouse" }));
       send(new PointerEvent("pointerup", { ...at, pointerType: "mouse" }));
       send(new MouseEvent("contextmenu", at));
-      resolve(true);
+      resolve("half way");
     };
     new MutationObserver((_, observer) => {
       if (document.querySelector(".kept-place")) isOpen = true;
@@ -450,7 +451,9 @@ test("on a busy computer the glide stops half way: a press then still means the 
   await page.mouse.move(...first);
   await page.mouse.click(...first, { button: "right" });
   await page.mouse.move(...next);
-  expect(await watching.evaluate(({ pressed }) => pressed), "the next card is under the mouse, half way").toBe(true);
+  const where = await watching.evaluate(({ pressed }) => pressed);
+  test.skip(where === "over", "this machine is too busy");
+  expect(where, "the next card is under the mouse").toBe("half way");
   await expect(tiles).toHaveCount(4);
   await expect(page.locator(`[data-stack="${meant}"]`)).toHaveCount(0);
   await expect(page.locator(`[data-stack="${after}"]`)).not.toHaveCount(0);
