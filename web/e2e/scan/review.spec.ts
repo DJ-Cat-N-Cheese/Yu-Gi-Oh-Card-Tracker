@@ -142,7 +142,9 @@ test("the same card again with an open edition: first whether it counts, then th
   await page.goto("/review");
   await expect(page.getByRole("button", { name: "Unlimited" })).toHaveCount(0);
   await page.getByRole("button", { name: "Yes, one more copy" }).click();
-  await page.getByRole("button", { name: "Unlimited" }).click();
+  const unlimited = page.getByRole("button", { name: "Unlimited" });
+  await expect(unlimited).not.toHaveAttribute("aria-busy", "true"); // the answer before is still being saved, and a press does nothing
+  await unlimited.click();
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
   expect(await items(page)).toMatchObject([{ state: "ready" }, { state: "ready", first_edition: false }]);
 });

@@ -103,6 +103,7 @@ export function useAddCopies(file: string) {
   const refused = useRef<Step[]>([]);
   const awaited = useRef(false); // "Undo last" waits for what is in the queue
   const change = useCollectionChange<Presses>({
+    countsOnTop: true,
     send: ({ file: filename, additions, text }, once) =>
       takeChange(take(api.POST("/api/v1/collections/{filename}/batch", {
         params: { path: { filename }, query: { response: "summary" } },
