@@ -467,6 +467,8 @@ class ScanSession:
             item_id = meta.item if event.item_id is None and meta.card and meta.began != "moved" else None
             if item_id is None or item_id in self._known:
                 return
+            if self._table is not None and self._table.guessed:     # another card lies there now, "moved" means that one
+                del self._tables[self._device]
         elif placed.closed or placed.away or placed.card is not None and not placed.guessed:
             return
         else:
@@ -531,6 +533,8 @@ class ScanSession:
     def _take_name(self, answer: Answer) -> Optional[Item]:
         """The name takes the place of the title that could not be read, by the usual rules: the artwork, or text and values of
         the usual reading, confirm the card, and so does its set code. Otherwise it is only shown, for a person to say yes."""
+        waiting = list(self._unread)
+        later = waiting[waiting.index(answer.item_id) + 1:] if answer.item_id in waiting else []
         unread, placed = self._unread.pop(answer.item_id, None), self._known.get(answer.item_id)
         if unread is None or placed is not None and (placed.done or placed.card is not None and not placed.guessed):
             return None                                 # settled meanwhile
@@ -542,7 +546,8 @@ class ScanSession:
         if placed is None:
             placed = self._known[answer.item_id] = _Placed(answer.item_id, self._key(meta), since=meta.at, pictures=1,
                                                            thumbnail=_thumbnail(seen.gray), laid=meta.began == "laid")
-            if self._table is unread.table:             # nothing was put down since
+            # Only if nothing was put down since, not even a card that could not be read either.
+            if self._table is unread.table and not any(self._unread[one].meta.device == meta.device for one in later):
                 self._table = placed
         before = placed.shown
         self._touched.add(placed.id)

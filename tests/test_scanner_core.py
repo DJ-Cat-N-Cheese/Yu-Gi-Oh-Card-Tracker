@@ -1379,6 +1379,23 @@ def test_a_late_name_goes_to_its_own_card_and_not_to_the_one_that_lies_there_now
     assert (item.id, item.name) == ("laid-1", "Lantern Keeper Ondra") and session._table is table and table.shown.name == "Clockwork Heron"
 
 
+@pytest.mark.parametrize("answered", ["before", "after"])
+def test_a_second_card_that_could_not_be_read_keeps_its_own_entry_when_moved(unknown, answered):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    if answered == "before":
+        session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    put(session, blank_picture(), "b", 2)
+    if answered == "after":
+        session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
+    for name in "cd":
+        put(session, photo(cards[10000002]), name, 3, began="moved", item="laid-2")
+    guess = session._known["laid-1"]
+    assert guess.guessed and guess.shown.name == "Lantern Keeper Ondra"
+    assert [one.shown.name for item_id, one in session._known.items() if item_id != "laid-1"] == ["Clockwork Heron"]
+
+
 def test_only_the_newest_pictures_wait_for_the_helper(unknown):
     session, _reader, _cards = unknown
     for number in range(1, 10):
