@@ -191,11 +191,18 @@ async function renamedElsewhere(page: Page, times: number, address = "/cards") {
     socket.onMessage((message) => server.send(message));
     server.onMessage((message) => (holds && String(message).includes('"renamed"') ? held.push(() => socket.send(message)) : socket.send(message)));
   });
+  // From the start: the page asks for the choice again whenever it likes, and a question on its way when the file gets its
+  // new name would have the right answer.
+  const before = (await (await page.request.get("/api/v1/preferences")).json()) as { collection: string };
+  expect(before.collection).toBe(old);
+  let [isRenamed, asked] = [false, 0];
+  await page.route("**/api/v1/preferences", (route) => (route.request().method() === "GET" && (!isRenamed || asked++ < times) ? route.fulfill({ json: before }) : route.continue()));
   await openSignedIn(page, address);
   await expect(open(page)).toHaveText(nameOf(old));
+  await page.waitForLoadState("networkidle"); // the next question for the choice is the one because of the list
   await watch(page);
   // The list is loaded because of something else, and answered when the file has its new name.
-  let [lists, asked, rename] = [0, 0, () => undefined as void];
+  let [lists, rename] = [0, () => undefined as void];
   const renamed = new Promise<void>((done) => (rename = done));
   await page.route("**/api/v1/collections", async (route) => {
     lists++;
@@ -204,11 +211,9 @@ async function renamedElsewhere(page: Page, times: number, address = "/cards") {
   });
   await makeCollection(page, "Something else");
   await expect.poll(() => lists).toBeGreaterThan(0);
-  const before = (await (await page.request.get("/api/v1/preferences")).json()) as { collection: string };
-  expect(before.collection).toBe(old);
   const now = nameOf(old).replace("Old", "New");
   await change(page, "POST", `${pathOf(old)}/rename`, { new_name: now });
-  await page.route("**/api/v1/preferences", (route) => (route.request().method() === "GET" && asked++ < times ? route.fulfill({ json: before }) : route.continue()));
+  isRenamed = true;
   rename();
   const news = async () => {
     await expect.poll(() => held.length).toBeGreaterThan(0);

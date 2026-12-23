@@ -269,6 +269,8 @@ test("the plus on a missing card leads to adding exactly this printing", async (
   await page.goto(`/sets/${other}`);
   await wall(page).filter({ hasText: second.set_code }).getByRole("link", { name: /^Add / }).click();
   const form = page.getByRole("dialog", { name: "Add copy" });
+  // GitHub's WebKit stands still for many seconds while it draws a whole set, also before it goes to the next page.
+  await expect(form).toBeVisible({ timeout: 45_000 });
   await expect(form.getByLabel("Printing").locator("option:checked")).toContainText(`${second.set_code}, ${second.rarity}`);
   await expect(form.getByLabel("Collection")).toBeVisible();
   await form.getByRole("button", { name: "Add", exact: true }).click();

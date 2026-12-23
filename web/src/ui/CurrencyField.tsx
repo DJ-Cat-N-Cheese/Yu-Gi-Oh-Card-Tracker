@@ -1,6 +1,6 @@
 import "./CurrencyField.css";
 
-import { useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 import { CURRENCIES, type KnownRate, readRate } from "../data/currency";
 import { Button } from "./Button";
@@ -38,6 +38,14 @@ export function RateField({ currency, amount, was, known, onUse, error, hint, ..
 } & Omit<InputProps, "label" | "value">) {
   const reading = readRate(input.value, currency, amount, known, was);
   const place = useRef<HTMLDivElement>(null);
+  // The known rate can come when somebody is already in the field: then what is typed next takes its place, and does not
+  // stand behind it (12 and 12.5 were 1212.5).
+  const control = useRef<HTMLInputElement>(null);
+  const typed = useRef(input.value);
+  useLayoutEffect(() => {
+    if (input.value !== typed.current && control.current === document.activeElement) control.current?.select();
+    typed.current = input.value;
+  }, [input.value]);
   useInSight(place, reading?.doubt, { only: ".dialog" }); // not under the bar of the window while somebody types
   return (
     <div className="rate" ref={place}>
@@ -45,7 +53,15 @@ export function RateField({ currency, amount, was, known, onUse, error, hint, ..
         label={`${currency} for 1 €`} hint={hint} error={error}
         answer={reading && (reading.doubt ? <span className="rate-doubt"><Icon name="warning" /><span>{reading.doubt}</span></span> : reading.result)}
       >
-        {(control) => <input type="text" inputMode="decimal" autoComplete="off" {...input} {...control} />}
+        {(props) => (
+          <input
+            type="text" inputMode="decimal" autoComplete="off" {...input} {...props} ref={control}
+            onChange={(event) => {
+              typed.current = event.target.value;
+              input.onChange?.(event);
+            }}
+          />
+        )}
       </Field>
       {reading?.doubt && !error && known && onUse && <Button small onClick={onUse}>Use {known.per_eur}</Button>}
     </div>
