@@ -121,6 +121,26 @@ test("the name stays after a reload; from a link alone it is the list the page b
   await expect(page).toHaveURL(/\/storage\/Blue$/);
 });
 
+test("a window closed with the browser's back does not make the page forget where it came from", async ({ page }) => {
+  await ownCollection(page, "Way of a window", [WIZARD]);
+  await openSignedIn(page, "/sets/DS18");
+  await expect(tiles(page).first()).toBeVisible();
+  const set = (await page.locator("#content h1").textContent())!;
+  await tiles(page).first().locator(".tile-open").click();
+  for (let time = 0; time < 2; time++) {
+    await page.getByRole("button", { name: "Add copy" }).click();
+    const window = page.getByRole("dialog", { name: "Add copy" });
+    await expect(window).toBeVisible();
+    await page.goBack();
+    await expect(window).toBeHidden();
+    await expect(page).toHaveURL(/\/cards\/\d+/);
+    await expect(back(page, set)).toBeVisible();
+  }
+  await page.getByRole("tab", { name: /^Card text/ }).click();
+  await back(page, set).click();
+  await expect(page).toHaveURL(/\/sets\/DS18$/);
+});
+
 test("a deck, the history and a purchase are named and found again too", async ({ page }) => {
   const folder = await ownDecks(page, ["Lantern"]);
   const seller = ownName("Way of a purchase");

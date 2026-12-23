@@ -37,7 +37,15 @@ function keep(next: (Seen | null)[]): void {
   }
 }
 
-const placeNow = (): number => (window.history.state as { idx?: number } | null)?.idx ?? 0;
+let lastPlace = 0;
+/**
+ * The place of the page that is shown, or undefined while the browser stands on another one: for a moment after a back
+ * that only closed a window, and while the page before is still loading.
+ */
+function placeOf(key: string): number | undefined {
+  const state = window.history.state as { idx?: number; key?: string } | null;
+  return (state?.key ?? "default") === key ? (state?.idx ?? 0) : undefined;
+}
 
 export interface WayBack {
   /** What that page is called. */
@@ -56,8 +64,7 @@ export function stepsBack(pages: readonly (Seen | null | undefined)[], at: numbe
   return undefined;
 }
 
-function wayTo(navigate: NavigateFunction, here: Here, path: string): WayBack | undefined {
-  const at = placeNow();
+function wayTo(navigate: NavigateFunction, here: Here, path: string, at: number): WayBack | undefined {
   const steps = stepsBack(seen, at, path);
   if (steps !== undefined) {
     const { title, to } = seen[at - steps]!;
@@ -78,12 +85,15 @@ export function useWayBack(here: Here): WayBack | undefined {
   const type = useNavigationType();
   const navigate = useNavigate();
   usePageTitle(); // a page can learn its name later than it opens
-  const at = placeNow();
+  const place = placeOf(key);
+  const at = place ?? lastPlace;
   const known = seen[at]?.path === pathname && (type !== "PUSH" || seen[at].key === key) ? seen[at] : undefined;
   const before = seen[at - 1];
   // A filter that is set later is no such question: then nothing may move.
   const asked = known?.asked ?? (type === "PUSH" && (before?.path === pathname ? before.asked : search !== ""));
   useLayoutEffect(() => {
+    if (place === undefined) return;
+    lastPlace = place;
     const now = { key, path: pathname, to: pathname + search, title: pageTitleNow() ?? known?.title ?? here.page?.label ?? "", asked };
     if (known && known.key === key && known.to === now.to && known.title === now.title) return;
     const next = type === "PUSH" ? seen.slice(0, at) : [...seen];
@@ -91,5 +101,5 @@ export function useWayBack(here: Here): WayBack | undefined {
     next[at] = now;
     keep(next);
   });
-  return here.page && (here.page.to !== pathname || asked) ? wayTo(navigate, here, pathname) : undefined;
+  return here.page && (here.page.to !== pathname || asked) ? wayTo(navigate, here, pathname, at) : undefined;
 }
