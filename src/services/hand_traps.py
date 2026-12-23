@@ -20,6 +20,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 # Card id -> whether it is a hand trap, and why its text does not say so.
 EXCEPTIONS: Dict[int, Tuple[bool, str]] = {
+    53318263: (True, "Bahalutiya, the Grand Radiance: comes in the opponent's turn and replaces their hand, told in two far apart sentences"),
+    99307040: (True, "Horus the Black Flame Deity: answers a card leaving the field and clears the field when it arrives"),
+    97795930: (False, "Phantasm Spiral Assault: only helps an own monster to win the Duel; the opponent is named only as its target"),
     50078320: (True, "Engraver of the Mark: replaces the name the opponent declared, which the text tells only in the next sentence"),
     44330098: (True, "Gorz the Emissary of Darkness: only summons itself, but it answers damage and pays it back"),
     43534808: (True, "Token Collector: only summons itself, and its next effect destroys the Tokens; no word about the opponent"),
@@ -50,6 +53,7 @@ OTHERS = r"(?!(?:[^.;:●,]|,(?! (?:and|then|also)\b)){0,70}?(?:\byou control|\b
 STOPS = re.compile(
     r"\bnegate|\bneither player|\bcards cannot be|\bany card sent|\bend (?:the|this) battle phase|\bcannot attack|\battacking monster"
     r"|\btakes? no [^.;]{0,20}damage|\bdamage you (?:would )?take\b[^.;]{0,60}(?:halved|\b0\b)|\bdamage to you 0\b|\bnow targets the new target"
+    r"|\bplace \d [^.;:]{0,40}from the field on"
     r"|\bmonsters? (?:currently )?(?:on the field )?loses? (?:\d+ )?atk\b|\bmake the atk of 1 monster on the field 0\b"
     r"|\b(?:destroy|banish|return|shuffle|change|take control of) " + OTHERS + r"(?:up to )?(?:\d|all|any|as many|that|those)\b"
     r"|\btarget " + OTHERS + r"[^.;:]{0,60} (?:on the field|your opponent controls)[^.;:]{0,20}; "
@@ -65,7 +69,7 @@ OWN_TARGET = re.compile(r"\btarget (?:1|that|up to)[^.;]{0,60}\byou control\b|\b
 FOLLOWS = re.compile(r"(?:if|when) (?:it is |you do|this card is )?(?:special )?summoned this way|this is a quick effect|the equipped monster")
 CHOICE = re.compile(r"\b(?:these|this|the appropriate|the following) effects?\b")
 FLOODGATE = re.compile(r"your opponent cannot (?!target|attack|activate)|neither player can")
-STANDING = re.compile(r"if this card is (?:normal or )?special summoned: ")
+STANDING = re.compile(r"if this card is (?:normal or )?special summoned(?: from the hand)?: ")
 
 
 def is_hand_trap(card: Optional[Any]) -> bool:

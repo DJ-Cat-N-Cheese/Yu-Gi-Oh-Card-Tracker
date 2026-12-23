@@ -31,6 +31,10 @@ HAND_TRAPS = {
     "only in its own deck": "When your opponent activates a card or effect, while you control a \"Bird\" monster (Quick Effect): You can discard this card; negate the activation.",
     "destroys when it arrives": "If your opponent activates a monster effect on the field: You can Special Summon this card from your hand. "
                                 "If this card is Special Summoned: You can target 1 monster your opponent controls; destroy it.",
+    "stops something when it arrives from the hand": "If your opponent Special Summons a monster(s): You can Special Summon this card from your hand. "
+                                                    "If this card is Special Summoned from the hand: You can negate the effects of 1 monster your opponent controls.",
+    "puts a card away": "If a face-up monster(s) you control is destroyed by an opponent's card effect: You can Special Summon this card from your hand, "
+                        "then you can place 1 Spell/Trap from the field on top of the Deck.",
     "destroys and then builds": "When your opponent activates a monster effect (Quick Effect): You can reveal this card in your hand; destroy that monster, "
                                 "and if you do, Special Summon 1 monster from your hand.",
     "destroys as many as it summoned": "During the turn a card(s) was destroyed (Quick Effect): You can reveal this card in your hand; Special Summon up to 3 monsters "
