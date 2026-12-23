@@ -329,17 +329,25 @@ test("a set without a picture shows its rarest cards, and the import by link is 
   await expect(byLink).toBeHidden();
 });
 
-test("a picture that came too late shows without a reload", async ({ page }) => {
-  const { code } = await start(page);
-  await page.clock.install();
-  let here = false;
-  await page.route(`**/media/sets/${code}*`, (route) => here
-    ? route.fulfill({ contentType: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='400'/>" })
-    : route.fulfill({ status: 404, body: "" }));
-  await page.goto("/sets");
-  const cover = tile(page, nameOf(code));
-  await expect(cover.locator(".sets-plain")).toBeVisible();
-  here = true;
-  await page.clock.runFor(70_000);
-  await expect(cover.locator(`.sets-cover > img`)).toBeVisible();
-});
+for (const place of ["wall", "page"] as const) {
+  test(`a picture that came too late shows without a reload: ${place}`, async ({ page }) => {
+    const { code } = await start(page);
+    await page.clock.install();
+    let here = false, asked = 0;
+    await page.route(`**/media/sets/${code}*`, (route) => {
+      asked += 1;
+      return here
+        ? route.fulfill({ contentType: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='400'/>" })
+        : route.fulfill({ status: 404, body: "" });
+    });
+    await page.goto(place === "wall" ? "/sets" : `/sets/${code}`);
+    const cover = place === "wall" ? tile(page, nameOf(code)) : page.getByRole("main");
+    await expect(cover.locator(".sets-plain")).toBeVisible();
+    const before = asked;
+    await page.clock.runFor(5000);
+    expect(asked).toBe(before);
+    here = true;
+    await page.clock.runFor(4000);
+    await expect(cover.locator(".sets-cover > img")).toBeVisible();
+  });
+}

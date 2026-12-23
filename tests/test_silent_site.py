@@ -28,6 +28,7 @@ class Site:
 
     async def __aexit__(self, *_):
         self.speaks.set()
+        media.missing_pictures._later.clear()
         await asyncio.gather(*media.missing_pictures._running.values(), return_exceptions=True)
         self.server.close()
 
@@ -87,7 +88,10 @@ async def test_a_silent_site_holds_no_page_and_its_pictures_come_later(folders, 
 
         site.speaks.set()
         await asyncio.gather(*media.missing_pictures._running.values())
-        assert await shown("A1") and await shown("B1")  # it speaks again, so the others are asked for at once
+        while media.missing_pictures._running:  # it speaks again: what was wanted meanwhile comes too, up to a limit
+            await asyncio.gather(*media.missing_pictures._running.values())
+        assert len(site.asked) == len(set(site.asked)) == 6 + media.MOST_LATER
+        assert await shown("A1") and await shown("B1") and len(site.asked) == 6 + media.MOST_LATER
 
 
 @pytest.mark.asyncio
@@ -152,3 +156,59 @@ async def test_cards_flags_and_the_card_back_wait_no_longer_either(folders, monk
     (folders / "images_dir" / "7.jpg").write_bytes(JPEG)
     assert (await media.card_picture(request, 7, None, "normal")).status_code == 200
     never.set()
+
+
+@pytest.mark.asyncio
+async def test_slow_pictures_are_all_there_when_the_page_asks_again(folders, monkeypatch):
+    """20 tiles, six connections, a bit slower than the page waits: before, the last one came after 4 rounds."""
+    monkeypatch.setattr(media, "PATIENCE_SECONDS", 0.25)
+    fetcher, now, most = media.MissingPictures(), [], []
+
+    async def slow():
+        now.append(1)
+        most.append(len(now))
+        await asyncio.sleep(0.3)
+        now.pop()
+        return "path"
+
+    connections = asyncio.Semaphore(6)
+
+    async def tile(number):
+        async with connections:
+            return await fetcher.fetch(str(number), slow, "https://a.test/1")
+
+    assert set(await asyncio.gather(*(tile(n) for n in range(20)))) == {None}
+    while fetcher._running:
+        await asyncio.gather(*fetcher._running.values())
+    assert len(most) == 20 and max(most) == 6
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["set", "card", "flag", "back"])
+async def test_no_answer_at_all_is_forgotten_after_a_minute_and_a_no_after_ten(folders, monkeypatch, kind):
+    from src.services import image_manager as pictures
+
+    async with Site() as site:
+        gone = site.address  # nobody listens there any more
+    monkeypatch.setattr(pictures, "FLAG", gone + "/{}.png")
+    monkeypatch.setattr(type(image_manager), "card_back_path", str(folders / "back.jpg"))
+
+    async def back(_address):
+        async with aiohttp.ClientSession() as session:
+            try:
+                await session.get(gone)
+            except aiohttp.ClientError as error:
+                raise remote_picture.PictureNotFetched("No picture") from error
+
+    monkeypatch.setattr(remote_picture, "fetch_picture", back)
+    download = {"set": lambda: image_manager.ensure_set_image("AAA", gone + "/a.png"), "card": lambda: image_manager.ensure_image(7, gone + "/7.jpg"),
+                "flag": lambda: image_manager.ensure_flag_image("de"), "back": image_manager.ensure_card_back}[kind]
+    fetcher = media.MissingPictures()
+    assert await fetcher.fetch("a", download, gone) is None
+    assert 50 < fetcher._failed["a"] - time.monotonic() <= media.SILENCE_SECONDS
+
+    async def no():
+        return None
+
+    assert await fetcher.fetch("b", no, "https://b.test") is None
+    assert fetcher._failed["b"] - time.monotonic() > 500

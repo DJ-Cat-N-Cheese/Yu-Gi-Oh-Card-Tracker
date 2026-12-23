@@ -2,6 +2,7 @@ import os
 import aiohttp
 import asyncio
 from src.services.async_utils import io_bound
+from src.services.image_sync import note_error
 from src.services.sources import app_user_agent
 import logging
 from typing import Dict, List, Optional, Callable
@@ -94,6 +95,7 @@ class ImageManager:
                         return None
         except Exception as e:
             self.logger.error(f"Error downloading set image {set_code}: {e}")
+            note_error(e)
             return None
 
     def get_local_path(self, card_id: int, high_res: bool = False) -> str:
@@ -170,6 +172,7 @@ class ImageManager:
             await io_bound(write_atomic, path, picture)
         except (ValueError, OSError) as error:
             self.logger.warning("The card back could not be fetched: %s", error)
+            note_error(error)
             return None
         return path
 
@@ -216,6 +219,7 @@ class ImageManager:
                         return None
         except Exception as e:
             self.logger.error(f"Error downloading flag {country_code}: {e}")
+            note_error(e)
             return None
 
 # Global instance

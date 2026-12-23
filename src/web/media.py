@@ -26,7 +26,7 @@ from starlette.staticfiles import StaticFiles
 
 from src.api.auth import require_scope
 from src.api.common import not_found
-from src.services import set_pictures, storage
+from src.services import image_sync, set_pictures, storage
 from src.services.async_utils import io_bound
 from src.services.image_manager import CARD_BACK, FLAG, image_manager
 from src.services.ygo_api import ygo_service
@@ -40,6 +40,7 @@ RETRY_AFTER_SECONDS = 600  # a picture that could not be fetched is not asked fo
 PATIENCE_SECONDS = 2.5  # a page waits this long for a picture that is not here yet; the download goes on without it
 SILENCE_SECONDS = 60  # so long nobody waits for a site that did not answer, and it is asked for nothing new
 MAX_REMEMBERED_FAILURES = 10_000
+MOST_LATER = 50  # pictures by site that are loaded once it answers again
 STORAGE_SUFFIXES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
                     ".webp": "image/webp"}
 
@@ -52,6 +53,7 @@ class MissingPictures:
         self._failed: Dict[str, float] = {}  # until when
         self._silent: Dict[str, float] = {}  # by site: until when
         self._answered: Dict[str, float] = {}  # by site: when the last picture arrived
+        self._later: Dict[str, Dict[str, Callable[[], Awaitable[Optional[str]]]]] = {}  # by site: wanted while it was silent
 
     def failed(self, key: str) -> bool:
         return time.monotonic() < self._failed.get(key, 0.0)
@@ -65,34 +67,61 @@ class MissingPictures:
                     patient: bool = False) -> Optional[str]:
         """``url``: where the picture is; its site counts. ``patient``: for work in the background, that holds no page."""
         site, began = urlsplit(url).hostname or "", time.monotonic()
-        if self.failed(key) or not patient and began < self._silent.get(site, 0.0):
+        if self.failed(key):
             return None
         task = self._running.get(key)
+        if not patient and began < self._silent.get(site, 0.0):
+            later = self._later.setdefault(site, {})
+            if task is None and len(later) < MOST_LATER:
+                later[key] = download
+            return None
         if task is None:
-            task = self._running[key] = asyncio.create_task(self._run(key, site, download))
+            task = self._start(key, site, download)
         # A browser that scrolls on and drops its request must not stop the download for others.
         if patient:
             return await asyncio.shield(task)
         done, _ = await asyncio.wait({task}, timeout=PATIENCE_SECONDS)
         if done:
             return task.result()
-        if self._answered.get(site, 0.0) < began:  # one large picture does not make a site silent
-            self._silent[site] = time.monotonic() + SILENCE_SECONDS
+        self._note_silence(site, began)
         return None
 
+    def _note_silence(self, site: str, began: float) -> None:
+        if self._answered.get(site, 0.0) < began:  # one large picture does not make a site silent
+            self._silent[site] = time.monotonic() + SILENCE_SECONDS
+
+    def _start(self, key: str, site: str, download: Callable[[], Awaitable[Optional[str]]]) -> "asyncio.Task[Optional[str]]":
+        self._later.get(site, {}).pop(key, None)
+        task = self._running[key] = asyncio.create_task(self._run(key, site, download))
+        return task
+
+    def _go_on(self, site: str) -> None:
+        """One download that has ended starts one that was wanted meanwhile, so there are never more at once than pages asked for."""
+        later = self._later.get(site, {})
+        while later and time.monotonic() >= self._silent.get(site, 0.0):
+            key, download = next(iter(later.items()))
+            del later[key]
+            if key not in self._running and not self.failed(key):
+                self._start(key, site, download)
+                return
+
     async def _run(self, key: str, site: str, download: Callable[[], Awaitable[Optional[str]]]) -> Optional[str]:
-        began = time.monotonic()
+        began, no_answer = time.monotonic(), []  # filled by ``image_sync.note_error``
+        image_sync.unanswered.set(no_answer)  # this task has a context of its own
         try:
             path = await download()
         finally:
             self._running.pop(key, None)
-        ended = time.monotonic()
-        if path is None:  # where no answer came it may only be the connection
-            self.note_failure(key, RETRY_AFTER_SECONDS if ended - began < PATIENCE_SECONDS else SILENCE_SECONDS)
-        else:
-            self._answered[site] = ended
+        if path is not None:
+            self._answered[site] = time.monotonic()
             self._failed.pop(key, None)
             self._silent.pop(site, None)
+        elif no_answer:  # it may only be the connection
+            self.note_failure(key, SILENCE_SECONDS)
+            self._note_silence(site, began)
+        else:
+            self.note_failure(key)
+        self._go_on(site)
         return path
 
     def forget_failures(self) -> None:

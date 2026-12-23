@@ -4,6 +4,7 @@ import { cardPicture } from "../../data/addresses";
 import { type Limits, limitWord } from "../../data/banLists";
 import { Button, IconButton } from "../../ui/Button";
 import { BoardArea, BoardCard } from "../../ui/dnd/Board";
+import { useFailedPictures } from "../../ui/failedPicture";
 import { Icon } from "../../ui/Icon";
 import { Segmented } from "../../ui/Segmented";
 import { useSharpPicture } from "../../ui/sharpPicture";
@@ -220,11 +221,14 @@ const Owned = ({ count, missing }: { count: number; missing: number }) => <span 
 /** The picture, and under it the name for as long as there is none. */
 export function CardPicture({ passcode, name, large = false }: { passcode: number; name: string; large?: boolean }) {
   const image = useRef<HTMLImageElement>(null);
-  const address = useSharpPicture(cardPicture(passcode), image);
+  const [failed, fail] = useFailedPictures();
+  const base = cardPicture(passcode, large ? "large" : "normal");
+  const shown = !failed.has(base);
+  const address = useSharpPicture(shown && !large ? base : undefined, image);
   return (
     <span className="decks-picture">
       <span aria-hidden="true">{name}</span>
-      <img key={passcode} ref={image} src={large ? cardPicture(passcode, "large") : address} alt="" loading="lazy" decoding="async" draggable={false} onError={(event) => { event.currentTarget.hidden = true; }} />
+      {shown && <img key={passcode} ref={image} src={large ? base : address} alt="" loading="lazy" decoding="async" draggable={false} onError={() => fail(base)} />}
     </span>
   );
 }
