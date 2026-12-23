@@ -88,11 +88,15 @@ async def shown_path(ref: str, once: Callable[[str, Callable[[], Awaitable[Optio
         return path if catalog_sets.SEPARATOR not in ref and await io_bound(os.path.isfile, path) else None
     if len(_viewed) < 5000:
         _viewed.add(_key(one))
-    path = await io_bound(_stored_path, one)
-    if path is None:
+    found = await _own(one, once)
+    if found is None:
         main = choice.main_of(one, await ygo_service.get_all_sets_info())
-        if main:
-            one, path = main, await io_bound(_stored_path, main)
+        found = await _own(main, once) if main else None
+    return found
+
+
+async def _own(one: Mapping[str, Any], once: Callable[..., Awaitable[Optional[str]]]) -> Optional[str]:
+    path = await io_bound(_stored_path, one)
     if path is None and _is_main(one) and one.get("image"):
         path = await once(f"set/{_key(one)}", lambda: image_manager.ensure_set_image(_key(one), one["image"]))
     return path

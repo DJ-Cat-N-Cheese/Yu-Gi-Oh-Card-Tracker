@@ -12,7 +12,7 @@ import re
 from typing import Any, Iterable, List, Mapping, Optional, Tuple
 from urllib.parse import quote
 
-from src.services.catalog_sets import belongs_to
+from src.services.catalog_sets import belongs_to, name_key, stem
 
 FILES = "https://img.yugipedia.com"
 LITERAL = "',()*;:@&=+$-_.~"  # what stays as it is in these addresses
@@ -30,6 +30,8 @@ OTHER = re.compile(r"(?<![A-Z])(JP|JA|KR|DE|FR|IT|ES|SP|PT|TC|SC|AS|FC|LA)(?![A-
 SIGN = re.compile(r"logo|poster|sneak|symbol|backing|banner|onlinead|\bback\b|\bad\b", re.I)
 # What stands in articles for any reason, but not for the set.
 NOT_IT = re.compile(r"^(Yu-Gi-Oh! (TCG|OCG|Trading)|Yugioh logo|Zexal|Asian|Flag|Yugipedia|Ambox|Icon)|\.(svg|gif|ogg|pdf)$", re.I)
+# How the name of a set goes on that is only another way to get the same one.
+PART = re.compile(r"[\s:,(-]*(sneak peek|premiere|launch event|special (edition|set)|(super|deluxe|advance) edition|mega pack|plus$|por\))")
 KINDS = ("booster", "box", "tin", "deck", "promo")
 
 
@@ -60,7 +62,9 @@ def address(name: str) -> str:
 
 
 def main_of(one: Mapping[str, Any], sets: Iterable[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
-    """The set whose name this one's begins with: "Alpha Set" for "Alpha Set Sneak Peek Participation Card"."""
+    """The set whose product stands for this one: "Alpha Set" for "Alpha Set Sneak Peek Participation Card". Under a code of
+    its own a name that only goes on, like "Alpha Set 2", is a product of its own."""
     name = one.get("name") or ""
-    found = [other for other in sets if len(other.get("name") or "") < len(name) and belongs_to(name, other["name"])]
+    found = [other for other in sets if len(other.get("name") or "") < len(name) and belongs_to(name, other["name"])
+             and (other.get("code") == one.get("code") or PART.match(name_key(name)[len(stem(other["name"])):]))]
     return max(found, key=lambda other: (len(other["name"]), other.get("primary", True)), default=None)

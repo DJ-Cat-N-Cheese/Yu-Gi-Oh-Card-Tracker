@@ -433,6 +433,16 @@ def test_which_file_shows_a_set(first, others, products, signs):
     assert choice.files_of(page) == (products, signs)
 
 
+@pytest.mark.parametrize("name, code, main", [
+    ("Alpha Set Sneak Peek Participation Card", "SP1", "Alpha Set"), ("Alpha Set: Special Edition", "ALP", "Alpha Set"), ("Alpha Set 2", "AL2", None),
+    ("Alpha Set 2: Special Edition", "AL2", "Alpha Set 2"), ("Alpha Set 3: Special Edition", "AL3", None), ("Alpha Set: Gamma", "GAM", None),
+    ("Alpha Set Mega Pack", "MP1", "Alpha Set"), ("Alpha Set (POR)", "ALP", "Alpha Set"), ("Beta Pack 7 (POR)", "BP7", "Beta Pack 7"), ("Alpha Set Wave 2", "ALP", "Alpha Set")])
+def test_which_set_stands_for_another(name, code, main):
+    sets = [{"name": "Alpha Set", "code": "ALP"}, {"name": "Beta Pack 7", "code": "BP7"}, *([{"name": "Alpha Set 2", "code": "AL2"}] if code == "AL2" and main else [])]
+    found = choice.main_of({"name": name, "code": code}, sets)
+    assert (found and found["name"]) == main
+
+
 def test_the_address_of_a_file():
     assert choice.address("DUDE-DeckEN.png") == "https://img.yugipedia.com/5/50/DUDE-DeckEN.png"
     assert choice.address("Yu-Gi-Oh! Double Pack.jpg") == "https://img.yugipedia.com/c/cf/Yu-Gi-Oh%21_Double_Pack.jpg"
