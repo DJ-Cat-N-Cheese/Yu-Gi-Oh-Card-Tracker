@@ -54219,6 +54219,36 @@
         ],
         "title": "OfSide"
       },
+      "OfferOut": {
+        "properties": {
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "EUR"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "date"
+        ],
+        "title": "OfferOut"
+      },
       "OfflinePictures": {
         "properties": {
           "pictures": {
@@ -60409,6 +60439,17 @@
                 "type": "null"
               }
             ]
+          },
+          "offer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OfferOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The cheapest offer of one copy, only where no price is known. To show, not to count: it is in no sum"
           }
         },
         "type": "object",

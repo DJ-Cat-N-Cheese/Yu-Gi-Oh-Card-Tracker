@@ -147,6 +147,16 @@ def of_set(shown: ShownPrices, set_id: str) -> Optional[List[SetProduct]]:
     return found
 
 
+def offers(shown: ShownPrices, rows: Iterable[Stock]) -> Dict[str, Shown]:
+    """The cheapest offer for each own product without a price, as the page of its set shows it. It is no value and part of no sum."""
+    without = [row.product for row in rows if row.price is not None and row.price.amount is None]
+    if not without or shown.book is None:
+        return {}
+    table = shown.table({})
+    found = {one.id: table.of_sealed(shown.book.sealed_number(one.id)) for one in without}
+    return {ref: offer for ref, offer in found.items() if offer.state == "offer_only" and offer.cents is not None}
+
+
 class ShopProducts:
     """The lists of this installation, read once until one of them changes."""
 

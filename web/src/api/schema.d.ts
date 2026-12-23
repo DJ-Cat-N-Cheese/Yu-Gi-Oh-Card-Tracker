@@ -15221,6 +15221,18 @@ export interface components {
              */
             player: "p1" | "p2";
         };
+        /** OfferOut */
+        OfferOut: {
+            /** Amount */
+            amount: string;
+            /**
+             * Currency
+             * @default EUR
+             */
+            currency: string;
+            /** Date */
+            date: string | null;
+        };
         /** OfflinePictures */
         OfflinePictures: {
             /**
@@ -17399,6 +17411,8 @@ export interface components {
             missing: string[];
             stock: components["schemas"]["StockOut"];
             price: components["schemas"]["PriceOut"] | null;
+            /** @description The cheapest offer of one copy, only where no price is known. To show, not to count: it is in no sum */
+            offer?: components["schemas"]["OfferOut"] | null;
         };
         /** ProductPatch */
         ProductPatch: {

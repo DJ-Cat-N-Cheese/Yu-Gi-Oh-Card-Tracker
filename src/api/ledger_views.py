@@ -21,6 +21,7 @@ from src.services.sealed.items import named, only_number
 from src.services.sealed.matching import Suggestion
 from src.services.sealed.openings import AssignResult, OpeningView
 from src.services.sealed.products import FixedCard, SealedProduct, Stock, revision_of
+from src.services.shown_price import Shown
 
 
 def eur(minor: Optional[int]) -> Optional[str]:
@@ -284,16 +285,23 @@ class StockOut(BaseModel):
     lots: List[LotOut]
 
 
+class OfferOut(BaseModel):
+    amount: str
+    currency: str = BASE_CURRENCY
+    date: Optional[str]
+
+
 class ProductOut(BaseModel):
     product: SealedProduct
     revision: str  # send it back with a change, so that nobody else's is overwritten
     missing: List[str]  # contents that must be entered before a copy can be opened
     stock: StockOut
     price: Optional[PriceOut]
+    offer: Optional[OfferOut] = Field(None, description="The cheapest offer of one copy, only where no price is known. To show, not to count: it is in no sum")
 
     @classmethod
-    def of(cls, row: Stock) -> "ProductOut":
-        return cls(product=row.product, revision=revision_of(row.product), missing=row.product.missing_values(), price=PriceOut.of(row.price),
+    def of(cls, row: Stock, offer: Optional[Shown] = None) -> "ProductOut":
+        return cls(offer=OfferOut(amount=eur(offer.cents), date=offer.date) if offer else None, product=row.product, revision=revision_of(row.product), missing=row.product.missing_values(), price=PriceOut.of(row.price),
                    stock=StockOut(sealed=row.sealed, expected=row.expected, opening=row.opening, opened=row.opened, sold=row.sold,
                                   gone=row.gone, known_cost=eur(row.known_cost),
                                   unknown_cost_copies=row.unknown_cost_copies,

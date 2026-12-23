@@ -158,6 +158,32 @@ def test_a_closed_product_has_the_collected_price_of_its_number(world, quotes, t
     assert quotes.quote(other.item(), DAY).amount == 1200
 
 
+def test_a_mere_offer_is_shown_like_on_the_page_of_the_set_but_counts_nowhere(world, shown, quotes, today, tmp_path, monkeypatch):  # noqa: F811
+    from src.api import routes_sealed
+    from src.services.sealed import shop_products
+
+    run(world)
+    products = ProductService(LedgerService(str(tmp_path / "ledger.jsonl")))
+    tin = products.create(ProductInput(name="Mine", type="tin", external_ids={"cardmarket": "9003"})).result["id"]
+    products.add_stock(tin, 2, "2026-12-01", total="4.00")
+    world.book.sealed_number = lambda key: 9003 if key == tin else int(key.removeprefix("cm-"))
+    monkeypatch.setattr(routes_sealed, "date_type", results_service.date_type)
+    [row] = routes_sealed._rows(service=products)
+    assert row.price.amount is None and (row.offer.amount, row.offer.date) == ("5.00", DAY)
+    # The set says the same of it.
+    monkeypatch.setattr(shop_products, "product_service", products)
+    monkeypatch.setattr(world.book, "products_of_set", lambda ref: [{"id": 9003, "name": "Mixed Set Tin", "category": "Yugioh Tins"}])
+    [listed] = shop_products.of_set(shown, "MIX~mixed-set")
+    assert (listed.price.cents, listed.price.state, listed.price.date) == (500, "offer_only", DAY)
+    # What it is worth stays unknown.
+    assert products.stock(day=DAY)[0].price.amount is None
+    # With a price there is no offer beside it.
+    assert not world.history.add_points([{"subject": {"kind": "product", "name": "Mine"}, "source": "manual", "currency": "EUR",
+                                          "price_type": "market", "observed_at": "2026-12-20", "price": 12.0}])["rejected"]
+    [row] = routes_sealed._rows(service=products)
+    assert (row.price.amount, row.offer) == ("12.00", None) and shop_products.of_set(shown, "MIX~mixed-set")[0].price.cents == 1200
+
+
 def test_a_price_entered_by_hand_counts_until_a_source_has_one(world, quotes, tmp_path):  # noqa: F811
     run(world)
     products = ProductService(LedgerService(str(tmp_path / "ledger.jsonl")))

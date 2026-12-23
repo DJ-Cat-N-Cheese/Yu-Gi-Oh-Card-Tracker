@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import { packWorth, type Pull } from "../../data/openings";
 import { changedText } from "./data";
-import { bestFirst, closedLots, closedWorth, codeOf, freeName, isWhole, leftText, type Lot, notScanned, pullName, signed, worthOf } from "./words";
+import { bestFirst, closedLots, closedWorth, codeOf, freeName, isWhole, leftText, type Lot, notScanned, pullName, shownPrice, signed, worthOf } from "./words";
 
 const pull = (id: string, amount: string | null, more: Partial<Pull> = {}): Pull => ({
   id, pack: 1, estimated: false, value: amount === null ? null : { amount }, item: { label: `Card ${id} DS10-EN001`, info: { set_code: "DS10-EN001" } }, ...more,
@@ -30,6 +30,15 @@ test("what is not known is never 0", () => {
   expect(worth({}, null)).toEqual({ paid: 1000, today: undefined, difference: undefined });
   expect(worth({ unknown_cost_copies: 1 }, { amount: "7.50" }).difference).toBeUndefined();
   expect(worth({ known_cost: null, unknown_cost_copies: 2 }, { amount: "7.50" }).paid).toBeUndefined();
+});
+
+test("a mere offer is shown as one, and counts in no sum", () => {
+  const item = { stock: { sealed: 2, known_cost: "10.00", unknown_cost_copies: 0 }, price: { amount: null }, offer: { amount: "295.00", currency: "EUR", date: "2026-12-22" } } as unknown as Parameters<typeof shownPrice>[0];
+  expect(shownPrice(item)).toEqual({ amount: 590, currency: "EUR", state: "offer_only", date: "2026-12-22" });
+  expect(worthOf(item)).toEqual({ paid: 1000, today: undefined, difference: undefined });
+  expect(shownPrice({ ...item, offer: null }).state).toBe("none");
+  const priced = { ...item, price: { amount: "7.50", currency: "EUR", confidence: "high", price_date: "2026-12-22" } } as unknown as typeof item;
+  expect(shownPrice(priced)).toMatchObject({ amount: 15, state: "normal" });
 });
 
 test("a second box of the same product gets a number, ordered copies cannot be opened", () => {

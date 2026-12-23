@@ -18,10 +18,11 @@ from src.api.ledger_views import (
 )
 from src.api.routes_storage import IMAGE_BODY, _write_image, sent_image, storage_image_dir
 from src.api.routes_undo import guarded
+from src.services import updates
 from src.services.ledger.service import Amount, NotFoundError, Outcome
 from src.services.sealed import old_storages, openings, products
 from src.services.sealed.products import FixedCard, ProductInput, ProductPatch
-from src.services.sealed.shop_products import search
+from src.services.sealed.shop_products import offers, search
 from src.services.sealed.yugioh import CardInput, set_prefix
 from src.services.updates import shop_products
 from src.services.ygo_api import ygo_service
@@ -53,7 +54,9 @@ class ShopProductList(BaseModel):
 def _rows(product_id: Optional[str] = None, with_prices: bool = True, *,
           service: Optional[products.ProductService] = None) -> List[ProductOut]:
     rows = (service or products.product_service).stock(day=date_type.today().isoformat(), with_prices=with_prices)
-    return [ProductOut.of(row) for row in rows if product_id in (None, row.product.id)]
+    rows = [row for row in rows if product_id in (None, row.product.id)]
+    offered = offers(updates.shown_prices, rows)
+    return [ProductOut.of(row, offered.get(row.product.id)) for row in rows]
 
 
 def _one(product_id: str, service: Optional[products.ProductService] = None) -> ProductOut:
