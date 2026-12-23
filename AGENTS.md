@@ -1,154 +1,145 @@
-# OpenYuGi - Architectural Manual
+# OpenYuGi: manual for agents and developers
 
-> **Note to AI Agents:** This document is the authoritative source of truth for the codebase. If `README.md` contradicts this file regarding architecture or implementation details, trust this file.
-
----
-
-## 1. Core Philosophy & Constraints
-
-*   **Local-First / No-Database**: We do not use SQL or NoSQL databases. The "Database" is a set of JSON files in `data/collections/`.
-    *   *Constraint*: Operations must handle loading entire collections into memory (Pydantic models) and serializing them back.
-    *   *Constraint*: Atomic writes are simulated by full file overwrites.
-*   **NiceGUI Framework**: The UI is server-side rendered Python.
-    *   *Pitfall*: **Blocking I/O kills the UI.** All file operations, network requests, or heavy computations (OCR) MUST run in `await run.io_bound(...)` or separate threads (ScannerManager).
-    *   *Pitfall*: `ui.run_javascript` is asynchronous. Do not rely on its return value immediately in synchronous code blocks.
-*   **Data Integrity**: The `CollectionEditor` class is the ONLY authorized way to mutate collection state. Do not modify `Collection.cards` lists directly in UI code.
+This file says what must not be broken, where things are, and how to run and test. If `README.md` says something else about how the code is built, this file counts. How each part works stands in `docs/`; read the guide of a part before you change it.
 
 ---
 
-## 2. Directory Structure
+## 1. Rules that always apply
 
-| Directory | Responsibility | Key Files |
+* **Files, no database.** Everything a user has lies in readable files under `data/`; `config.json` holds the settings. Both are private and ignored by git. A collection is loaded whole, changed in memory and written back as a whole file.
+* **Never lose or double a card, and never guess.** What is not known (a price, a printing, an edition) is `None` and shown as unknown, never 0 and never the likeliest value. A question to the person is better than a wrong entry.
+* **Changing a collection** goes through `CollectionEditor` and the services on top of it, never through `Collection.cards` in a route. A change that touches more than one store (collection, ledger, import, scans) goes through `src/services/operations.py`: completely or not at all, with one undo.
+* **Every write leaves a history entry** and tells open pages (section 4.2).
+* **Nothing slow in the event loop.** Files, network and heavy work run in `await io_bound(...)` from `src/services/async_utils.py`, in a worker, or in the scanner's own process. It keeps the context variables that say who made a change; a plain executor drops them.
+* **Never try things out with real data.** The app reads `data/` and `config.json` from the folder it is started in. Use a checkout or a folder of your own, and invented cards, orders and names in tests.
+* **The repository is public.** No personal data, keys, local paths, card pictures, prices of Cardmarket or model weights in code, tests, screenshots or commits.
+
+---
+
+## 2. Where things are
+
+| Folder | What | Start reading at |
 | :--- | :--- | :--- |
-| `src/core/` | **Domain Logic**. Pydantic models, Config, Persistence. **NO UI Code.** | `models.py`, `persistence.py`, `config_manager.py` |
-| `src/services/` | **Integration**. External APIs, Hardware (Cam), Filesystem. | `ygo_api.py`, `image_manager.py`, `collection_editor.py` |
-| `src/services/scanner/` | **Computer Vision**. Neural networks, OCR pipelines. | `manager.py`, `pipeline.py` |
-| `src/ui/` | **Presentation**. NiceGUI pages and layout. | `scan.py`, `bulk_add.py`, `storage.py` |
-| `src/ui/components/` | **Reusables**. Widgets used across multiple pages. | `single_card_view.py`, `filter_pane.py` |
-| `data/` | **User Data**. The "Production DB". | `collections/*.json`, `images/*.jpg`, `db/card_db.json` |
+| `src/core/` | Models, files, settings, locks, history. Knows no pages | `models.py`, `persistence.py`, `file_locks.py`, `audit.py` |
+| `src/services/` | What the app can do | `operations.py`, `collection_editor.py`, `ygo_api.py` |
+| `src/services/scanner/` | Recognising cards | `core/engine.py`, `core/session.py` |
+| `src/services/ledger/`, `src/services/sealed/` | Purchases, sales, sealed products, openings | `ledger/service.py`, `ledger/model.py` |
+| `src/services/import_drafts/`, `src/services/importers/` | Reading orders and lists, asking, saving | `import_drafts/service.py` |
+| `src/api/` | `/api/v1`: routes and their models (FastAPI, Pydantic) | `routes.py`, `common.py` |
+| `src/web/` | The server around the API: start, sessions, live news, pictures, the built pages | `app.py` |
+| `src/mcp/`, `src/cli.py` | MCP server for assistants, command line | `server.py` |
+| `web/src/` | The pages (TypeScript, React): `app`, `ui`, `data`, `api`, `areas` | `app/router.tsx` |
+| `web/e2e/` | Browser tests against the real server with invented data | `server.py`, `demo.py` |
+| `tests/` | Python tests | `conftest.py` |
 
 ---
 
-## 3. Data Model Deep Dive (`src/core/models.py`)
+## 3. The collection (`src/core/models.py`)
 
-### 3.1. Collection Hierarchy
-The data structure is hierarchical to support aggregation and variant management.
+1. **`Collection`**: cards and `storage_definitions` (boxes, binders).
+2. **`CollectionCard`**: a card, by `card_id` (YGOPRODeck).
+3. **`CollectionVariant`**: a printing. `variant_id` is made by `generate_variant_id` from card, set code, rarity and **artwork** (`image_id`); without a set code the set name counts too.
+4. **`CollectionEntry`**: a stack of equal copies: condition, language, edition, storage, `quantity`. One more equal copy raises `quantity`; it makes no new entry.
 
-1.  **`Collection`**: Root object. Contains list of `CollectionCard`.
-    *   `storage_definitions`: List of defined Binders/Boxes.
-2.  **`CollectionCard`**: Represents an abstract card identity (e.g., "Blue-Eyes").
-    *   Key: `card_id` (Integer, from YGOPRODeck).
-    *   Children: List of `CollectionVariant`.
-3.  **`CollectionVariant`**: A specific printing (e.g., "LOB-EN001 Ultra Rare").
-    *   Key: `variant_id` (Hash of card_id + set_code + rarity + image_id).
-    *   *Critical*: Image ID is part of the key to support Alt Arts in same set.
-4.  **`CollectionEntry`**: A physical stack of cards.
-    *   Fields: `condition`, `language`, `first_edition`, `storage_location`, `quantity`.
-    *   *Logic*: Entries are unique by (Cond + Lang + 1st + Storage). Adding a 2nd "Near Mint EN" card increments `quantity` of the existing entry, it does NOT create a new entry.
-
-### 3.2. Reference Data (`ApiCard`)
-*   `ApiCard` objects are transient (loaded from `card_db.json` cache).
-*   They are **never** serialized into the user's collection JSON.
-*   Local catalog edits live in the **catalog overlay** `data/db/overlay.json` (`src/services/catalog_overlay.py`, `docs/Catalog.md`), applied on every load and refresh. Change the catalog only through `ygo_service` methods (they record the overlay and the history); code that edits `ApiCard` objects and calls `save_card_database` directly loses its change at the next refresh.
-*   The UI joins `CollectionCard` (User Data) with `ApiCard` (Metadata) at runtime using `ygo_service`.
+* What copies cost changes only through `src/core/stack_cost.py`. `purchase_price` is the average price of `priced_quantity` copies; the price of the others is unknown. `priced_quantity: null` means that all copies of the stack have this price, not that it is unknown.
+* Alternate artworks have ids of their own. For decks and ban lists they count as the base card, for collectors they are different.
+* `ApiCard` (the catalog) is never saved into a collection.
+* Own changes to the catalog live in `data/db/overlay.json` (`src/services/catalog_overlay.py`, `docs/Catalog.md`) and are applied at every load and refresh. Change the catalog only through the methods of `ygo_service`: a changed `ApiCard` saved with `save_card_database` is lost at the next refresh.
 
 ---
 
-## 4. Core Services
+## 4. Services
 
-### 4.1. Collection Editor (`src/services/collection_editor.py`)
-The Transaction Manager.
-*   **`apply_change(...)`**: The universal mutator.
-    *   Handles "Add", "Remove", "Set Quantity".
-    *   Automatically creates/cleans up parent `CollectionCard` and `CollectionVariant` objects if they become empty.
-    *   *Key Logic*: If `variant_id` is not provided, it generates one deterministically using `generate_variant_id`.
-*   **`move_card(...)`**: Atomic transfer between storage locations.
-    *   Implemented as `remove(from_storage)` then `add(to_storage)`.
-    *   Validates availability before execution.
+### 4.1. Changing and undoing
+* `CollectionEditor.apply_change(...)` adds, removes and sets quantities and removes empty parents; `move_card(...)` moves between storages.
+* `operations.run(name, prepare, collection=...)` checks everything in memory first. One single write then decides; after a crash the next start finishes the rest or throws it away. Its docstring has the steps.
+* An undo is a new change. It never deletes history.
+* A merge of two collections keeps both old ones. If deleting them was interrupted, no start finishes it; a person decides on the page Merge (`collection_merges.py`).
+* A printing that neither catalog nor collection knows is refused unless the request says `not_in_catalog`. Only a person who has the card can say that; never set it to get past the refusal.
 
-### 4.1.1. Audit History (`src/core/audit.py`)
-*   Append-only JSONL log under `data/audit/` (one file per UTC month); see `docs/History.md`.
-*   Persistence, catalog, pricing, banlist, settings and deck-library writes record entries automatically (actor + source from `src/core/actor_context.py`, before/after of what changed).
-*   New data writers must call `audit.record(...)` (or `audit_snapshots.record_document_change`) after a successful write; group multi-step operations with `audit.batch(...)`.
-*   Hold `src.core.file_locks.lock_for(path)` from reading the old state through the write and `audit.record`, so entries match the file.
-*   Failed history writes are spooled to `data/audit/pending.jsonl` and retried; deletes and large bulk changes keep the full before/after in `data/audit/blobs/`.
-*   *Pitfall*: `run.io_bound` drops context variables. Use `src.services.async_utils.io_bound` when a blocking call writes audited data for a request.
-*   Undo never deletes history: `ChangelogManager.undo_last_change` appends an `undo` marker plus an audit `undo` entry.
+### 4.2. History, locks, live pages (`docs/History.md`)
+* Append-only log under `data/audit/`. Persistence, catalog, prices, ban lists, settings and decks write it by themselves. A new writer calls `audit.record(...)` (or `audit_snapshots.record_document_change`) after the successful write; several steps of one action belong into `audit.batch(...)`.
+* Hold `file_locks.lock_for(path)` from reading the old state until the history entry is written. If you need several locks, take them in the order that the docstring of `src/core/file_locks.py` gives.
+* `src/web/live.py` tells every open page what has changed, so a page never has to ask again and again.
 
-### 4.1.2. Automatic Updates (`src/services/updates.py`)
-*   `UpdateScheduler` runs jobs one at a time inside the app's event loop; see `docs/Updates.md`. It must also work in a plain FastAPI process: these modules do not import NiceGUI and use `src.services.offload.io_bound`.
-*   Outside requests go through `SourceClient` (`src/services/sources.py`), which knows the allowed hosts, the pauses, the off switches and the User-Agent. Never imitate a browser.
-*   Long work of a job runs in `stoppable` (`src/services/offload.py`) and calls its `check` between steps, never between a write and its history entry. Note a job as done last.
-*   `data/prices/raw/` cannot be fetched again. Never rewrite it. Only `PriceSeries.thin` may remove files, after it read their prices back from `data/prices/series/`; for those days (`thinned.json`) the series is the original, so never delete it. Cardmarket data never goes into the repository, tests included.
-*   What something is worth comes from `price_book` (`src/services/market_values.py`) and nowhere else; see `docs/Prices.md`. Change `RULE` in `price_rule.py` with every change that can alter a value.
+### 4.3. Ledger, sealed products, openings (`docs/Ledger.md`)
+* `data/ledger/journal.jsonl` is only added to. State, costs and pack counts are always worked out from it; never store such a number.
+* Write only through `LedgerService.run` or the services on top of it.
+* Money is whole cents. Divide only with `money.split` and `money.portion`. `None` is unknown, not 0.
+* `src/services/ledger/` knows no game; what is special to Yu-Gi-Oh! stands in `src/services/sealed/yugioh.py`.
+* Cardmarket orders are read by fixed rules only, no AI. The importer leaves addresses out; do not store any (what it cannot recognise is in `docs/ImportTools.md`).
 
-### 4.2. Scanner Architecture (`src/services/scanner/`)
-An Event-Driven State Machine.
-*   **`ScannerManager` (Daemon)**:
-    *   Runs in a separate `threading.Thread` to avoid blocking NiceGUI.
-    *   Maintains a `scan_queue` of `ScanRequest` objects.
-    *   Emits events (`scan_started`, `step_complete`, `scan_finished`) via `_emit`.
-    *   UI listens via `register_listener` and updates via `ui.timer` consumer loop (avoiding direct thread-to-UI calls which crash NiceGUI).
-*   **Pipeline Steps**:
-    1.  **Preprocessing**: Edge Detection -> Perspective Warp.
-    2.  **Dual-Track OCR**: Runs EasyOCR (Track 1) and DocTR (Track 2) in parallel on the warped image.
-    3.  **Visual Analysis**: Detects Foil (Rarity) and "1st Edition" text.
-    4.  **Art Matching**: Computes feature vector (YOLOv8 Classify) and compares against `data/images` index.
-    5.  **Heuristic Matching**: Scores candidates based on Set Code (80pts), Name (50pts), and Art (40pts).
+### 4.4. Scanner (`docs/ScannerCore.md`, `docs/ScanSession.md`)
+* `core/engine.py`: recognition runs in a process of its own, started with the first picture and ended when nobody scans. The server itself recognises nothing and loads no model.
+* `core/session.py`: pictures in, items out. An item is `ready` only if card, set code, rarity, language, edition and artwork are all certain. Everything else is a question.
+* **No wrong card saved by itself** comes before every other number. Every rule has a test that fails without it, and no rule is fitted to a single picture.
+* `core/readers.py`: Apple Vision on a Mac, docTR on Windows and Linux.
+* `src/services/scan_session.py` and its neighbours keep the list, the questions and saving; `scan_core.py` is their only way to the scanner.
+* **One line for each card laid down.** It stays until a person removes or saves it, or it turns out to be the card before. Two equal neighbours count as two only if the page clearly saw the second being laid down, or a person says so (`_ask_doubled`).
+* `second_look.py`: a small language model (Qwen3-VL), optional and off at first. It helps only where the scanner left something open, and never against what the scanner read.
 
-### 4.3. Image Manager (`src/services/image_manager.py`)
-*   **Lazy Loading**: Images are not downloaded until requested by the UI.
-*   **Resolutions**:
-    *   `{id}.jpg`: Standard resolution.
-    *   `{id}_high.jpg`: High-Res.
-    *   `{id}_cropped.jpg`: Art-crop only.
-*   **Flags**: Caches country flags (e.g., `data/flags/de.png`) for language UI.
+### 4.5. Pictures and prices
+* `image_manager.py` fetches a card picture when it is first needed and keeps it: `{id}.jpg`, `{id}_high.jpg`. Do not load pictures from the internet anew that are already there; the source asks for that.
+* Browsers keep a picture with `?v=` for a year (`src/web/media.py`), so a changed one needs a new version in its address.
+* Structure and starter decks are kept in `data/sources/decks.json` (`deck_lists.py`) and show without a connection. No page waits for a site that does not answer.
+* How the value of a card is found stands in `docs/Prices.md`. Prices are fetched in the background (`docs/Updates.md`).
 
 ---
 
-## 5. UI Architecture
+## 5. The pages (`docs/Architecture.md`, "Web app")
 
-### 5.1. Global State
-*   `ui_state`: A dict persisted in `data/ui_state.json`. Stores "Last Selected Collection", "Active Filters", "Sort Preferences".
-*   Loaded on startup via `persistence.load_ui_state()`.
-
-### 5.2. Drag-and-Drop (Bulk Add & Storage)
-*   Implemented via **SortableJS**.
-*   **Mechanism**:
-    1.  Frontend emits `onAdd` event in JS.
-    2.  JS dispatches CustomEvent `card_drop`.
-    3.  Python handler (`handle_drop`) parses `data-id`, `from_id`, `to_id`.
-    4.  Logic executes move/add in backend.
-    5.  UI refreshes (`render_content.refresh()`) to reflect new state.
-
-### 5.3. View Modes (`SingleCardView`)
-*   **Consolidated**: Groups variants by Card ID.
-    *   Used in "Player Mode" (Deck Building).
-    *   "Total Owned: 3" (Aggregated).
-*   **Collector**: Groups variants by Variant ID.
-    *   Used in "Collector Mode" (Valuation).
-    *   "LOB-EN001 (1), SDK-001 (2)".
+* A page talks to the server only through `/api/v1`, with the generated types.
+* An area (`web/src/areas/<name>/`) imports only its own files and those of `ui`, `data` and `api`, never another area. The linter checks it.
+* Look in `ui/` for a part before you build one; with the development server running, `/dev/components` shows them all. Colours, sizes and times come from `styles/tokens.css`.
+* Everything that saves uses `useChange` (`data/change.ts`). Moving goes through `useMove` (`data/move.ts`): it shows moves at once, sends them one after the other, and keeps those that still wait on top of newer data.
+* Remembered choices: `data/preferences.ts` and `data/choice.ts`.
+* Never edit `web/openapi.json` or `web/src/api/schema.d.ts` by hand, not even after a merge conflict. Make them anew (6.2).
+* **The built pages are committed** (`src/web/dist`), so nobody needs Node to run the app. After every change in `web/` that reaches the pages, run `npm run build` with **Node 22** and commit the result too, or the check "The committed build is current" fails on GitHub. Never merge these files by hand: after a conflict, build again.
 
 ---
 
-## 6. Developer Guidelines
+## 6. Working on it
 
-### 6.1. Adding a New Feature
-1.  **Model**: Does it need data persistence? Update `models.py`.
-2.  **Service**: Logic goes in `src/services/`. Do not put business logic in UI files.
-3.  **UI**: Create `src/ui/new_page.py`. Register route in `main.py`.
+### 6.1. Set up and run
+Python **3.11** and Node **22**:
 
-### 6.2. Testing
-*   **Mocking**: Use `unittest.mock.patch` for `nicegui`, `cv2`, and `requests`.
-*   **Data Isolation**: Tests should write to a temp directory, not `data/`.
-*   **Run Tests**: `python -m pytest tests/`
+```bash
+python -m venv venv && source venv/bin/activate
+python -m pip install -r requirements.txt -r requirements-test.txt
+(cd web && npm ci --ignore-scripts && npm run build)
+python main.py --port 8110 --no-browser
+```
 
-### 6.3. Common Issues
-*   *ModuleNotFoundError*: Always run from root: `python main.py`.
-*   *UI Freeze*: You forgot `await run.io_bound()` on a large file operation.
-*   *Scanner Crash*: Missing `cv2` or `torch`. Check `SCANNER_AVAILABLE` flag.
-*   *Context Lost*: Calling `ui.notify` from a background thread. Use a Queue or `ui.timer` polling pattern.
+Sign in with `admin` / `admin`. To work on the pages, run `npm run dev` in `web/` beside it. `OPENYUGI_AUTO_UPDATES=off` stops everything the app fetches by itself.
 
----
+### 6.2. A new feature
+1. Data: `src/core/models.py` or a model of its own. Files that older versions wrote must still load. If a file is now written in a way that the version before cannot read, raise `DATA_VERSION` in `src/services/automatic_backup.py`; then a backup is made before the update. `tests/test_old_version.py` tries the way back.
+2. What it does: `src/services/`. Not in a route and not in a page.
+3. Route: `src/api/routes_<area>.py`, entered in `AREA_ROUTERS` in `routes.py`, with a response model. A `GET` needs the scope `read`, a change `write`. What changes settings, keys, the catalog, updates or downloads needs `dependencies=ADMIN` (`common.py`).
+4. After every change to the API: `python -m src.cli openapi > web/openapi.json`, then `npm run api` in `web/`. If that leaves an empty `data/` or a `config.json` in a fresh checkout, delete them.
+5. Page: a folder in `web/src/areas/`, registered in `app/router.tsx`.
+6. Should assistants be able to do it too? Then a tool in `src/mcp/`.
+7. Bring `docs/` up to date in the same change.
 
-*This document is intended for LLM Agents and Developers to understand the system quickly.*
+### 6.3. Tests
+A repair starts with a test that fails.
+
+| What | Command |
+| :--- | :--- |
+| Python, one part | `python -m pytest tests/test_ledger.py` |
+| Python, all | `python -m pytest tests/` |
+| Pages | in `web/`: `npm run types`, `npm run lint`, `npm test` |
+| Browser, one part | in `web/`: `npm run e2e -- e2e/money --project=chromium-1440` |
+
+* Browser tests need `npx playwright install chromium webkit` once and Python on the path, or its path in `PYTHON`. They use port 8110, or `WEB_TEST_PORT`.
+* Pages have to work at 390 and 1440 pixels, in Chromium and WebKit. These four run on GitHub for every pull request.
+* Browser tests share one server. Do not leave behind what another test can trip over, such as an order on its way with a card that the scan tests use.
+* Python tests run in a temporary folder and have no internet. They must not write into `data/` of the repository.
+* Scanner tests need OpenCV. They are skipped where it is missing, on GitHub too (except `test_scanner_doctr.py`, which has a job of its own there). So run `tests/test_scanner_*.py` and `tests/test_scan_*.py` on your computer after a change to the scanner.
+* No test may make a sound.
+
+### 6.4. Common traps
+* *`ModuleNotFoundError`*: run from the root of the repository, with the environment active.
+* *`tests/test_web_contract.py` fails*: the API has changed; make the types anew (6.2).
+* *A change has no name in the history*: it ran in a thread without the context; use `io_bound`.
+* *The page is right after a reload only*: the change did not tell open pages.
