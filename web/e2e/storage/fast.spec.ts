@@ -638,11 +638,11 @@ const lateAnswers = (page: Page, delay: number) => page.route("**/batch?*", asyn
   await route.fulfill({ response: answer });
 });
 
-for (const pause of [60, 130, 330]) {
-  test(`with late answers every press counts just once, on two cards in turn, every ${pause} ms`, async ({ page }) => {
+for (const [cards, pause] of [[2, 60], [2, 130], [1, 130]] as const) {
+  test(`with late answers every press counts just once and no card comes back for a moment: cards in turn ${cards}, every ${pause} ms`, async ({ page }) => {
     test.skip(!isWide(page), "a mouse");
     const copies = await demoCopies(page, 4);
-    const file = await stored(page, `Late ${pause}`, [{ name: "Staples", type: "Box" }], copies.map((copy) => ({ copy: { ...copy, quantity: 4 }, storage: "Staples" })));
+    const file = await stored(page, `Late ${cards} ${pause}`, [{ name: "Staples", type: "Box" }], copies.map((copy) => ({ copy: { ...copy, quantity: 4 }, storage: "Staples" })));
     await openSignedIn(page, "/storage/Staples");
     const tiles = page.locator(".wall:not(.wall--measure) .tile");
     await expect(tiles).toHaveCount(4);
@@ -662,7 +662,7 @@ for (const pause of [60, 130, 330]) {
       return seen;
     }, [first, second]);
     // The second one first: when it goes, the other one keeps its place.
-    const spots = [await middle(tiles.nth(1).locator(".art")), await middle(tiles.nth(0).locator(".art"))];
+    const spots = [await middle(tiles.nth(1).locator(".art")), await middle(tiles.nth(0).locator(".art"))].slice(0, cards);
     for (let press = 0; press < 4; press++) {
       for (const place of spots) {
         await page.mouse.move(...place);
@@ -670,10 +670,10 @@ for (const pause of [60, 130, 330]) {
         await page.waitForTimeout(pause);
       }
     }
-    await expect(tiles).toHaveCount(2);
-    await expect.poll(async () => (await places(page, file)).map((one) => one.slice(one.indexOf(":"))).toSorted(), { timeout: 15_000 }).toEqual([": - - x4", ": - - x4", ": Staples - x4", ": Staples - x4"]);
+    await expect(tiles).toHaveCount(4 - cards);
+    await expect.poll(async () => (await places(page, file)).map((one) => one.slice(one.indexOf(":"))).toSorted(), { timeout: 15_000 }).toEqual([1, 2, 3, 4].map((one) => (one <= cards ? ": - - x4" : ": Staples - x4")));
     await page.waitForTimeout(800);
-    expect(await shown.jsonValue()).toEqual([[4, 3, 2, 1, 0], [4, 3, 2, 1, 0]]);
+    expect(await shown.jsonValue()).toEqual([cards === 2 ? [4, 3, 2, 1, 0] : [4], [4, 3, 2, 1, 0]]);
     await expect(page.getByText(/Not saved/)).toHaveCount(0);
   });
 }

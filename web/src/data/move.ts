@@ -142,8 +142,8 @@ export function useMove() {
   const preferences = usePreferences();
   const remember = useRememberChoice();
   const wheres = useRef(new WeakMap<Batch, Where[]>());
-  /** Without and with the moves that are not saved yet. */
-  const shown = useRef<{ before: Collection; now: Collection }>(undefined);
+  /** By the file: without and with the moves that are not saved yet. */
+  const shown = useRef(new Map<string, { before: Collection; now: Collection }>());
   /** What is not answered yet, the oldest first: only that one can have been sent. */
   const waiting = useRef<readonly { batch: Batch; done: number }[]>([]);
   /** Of the oldest one so many moves are in what is loaded already: the news of an own change often comes before its answer. */
@@ -158,13 +158,13 @@ export function useMove() {
     // All that wait are put in together. If more than one makes a storage, only the kind of the others is not shown yet.
     const [first] = own.filter((one) => doneOf(one) === 0 && one.batch.newStorage);
     const next = movedHere(before, own.flatMap((one) => wheres.current.get(one.batch)!.slice(doneOf(one))), first?.batch.newStorage);
-    if (next) shown.current = { before, now: client.setQueryData<Collection>(collectionKey(file), next)! }; // not `next` itself: equal parts are kept
+    if (next) shown.current.set(file, { before, now: client.setQueryData<Collection>(collectionKey(file), next)! }); // not `next` itself: equal parts are kept
   };
   /** Somebody else may have changed the collection meanwhile; then only loading it takes a refused move back for certain. */
   const refused = useRef(new Set<string>());
   const off = (file: string) => {
-    const old = shown.current;
-    shown.current = undefined;
+    const old = shown.current.get(file);
+    shown.current.delete(file);
     if (old && client.getQueryData(collectionKey(file)) === old.now) client.setQueryData(collectionKey(file), old.before);
   };
   const listen = (file: string) => {
