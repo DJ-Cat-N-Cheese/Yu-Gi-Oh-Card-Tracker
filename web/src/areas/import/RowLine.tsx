@@ -103,7 +103,7 @@ export function RowLine({ row, draft, library, heading, onOpen, onRefund }: { ro
           <>
             {(gone > 0 || (found && lacking > 0) || asksPlace) && (
               <span className="import-actions">
-                {asksPlace && spots.slice(0, FEW).map((spot) => <Button key={`${spot.storage ?? ""}\n${spot.position ?? ""}`} small {...(row.choose.length === 0 && { look: "quiet" as const })} busy={change.busy} aria-label={`${name}: those in ${spotWords(spot)}`} onClick={() => send({ place_too: { storage: spot.storage, position: spot.position } })}>{row.choose.length > 0 ? capital(spotWords(spot)) : `Rather ${spotWords(spot)}`}, {spot.copies}</Button>)}
+                {asksPlace && spots.slice(0, FEW).map((spot) => <PlaceButton key={`${spot.storage ?? ""}\n${spot.position ?? ""}`} draft={draft} row={row} spot={spot} name={name} />)}
                 {asksPlace && row.place !== null && <Button small look="quiet" busy={change.busy} aria-label={`${name}: another place`} onClick={() => send({ place: null })}>Another place</Button>}
                 {gone > 0 && <Button small aria-label={refunded === null ? `Create refund for ${name}` : `${amount(refunded, row.currency)} back for ${name}, change`} onClick={onRefund}>{refunded === null ? "Create refund" : `${amount(refunded, row.currency)} back`}</Button>}
                 {found && lacking > 0 && (row.added_copies === 0
@@ -123,6 +123,21 @@ export function RowLine({ row, draft, library, heading, onOpen, onRefund }: { ro
         ))}
       />
       {change.problem && <li className="import-row-note"><NotSavedNote change={change} /></li>}
+    </>
+  );
+}
+
+/** One of the places a card can be in. Each has a change of its own, so another one pressed while the first is being saved counts too. */
+function PlaceButton({ draft, row, spot, name }: { draft: Draft; row: ImportRow; spot: ImportRow["choose"][number]; name: string }) {
+  const change = useDraftChange(draft.id);
+  const isAsked = row.choose.length > 0;
+  return (
+    <>
+      <Button
+        small {...(!isAsked && { look: "quiet" as const })} busy={change.busy} aria-label={`${name}: those in ${spotWords(spot)}`}
+        onClick={() => change.run({ row: row.id, change: { place_too: { storage: spot.storage, position: spot.position } } })}
+      >{isAsked ? capital(spotWords(spot)) : `Rather ${spotWords(spot)}`}, {spot.copies}</Button>
+      <NotSavedNote change={change} />
     </>
   );
 }
