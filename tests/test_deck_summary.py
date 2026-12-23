@@ -16,18 +16,19 @@ from src.services.shown_price import ShownPrices
 from tests.api_coverage_helpers import client, env, history  # noqa: F401
 
 
-def card(card_id, name, type="Effect Monster", *, race="Dragon", archetype=None, level=4, link=None, alt=(), variants=("v",)):
+def card(card_id, name, type="Effect Monster", *, race="Dragon", archetype=None, level=4, link=None, alt=(), variants=("v",), desc=""):
     images = [ApiCardImage(id=image, image_url="u", image_url_small="s") for image in (card_id, *alt)]
     sets = [ApiCardSet(variant_id=f"{variant}{card_id}", set_name="Set", set_code=f"SET-EN{card_id:03}", set_rarity="Common")
             for variant in variants]
-    return ApiCard(id=card_id, name=name, type=type, frameType="x", desc="", race=race, archetype=archetype,
+    return ApiCard(id=card_id, name=name, type=type, frameType="x", desc=desc, race=race, archetype=archetype,
                    level=level, linkval=link, card_images=images, card_sets=sets)
 
 
 CARDS = [
     card(1, "Blue-Eyes White Dragon", "Normal Monster", archetype="Blue-Eyes", level=8, alt=(1001, 1002), variants=("a", "b")),
     card(2, "Trade-In", "Spell Card", race="Normal", level=None),
-    card(3, "Infinite Impermanence", "Trap Card", race="Normal", level=None),
+    card(3, "Infinite Impermanence", "Trap Card", race="Normal", level=None,
+         desc="Negate the effects of 1 monster your opponent controls. You can activate this card from your hand."),
     card(4, "Blue-Eyes Spirit Dragon", "Synchro Effect Monster", archetype="Blue-Eyes", level=9),
     card(5, "Decode Talker", "Link Monster", race="Cyberse", archetype="Code Talker", level=None, link=3),
     card(6, "Utopia", "XYZ Monster", race="Warrior", level=4),
