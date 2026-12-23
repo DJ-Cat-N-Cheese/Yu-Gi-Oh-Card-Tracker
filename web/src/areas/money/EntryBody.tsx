@@ -21,6 +21,7 @@ import { EntryForm } from "./EntryForm";
 import { lineChanges } from "./orderChanges";
 import { MoneyNotSaved } from "./MoneyNotSaved";
 import { Arrived, Remove, Report } from "./Questions";
+import { RefundButtons } from "./Refund";
 import { Steps } from "./Steps";
 import { useEntryPicture } from "./useEntryPicture";
 import { amount, centsOf, copies, dayWords, isZero, lineWords, lookOf, number, REASONS, signed, some, textOf } from "./words";
@@ -55,7 +56,7 @@ function Shown({ entry, gone, onGone, onForm }: { entry: EntryDetail; gone: bool
   const more: MenuEntry[] = [
     ...(isChangeable ? [{ label: "Edit", hint: "Seller, dates, tracking code, prices, notes", icon: "edit", onSelect: () => setAsks("edit") } satisfies MenuEntry] : []),
     ...(entry.documents.length > 1 ? entry.documents.map((name, at): MenuEntry => ({ label: name, icon: "download", onSelect: () => void download(entry.id, at, name) })) : []),
-    ...(isChangeable ? [{ label: "Something went wrong", hint: "Did not arrive, lost, damaged", icon: "warning", onSelect: () => setAsks("report") } satisfies MenuEntry] : []),
+    ...(isChangeable ? [{ label: "Something went wrong", hint: "Missing, lost, damaged", icon: "warning", onSelect: () => setAsks("report") } satisfies MenuEntry] : []),
   ];
   return (
     <div className="money-entry">
@@ -149,6 +150,7 @@ function LineRow({ line, entry }: { line: EntryLine; entry: EntryDetail }) {
         </span>
       }
       figure={paid && <span className={line.amount === null ? "money-unknown" : undefined}>{nothing ? wasOrdered(paid) : paid}{!nothing && line.quantity > 1 && line.unit_amount !== null && <small>{amount(line.unit_amount, currency)} each</small>}</span>}
+      actions={type === "buy" && <span className="money-refund"><RefundButtons line={line} entry={entry} /></span>}
     />
   );
 }

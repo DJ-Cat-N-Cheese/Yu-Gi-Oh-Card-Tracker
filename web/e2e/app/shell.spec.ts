@@ -136,7 +136,7 @@ test("on a phone the title stands once, in the bar, and a page below the menu ha
   await page.goto("/decks/Demo");
   await expect(page.locator(".subtabs, .chooser").filter({ visible: true })).toHaveCount(0);
   await expect(title).toHaveText(await heading.innerText());
-  await page.getByRole("button", { name: "Back", exact: true }).click(); // nothing before it: to its list
+  await page.getByRole("button", { name: "Back to All decks", exact: true }).click(); // nothing before it: to its list
   await expect(page).toHaveURL(/\/decks$/);
   await expect(heading).toBeFocused();
 

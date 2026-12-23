@@ -1,17 +1,19 @@
 import "./CardTile.css";
 
-import { type HTMLAttributes, type ReactNode, type RefCallback, useState } from "react";
+import { type HTMLAttributes, type ReactNode, type RefCallback, useRef, useState } from "react";
 import { Link } from "./Link";
 
 import type { CopySummary } from "../data/copies";
 import type { Rarity } from "../data/library";
 import type { PriceValue } from "../data/money";
-import { LanguageFlags, type OwnScans, ScansMark, SharedMarks } from "./CopyMarks";
+import { FlagsBesidePrice, LanguageFlags, type OwnScans, ScansMark, SharedMarks } from "./CopyMarks";
 import { Tick } from "./Field";
+import { cardOfAddress } from "./summary/card";
 import { counted } from "./Figures";
 import { Icon } from "./Icon";
 import { Price } from "./Price";
 import { RarityStamp } from "./Rarity";
+import { useSharpPicture } from "./sharpPicture";
 import { useHold } from "./useHold";
 
 /** Tiles side by side, as many as fit; three on a phone. */
@@ -57,16 +59,22 @@ export interface CardTileProps {
 export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, press, take, add, facts, place, onHold, drag, first = false }: CardTileProps) {
   const [failed, setFailed] = useState<string>();
   const shown = picture !== undefined && picture !== failed;
+  const image = useRef<HTMLImageElement>(null);
+  const address = useSharpPicture(shown ? picture : undefined, image);
   const hold = useHold(onHold);
   // Once pressed it stays, also at 0: the next quick press would otherwise reach the card below, and add one.
   const [taken, setTaken] = useState(false);
   const takes = take !== undefined && !select && count !== undefined && (count > 0 || taken);
   // Everything in words, one line for each kind of copy.
   const tip = [[code, rarity?.known && rarity.label].filter(Boolean).join(", "), ...(copies?.words ?? [])].filter(Boolean).join("\n");
+  const ownScans = scans && scans.count > 0 && <span className="marks tile-scans"><ScansMark scans={scans} /></span>;
+  // Without a printing the languages stand beside the price.
+  const isOneLine = !code && !rarity;
+  const flags = copies && copies.languages.length > 0 && (isOneLine ? <FlagsBesidePrice languages={copies.languages} /> : <LanguageFlags languages={copies.languages} />);
   const inside = (
     <>
       <span className={shown ? "art" : "art art--none"}>
-        {shown ? <img src={picture} alt="" loading={first ? "eager" : "lazy"} decoding="async" draggable={false} onError={() => setFailed(picture)} /> : <span aria-hidden="true">{name}</span>}
+        {shown ? <img ref={image} src={address} alt="" loading={first ? "eager" : "lazy"} decoding="async" draggable={false} onError={() => setFailed(picture)} /> : <span aria-hidden="true">{name}</span>}
         {copies && <SharedMarks marks={copies.marks} />}
       </span>
       {count !== undefined && (count > 0 || takes) && (
@@ -77,7 +85,7 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
   );
   return (
     // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- in a long list the row stands in a part without a role
-    <li role="listitem" className={`tile${count === 0 ? " tile--missing" : ""}${takes ? " tile--takes" : ""}`} data-tip={tip || undefined} {...hold} {...drag}>
+    <li role="listitem" className={`tile${count === 0 ? " tile--missing" : ""}${takes ? " tile--takes" : ""}`} data-tip={tip || undefined} data-card={cardOfAddress(to)} {...hold} {...drag}>
       {select ? (
         <label className="tile-open">
           <Tick name={name} {...select} bare />
@@ -95,18 +103,12 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
       {add && !select && <Link className="tile-add" to={add.to} aria-label={add.label} data-tip="Add a copy"><Icon name="plus" /></Link>}
       {place && !select && <span className="tile-corner tile-corner--place">{place}</span>}
       {facts && <span className="tile-facts">{facts}</span>}
-      <span className="meta">
+      <span className={isOneLine ? "meta meta--one" : "meta"}>
         {count === 0 && <span className="sr">Not owned</span>}
-        {rarity && <RarityStamp rarity={rarity} />}
+        {rarity ? <RarityStamp rarity={rarity} /> : isOneLine && <>{flags}{ownScans}</>}
         {showPrice && <Price price={price} narrow />}
       </span>
-      {(code || (scans && scans.count > 0) || (copies && copies.languages.length > 0)) && (
-        <span className="code">
-          {copies && copies.languages.length > 0 && <LanguageFlags languages={copies.languages} />}
-          {code && <span>{code}</span>}
-          {scans && scans.count > 0 && <span className="marks"><ScansMark scans={scans} /></span>}
-        </span>
-      )}
+      {!isOneLine && (code || flags || ownScans) && <span className="code">{flags}{code && <span>{code}</span>}{ownScans}</span>}
     </li>
   );
 }

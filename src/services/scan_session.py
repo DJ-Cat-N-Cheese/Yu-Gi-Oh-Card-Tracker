@@ -35,7 +35,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Container, Deque, Dict, Iterable, Iterator, List, Literal, Mapping, Optional, Sequence, Set, Tuple
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from src.core import live, work_done
 from src.core.audit import audit
@@ -157,7 +157,7 @@ class ScanItem(BaseModel):
     copy_of: Optional[str] = None
     is_copy: bool = False  # a person said: not the card before once more, but one more copy
     asked: bool = False  # it was on the Review page
-    skipped: bool = False
+    skipped: bool = False  # always: there is no "later" any more, an open card just stays open. Older sessions and backups have it
     edited: bool = False  # by a person: pictures no longer change it
     review_entry: Optional[str] = None  # its id in the older review queue
     from_import: bool = False
@@ -174,6 +174,12 @@ class ScanItem(BaseModel):
     product_note: Optional[str] = None  # why it is asked from which product it is
     filed: bool = False  # saved by itself, because a product is being opened (scan_filing.py)
     scan_of: Optional[str] = None  # the first save that kept a scan of it; saved again after an undo, it is the same scan
+
+    @field_validator("skipped", mode="before")
+    @classmethod
+    def _never_skipped(cls, value: Any) -> bool:
+        """A card that was skipped before the update, in the list, in a step to undo or in a restored backup, waits like the others."""
+        return False
 
     @property
     def saved_as(self) -> Optional[str]:
@@ -932,7 +938,7 @@ class ScanSession:
             self._wake.notify_all()
 
     def _under_way(self, state: SessionState) -> bool:
-        return any(item.state in ("reading", "needs_review", "ready") and not item.skipped and _is_new(item) for item in state.items.values()) or (
+        return any(item.state in ("reading", "needs_review", "ready") and _is_new(item) for item in state.items.values()) or (
             state.settings.kept_for is not None and state.settings.kept_for == self._product())
 
     def _product(self) -> Optional[str]:
@@ -1034,11 +1040,10 @@ class ScanSession:
     def counts(self, state: Optional[SessionState] = None) -> Dict[str, int]:
         """Physical cards by state, and pictures."""
         state = state or self.state
-        counts = dict.fromkeys(("reading", "needs_review", "skipped", "ready", "saved"), 0)
+        counts = dict.fromkeys(("reading", "needs_review", "skipped", "ready", "saved"), 0)  # "skipped" stays 0, for old scripts
         for item in state.items.values():
-            name = "skipped" if item.state == "needs_review" and item.skipped else item.state
-            if name in counts and not item.leaving:
-                counts[name] += item.quantity
+            if item.state in counts and not item.leaving:
+                counts[item.state] += item.quantity
         waiting = sum(capture.state == "waiting" for capture in state.captures.values())
         due = sum(item.pictures_due and item.state == "saved" for item in state.items.values())
         asks_edition = 0
@@ -1120,7 +1125,7 @@ class ScanSession:
                 *(_card_file(i, card) for i in cards for card in (False, True)), *(_card_file(i, True) for i in state.cleared)}
 
     def delete_finished_pictures(self) -> int:
-        """The camera pictures of answered questions. Skipped ones can still be answered and keep theirs."""
+        """The camera pictures of answered questions."""
         with self.lock:
             done = [item for item in self.state.items.values() if item.asked and item.state in ("saved", "removed") and not item.pictures_due]
             removed = sum(remove_file(self.picture_path(item.id)) for item in done)
@@ -1585,7 +1590,7 @@ class ScanSession:
                 for item in items:
                     following = _next_question(item.certain)
                     state = "reading" if item.state == "reading" else "needs_review" if following else "ready"
-                    draft.change(item, is_copy=True, copy_of=None, state=state, question=following or (None if state == "reading" else "possible_copy"), asked=True, skipped=False)
+                    draft.change(item, is_copy=True, copy_of=None, state=state, question=following or (None if state == "reading" else "possible_copy"), asked=True)
             for item in items:
                 self._errand(lambda item_id=item.id: self._tell_copy(item_id))
             return [self.item(item.id) for item in items]
@@ -1656,12 +1661,12 @@ class ScanSession:
     @staticmethod
     def _edition_open(item: ScanItem) -> bool:
         """The one question about the edition of all cards here is also about this one."""
-        return (item.state in ("needs_review", "reading") and not item.skipped and not item.from_import and item.review_entry is None
+        return (item.state in ("needs_review", "reading") and not item.from_import and item.review_entry is None
                 and "edition" not in item.certain)
 
     def edition_said(self, first: bool) -> Dict[str, Dict[str, Any]]:
         """The edition was said for all cards: what that answers of the cards that wait already. A card whose picture does not
-        support it keeps its question, and so does one that was skipped: somebody wanted to look at it again."""
+        support it keeps its question."""
         answered: Dict[str, Dict[str, Any]] = {}
         for item in self.state.items.values():
             if not self._edition_open(item) or not edition_fits(item.first_edition, item.looks_first, first):
@@ -1766,7 +1771,7 @@ class ScanSession:
         new_id = uuid.uuid4().hex
         keep = item.model_dump(exclude={"id", "order", "revision", "created_at", "changed_at", *OF_ONE_SAVE})
         draft.add(new_id, **{**keep, "state": "needs_review" if item.state == "needs_review" else "ready", "source": "copy", "quantity": 1,
-                             "copy_of": item.id, "edited": True, "skipped": False, "position": draft.next_position()})
+                             "copy_of": item.id, "edited": True, "position": draft.next_position()})
         return new_id
 
     def _copy_pictures(self, item_id: str, new_id: str) -> None:
@@ -1997,7 +2002,7 @@ class ScanSession:
             with self.change(summary_of("Answered for", items), undo="review" if any(item.state != "ready" for item in items) else "scan") as draft:
                 for item in items:
                     draft.change(item, state="ready", product=None if order else product, product_pack=pack, product_order=order, product_note=None,
-                                 skipped=False, edited=True)
+                                 edited=True)
             self.done_with(item.id for item in items)
 
     def note_operation(self, summary: str, operation_id: str, item_ids: Sequence[str]) -> None:
@@ -2137,7 +2142,7 @@ class ScanSession:
             if mark in draft.state.taken_over or not (entry.status in ("pending", "skipped") or unsure):
                 continue
             seen = entry.field_confidences if entry.source == "scan" else {"language": 1, "edition": 1}
-            draft.add(f"review-{entry.id}", source="review_queue", state="needs_review", asked=True, skipped=entry.status == "skipped",
+            draft.add(f"review-{entry.id}", source="review_queue", state="needs_review", asked=True,
                       edited=True, question=ask.get(entry.reason, "card"), card_id=entry.card_id, name=entry.name, set_code=entry.set_code,
                       note="This was answered before, but it is not certain that the card was added." if unsure else entry.reason_detail,
                       rarities=tuple(entry.rarity_candidates), condition=entry.condition, storage=entry.storage_location,

@@ -21640,7 +21640,7 @@
           "review"
         ],
         "summary": "List Review Items",
-        "description": "Oldest first, with the number of cards per question and source.",
+        "description": "Oldest first, with the number of cards per question and source. No card is `skipped` any more; those that were are `pending`.",
         "operationId": "list_review_items_api_v1_review_items_get",
         "security": [
           {
@@ -22120,8 +22120,9 @@
           "review"
         ],
         "summary": "Skip Review Item",
-        "description": "Later. The card is not saved until it is answered.",
+        "description": "Outdated: does nothing any more. The card stays open, and is not saved until it is answered.",
         "operationId": "skip_review_item_api_v1_review_items__item_id__skip_post",
+        "deprecated": true,
         "security": [
           {
             "HTTPBearer": []
@@ -22286,7 +22287,7 @@
           "review"
         ],
         "summary": "Reopen Review Item",
-        "description": "Ask about a skipped or discarded card again.",
+        "description": "Ask about a discarded card again.",
         "operationId": "reopen_review_item_api_v1_review_items__item_id__reopen_post",
         "security": [
           {
@@ -22521,7 +22522,7 @@
           "review"
         ],
         "summary": "Undo Review",
-        "description": "Take back an answer, a skip or a discard; with an `id` any step, as `/scan/session/undo` does.",
+        "description": "Take back an answer or a discard; with an `id` any step, as `/scan/session/undo` does.",
         "operationId": "undo_review_api_v1_review_undo_post",
         "security": [
           {
@@ -37905,6 +37906,18 @@
             "title": "Picture",
             "description": "File name of the picture somebody chose for exactly this set, for `/media/own-sets`"
           },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover",
+            "description": "What shows this set under `/media/sets`: its code, or its id if it is not the main set of the code. Null: only another set of the code is known"
+          },
           "source_name": {
             "anyOf": [
               {
@@ -48397,7 +48410,7 @@
               }
             ],
             "title": "Scans To Check",
-            "description": "Cards of Review without an answer, scanned and imported, without the skipped ones"
+            "description": "Cards of Review without an answer, scanned and imported"
           },
           "openings": {
             "anyOf": [
@@ -48923,6 +48936,9 @@
           "preview": {
             "$ref": "#/components/schemas/PreviewOut"
           },
+          "present": {
+            "$ref": "#/components/schemas/PresentOut"
+          },
           "new_storages": {
             "items": {
               "type": "string"
@@ -49011,6 +49027,7 @@
           "saves",
           "money",
           "preview",
+          "present",
           "new_storages",
           "warnings",
           "ignored_lines",
@@ -55821,7 +55838,7 @@
               }
             ],
             "title": "Again",
-            "description": "Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Its costs are never recorded twice"
+            "description": "Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Or for one with `duplicate_day` that is another order after all. Its costs are never recorded twice"
           },
           "arrived": {
             "anyOf": [
@@ -56503,6 +56520,17 @@
           "moments": {
             "$ref": "#/components/schemas/Moments"
           },
+          "duplicate_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duplicate Day"
+          },
           "new_dates": {
             "additionalProperties": {
               "type": "string"
@@ -56533,6 +56561,7 @@
           "unclear",
           "duplicate_of",
           "moments",
+          "duplicate_day",
           "new_dates"
         ],
         "title": "OrderOut"
@@ -57515,6 +57544,31 @@
         ],
         "title": "PictureStored"
       },
+      "PlaceOut": {
+        "properties": {
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "storage",
+          "copies"
+        ],
+        "title": "PlaceOut"
+      },
       "Play": {
         "properties": {
           "action": {
@@ -58079,6 +58133,45 @@
           "new_prefix"
         ],
         "title": "PrefixRename"
+      },
+      "PresentOut": {
+        "properties": {
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "found": {
+            "type": "integer",
+            "title": "Found"
+          },
+          "unpriced": {
+            "type": "integer",
+            "title": "Unpriced"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "replaces": {
+            "type": "integer",
+            "title": "Replaces"
+          },
+          "unclear": {
+            "type": "integer",
+            "title": "Unclear"
+          }
+        },
+        "type": "object",
+        "required": [
+          "copies",
+          "found",
+          "unpriced",
+          "rows",
+          "replaces",
+          "unclear"
+        ],
+        "title": "PresentOut",
+        "description": "Cards of an order that the collection has already: perhaps the same ones, and then only their price is missing."
       },
       "PreviewOut": {
         "properties": {
@@ -64298,7 +64391,8 @@
           },
           "skipped": {
             "type": "boolean",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always false"
           },
           "frame_url": {
             "anyOf": [
@@ -64944,7 +65038,8 @@
           },
           "skipped": {
             "type": "boolean",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always false"
           },
           "frame_url": {
             "anyOf": [
@@ -65179,7 +65274,8 @@
           },
           "skipped": {
             "type": "integer",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always 0: a card that was skipped waits like the others"
           },
           "by_question": {
             "additionalProperties": {
@@ -65531,6 +65627,32 @@
               }
             ],
             "title": "Cancelled"
+          },
+          "there": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "There",
+            "description": "Of an order whose cards are partly in the collection already: so many copies of this row are there and only get price and date; the others are added. null: as `mode` says (add: none, prices_only: all)"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place",
+            "description": "Which of the copies that have a price are meant, if `choose` names several: those of this storage, '': those in none"
           },
           "refunded": {
             "anyOf": [
@@ -66275,6 +66397,58 @@
             ],
             "title": "Comment"
           },
+          "there": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "There"
+          },
+          "found": {
+            "type": "integer",
+            "title": "Found"
+          },
+          "unpriced": {
+            "type": "integer",
+            "title": "Unpriced"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/PlaceOut"
+            },
+            "type": "array",
+            "title": "Places"
+          },
+          "choose": {
+            "items": {
+              "$ref": "#/components/schemas/PlaceOut"
+            },
+            "type": "array",
+            "title": "Choose"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Place"
+          },
+          "similar": {
+            "type": "integer",
+            "title": "Similar"
+          },
+          "added_copies": {
+            "type": "integer",
+            "title": "Added Copies"
+          },
           "before_quantity": {
             "anyOf": [
               {
@@ -66381,6 +66555,14 @@
           "scanned_at",
           "purchase_date",
           "comment",
+          "there",
+          "found",
+          "unpriced",
+          "places",
+          "choose",
+          "place",
+          "similar",
+          "added_copies",
           "before_quantity",
           "after_quantity",
           "was",
@@ -67488,11 +67670,12 @@
           "needs_review": {
             "type": "integer",
             "title": "Needs Review",
-            "description": "Open questions, without the skipped ones"
+            "description": "Open questions"
           },
           "skipped": {
             "type": "integer",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always 0: a card that was skipped waits like the others"
           },
           "ready": {
             "type": "integer",
@@ -68188,7 +68371,8 @@
           },
           "skipped": {
             "type": "boolean",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always false"
           },
           "frame_url": {
             "anyOf": [

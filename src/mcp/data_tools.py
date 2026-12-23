@@ -20,7 +20,7 @@ OFFSET = Annotated[int, Field(ge=0)]
 DAY = Annotated[Optional[str], Field(description="YYYY-MM-DD")]
 PRODUCT = Annotated[str, Field(description="Product id, see sealed_list")]
 IMPORT_ID = Annotated[str, Field(description="From import_start or import_get")]
-REVISION = Annotated[int, Field(ge=1, description="`revision` of the draft you looked at; refused if it changed since")]
+REVISION = Annotated[int, Field(ge=1, description="`revision` of the draft you looked at; refused if changed since")]
 NO_DECK = "deck_delete, with an admin key"
 Call = Callable[..., Awaitable[Result]]
 
@@ -31,7 +31,7 @@ def _filled(row: Dict[str, Any], *keep: str) -> Dict[str, Any]:
 
 
 def _draft(data: Dict[str, Any]) -> Dict[str, Any]:
-    keys = ("id", "revision", "base", "state", "source", "rows", "options", "order", "counts", "kinds", "saves", "money", "preview",
+    keys = ("id", "revision", "base", "state", "source", "rows", "options", "order", "counts", "kinds", "saves", "money", "preview", "present",
             "new_storages", "warnings", "ignored_lines", "block_reason", "operation_id")
     out = _filled({k: data.get(k) for k in keys})
     out["ignored_lines"], out["ignored_lines_total"] = (data.get("ignored_lines") or [])[:10], len(data.get("ignored_lines") or [])
@@ -73,8 +73,8 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         filename: Annotated[str, Field(description="Needed with a file; its ending says what it is")] = "",
         options: Annotated[Optional[Dict[str, Any]], Field(description=(
             "collection (file), mode, default_storage, missing_storages: create|map|unassigned|stop, record_purchase, arrived (false: "
-            "still on its way), overwrite_prices, again (only if the user says that they really got a saved order "
-            "twice; while it is recorded as a purchase, record_purchase: false is needed too)"))] = None,
+            "still on its way), overwrite_prices, again (only if the user says they really got a saved order "
+            "twice; if recorded as a purchase, also record_purchase: false)"))] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """Read an order, list or backup into a draft. Nothing is added yet. Next: import_rows for lines that need a
@@ -94,7 +94,7 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
     ) -> Dict[str, Any]:
         """The confirmation of any other shop, read by you, into a draft. Not for Cardmarket: give its PDF or text to import_start.
         Leave out what the confirmation does not name; never guess. Nothing is saved yet: show the user the draft and what is open, and call
-        import_save only when the user says so. The same order can be sent again: it stays one."""
+        import_save only when the user says so. Sent again, the same order stays one."""
         r = await call("POST", "/imports/orders", json=given(order=order, options=options), request_id=request_id)
         return changed(r, "Read into a draft; nothing is saved yet", draft=_draft(r.data), undo=None)
 
@@ -105,8 +105,8 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         base: Annotated[str, Field(description="`base` of the draft the user saw")],
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """The order is recorded already, and this document knows more (`order.new_dates`): when it was paid, sent, arrived, or the tracking code.
-        Adds only that, no cards and no costs."""
+        """The order is recorded already, and this document knows more (`order.new_dates`): its number, the days it was paid, sent, arrived, tracking code.
+        Adds only that: no cards, no costs."""
         r = await call("POST", f"/imports/{seg(import_id)}/dates", json={"revision": revision, "base": base}, request_id=request_id)
         return changed(r, "Added dates to an order that was there", dates=r.data["dates"], entry_id=r.data["entry_id"])
 
@@ -186,7 +186,7 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
             "column_map {our field: column of the file}, preset, separator, discard_corrections"))] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Change where a draft goes, the details of the order, or how the columns of a CSV file are read."""
+        """Change where a draft goes (`present`: cards there already; ask, then mode prices_only), its order details, or its CSV columns."""
         body = given(options=options, order=order, csv=csv)
         r = await call("PATCH", f"/imports/{seg(import_id)}", json=body, params={"revision": revision}, request_id=request_id)
         return changed(r, f"Changed draft {import_id}", draft=_draft(r.data), undo=None)
@@ -196,14 +196,14 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         import_id: IMPORT_ID,
         revision: REVISION,
         change: Annotated[Dict[str, Any], Field(description=(
-            "sent: 'changed' or 'replaced' (the line was read rightly, but the seller sent this instead; quantity: of so many copies), note, printing {card_id, variant_id}, product_id or new_product, quantity, condition, language, first_edition, storage, unit_amount "
-            "(null: unknown), purchase_date, exclude (leave the line out), missing, not_sent, cancelled, refunded, reset (take back all corrections)"))],
+            "sent: 'changed' or 'replaced' (read rightly, but the seller sent this instead; quantity: of so many copies), note, printing {card_id, variant_id}, product_id or new_product, quantity, condition, language, first_edition, storage, unit_amount "
+            "(null: unknown), purchase_date, exclude (leave out), not_sent, refunded, refunded_on, there (copies already owned, only priced), place (which are meant: `choose`), reset (take back all corrections)"))],
         rows: Annotated[Optional[List[int]], Field(description="Line ids")] = None,
         add: Annotated[bool, Field(description="`change` is a line of its own that came in addition: also `kind`, `name` of an accessory")] = False,
         filter: Annotated[Optional[Dict[str, Any]], Field(description="Instead of rows: q, status, kind, set, rarity, storage, noted, edited, left_out")] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Correct lines of a draft, all of them or none. Ask the user if a printing is not certain."""
+        """Correct lines of a draft, all or none. Ask if a printing is not certain."""
         if [rows is not None, filter is not None, add].count(True) != 1:
             raise ToolError("Give either rows, filter or add")
         if add:

@@ -183,7 +183,12 @@ test("name, day and picture of a set are corrected on its page, and each step go
   await window.getByRole("button", { name: "Save" }).click();
   const shown = cover.locator("img").first(); // without a picture there are several, of its cards
   await expect(shown).toHaveAttribute("src", /^\/media\/own-sets\/[0-9a-f]{24}\.jpg$/);
-  await expect.poll(() => shown.evaluate((image) => (image as HTMLImageElement).naturalHeight)).toBe(400);
+  // The height of the file: what the picture itself says is smaller on a sharp screen, where it is not blown up.
+  await expect.poll(() => shown.evaluate(async (image: HTMLImageElement) => {
+    const file = Object.assign(new Image(), { src: image.currentSrc });
+    await file.decode();
+    return image.naturalHeight && [file.naturalHeight, Math.round(400 / image.naturalHeight * 10) / 10];
+  })).toEqual([400, await page.evaluate(() => devicePixelRatio > 1) ? 1.6 : 1]);
   await expectNoSidewaysScroll(page);
   await undoOf(page, `${nameOf(other)} has a new picture`);
   await expect(page.locator(`.sets-hero img[src*="own-sets"]`)).toHaveCount(0);
@@ -296,14 +301,15 @@ test("a failed load can be tried again", async ({ page }) => {
   await expect(tiles(page)).toHaveCount(16);
 });
 
-test("the mouse resting on a card of a set shows it large", async ({ page }) => {
+test("the mouse resting on a card of a set shows it large, with what the owner has of it", async ({ page }) => {
   test.skip(isPhone(page), "a mouse");
   const { code } = await start(page);
   await page.goto(`/sets/${code}`);
   await wall(page).first().hover();
-  await expect(page.locator(".large-picture")).toHaveAttribute("src", /\/media\/cards\/\d+\?size=large/);
+  await expect(page.locator(".card-summary-picture img")).toHaveAttribute("src", /\/media\/cards\/\d+\?size=large/);
+  await expect(page.locator(".card-summary")).toContainText(/You (own|have no copy)/);
   await page.mouse.move(2, 2);
-  await expect(page.locator(".large-picture")).toHaveCount(0);
+  await expect(page.locator(".card-summary")).toHaveCount(0);
 });
 
 test("a set without a picture shows its rarest cards, and the import by link is one press away", async ({ page }) => {

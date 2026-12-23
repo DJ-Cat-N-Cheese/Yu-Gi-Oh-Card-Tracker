@@ -26,8 +26,8 @@ class ScanCounts(BaseModel):
     """Physical cards by state, and pictures."""
 
     reading: int
-    needs_review: int = Field(..., description="Open questions, without the skipped ones")
-    skipped: int
+    needs_review: int = Field(..., description="Open questions")
+    skipped: int = Field(..., description="Outdated, always 0: a card that was skipped waits like the others")
     ready: int
     saved: int
     waiting_pictures: int = Field(..., description="Taken in, still to be read")
@@ -343,7 +343,7 @@ class ScanItemOut(BaseModel):
     evidence: List[str] = Field(..., description="What agreed: name, artwork, set_code")
     new_printing: bool = Field(..., description="A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan")
     copy_of: Optional[str]
-    skipped: bool
+    skipped: bool = Field(..., description="Outdated, always false")
     frame_url: Optional[str] = Field(..., description="The camera picture; private, not to be stored by the browser")
     card_url: Optional[str] = Field(..., description="The straightened card, if there is one")
     filed: bool = Field(..., description="Saved by itself while a product is being opened. It stays in the list until that is cleared")

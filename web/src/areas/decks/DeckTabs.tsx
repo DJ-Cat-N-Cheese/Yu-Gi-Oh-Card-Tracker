@@ -12,7 +12,7 @@ import { Link } from "../../ui/Link";
 import { List, Row, Thumb } from "../../ui/Row";
 import { cardsCounted, type Place, pullListQuery, type Summary } from "./data";
 import type { Look } from "./deck";
-import { useHinted } from "./cardFacts";
+import { hinted } from "./cardFacts";
 import { CardPicture } from "./DeckBoard";
 import { Kinds } from "./DeckRow";
 import { eachText } from "./rules";
@@ -21,9 +21,10 @@ import { drawOne, inHand, leftInDeck, mulligan, newHand, type TestHand } from ".
 const percent = (chance: number | null | undefined) => (chance === null || chance === undefined ? "-" : `${(chance * 100).toFixed(1)} %`);
 
 export function TestHandTab({ main, hand, onHand, look, summary }: { main: readonly number[]; hand: TestHand | undefined; onHand: (hand: TestHand) => void; look: Look; summary: Summary | undefined }) {
-  const hinted = useHinted();
   if (main.length === 0) return <Empty icon="cards" title="No cards to draw">Put cards into the Main Deck first.</Empty>;
   const chances = summary?.opening_hand;
+  const handTraps = new Set(summary?.hand_traps.cards.map((card) => card.card_id));
+  const isHandTrap = (passcode: number) => handTraps.has(look(passcode)?.id ?? passcode);
   return (
     <div className="decks-hand">
       <div className="decks-hand-do">
@@ -40,16 +41,17 @@ export function TestHandTab({ main, hand, onHand, look, summary }: { main: reado
               return (
                 <li key={`${hand.seed} ${at}`}>
                   <Link to={cardAddress(card?.id ?? passcode)} aria-label={name} {...hinted(passcode, name)}><CardPicture passcode={passcode} name={name} /></Link>
-                  <small>{card?.kind ?? "unknown"}</small>
+                  <small>{card?.kind ?? "unknown"}{isHandTrap(passcode) && <span className="decks-hand-trap">, hand trap</span>}</small>
                 </li>
               );
             })}
           </ul>
-          <p className="small" role="status">
+          <p className="small decks-hand-state" role="status">
             {hand.drawn} of {hand.order.length} drawn. {hand.mulligans > 0 && `${hand.mulligans} ${hand.mulligans === 1 ? "mulligan" : "mulligans"}. `}Shuffle number {hand.seed}.
           </p>
         </>
       ) : <p className="small">Five cards from the Main Deck, shuffled anew each time.</p>}
+      {hand && <Drawn cards={inHand(hand)} look={look} handTraps={summary && inHand(hand).filter(isHandTrap)} />}
       {chances && (
         <section aria-label="Chances">
           <h2>In the first {chances.cards} cards</h2>
@@ -61,6 +63,23 @@ export function TestHandTab({ main, hand, onHand, look, summary }: { main: reado
         </section>
       )}
     </div>
+  );
+}
+
+const countOf = (count: number, one: string) => <span className={count === 0 ? "decks-drawn--none" : undefined}><b>{count}</b> {one}{count !== 1 && "s"}</span>;
+
+/** What the hand is made of. Hand traps are monsters or traps as well, so they stand apart. */
+function Drawn({ cards, look, handTraps }: { cards: readonly number[]; look: Look; handTraps: readonly number[] | undefined }) {
+  const kinds = cards.map((passcode) => look(passcode)?.kind);
+  const names = [...new Set(handTraps?.map((passcode) => look(passcode)?.name))].join(", ");
+  return (
+    <p className="decks-drawn" role="group" aria-label="This hand">
+      <span>This hand:</span>
+      {countOf(kinds.filter((kind) => kind === "monster").length, "monster")}
+      {countOf(kinds.filter((kind) => kind === "spell").length, "spell")}
+      {countOf(kinds.filter((kind) => kind === "trap").length, "trap")}
+      {handTraps && <span className="decks-drawn-traps" data-tip={names || undefined}>{countOf(handTraps.length, "hand trap")}{names && <span className="sr">: {names}</span>}</span>}
+    </p>
   );
 }
 

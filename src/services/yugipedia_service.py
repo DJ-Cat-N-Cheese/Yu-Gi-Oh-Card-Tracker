@@ -90,7 +90,7 @@ class YugipediaService:
             "titles": set_name,
             "prop": "pageimages",
             "format": "json",
-            "pithumbsize": 500 # Request a reasonable size (500px width/height constraint)
+            "piprop": "original",  # Yugipedia makes no scaled pictures for programs
         }
 
         try:
@@ -103,8 +103,8 @@ class YugipediaService:
                 for pid, page in pages.items():
                     if pid == "-1": continue # Not found
 
-                    if "thumbnail" in page:
-                        return page["thumbnail"]["source"]
+                    if "original" in page:
+                        return page["original"]["source"]
 
             return None
 
@@ -521,7 +521,7 @@ class YugipediaService:
             title = urllib.parse.unquote(title)
 
             # Fetch Page
-            wikitext = await self._fetch_wikitext(title)
+            wikitext = await self._fetch_wikitext(title, early=True)
             if not wikitext:
                 return None
 
@@ -602,16 +602,15 @@ class YugipediaService:
 
     async def get_card_images(self, page_title: str) -> Tuple[Optional[str], Optional[str]]:
         """
-        Fetches the high and low resolution image URLs for a card page.
-        Returns (high_res_url, low_res_url).
+        The addresses of the picture of a card page, for the large and the normal size. Both are the original:
+        Yugipedia makes no scaled pictures for programs, so they are scaled here.
         """
         params = {
             "action": "query",
             "titles": page_title,
             "prop": "pageimages",
             "format": "json",
-            "piprop": "original|thumbnail",
-            "pithumbsize": 300 # Matches typical Yugipedia thumb size
+            "piprop": "original",
         }
 
         try:
@@ -624,25 +623,8 @@ class YugipediaService:
                 for pid, page in pages.items():
                     if pid == "-1": continue
 
-                    high_res = None
-                    low_res = None
-
-                    # Original
-                    if "original" in page:
-                         high_res = page["original"].get("source")
-                    elif "thumbnail" in page:
-                         # Fallback if original property not directly present but nested?
-                         # Yugipedia API output showed original inside thumbnail sometimes or separate?
-                         # My test showed 'original' as separate property when piprop=original is set.
-                         # But let's check thumbnail['original'] too as backup
-                         if "original" in page["thumbnail"]:
-                              high_res = page["thumbnail"]["original"]
-
-                    # Thumbnail
-                    if "thumbnail" in page:
-                        low_res = page["thumbnail"].get("source")
-
-                    return high_res, low_res
+                    original = (page.get("original") or {}).get("source")
+                    return original, original
 
             return None, None
         except Exception as e:
@@ -666,7 +648,7 @@ class YugipediaService:
             import urllib.parse
             title = urllib.parse.unquote(title)
 
-            wikitext = await self._fetch_wikitext(title)
+            wikitext = await self._fetch_wikitext(title, early=True)
             if not wikitext:
                 return None
 
@@ -706,7 +688,8 @@ class YugipediaService:
             logger.error(f"Error fetching card data for {name}: {e}")
             return None
 
-    async def _fetch_wikitext(self, title: str) -> Optional[str]:
+    async def _fetch_wikitext(self, title: str, early: bool = False) -> Optional[str]:
+        """``early``: a person has just given the link, see ``sources.fetch``."""
         params = {
             "action": "query",
             "titles": title,
@@ -716,7 +699,7 @@ class YugipediaService:
         }
 
         try:
-            response = await io_bound(fetch, self.API_URL, params)
+            response = await io_bound(fetch, self.API_URL, params, early=early)
 
             if response.status_code == 200:
                 data = response.json()

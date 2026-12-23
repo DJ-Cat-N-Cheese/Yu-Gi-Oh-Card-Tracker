@@ -144,7 +144,7 @@ class OpeningFiler:
             if item.state == "reading":
                 break
             if item.source in SCANNED and self._looked.get(item.id) != (item.revision, situation) and not self._lacks_storage(item, situation) and (
-                    item.state == "ready" or item.state == "needs_review" and item.question != "product" and not item.skipped):
+                    item.state == "ready" or item.state == "needs_review" and item.question != "product"):
                 out.append(item)
         return out
 

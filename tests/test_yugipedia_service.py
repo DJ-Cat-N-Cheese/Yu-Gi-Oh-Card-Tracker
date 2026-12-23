@@ -8,6 +8,20 @@ class TestYugipediaService(unittest.TestCase):
     def setUp(self):
         self.service = YugipediaService()
 
+    def test_pictures_are_asked_for_as_originals_only(self):
+        asked = []
+
+        def fetch(_url, params):
+            asked.append(params)
+            page = {"original": {"source": "https://img.yugipedia.com/a.png"}}
+            return MagicMock(status_code=200, json=lambda: {"query": {"pages": {"1": page}}})
+
+        with patch("src.services.yugipedia_service.fetch", fetch):
+            self.assertEqual(asyncio.run(self.service.get_set_image_url("A Set")), "https://img.yugipedia.com/a.png")
+            self.assertEqual(asyncio.run(self.service.get_card_images("A Card")), ("https://img.yugipedia.com/a.png",) * 2)
+        self.assertEqual([params["piprop"] for params in asked], ["original"] * 2)
+        self.assertFalse([name for params in asked for name in params if "size" in name])
+
     def test_parse_wikitext_simple(self):
         text = """{{Set page header}}
 {{Set list|region=EN|rarities=C|print=Reprint|

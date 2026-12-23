@@ -25,7 +25,6 @@ import { counted } from "../../ui/Figures";
 import type { ListFilter } from "../../ui/filters/FilterDialog";
 import { useFilters } from "../../ui/filters/useFilters";
 import { Icon } from "../../ui/Icon";
-import { LargePicture } from "../../ui/LargePicture";
 import { LoadingWall } from "../../ui/Loading";
 import { Link } from "../../ui/Link";
 import { loadLater } from "../../ui/loadLater";
@@ -40,6 +39,7 @@ import { reloadPage } from "../../ui/reloadPage";
 import { RightClick } from "../../ui/RightClick";
 import { useMedia } from "../../ui/useMedia";
 import { VirtualWall } from "../../ui/Virtual";
+import { CardSummaries } from "../../ui/summary/CardSummaries";
 import { type Touched, useAdded } from "./added";
 import { type AddedLine, addedLines, AddedMenu, AddedNow } from "./AddedNow";
 import { addOperation, type NewCopies, oncePerPrinting, onePerPrinting, stacksInAllLanguages, withoutPrinting } from "./copies";
@@ -100,7 +100,7 @@ export function Component() {
       </Page>
     );
   }
-  if (!library || !result || !standsFor) return <Page title="Add or remove"><LoadingWall label="Loading the cards" /></Page>;
+  if (!library || !result || !standsFor) return <Page title="Add or remove"><LoadingWall code label="Loading the cards" /></Page>;
 
   /** The same for a printing in every language, so a tile stays the same one when a copy in another language comes or goes. */
   const idOf = (printing: number) => idOfPrinting(library, standsFor[printing]!);
@@ -199,7 +199,7 @@ export function Component() {
           )}
           {rows > 0
             ? (
-              <RightClick run={rightClick}><LargePicture>
+              <RightClick run={rightClick}><CardSummaries library={library} copiesOf={(printing) => stacksInAllLanguages(library, standsFor, printing)}>
                 <VirtualWall
                   id="add"
                   label="Printings"
@@ -207,7 +207,7 @@ export function Component() {
                   keyAt={goes ? (row) => idOf(result.printing[row]!) : undefined}
                   render={(row) => <PrintingTile key={idOf(result.printing[row]!)} library={library} printing={result.printing[row]!} standsFor={standsFor} coming={add.coming} first={row < 14} lifts={beside} onAdd={open.file ? () => addOne(result.printing[row]!) : undefined} onTake={() => takeOne(result.printing[row]!)} />}
                 />
-              </LargePicture></RightClick>
+              </CardSummaries></RightClick>
             )
             : <Empty icon="search" title="No card matches" action={<Button onClick={clear}>Clear search and filters</Button>} />}
         </Main>

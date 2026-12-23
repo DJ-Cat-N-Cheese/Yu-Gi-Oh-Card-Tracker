@@ -26,6 +26,7 @@ export interface TestCopy {
   card_id: number;
   set_code: string;
   rarity: string;
+  variant_id?: string;
   quantity?: number;
   condition?: string;
   language?: string;
@@ -128,7 +129,7 @@ export async function expectAccessible(page: Page, part = "html"): Promise<void>
   // Neither has what begins to fade in only now, e.g. the words at the mouse 400 ms after a press. For the check it is there at once.
   await page.evaluate(() => {
     const atOnce = new CSSStyleSheet();
-    atOnce.replaceSync("*, ::before, ::after { transition-duration: 0s !important; }");
+    atOnce.replaceSync("*, ::before, ::after { transition-duration: 0s !important; } .card-summary { animation: none !important; }");
     document.adoptedStyleSheets.push(atOnce);
   });
   // The page object is the same; only the declared type of @axe-core/playwright is behind @playwright/test.

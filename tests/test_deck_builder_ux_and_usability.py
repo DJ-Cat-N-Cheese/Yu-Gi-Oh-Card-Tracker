@@ -19,11 +19,11 @@ from src.services.deck_analytics import (
     analyze_deck,
     draw_next_card,
     draw_test_hand,
-    is_hand_trap_card,
     mulligan_test_hand,
     opening_hand_probability,
     resolve_target_zone,
 )
+from src.services.hand_traps import is_hand_trap
 
 
 def _sample_cards():
@@ -66,7 +66,7 @@ def _sample_cards():
         name="Infinite Impermanence",
         type="Trap Card",
         frameType="trap",
-        desc="If you control no cards, you can activate this card from your hand.",
+        desc="Negate the effects of 1 monster your opponent controls. If you control no cards, you can activate this card from your hand.",
         race="Normal",
     )
     synchro = ApiCard(
@@ -198,9 +198,9 @@ def test_analyze_deck_breakdown_curve_archetypes_handtraps_and_ownership():
     assert stats.curve_summary == {"Lv 3": 3, "Lv 8": 3, "Lv 9": 1, "Rk 11": 1, "Link-2": 1}
     assert stats.archetype_counts["Blue-Eyes"] == 5  # 3 BEWD + 1 Spirit + 1 Ultimate
     assert stats.hand_trap_count == 5  # 3 Ash + 2 Imperm
-    assert is_hand_trap_card(cards[14558127]) is True
-    assert is_hand_trap_card(cards[10045474]) is True
-    assert is_hand_trap_card(cards[89631139]) is False
+    assert is_hand_trap(cards[14558127]) is True
+    assert is_hand_trap(cards[10045474]) is True
+    assert is_hand_trap(cards[89631139]) is False
 
     # Ownership reconciliation (alt-art 89631140 resolves to base 89631139 where 3 are owned)
     assert stats.has_reference_collection is True

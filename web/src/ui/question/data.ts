@@ -8,15 +8,14 @@ import type { Answer, Asked, Question } from "./answer";
 
 export const MOST = 1000;
 export interface ListQuestion {
-  state: "pending" | "skipped";
   reason?: Asked | undefined;
   source?: "scan" | "import" | undefined;
   text: string;
 }
 
-export const questionsQuery = ({ state, reason, source, text }: ListQuestion) => queryOptions({
-  queryKey: ["review", "list", state, reason, source, text],
-  queryFn: ({ signal }) => take(api.GET("/api/v1/review/items", { params: { query: { state, limit: MOST, ...(reason && { reason }), ...(source && { source }), ...(text && { q: text }) } }, signal })),
+export const questionsQuery = ({ reason, source, text }: ListQuestion) => queryOptions({
+  queryKey: ["review", "list", reason, source, text],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/review/items", { params: { query: { limit: MOST, ...(reason && { reason }), ...(source && { source }), ...(text && { q: text }) } }, signal })),
 });
 export const detailsQuery = (id: string) => queryOptions({
   queryKey: ["review", "item", id],
@@ -77,18 +76,6 @@ export function useOneMoreCopy(onReady: (ids: string[]) => void, inWindow: boole
       sayStep(client, items.length > 1 ? `${cardsOf(items.length)} counted` : `${nameOf(items[0]!)} counted`, saved?.undo_id, inWindow && saved?.items[0]?.state === "ready");
       const ready = saved?.items.filter(({ state }) => state === "ready").map(({ id }) => id) ?? [];
       if (ready.length > 0) onReady(ready);
-    },
-  });
-}
-
-export function useSkip(onDone: (ids: string[]) => void) {
-  const client = useQueryClient();
-  return useStep({
-    send: ({ id }: Question, once) => take(api.POST("/api/v1/review/items/{item_id}/skip", { params: { path: { item_id: id } }, headers: mine(once) })),
-    refreshes: REFRESHES,
-    onSaved: (saved, item) => {
-      sayStep(client, `${nameOf(item)} skipped`, saved?.undo_id);
-      onDone([item.id]);
     },
   });
 }

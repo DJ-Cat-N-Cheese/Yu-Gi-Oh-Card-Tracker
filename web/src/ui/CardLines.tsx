@@ -67,7 +67,7 @@ function Line({ stackKey, library, result, row, name, to, picture, stacks, selec
     <Row
       title={name}
       state={isHere ? "here" : undefined}
-      {...(select ? { select: { name, ...select } } : { to })}
+      {...(select ? { select: { name, ...select }, card: to } : { to })}
       before={<Thumb picture={picture.address} />}
       detail={
         <span className="lines-cells" data-stack={stackKey || undefined}>

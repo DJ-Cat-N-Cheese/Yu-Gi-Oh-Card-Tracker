@@ -21,7 +21,8 @@ import { fieldsReady, useField } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
 import { type Draft, type ImportRow, type RowChange, rowPrintingsQuery, rowQuery, type SeenRow, useDraftChange } from "./data";
 import { storageNames } from "./Options";
-import { amount, amountOf, centsOf, isLeftOut, isOrder, typedAmount } from "./words";
+import { ONLY_MISSING } from "./OrderChanges";
+import { amount, amountOf, centsOf, goneOf, isLeftOut, isOrder, typedAmount } from "./words";
 
 interface Props { draft: Draft; library: Library | undefined }
 
@@ -66,7 +67,7 @@ const fieldsOf = (row: ImportRow) => ({
   name: row.name, condition: row.condition ?? "Near Mint", language: row.language ?? "EN", edition: row.first_edition, storage: row.storage ?? "",
   copies: row.quantity > 0 ? `${row.quantity}` : "",
   price: textOf(row.unit_amount), market: textOf(row.market_amount), bought: row.purchase_date ?? "", refunded: textOf(row.not_received.refunded),
-  missing: row.not_received.missing, not_sent: row.not_received.not_sent, cancelled: row.not_received.cancelled,
+  missing: goneOf(row),
 });
 const textOf = (from: string | null): string => (from === null ? "" : plain(centsOf(from)!));
 const printingWords = (one: CardPrinting | null): string => (one ? [one.name, one.set_code, one.rarity].filter(Boolean).join(", ") : "");
@@ -85,7 +86,7 @@ function Form({ id, row, revision, draft, library, change, onNothing }: Props & 
   const [language, setLanguage] = useState(row.language ?? "EN");
   const [edition, setEdition] = useState(row.first_edition);
   const [storage, setStorage] = useState(row.storage ?? "");
-  const [lost, setLost] = useState({ missing: row.not_received.missing, not_sent: row.not_received.not_sent, cancelled: row.not_received.cancelled });
+  const [lost, setLost] = useState(goneOf(row));
   const count = useField(row.quantity > 0 ? `${row.quantity}` : "", (text) => (/^[1-9]\d{0,4}$/.test(text.trim()) ? undefined : "Enter how many copies"));
   const sign = signOf(row.currency);
   const price = useAmount({ currency: sign, strict: true, optional: true, start: centsOf(row.unit_amount) });
@@ -97,7 +98,7 @@ function Form({ id, row, revision, draft, library, change, onNothing }: Props & 
   const [picker, setPicker] = useState(0); // it keeps its own choice, so for another one it starts anew
   const form = useFormStart(fieldsOf(row), {
     kind, printing: chosen ? printingId(chosen) : "", product, name, condition, language, edition, storage, copies: count.value.trim(),
-    price: typedAmount(price), market: typedAmount(market), bought: bought.value ?? bought.text.trim(), refunded: typedAmount(refunded), ...lost,
+    price: typedAmount(price), market: typedAmount(market), bought: bought.value ?? bought.text.trim(), refunded: typedAmount(refunded), missing: lost,
   }, (put) => {
     if (put.kind !== undefined) setKind(put.kind);
     if (put.printing !== undefined) {
@@ -115,7 +116,7 @@ function Form({ id, row, revision, draft, library, change, onNothing }: Props & 
     if (put.market !== undefined) market.set(put.market);
     if (put.bought !== undefined) bought.set(put.bought && longDate(put.bought));
     if (put.refunded !== undefined) refunded.set(put.refunded);
-    setLost((all) => ({ missing: put.missing ?? all.missing, not_sent: put.not_sent ?? all.not_sent, cancelled: put.cancelled ?? all.cancelled }));
+    if (put.missing !== undefined) setLost(put.missing);
   });
   const offered = own === null ? [] : [...row.alternatives, ...(ofRow.data ?? [])];
 
@@ -138,7 +139,7 @@ function Form({ id, row, revision, draft, library, change, onNothing }: Props & 
       ...(kind === "card" && market.value !== (centsOf(row.market_amount) ?? null) && { market_amount: amountOf(market.value) }),
       ...(kind === "card" && bought.value !== row.purchase_date && { purchase_date: bought.value }),
       ...(refunded.value !== (centsOf(row.not_received.refunded) ?? null) && { refunded: amountOf(refunded.value) }),
-      ...(["missing", "not_sent", "cancelled"] as const).filter((one) => lost[one] !== row.not_received[one]).reduce((sum, one) => ({ ...sum, [one]: lost[one] }), {}),
+      ...(lost !== goneOf(row) && { ...ONLY_MISSING, not_sent: lost }),
     };
     if (Object.keys(what).length === 0) return onNothing();
     change.run({ row: row.id, change: what, revision });
@@ -189,10 +190,8 @@ function Form({ id, row, revision, draft, library, change, onNothing }: Props & 
       )}
       {order && (
         <fieldset className="import-lost">
-          <legend>Did not arrive</legend>
-          {([["missing", "Missing"], ["not_sent", "Not sent"], ["cancelled", "Cancelled"]] as const).map(([one, label]) => (
-            <div key={one}><span>{label}</span><Stepper label={label} value={lost[one]} max={Math.max(0, Number(count.value) || 0)} onChange={(value) => setLost({ ...lost, [one]: value })} /></div>
-          ))}
+          <legend className="sr">Did not come</legend>
+          <div><span>Missing</span><Stepper label="Missing" value={lost} max={Math.max(0, Number(count.value) || 0)} onChange={setLost} /></div>
           <AmountField label="Money back" hint={row.not_received.suggested_refund ? `They cost ${amount(row.not_received.suggested_refund, row.currency)}` : undefined} {...refunded.props} />
         </fieldset>
       )}
@@ -206,7 +205,7 @@ function Form({ id, row, revision, draft, library, change, onNothing }: Props & 
           name: ["Name"], condition: ["Condition"], language: ["Language"], edition: ["Edition", (first) => (first ? "1st Edition" : "Unlimited")],
           storage: ["Storage", (value) => value || (usual ? `The usual one, ${usual}` : "No storage")],
           copies: ["Copies"], price: ["Price per copy"], market: ["Market price"], bought: ["Bought on", (value) => (/^\d{4}-/.test(value) ? longDate(value) : value)], refunded: ["Money back"],
-          missing: ["Missing"], not_sent: ["Not sent"], cancelled: ["Cancelled"],
+          missing: ["Missing"],
         }}
       />
       <NotSavedNote change={change} />

@@ -1,0 +1,32 @@
+.picture-open { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-card); background: none; cursor: zoom-in; }
+.picture-open > img { display: block; }
+.picture-sign { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--shade); color: var(--ink); }
+.picture-sign .icon { width: 18px; height: 18px; }
+
+/* A picture over the whole window: at first all of it, then as large as somebody wants. Nothing here scrolls. */
+.dialog.dialog--picture {
+  inset: 0; width: auto; max-height: none; overflow: hidden; padding: 0; border: 0; border-radius: 0; background: rgba(8,6,12,.93); box-shadow: none; transform: none;
+}
+/* The bars lie over the picture: what is between their words still belongs to the picture. */
+.dialog--picture > .dialog-head { position: absolute; z-index: 1; inset: calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) auto calc(8px + env(safe-area-inset-left)); justify-content: space-between; pointer-events: none; }
+.dialog--picture > .dialog-head h2 { flex: 0 1 auto; overflow: hidden; padding: 6px 14px; border-radius: var(--r-full); background: var(--up); font-size: var(--t-ui); text-overflow: ellipsis; white-space: nowrap; }
+.dialog--picture > .dialog-head .btn { flex: none; margin: 0; border-radius: var(--r-full); background: var(--up); pointer-events: auto; }
+.picture-stage { position: absolute; inset: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.picture-place { position: absolute; inset: calc(60px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); display: grid; place-items: center; container-type: size; }
+.picture-stage--several .picture-place { bottom: calc(72px + env(safe-area-inset-bottom)); }
+.picture-whole { position: relative; display: block; width: min(100cqw, 100cqh * var(--shape)); aspect-ratio: var(--shape); padding: 0; border: 0; border-radius: var(--r-card); background: none; color: var(--ink); cursor: zoom-in; touch-action: none; }
+.picture-whole--large { cursor: zoom-out; }
+.picture-whole--held { cursor: grabbing; }
+.picture-moves { position: absolute; inset: 0; transition: transform var(--d-move) var(--e-out); }
+.picture-moves--held { transition: none; }
+.picture-moves > * { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: var(--r-card); object-fit: cover; background-size: cover; -webkit-user-drag: none; }
+.picture-moves > [data-behind] { visibility: hidden; }
+.picture-none { display: grid; place-items: center; padding: 20px; background: var(--up2); }
+.picture-choice { position: absolute; z-index: 1; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); max-width: calc(100% - 16px); transform: translateX(-50%); }
+/* Sideways on a phone there is room beside the card, and none above it. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .picture-place, .picture-stage--several .picture-place { top: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); }
+  .dialog--picture > .dialog-head h2 { max-width: calc(50% - 40dvh); }
+  .picture-choice { left: calc(8px + env(safe-area-inset-left)); max-width: calc(50% - 40dvh); transform: none; }
+  .picture-choice .seg { flex-direction: column; border-radius: 22px; }
+}

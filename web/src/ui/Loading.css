@@ -2,8 +2,12 @@
 .bone--late { animation: loading-in 120ms linear 150ms both, bone 1.4s linear infinite; }
 .loading-long { animation: loading-in 120ms linear 5s both; }
 @keyframes loading-in { from { opacity: 0; } to { opacity: 1; } }
-.loading-wall > div { display: grid; align-content: start; gap: 9px; }
-.bone--card { width: 100%; height: auto; aspect-ratio: 59/86; border-radius: var(--r-card); }
+/* As high as a tile: name, price, and the code of a printing. */
+.loading-wall > div { display: grid; align-content: start; gap: 5px; }
+.loading-wall .bone { height: 18px; }
+.loading-wall .bone:nth-child(2) { margin-top: 6px; }
+.loading-wall .bone:nth-child(3) { height: 20px; }
+.bone--card, .loading-wall .bone--card { width: 100%; height: auto; aspect-ratio: 59/86; border-radius: var(--r-card); }
 .bone--short { width: 60%; }
 .loading-row { display: flex; align-items: center; gap: 13px; min-height: var(--row); padding: 8px 0; border-top: 1px solid var(--line); }
 .loading-row > span:nth-child(2) { display: grid; flex: 1; gap: 7px; max-width: 340px; }

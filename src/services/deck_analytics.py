@@ -11,33 +11,9 @@ import random
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from src.core.models import ApiCard, Collection, Deck
+from src.services.hand_traps import is_hand_trap
 
 UNASSIGNED_STORAGE_SENTINEL = "__UNASSIGNED__"
-
-# Common hand-trap card names (lowercased substrings) used for quick deck heuristics.
-_KNOWN_HAND_TRAP_NAMES = (
-    "ash blossom",
-    "maxx \"c\"",
-    "effect veiler",
-    "infinite impermanence",
-    "nibiru, the primal being",
-    "droll & lock bird",
-    "ghost ogre",
-    "ghost belle",
-    "ghost mourner",
-    "ghost reaper",
-    "dimension shifter",
-    "d.d. crow",
-    "skull meister",
-    "artifact lancea",
-    "psy-framegear gamma",
-    "fantastical dragon phantazmay",
-    "mulcharmy",
-    "bystial",
-    "dominus impulse",
-    "dominus purge",
-    "retaliating \"c\"",
-)
 
 
 @dataclass
@@ -114,24 +90,6 @@ def _build_alt_art_lookup(
 
 def _resolve_base_id(card_id: int, alt_lookup: Dict[int, int]) -> int:
     return alt_lookup.get(card_id, card_id)
-
-
-def is_hand_trap_card(card: Optional[ApiCard]) -> bool:
-    """Heuristic check for common Yu-Gi-Oh hand traps."""
-    if not card:
-        return False
-    name_l = (card.name or "").lower()
-    if any(token in name_l for token in _KNOWN_HAND_TRAP_NAMES):
-        return True
-    desc_l = (card.desc or "").lower()
-    if "monster" in (card.type or "").lower():
-        if "(quick effect)" in desc_l and (
-            "discard this card" in desc_l or "send this card from your hand" in desc_l
-        ):
-            return True
-    if "trap" in (card.type or "").lower() and "activate this card from your hand" in desc_l:
-        return True
-    return False
 
 
 def compute_filtered_owned_map(
@@ -222,7 +180,7 @@ def analyze_deck(
         if card.archetype:
             archetype_raw[card.archetype] = archetype_raw.get(card.archetype, 0) + 1
 
-        if is_hand_trap_card(card):
+        if is_hand_trap(card):
             prev_name, prev_qty = hand_trap_counts.get(base_id, (card.name, 0))
             hand_trap_counts[base_id] = (prev_name, prev_qty + 1)
 

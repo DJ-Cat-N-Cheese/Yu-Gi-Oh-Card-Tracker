@@ -37,5 +37,7 @@ export const storagePhoto = (collection: string, storage: string, file: string):
   `/api/v1/collections/${encodeURIComponent(collection)}/storage/${encodeURIComponent(storage)}/image?v=${encodeURIComponent(file)}`;
 /** The own picture of a sealed product; `file` changes with it. */
 export const productPhoto = (product: string, file: string): string => `/api/v1/sealed/products/${encodeURIComponent(product)}/image?v=${encodeURIComponent(file)}`;
-/** `own`: the picture somebody chose for one set. */
-export const setPicture = (code: string, own?: string | null): string => (own ? `/media/own-sets/${encodeURIComponent(own)}` : `/media/sets/${encodeURIComponent(code)}`);
+/** `cover`: a code, or the id of a set that shares its code. */
+export const setPicture = (cover: string): string => `/media/sets/${encodeURIComponent(cover)}`;
+/** The picture somebody chose for one set. */
+export const ownSetPicture = (file: string): string => `/media/own-sets/${encodeURIComponent(file)}`;

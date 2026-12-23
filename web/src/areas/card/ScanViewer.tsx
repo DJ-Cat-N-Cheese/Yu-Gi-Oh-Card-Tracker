@@ -1,4 +1,4 @@
-import { type PointerEvent, type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { keyOf } from "../../data/collectionChange";
 import { copyWords, stacksOfCard } from "../../data/copies";
@@ -11,8 +11,9 @@ import { RadioList } from "../../ui/Field";
 import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { PictureWindow } from "../../ui/PictureWindow";
 import { List, Row, Thumb } from "../../ui/Row";
-import { BigPicture, PrintingWords, Strip } from "./PictureParts";
+import { BigPicture, largeOf, PrintingWords, Strip } from "./PictureParts";
 import { MOVE } from "./icons";
 import { dayText, departedOn, goneOn, pictureId, POOR, scanDate, scanDownload, scanPicture, stackOfScan, useScanAction } from "./pictures";
 
@@ -39,9 +40,7 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
   const name = library.cards.name[card]!;
   const [compare, setCompare] = useState(true);
   const [moving, setMoving] = useState(false);
-  const [zoomed, setZoomed] = useState({ id: "", scale: 1 }); // both pictures together, for comparing
-  const scale = zoomed.id === pictureId(active) ? zoomed.scale : 1;
-  const setScale = (next: number) => setZoomed({ id: pictureId(active), scale: within(next) });
+  const [near, setNear] = useState<number>();
   const place = Math.max(0, shown.findIndex((one) => pictureId(one) === pictureId(active)));
   const step = (by: number) => onPick(shown[(place + by + shown.length) % shown.length]!);
   const scan = active.kind === "scan" ? pictures.scans.find(({ scan_id: id }) => id === active.scan) : undefined;
@@ -57,7 +56,7 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
       role="group"
       aria-label="Pictures"
       onKeyDown={(event) => {
-        if (moving || shown.length < 2 || (event.target as HTMLElement).matches("input, .card-zoom-window")) return;
+        if (moving || shown.length < 2 || (event.target as HTMLElement).matches("input")) return;
         if (event.key === "ArrowLeft") step(-1);
         if (event.key === "ArrowRight") step(1);
       }}
@@ -66,7 +65,7 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
         {shown.length > 1 && <IconButton icon="back" label="Previous picture" look="quiet" onClick={() => step(-1)} />}
         <div className={scan && compare ? "card-viewer-two" : "card-viewer-one"}>
           <figure>
-            <Zoom key={pictureId(active)} scale={scale} onScale={setScale}><BigPicture picture={active} name={name} /></Zoom>
+            <BigPicture key={pictureId(active)} picture={active} name={name} onOpen={() => setNear(0)} />
             <figcaption>
               {active.kind === "catalog" && "Catalog picture"}
               {active.kind === "real" && <>Real picture, <PrintingWords library={library} printing={active.printing} /></>}
@@ -75,17 +74,14 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
           </figure>
           {scan && compare && catalog && (
             <figure>
-              <Zoom scale={scale} onScale={setScale}><BigPicture picture={catalog} name={name} /></Zoom>
+              <BigPicture picture={catalog} name={name} onOpen={() => setNear(1)} />
               <figcaption>Catalog picture</figcaption>
             </figure>
           )}
         </div>
         {shown.length > 1 && <IconButton icon="forward" label="Next picture" look="quiet" onClick={() => step(1)} />}
-        <span className="card-zoom-buttons">
-          <IconButton icon="minus" label="Smaller" disabled={scale <= 1} onClick={() => setScale(scale - 0.5)} />
-          <IconButton icon="plus" label="Larger" disabled={scale >= MOST} onClick={() => setScale(scale + 0.5)} />
-        </span>
       </div>
+      <PictureWindow title={name} pictures={scan && catalog ? [largeOf(active, name), largeOf(catalog, name)] : [largeOf(active, name)]} at={near} onClose={() => setNear(undefined)} />
 
       {scan && (
         <div className="card-viewer-side">
@@ -158,45 +154,6 @@ function OtherCopy({ library, card, file: opened, scan, action, onClose }: { lib
         <Button look="main" busy={action.busy} onClick={move}>Move the scan</Button>
       </div>
     </div>
-  );
-}
-
-const MOST = 4;
-const DOUBLE_TAP = 2.5;
-const within = (scale: number): number => Math.min(MOST, Math.max(1, scale));
-
-/** One to four times as large: with two fingers, a double tap or the buttons. What does not fit is scrolled. */
-function Zoom({ scale, onScale, children }: { scale: number; onScale: (scale: number) => void; children: ReactNode }) {
-  const fingers = useRef(new Map<number, { x: number; y: number }>());
-  const start = useRef<{ distance: number; scale: number }>(undefined);
-  const distance = () => {
-    const [one, other] = [...fingers.current.values()];
-    return one && other ? Math.hypot(one.x - other.x, one.y - other.y) : 0;
-  };
-  const forget = (event: PointerEvent) => {
-    fingers.current.delete(event.pointerId);
-    start.current = undefined;
-  };
-  return (
-      <div
-        className="card-zoom-window"
-        {...(scale > 1 && { tabIndex: 0, role: "group", "aria-label": "Enlarged, scroll to see the rest" })}
-        onDoubleClick={() => onScale(scale > 1 ? 1 : DOUBLE_TAP)}
-        onPointerDown={(event) => {
-          fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-          if (fingers.current.size === 2) start.current = { distance: distance(), scale };
-        }}
-        onPointerMove={(event) => {
-          if (!fingers.current.has(event.pointerId)) return;
-          fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-          if (start.current && start.current.distance > 0) onScale((start.current.scale * distance()) / start.current.distance);
-        }}
-        onPointerUp={forget}
-        onPointerCancel={forget}
-        onPointerLeave={forget}
-      >
-        <div style={{ width: `${scale * 100}%` }}>{children}</div>
-      </div>
   );
 }
 

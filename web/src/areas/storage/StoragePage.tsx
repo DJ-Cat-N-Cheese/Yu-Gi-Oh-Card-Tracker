@@ -30,7 +30,6 @@ import { counted, Figures } from "../../ui/Figures";
 import type { ListFilter } from "../../ui/filters/FilterDialog";
 import { useFilters } from "../../ui/filters/useFilters";
 import { Icon } from "../../ui/Icon";
-import { LargePicture } from "../../ui/LargePicture";
 import { Bone, LoadingWall } from "../../ui/Loading";
 import { loadLater } from "../../ui/loadLater";
 import { MenuAt, MenuButton, type MenuEntry } from "../../ui/Menu";
@@ -46,6 +45,8 @@ import { SelectionBar } from "../../ui/SelectionBar";
 import { Stepper } from "../../ui/Stepper";
 import { Tabs } from "../../ui/Tabs";
 import { useMedia } from "../../ui/useMedia";
+import { CardSummaries } from "../../ui/summary/CardSummaries";
+import { useWallSize } from "../../ui/Virtual";
 import { BinderPages } from "./BinderPages";
 import { binderOf, freeSlots, placeSearch, sectionsOf, slotsOf } from "./layout";
 import { isNamed, startSort, STORAGE_SORT_KEYS, STORAGE_SORTS, type StorageSort, useStorageQuestion } from "./question";
@@ -84,6 +85,7 @@ function StorageView({ name }: { name: string }) {
   const phone = useMedia("(max-width: 699px)");
   const undo = useUndoEntry();
   const choices = usePreferences()?.cards;
+  const [isSmall, setSmall] = useWallSize();
   const remember = useRememberChoice();
   const [hasSigns, setSigns] = useChoice("storage.signs", true);
   const overview = useQuery(overviewQuery).data;
@@ -163,7 +165,7 @@ function StorageView({ name }: { name: string }) {
     );
   }
   if (library && open.file === null) return <NotThere name={name} />;
-  if (!library || !storages.data || !result) return <Page title={name} actions={<Bone className="storage-top-bone" />}><Bone className="storage-bar-bone" /><LoadingWall label="Loading the cards" /></Page>;
+  if (!library || !storages.data || !result) return <Page title={name} actions={<Bone className="storage-top-bone" />}><Bone className="storage-bar-bone" /><LoadingWall code label="Loading the cards" /></Page>;
   if (!storage && inside.length === 0) return <NotThere name={name} />;
 
   const { stacks, cards, printings } = library;
@@ -383,7 +385,8 @@ function StorageView({ name }: { name: string }) {
               label="What is shown"
               icon="eye"
               entries={[
-                { label: "Pictures", icon: "tiles", checked: !asList, onSelect: () => remember({ cards: { look: "tiles" } }) },
+                { label: "Pictures", icon: "tiles", checked: !asList && !isSmall, onSelect: () => { remember({ cards: { look: "tiles" } }); setSmall(false); } },
+                ...(!phone ? [{ label: "Small pictures", icon: "sets" as const, checked: !asList && isSmall, onSelect: () => { remember({ cards: { look: "tiles" } }); setSmall(true); } }] : []),
                 { label: "List", icon: "list", checked: asList, onSelect: () => remember({ cards: { look: "list" } }) },
                 "line",
                 { label: "My scans", hint: "Instead of catalog pictures", icon: "camera", checked: choices?.scans ?? false, onSelect: () => remember({ cards: { scans: !choices?.scans } }) },
@@ -402,7 +405,7 @@ function StorageView({ name }: { name: string }) {
             ]}
           />
         </div>
-        <RightClick run={rightClick} className="storage-cards"><LargePicture>
+        <RightClick run={rightClick} className="storage-cards"><CardSummaries library={library} prices={showPrices}>
           {asPages ? (
             <BinderPages
               library={library}
@@ -425,7 +428,7 @@ function StorageView({ name }: { name: string }) {
           ) : sections.length > 0 && !elsewhere ? (
             <Tabs label="Sections" value={tab} onChange={(next) => { pick(picked && new Set()); put({ section: next === ALL ? undefined : next, at: undefined, card: undefined }); }} tabs={tabs} />
           ) : list}
-        </LargePicture></RightClick>
+        </CardSummaries></RightClick>
       </Places>
       <NotSavedNote change={move} />
       <PartsSaved progress={move.progress} />

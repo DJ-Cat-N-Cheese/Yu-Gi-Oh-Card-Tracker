@@ -74,6 +74,29 @@ export function ScansMark({ scans: { count, poor = false } }: { scans: OwnScans 
 const MOST_FLAGS = 2;
 const MOST_MARKS = 2;
 
+/** So many flags as have room, or one less and how many more there are. */
+function FlagsIn({ languages, room, className }: { languages: CopySummary["languages"]; room: number; className?: string }) {
+  const shown = languages.length > room ? room - 1 : room;
+  return (
+    <span className={className} aria-hidden="true">
+      {languages.slice(0, shown).map(({ id }) => <Flag key={id} language={id} />)}
+      {languages.length > shown && <span>+{languages.length - shown}</span>}
+    </span>
+  );
+}
+
+/** The same beside the price of a tile: as many as fit there. The style sheet knows how wide the tile is. */
+export function FlagsBesidePrice({ languages }: { languages: CopySummary["languages"] }) {
+  if (languages.length === 0) return null;
+  return (
+    <span className="marks">
+      <FlagsIn languages={languages} room={4} className="flags-wide" />
+      <FlagsIn languages={languages} room={2} className="flags-narrow" />
+      <span className="sr">{languages.map(({ label }) => label).join(", ")}</span>
+    </span>
+  );
+}
+
 /** The languages of the copies behind a tile: two flags, then a number. The words are in the tile's own bubble. */
 export function LanguageFlags({ languages }: { languages: CopySummary["languages"] }) {
   const more = languages.length - MOST_FLAGS;

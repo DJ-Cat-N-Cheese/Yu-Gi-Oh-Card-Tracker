@@ -161,14 +161,14 @@ test("what is shown can be saved as CSV and JSON", async ({ page }) => {
   expect(JSON.parse(json!)).toEqual([expect.objectContaining({ name: "Azure Wizard 24", quantity: 2, storage: "=Blue" })]);
 });
 
-test("the mouse resting on a small picture shows it large beside it", async ({ page }) => {
+test("the mouse resting on a line shows its card large", async ({ page }) => {
   test.skip(isPhone(page), "a mouse");
   await start(page, "Large", [WIZARD, KNIGHT]);
   await choose(page, "What is shown", "List");
-  const large = page.locator(".large-picture");
+  const large = page.locator(".card-summary-picture img");
   await lines(page).filter({ hasText: "Azure Wizard 24" }).hover();
   await expect(large).toHaveAttribute("src", "/media/cards/1024?size=large");
-  const box = (await large.boundingBox())!;
+  const box = (await page.locator(".card-summary").boundingBox())!;
   expect(box.x >= 0 && box.y >= 0 && box.y + box.height <= page.viewportSize()!.height).toBe(true);
   await page.mouse.move(2, 2);
   await expect(large).toHaveCount(0);

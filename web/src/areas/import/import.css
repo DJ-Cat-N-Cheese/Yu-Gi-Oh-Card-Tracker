@@ -19,6 +19,8 @@
 .import-facts dd { margin: 0; color: var(--ink); text-align: right; overflow-wrap: anywhere; }
 .import-facts .btn { margin-right: -10px; }
 
+.import-kind .radios { display: grid; gap: 10px; }
+.import-kind small { display: block; }
 .import-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
 .import-lines { display: grid; gap: 6px; margin: 0; padding: 0 0 0 18px; overflow-wrap: anywhere; }
 .import-source { margin: 0; overflow-wrap: anywhere; }
@@ -66,7 +68,7 @@
   .import-tools-end { justify-content: flex-start; }
   .import-rows .row:has(.import-actions) { flex-wrap: wrap; row-gap: 8px; }
   .import-rows .row .txt { flex: 1 1 0; }
-  .import-actions { flex: 1 0 100%; max-width: none; }
+  .import-actions { order: 1; flex: 1 0 100%; max-width: none; }
   .import-why { text-align: left; }
   .import-foot { bottom: calc(var(--tabbar) + 10px + env(safe-area-inset-bottom)); }
   .import-bar--phone { position: sticky; bottom: calc(var(--tabbar) + 10px + env(safe-area-inset-bottom)); z-index: var(--z-sticky); display: flex; box-shadow: var(--shadow-pop); }

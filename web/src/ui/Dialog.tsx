@@ -13,8 +13,8 @@ export interface DialogProps {
   title: string;
   children: ReactNode;
   actions?: ReactNode;
-  /** "full": as wide as the screen has room for, to look at pictures. */
-  wide?: boolean | "full";
+  /** "full": as wide as the screen has room for. "picture": over everything, for `PictureWindow`. */
+  wide?: boolean | "full" | "picture";
   bare?: boolean;
 }
 

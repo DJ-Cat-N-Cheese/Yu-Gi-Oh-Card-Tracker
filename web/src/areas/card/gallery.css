@@ -36,7 +36,7 @@ button.card-gallery-big { cursor: zoom-in; }
 
 .card-viewer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
 .card-viewer:has(.card-viewer-side) { grid-template-columns: minmax(0, 1fr) 300px; }
-.card-viewer-stage { display: grid; grid-template: "back pictures forward" auto ". zoom ." auto / auto minmax(0, 1fr) auto; align-items: center; justify-items: center; gap: var(--s2) var(--s4); min-width: 0; }
+.card-viewer-stage { display: grid; grid-template: "back pictures forward" auto / auto minmax(0, 1fr) auto; align-items: center; justify-items: center; gap: var(--s2) var(--s4); min-width: 0; }
 .card-viewer-stage > div { grid-area: pictures; }
 .card-viewer-stage > :first-child:is(button) { grid-area: back; }
 .card-viewer-stage > div + button { grid-area: forward; }
@@ -58,11 +58,9 @@ button.card-gallery-big { cursor: zoom-in; }
 .card-details > div { display: flex; justify-content: space-between; gap: 16px; }
 .card-details dt { flex: none; max-width: 75%; color: var(--mute); }
 .card-details dd { margin: 0; color: var(--ink); text-align: right; overflow-wrap: anywhere; }
-.card-zoom-window { max-width: 100%; aspect-ratio: 59/86; overflow: auto; border-radius: var(--r-card); touch-action: pan-x pan-y; scrollbar-width: none; }
-.card-zoom-buttons { grid-area: zoom; display: flex; gap: 6px; }
 @media (max-width: 899px) {
   .card-viewer:has(.card-viewer-side) { grid-template-columns: minmax(0, 1fr); }
-  .card-viewer-stage { grid-template: "pictures pictures pictures" auto "back zoom forward" auto / auto minmax(0, 1fr) auto; }
+  .card-viewer-stage { grid-template: "pictures pictures pictures" auto "back . forward" auto / auto minmax(0, 1fr) auto; }
   .card-viewer-one, .card-viewer-two { width: min(100%, calc((100dvh - 250px) * .686)); }
   .card-viewer-two { width: 100%; gap: 10px; }
   .card-viewer-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }

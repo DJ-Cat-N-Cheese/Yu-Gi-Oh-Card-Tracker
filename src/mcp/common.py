@@ -12,7 +12,7 @@ from src.mcp.client import Result
 COLLECTION = Annotated[str, Field(description="File name, e.g. main.json")]
 CARD_ID = Annotated[int, Field(description="Passcode, e.g. 89631139")]
 LANGUAGE = Annotated[str, Field(pattern=r"^[a-z]{2}$")]
-FOLDER = Annotated[str, Field(description="'main' is the root; nested: 'Tournament/2026'")]
+FOLDER = Annotated[str, Field(description="'main' = root; nested: 'Tournament/2026'")]
 REQUEST_ID = Optional[str]  # explained once, in the instructions of the server
 NEW_ID = Annotated[str, Field(min_length=1, max_length=200)]
 

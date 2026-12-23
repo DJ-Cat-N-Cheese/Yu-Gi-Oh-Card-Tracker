@@ -4308,7 +4308,7 @@ export interface paths {
         };
         /**
          * List Review Items
-         * @description Oldest first, with the number of cards per question and source.
+         * @description Oldest first, with the number of cards per question and source. No card is `skipped` any more; those that were are `pending`.
          */
         get: operations["list_review_items_api_v1_review_items_get"];
         put?: never;
@@ -4410,7 +4410,8 @@ export interface paths {
         put?: never;
         /**
          * Skip Review Item
-         * @description Later. The card is not saved until it is answered.
+         * @deprecated
+         * @description Outdated: does nothing any more. The card stays open, and is not saved until it is answered.
          */
         post: operations["skip_review_item_api_v1_review_items__item_id__skip_post"];
         delete?: never;
@@ -4450,7 +4451,7 @@ export interface paths {
         put?: never;
         /**
          * Reopen Review Item
-         * @description Ask about a skipped or discarded card again.
+         * @description Ask about a discarded card again.
          */
         post: operations["reopen_review_item_api_v1_review_items__item_id__reopen_post"];
         delete?: never;
@@ -4510,7 +4511,7 @@ export interface paths {
         put?: never;
         /**
          * Undo Review
-         * @description Take back an answer, a skip or a discard; with an `id` any step, as `/scan/session/undo` does.
+         * @description Take back an answer or a discard; with an `id` any step, as `/scan/session/undo` does.
          */
         post: operations["undo_review_api_v1_review_undo_post"];
         delete?: never;
@@ -8819,6 +8820,11 @@ export interface components {
              */
             picture?: string | null;
             /**
+             * Cover
+             * @description What shows this set under `/media/sets`: its code, or its id if it is not the main set of the code. Null: only another set of the code is known
+             */
+            cover?: string | null;
+            /**
              * Source Name
              * @description What the sources call it, if somebody gave it another name
              */
@@ -13008,7 +13014,7 @@ export interface components {
         HomeStatus: {
             /**
              * Scans To Check
-             * @description Cards of Review without an answer, scanned and imported, without the skipped ones
+             * @description Cards of Review without an answer, scanned and imported
              */
             scans_to_check: number | null;
             /**
@@ -13204,6 +13210,7 @@ export interface components {
             saves: components["schemas"]["SavesOut"];
             money: components["schemas"]["MoneyOut"];
             preview: components["schemas"]["PreviewOut"];
+            present: components["schemas"]["PresentOut"];
             /** New Storages */
             new_storages: string[];
             /** Warnings */
@@ -15778,7 +15785,7 @@ export interface components {
             without_prices?: boolean | null;
             /**
              * Again
-             * @description Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Its costs are never recorded twice
+             * @description Only for an order that was saved before, and only if somebody really got its cards twice: add them a second time. Or for one with `duplicate_day` that is another order after all. Its costs are never recorded twice
              */
             again?: boolean | null;
             /**
@@ -15991,6 +15998,8 @@ export interface components {
             /** Duplicate Of */
             duplicate_of: string | null;
             moments: components["schemas"]["Moments"];
+            /** Duplicate Day */
+            duplicate_day: string | null;
             /** New Dates */
             new_dates: {
                 [key: string]: string;
@@ -16342,6 +16351,13 @@ export interface components {
              */
             image_id: number;
         };
+        /** PlaceOut */
+        PlaceOut: {
+            /** Storage */
+            storage: string | null;
+            /** Copies */
+            copies: number;
+        };
         /**
          * Play
          * @description What the menu of a card does. Without a place the first free one is taken.
@@ -16530,6 +16546,24 @@ export interface components {
         PrefixRename: {
             /** New Prefix */
             new_prefix: string;
+        };
+        /**
+         * PresentOut
+         * @description Cards of an order that the collection has already: perhaps the same ones, and then only their price is missing.
+         */
+        PresentOut: {
+            /** Copies */
+            copies: number;
+            /** Found */
+            found: number;
+            /** Unpriced */
+            unpriced: number;
+            /** Rows */
+            rows: number;
+            /** Replaces */
+            replaces: number;
+            /** Unclear */
+            unclear: number;
         };
         /** PreviewOut */
         PreviewOut: {
@@ -18840,7 +18874,10 @@ export interface components {
             new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always false
+             */
             skipped: boolean;
             /**
              * Frame Url
@@ -19066,7 +19103,10 @@ export interface components {
             new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always false
+             */
             skipped: boolean;
             /**
              * Frame Url
@@ -19161,7 +19201,10 @@ export interface components {
              * @description Cards that wait, without any filter
              */
             pending: number;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always 0: a card that was skipped waits like the others
+             */
             skipped: number;
             /** By Question */
             by_question: {
@@ -19270,6 +19313,16 @@ export interface components {
             not_sent?: number | null;
             /** Cancelled */
             cancelled?: number | null;
+            /**
+             * There
+             * @description Of an order whose cards are partly in the collection already: so many copies of this row are there and only get price and date; the others are added. null: as `mode` says (add: none, prices_only: all)
+             */
+            there?: number | null;
+            /**
+             * Place
+             * @description Which of the copies that have a price are meant, if `choose` names several: those of this storage, '': those in none
+             */
+            place?: string | null;
             /**
              * Refunded
              * @description Money back for this row; null: none
@@ -19480,6 +19533,22 @@ export interface components {
             purchase_date: string | null;
             /** Comment */
             comment: string | null;
+            /** There */
+            there: number | null;
+            /** Found */
+            found: number;
+            /** Unpriced */
+            unpriced: number;
+            /** Places */
+            places: components["schemas"]["PlaceOut"][];
+            /** Choose */
+            choose: components["schemas"]["PlaceOut"][];
+            /** Place */
+            place: string | null;
+            /** Similar */
+            similar: number;
+            /** Added Copies */
+            added_copies: number;
             /** Before Quantity */
             before_quantity: number | null;
             /** After Quantity */
@@ -19921,10 +19990,13 @@ export interface components {
             reading: number;
             /**
              * Needs Review
-             * @description Open questions, without the skipped ones
+             * @description Open questions
              */
             needs_review: number;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always 0: a card that was skipped waits like the others
+             */
             skipped: number;
             /** Ready */
             ready: number;
@@ -20186,7 +20258,10 @@ export interface components {
             new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always false
+             */
             skipped: boolean;
             /**
              * Frame Url

@@ -20,6 +20,8 @@ import { LanguageStays } from "../../ui/LanguageStays";
 import { Loading } from "../../ui/Loading";
 import { loadLater } from "../../ui/loadLater";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { PictureButton, PictureHost, useShowPicture } from "../../ui/PictureWindow";
+import { picturesOf } from "../../ui/question/pictures";
 import { Stepper } from "../../ui/Stepper";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useKeys } from "../../ui/useKeys";
@@ -72,7 +74,7 @@ export function ChangeDialog({ items, library, onClose, onDone }: { items: reado
   const asks = only?.state === "needs_review";
   const questions = useQuestions(asks);
   if (now && ((asks && !now.asked) || only !== now.held)) setLast({ ...now, asked: now.asked || asks, held: only });
-  const waiting = (all ?? []).filter(({ id, state, skipped }) => state === "needs_review" && !skipped && id !== now?.id);
+  const waiting = (all ?? []).filter(({ id, state }) => state === "needs_review" && id !== now?.id);
   // In the order of scanning, then from the start.
   const next = waiting.find(({ order }) => order > (only?.order ?? 0)) ?? waiting[0];
 
@@ -111,14 +113,14 @@ export function ChangeDialog({ items, library, onClose, onDone }: { items: reado
   return (
     <Dialog open={items !== undefined} onClose={close} title={first ? (only?.name ?? "Unknown card") : `Change ${cardsOf(items?.length ?? 0)}`} actions={actions}>
       {!first ? items && <SeveralForm {...props} items={items} /> : (
-        <div className={now?.asked ? "scan-one scan-one--asked dialog-question" : "scan-one"}>
+        <PictureHost><div className={now?.asked ? "scan-one scan-one--asked dialog-question" : "scan-one"}>
           <FromTheTop key={`${now?.id} ${asks} ${now?.turn}`} />
           {!only ? <form id={form} onSubmit={(event) => { event.preventDefault(); done(); }}><p>This card is not in the list any more.</p></form> : !asks || questions.failed ? (
             <OneForm key={`${only.id} ${now?.turn}`} {...props} item={only}>{now?.asked && !asks && !now.undone && <Answered id={`${form}-said`} item={only} here={now.answered} forWhom={now.forWhom} onUndone={() => setLast({ ...now, answered: false, undone: true })} />}</OneForm>
           ) : questions.module ? (
             <questions.module.QuestionInWindow
               key={`${only.id} ${now?.turn}`} item={only} library={library} isOpen={(id) => id === only.id || waiting.some((one) => one.id === id)}
-              onAnswered={(given) => setLast({ ...now!, answered: true, undone: false, forWhom: given?.forAll ? "for all cards of this session" : given && given.items.length > 1 ? `for ${cardsOf(given.items.length)}` : undefined })} onSkipped={goToNext}
+              onAnswered={(given) => setLast({ ...now!, answered: true, undone: false, forWhom: given?.forAll ? "for all cards of this session" : given && given.items.length > 1 ? `for ${cardsOf(given.items.length)}` : undefined })} onNext={next && goToNext}
               onDiscarded={(again) => {
                 if (!again) return goToNext();
                 close();
@@ -129,7 +131,7 @@ export function ChangeDialog({ items, library, onClose, onDone }: { items: reado
           <div className="scan-late" role="status">
             {isLate && <p>There is a better reading <Button small onClick={() => setLast({ ...now, held: newest, turn: now.turn + 1 })}>Show it</Button></p>}
           </div>
-        </div>
+        </div></PictureHost>
       )}
     </Dialog>
   );
@@ -295,19 +297,18 @@ function Fields({ id, item, library, onBusy, onDone, children }: FormProps & { i
 
 /** The card that was scanned beside the one of the catalog: a look tells whether they are the same. */
 function Compare({ item, artwork }: { item: Item; artwork: number | null }) {
-  const [large, setLarge] = useState(false);
   const own = item.card_url ?? item.frame_url;
+  const show = useShowPicture(item.name ?? "Your card", picturesOf(item, null, artwork));
   return (
     <div className="scan-compare">
       <figure>
-        {own ? <button type="button" aria-label="Your card, large" aria-haspopup="dialog" onClick={() => setLarge(true)}><img src={own} alt="Your card, as it was scanned" /></button> : <span className="scan-no-picture"><Icon name="camera" /></span>}
+        {own ? <PictureButton name="Your card" onOpen={show("Your card")}><img src={own} alt="Your card, as it was scanned" /></PictureButton> : <span className="scan-no-picture"><Icon name="camera" /></span>}
         <figcaption>Your card</figcaption>
       </figure>
       <figure>
-        {artwork === null ? <span className="scan-no-picture"><Icon name="cards" /></span> : <img src={cardPicture(artwork)} alt="The card in the catalog" />}
+        {artwork === null ? <span className="scan-no-picture"><Icon name="cards" /></span> : <PictureButton name="Catalog picture" onOpen={show("Catalog")}><img src={cardPicture(artwork)} alt="The card in the catalog" /></PictureButton>}
         <figcaption>Catalog</figcaption>
       </figure>
-      {own && <Dialog open={large} onClose={() => setLarge(false)} title={item.name ?? "Your card"} wide><img className="scan-large" src={own} alt="Your card, as it was scanned" /></Dialog>}
     </div>
   );
 }

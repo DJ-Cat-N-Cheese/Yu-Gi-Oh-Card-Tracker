@@ -35,7 +35,11 @@ export function currentOpener(): HTMLElement | null {
   return document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
 }
 
+/** What was made anew meanwhile still has the same name. */
+const sameAs = (opener: HTMLElement | null): HTMLElement | undefined =>
+  opener?.ariaLabel && !opener.isConnected ? [...document.querySelectorAll<HTMLElement>(`.dialog ${opener.localName}`)].find((one) => one.ariaLabel === opener.ariaLabel) : undefined;
+
 /** The opener, or the heading of the page if it is gone. */
 export function focusAfter(opener: HTMLElement | null): HTMLElement | null {
-  return opener?.isConnected && opener.offsetParent !== null ? opener : document.querySelector<HTMLElement>("#content h1");
+  return opener?.isConnected && opener.offsetParent !== null ? opener : sameAs(opener) ?? document.querySelector<HTMLElement>("#content h1");
 }

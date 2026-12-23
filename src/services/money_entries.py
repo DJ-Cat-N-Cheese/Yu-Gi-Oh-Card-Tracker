@@ -754,8 +754,9 @@ def _other(tx: Transaction, book: Book, moves: Iterable[Movement]) -> Entry:
     by_line: Dict[str, List[Taken]] = defaultdict(list)
     for move in moves:
         by_line[move.line_id].append(Taken(book.lots.get(move.lot) if move.lot else None, move.quantity, move.cost))
-    for line in entry.lines:
-        line.sources = by_line[line.id]
+    for line, written in zip(entry.lines, tx.lines):
+        # Money without copies moves nothing, but it belongs to a purchase all the same.
+        line.sources = by_line[line.id] or [Taken(book.lots.get(source.lot), 0, 0) for source in written.sources if not written.quantity]
     if moves:
         entry.cost = None if any(move.cost is None for move in moves) else sum(move.cost for move in moves)
         entry.result = None if any(move.result is None for move in moves) else sum(move.result for move in moves)

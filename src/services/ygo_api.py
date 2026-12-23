@@ -76,9 +76,9 @@ def migration_deferred_by_setting() -> bool:
     return os.environ.get(MIGRATION_SETTING, "").strip().lower() == "defer"
 
 
-def _download_upstream_cards(params: Dict[str, str]) -> List[ApiCard]:
+def _download_upstream_cards(params: Dict[str, str], early: bool = False) -> List[ApiCard]:
     """The upstream cards with printings; the response body is dropped before returning."""
-    response = fetch(API_URL, params)
+    response = fetch(API_URL, params, early=early)
     if response.status_code != 200:
         raise RuntimeError(f"API Error: {response.status_code}")
     raw = response.json().get("data", [])
@@ -472,27 +472,27 @@ class YugiohService:
         return await io_bound(func, *args, **kwargs)
 
     @audited("Card database refresh")
-    async def fetch_card_database(self, language: str = "en") -> int:
+    async def fetch_card_database(self, language: str = "en", early: bool = False) -> int:
         """Downloads the full database from the API, merges it with local data and
-        applies the catalog overlay, so local edits survive the refresh.
+        applies the catalog overlay, so local edits survive the refresh. ``early``: see ``sources.fetch``.
 
         Raises ``OverlayError`` (and changes nothing) if the overlay is damaged and has no good copy."""
         async with self._catalog_write(language):
             try:
-                return await self._fetch_card_database_locked(language)
+                return await self._fetch_card_database_locked(language, early)
             except (catalog_overlay.OverlayError, catalog_base.CatalogGuardError) as exc:
                 audit.record("catalog", f"card_db/{language}", "refresh_failed", before=None, after=None,
                              summary=f"Card database refresh ({language}) stopped: {exc}",
                              metadata={"language": language, "error": str(exc)})
                 raise
 
-    async def _fetch_card_database_locked(self, language: str = "en") -> int:
+    async def _fetch_card_database_locked(self, language: str = "en", early: bool = False) -> int:
         # Without the own changes the refresh stops before anything changes.
         await self._run_off_loop(self._overlay_to_read)
         logger.info(f"Fetching card database for language: {language}")
         params = {"language": language} if language != "en" else {}
         # ``cards`` hands on the only reference, so that the download is gone from memory when it is no longer needed.
-        cards = [await self._run_off_loop(_download_upstream_cards, params)]
+        cards = [await self._run_off_loop(_download_upstream_cards, params, early)]
         logger.info(f"Fetched {len(cards[0])} cards with printings from the API.")
 
         # One-time: move edits made before overlays existed into the overlay.
@@ -2276,6 +2276,9 @@ class YugiohService:
             self._set_registry = catalog_sets.from_prefix_index(index)
         if self._set_registry:
             self._rebuild_set_views()
+            from src.services.set_picture_files import name_by_id
+
+            name_by_id(self._all_sets, os.path.dirname(os.path.dirname(os.path.abspath(SETS_FILE))))
 
     def source_set_names(self, language: str = "en") -> Dict[Tuple[str, str], str]:
         """What the sources call the sets that somebody gave another name; see ``catalog_overlay.source_names``."""
@@ -2401,104 +2404,6 @@ class YugiohService:
         matching_cards.sort(key=lambda x: x[1])
 
         return [x[0] for x in matching_cards]
-
-    async def download_set_image(self, set_code: str, url: str) -> Optional[str]:
-        """Downloads/Caches set image."""
-        return await image_manager.ensure_set_image(set_code, url)
-
-    async def download_set_statistics_and_images(self, progress_callback: Optional[Callable[[float], None]] = None):
-        """
-        Downloads set information (metadata) and all associated set images.
-        """
-        # 1. Update Set Information
-        logger.info("Updating set information...")
-        if progress_callback:
-            progress_callback(0.0)
-
-        await self.fetch_all_sets(force_refresh=True)
-
-        # 2. Download Images
-        if not self._sets_cache:
-            if progress_callback:
-                progress_callback(1.0)
-            return
-
-        sets = await self.get_all_sets_info()
-        total = len(sets)
-
-        logger.info(f"Downloading images for {total} sets...")
-
-        semaphore = asyncio.Semaphore(10) # Limit concurrency
-        completed = 0
-
-        async def _download_task(set_info):
-            nonlocal completed
-            async with semaphore:
-                code = catalog_sets.image_key(set_info)
-                image_url = set_info.get("image")
-                if code and image_url:
-                    await self.download_set_image(code, image_url)
-
-                completed += 1
-                if progress_callback:
-                    progress_callback(completed / total)
-
-        # Create tasks
-        tasks = [_download_task(s) for s in sets]
-        await asyncio.gather(*tasks)
-
-        logger.info("Set statistics and images download complete.")
-
-    async def download_set_images_from_yugipedia(self, progress_callback: Optional[Callable[[float], None]] = None):
-        """
-        Downloads set images from Yugipedia, replacing existing ones.
-        """
-        logger.info("Updating set information from Yugipedia...")
-        if progress_callback:
-            progress_callback(0.0)
-
-        # Ensure we have the list of sets
-        await self.fetch_all_sets()
-
-        sets = await self.get_all_sets_info()
-        total = len(sets)
-
-        # Concurrency limit
-        semaphore = asyncio.Semaphore(5)
-        completed = 0
-
-        async def _download_task(set_info):
-            nonlocal completed
-            async with semaphore:
-                try:
-                    set_name = set_info.get("name")
-                    set_code = catalog_sets.image_key(set_info)
-
-                    if set_name and set_code:
-                        url = await yugipedia_service.get_set_image_url(set_name)
-                        if url:
-                            # Found on Yugipedia!
-                            # Force replacement: delete existing file
-                            local_path = image_manager.get_set_image_path(set_code)
-                            if os.path.exists(local_path):
-                                try:
-                                    os.remove(local_path)
-                                except OSError:
-                                    pass
-
-                            # Download (ensure_set_image will download since file is gone)
-                            await image_manager.ensure_set_image(set_code, url)
-                except Exception as e:
-                    logger.error(f"Error downloading Yugipedia image for {set_info.get('name')}: {e}")
-
-                completed += 1
-                if progress_callback:
-                    progress_callback(completed / total)
-
-        tasks = [_download_task(s) for s in sets]
-        await asyncio.gather(*tasks)
-
-        logger.info("Yugipedia set images download complete.")
 
     async def get_real_set_counts(self, language: str = "en") -> Dict[str, int]:
         """
@@ -2915,10 +2820,6 @@ class YugiohService:
                 else:
                     skipped_count += 1
 
-            # Update Set Image if provided and we have a prefix
-            if set_data.get("image_url") and set_code_prefix:
-                await image_manager.ensure_set_image(set_code_prefix, set_data["image_url"])
-
             # Update Global Sets Cache (for Browse Sets visibility)
             if set_code_prefix:
                 current_entry = self._sets_cache.get(set_code_prefix)
@@ -2962,6 +2863,17 @@ class YugiohService:
                             await self._run_off_loop(self._save_sets_file, dict(self._sets_cache))
                     except Exception as e:
                         logger.error(f"Error saving sets file: {e}")
+
+                if set_data.get("image_url"):
+                    named = catalog_sets.name_key(set_name)
+                    # Another set of this code must not get it.
+                    entry = next((one for one in [current_entry, *self._all_sets] if isinstance(one, dict) and one.get("code") == set_code_prefix
+                                  and named in map(catalog_sets.name_key, [one.get("name"), *(one.get("names") or [])])), None)
+                    if entry:
+                        listed = next((one for one in self._all_sets if one["code"] == set_code_prefix and one["name"] == entry.get("name")), entry)
+                        from src.services import set_pictures  # it imports this module
+
+                        await set_pictures.keep_imported(listed, set_data["image_url"])
 
             if updated_count > 0 or created_count > 0:
                 def record(doc):

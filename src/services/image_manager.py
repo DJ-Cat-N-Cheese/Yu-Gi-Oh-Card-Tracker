@@ -54,7 +54,7 @@ class ImageManager:
         # Check existing
         if os.path.exists(local_path):
              # Verify resolution of existing file
-             is_good = await io_bound(self.check_image_resolution, local_path)
+             is_good = await io_bound(self.check_image_resolution, local_path, 100)  # one pack of a picture can be small
              if is_good:
                  return local_path
              else:
@@ -83,7 +83,9 @@ class ImageManager:
                             except OSError:
                                 pass
                             return None
+                        from src.services import product_picture
 
+                        await io_bound(self._write_file, local_path, await io_bound(product_picture.prepare, data))
                         return local_path
                     else:
                         self.logger.warning(f"Failed to download set image {set_code}: {response.status}")

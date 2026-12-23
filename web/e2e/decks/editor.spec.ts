@@ -250,9 +250,35 @@ test("rename keeps the deck open under its new name", async ({ page }) => {
 });
 
 test("test hand: draw, draw one, mulligan, new hand", async ({ page }) => {
+  // The demo catalog has none: these ten are hand traps, half of the deck.
+  await page.route("**/api/v1/decks/summary*", async (route) => {
+    const answer = await route.fetch();
+    const cards = Array.from({ length: 10 }, (_, at) => ({ card_id: 1001 + at, name: `Card ${1001 + at}`, copies: 2 }));
+    await route.fulfill({ response: answer, json: { ...(await answer.json() as object), hand_traps: { copies: 20, cards }, opening_hand: { cards: 5, monster: 0.9, spell_or_trap: 0.9, hand_trap: 0.9764 } } });
+  });
   await openDeck(page, "Lantern", undefined, "?tab=hand");
   await page.getByRole("button", { name: "Draw a hand" }).click();
   const hand = page.getByRole("list", { name: "Hand" }).getByRole("listitem");
+  await expect(hand).toHaveCount(5);
+  const drawn = page.getByRole("group", { name: "This hand" });
+  const agrees = async () => {
+    const kinds = await hand.locator("small").allTextContents();
+    const traps = kinds.filter((kind) => kind.endsWith(", hand trap")).length;
+    await expect(drawn).toContainText(`${traps} hand trap`);
+    for (const kind of ["monster", "spell", "trap"]) await expect(drawn).toContainText(`${kinds.filter((one) => one.split(",")[0] === kind).length} ${kind}`);
+    const counts = [.../(\d+) monsters?(\d+) spells?(\d+) traps?/.exec((await drawn.textContent())!)!].slice(1).map(Number);
+    expect(counts.reduce((sum, count) => sum + count, 0)).toBe(kinds.length);
+  };
+  await agrees();
+  const place = async () => (await drawn.boundingBox())!;
+  await page.getByRole("button", { name: "Draw one" }).click();
+  await expect(hand).toHaveCount(6);
+  await agrees();
+  const before = await place();
+  await page.getByRole("button", { name: "Mulligan" }).click();
+  await agrees();
+  expect(await place()).toMatchObject({ y: before.y, height: before.height });
+  await page.getByRole("button", { name: "New hand" }).click();
   await expect(hand).toHaveCount(5);
   await page.getByRole("button", { name: "Draw one" }).click();
   await expect(hand).toHaveCount(6);
@@ -320,17 +346,17 @@ test("pull list and stats", async ({ page }) => {
 test("the mouse resting on a card, or the keyboard, shows its text, the copies and the price", async ({ page }) => {
   const width = page.viewportSize()!.width;
   await openDeck(page, "Lantern", [1002, 1003]);
-  const hint = page.locator(".decks-hint");
+  const hint = page.locator(".card-summary");
   if (width < 1100) { // a finger opens the card instead
     await card(page, 2).click();
     await expect(page.getByRole("dialog")).toContainText("Cheapest: ");
     return shot(page, "card-window");
   }
   await card(page, 2).hover();
-  await expect(hint).toContainText("You own 2");
+  await expect(hint).toContainText("You own 2, the deck needs 1");
   await expect(hint).toContainText("Oak Box");
   await expect(hint).toContainText("Cheapest: ");
-  await expect(hint.locator(".decks-text")).not.toBeEmpty();
+  await expect(hint.locator(".card-summary-text")).not.toBeEmpty();
   await expect(hint).toBeInViewport({ ratio: 1 });
   await shot(page, "hint");
   await page.keyboard.press("Escape");
@@ -348,13 +374,43 @@ test("the mouse resting on a card, or the keyboard, shows its text, the copies a
   await page.getByRole("list", { name: "Cards found" }).getByRole("link").first().hover();
   await expect(hint).toContainText("Silent Dragon 2");
   await shot(page, "hint-found");
-  // Without room for it on either side: the name.
+  // Without room for it on either side: above or below the card.
   await page.mouse.move(2, 2);
   await page.setViewportSize({ width: 390, height: 900 });
   await card(page, 2).hover();
-  await expect(hint).toHaveText("Silent Dragon 2");
+  await expect(hint).toContainText("Silent Dragon 2");
   await expect(hint).toBeInViewport({ ratio: 1 });
-  await shot(page, "hint-name");
+  const [box, of] = [(await hint.boundingBox())!, (await card(page, 2).boundingBox())!];
+  expect(box.y >= of.y + of.height || box.y + box.height <= of.y).toBe(true);
+  await shot(page, "hint-narrow");
+});
+
+test("a small mark says how many of the needed copies are there", async ({ page }) => {
+  await openDeck(page, "Lantern", [1002, 1002, 1002, 1003, 1004, 1004]);
+  await expect(card(page, 2)).toHaveAccessibleName(/3 copies, 1 missing/);
+  await expect(card(page, 2)).toContainText("2/3");
+  await expect(card(page, 3)).toContainText("0/1");
+  await expect(card(page, 4)).toContainText("0/2");
+  const [mark, all] = [(await card(page, 4).locator(".decks-count").boundingBox())!, (await card(page, 4).boundingBox())!];
+  expect(mark.width * mark.height).toBeLessThan((all.width * all.height) / 8);
+  await choose(page.getByRole("radio", { name: "List" }));
+  await expect(card(page, 2)).toContainText("2/3");
+});
+
+test("dragging a card closes its summary, and none opens on the way", async ({ page }) => {
+  test.skip(page.viewportSize()!.width < 1100, "a mouse");
+  await openDeck(page, "Lantern", [1002, 1003, 1004]);
+  const hint = page.locator(".card-summary");
+  await card(page, 2).hover();
+  await expect(hint).toBeVisible();
+  const to = (await card(page, 4).boundingBox())!;
+  await page.mouse.down();
+  await expect(hint).toHaveCount(0);
+  await page.mouse.move(to.x + 10, to.y + 40, { steps: 8 });
+  await page.waitForTimeout(700); // longer than the mouse has to rest
+  await expect(hint).toHaveCount(0);
+  await page.mouse.up();
+  await saved(page);
 });
 
 test("the order and Owned of the card search hold for the next deck, and the list names the last one", async ({ page }) => {

@@ -68,6 +68,7 @@ class CatalogSet(BaseModel):
     released: Optional[str] = Field(None, description="Day of release, if known for exactly this set")
     code_released: Optional[str] = Field(None, description="Day of release of the main set with this code; for sorting")
     picture: Optional[str] = Field(None, description="File name of the picture somebody chose for exactly this set, for `/media/own-sets`")
+    cover: Optional[str] = Field(None, description="What shows this set under `/media/sets`: its code, or its id if it is not the main set of the code. Null: only another set of the code is known")
     source_name: Optional[str] = Field(None, description="What the sources call it, if somebody gave it another name")
 
 
