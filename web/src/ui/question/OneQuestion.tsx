@@ -79,7 +79,13 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onS
   const [byHand, setByHand] = useState(false);
   const [pointed, setPointed] = useState<number>();
   const heading = useRef<HTMLHeadingElement>(null);
-  const answer = useAnswer(onDone, (error) => setFollow((now) => neededBy(error) ?? now), inWindow !== undefined);
+  const startAnew = () => {
+    setFollow(undefined);
+    setChosen(undefined);
+    setSaid({});
+    setTogether(false);
+  };
+  const answer = useAnswer(onDone, startAnew, (error) => setFollow((now) => neededBy(error) ?? now), inWindow !== undefined);
   const oneMore = useOneMoreCopy(onDone, inWindow !== undefined);
   const skip = useSkip(onSkipped);
   const { suggested, pictured } = details;
@@ -272,7 +278,7 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onS
       {equalCards}
       <div className="review-compare">
         <OwnPicture details={details}>{closeUp && <CloseUps details={details} part={closeUp} library={library} />}</OwnPicture>
-        {pictured && <Picture address={pictured.card_url ?? pictured.frame_url} name="Scanned before" />}
+        {pictured && <Picture address={pictured.card_url ?? pictured.frame_url} name={pictured.order > details.order ? "Scanned after" : "Scanned before"} />}
         {answers}
       </div>
       {notes}

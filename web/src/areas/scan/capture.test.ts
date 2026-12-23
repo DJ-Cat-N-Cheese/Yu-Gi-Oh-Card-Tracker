@@ -17,6 +17,7 @@ let answers: (Error | { accepted: boolean; reason?: "queue_full" | "paused"; que
 let states: CaptureState[];
 let freed: number;
 let missed: number;
+let frames: Blob[];
 let later: { at: number; run: () => void }[];
 let outbox: Outbox;
 let cut: boolean;
@@ -26,12 +27,13 @@ const mayPass = (error: unknown) => (error as Error).message === "lost";
 let place: () => Promise<CaptureMeta["place"]>;
 
 beforeEach(() => {
-  [sent, answers, states, later, freed, missed, now, cut] = [[], [], [], [], 0, 0, 0, false];
+  [sent, frames, answers, states, later, freed, missed, now, cut] = [[], [], [], [], [], 0, 0, 0, false];
   place = () => Promise.resolve({ condition: "Near Mint", storage: "Box" });
   outbox = new Outbox({
-    send: (_, meta) => {
+    send: (picture, meta) => {
       if (cut) return Promise.reject(new Error("lost"));
       sent.push(meta);
+      frames.push(picture);
       const answer = answers.shift() ?? { accepted: true, queue: 1 };
       return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
     },
@@ -55,10 +57,10 @@ function start(unasked?: number, isRead = true): void {
 }
 
 /** The camera shows this card for so many pictures. */
-async function show(card: number, pictures = 6, between = 0.066, all = CARDS): Promise<void> {
+async function show(card: number, pictures = 6, between = 0.066, all = CARDS, taken = card): Promise<void> {
   const view: View = {
-    gray: all[card]!, sharp: () => 1,
-    shot: () => ({ jpeg: () => Promise.resolve(new Blob(["x"])), free: () => freed++ }),
+    gray: all[card]!, sharp: () => (taken === card ? 1 : 2),
+    shot: () => ({ jpeg: () => Promise.resolve(new Blob([`${taken}`])), free: () => freed++ }),
   };
   for (let i = 0; i < pictures; i++) {
     now += between;
@@ -101,7 +103,7 @@ test("the next card does not wait for the answer about the one before", async ()
 
 test("a card that goes before the answer about its only picture gets a later one: the hand was perhaps still there", async () => {
   start();
-  await show(0, 12);
+  await show(0, 13);
   expect(sent).toHaveLength(1);
   await show(1);
   expect(sent.map(({ placement }) => placement)).toEqual(["1.1", "1.1", "1.2"]);
@@ -238,7 +240,7 @@ test("without hands-free only the button takes pictures", async () => {
   await show(0, 20);
   expect(sent).toHaveLength(0);
   capturer.press();
-  await show(0, 1);
+  await show(0, 2); // the look after it has to show the same card
   expect(sent[0]).toMatchObject({ trigger: "button", placement: "1.1" });
 });
 
@@ -441,4 +443,40 @@ test("the line of the card that lies there is known from the answer to its pictu
   expect(states.at(-1)!.item).toBe("i1");
   await show(1, 6, 0.066, PRINTED);
   expect(states.at(-1)!.item).toBeUndefined();
+});
+
+/** The look showed this card still, and the picture of the same moment the next one already, sharper than those before. */
+const swap = (card: number, next: number, looks = 1) => show(card, looks, 0.066, CARDS, next);
+const shown = async () => Promise.all(frames.map((picture) => picture.text()));
+
+test("a picture taken just as the card is swapped never lands on the line of the card before", async () => {
+  start();
+  await show(0, 17); // a second picture is due by now
+  const before = sent.length;
+  await swap(0, 1);
+  await show(1, 12);
+  await show(1, 12);
+  const seen = await shown();
+  expect(before).toBeGreaterThan(0);
+  expect(sent.length).toBeGreaterThan(before);
+  expect(sent.map(({ placement }, at) => [placement, seen[at]])).toEqual(sent.map(({ placement }) => [placement, placement === "1.1" ? "0" : "1"]));
+});
+
+test("a card that lay there only for one look is told, not mixed up with the next one", async () => {
+  await show(0, 3); // still at rest for the first time
+  await swap(0, 1);
+  await show(1, 12);
+  const seen = await shown();
+  sent.forEach(({ placement }, at) => expect([placement, seen[at]]).toEqual([placement, placement === "1.1" ? "0" : "1"]));
+  expect(sent.some(({ placement }) => placement === "1.1") || missed === 1).toBe(true);
+});
+
+test("the button pressed as the card is swapped takes the new card", async () => {
+  capturer.setUp(false, 0);
+  await show(0, 20);
+  capturer.press();
+  await swap(0, 1);
+  await show(1, 12);
+  expect(await shown()).toEqual(["1"]);
+  expect(sent[0]).not.toMatchObject({ placement: "1.1" });
 });

@@ -22,7 +22,7 @@ export function AnswerSeveral({ items, onClose, onDone }: AnswerSeveralProps) {
   const answer = useAnswer((ids) => {
     onDone(ids);
     onClose();
-  });
+  }, onClose);
   return (
     <Dialog
       open={items !== undefined} onClose={onClose} title={`Answer ${cardsOf(items?.length ?? 0)}`}

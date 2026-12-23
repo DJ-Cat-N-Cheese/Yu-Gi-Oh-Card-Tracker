@@ -217,7 +217,7 @@ def test_the_edition_is_one_question_for_the_session(app):
 
 def test_correcting_and_removing(app):
     for name in "ab":
-        app.scanner.scan(shows(seen(name)))
+        app.scanner.scan(shows(seen(name)), began="laid")
     printings = app.client.get(f"{API}/scan/printings?card_id=2").json()["printings"]
     other = {"printing_id": printings[0]["id"], "card_id": 2, "revision": 1}
     german = app.client.patch(f"{API}/scan/items/b", json={**other, "language": "de"}).json()

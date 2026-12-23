@@ -635,7 +635,7 @@ def test_a_card_scanned_after_the_merge_is_not_looked_for_in_the_merged_one(box)
     box.desk.scan(tde("a", 1))
     box.store.save_collection(Collection(name="all", cards=box.store.load_collection("main.json").cards), "all.json")
     CollectionMerges(box.store).add("all.json", {"main.json": {}})
-    box.desk.scan(tde("b", 1))
+    box.desk.scan(tde("b", 1), began="laid")
     box.store.delete_collection("main.json")
     with pytest.raises(ValueError):
         box.filer.take_out("b", box.session.item("b").revision)

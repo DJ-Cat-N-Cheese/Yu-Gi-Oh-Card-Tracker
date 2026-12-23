@@ -138,6 +138,28 @@ test("a card nobody could name is searched for by hand, and the catalog picture 
   await expect(page.getByRole("dialog", { name: "Gilded Dragon 7", exact: true })).toBeVisible();
 });
 
+test("a card named by hand that is the same as the one beside it is asked about once more", async ({ page }) => {
+  await emptySession(page, "Decide twice");
+  await scanned(page, { number: 9, shows: "nothingClear" }, { number: 7, laid: false });
+  const [, beside] = await items(page);
+  await page.goto("/scan");
+  await look(page, 0);
+  await dialog(page).getByRole("combobox", { name: "Card", exact: true }).fill("Gilded Dragon 7");
+  await page.getByRole("option", { name: "Gilded Dragon 7", exact: true }).click();
+  await dialog(page).getByRole("combobox", { name: "Printing" }).click();
+  await page.getByRole("option", { name: new RegExp(`${String(beside!.set_code)}.*${String(beside!.rarity)}`) }).first().click();
+  await dialog(page).getByRole("button", { name: /^It is / }).click();
+  await dialog(page).getByRole("button", { name: /^Unlimited/ }).click();
+  await expect(asks(page, "The card after it is the same. One more copy?")).toBeVisible();
+  await expect(dialog(page).getByText("Scanned after")).toBeVisible();
+  await expect(dialog(page).locator(".review-words").getByRole("button")).toHaveCount(2);
+  await expectAccessible(page, ".dialog");
+  expect(await items(page)).toMatchObject([{ state: "needs_review", question: "possible_copy" }, { state: "ready" }]);
+  await press(page, "Yes, one more copy", "1");
+  await expect(dialog(page).getByText(/^Answered(?! meanwhile).*: /)).toBeVisible();
+  expect(await items(page)).toMatchObject([{ state: "ready" }, { state: "ready" }]);
+});
+
 test("a card scanned meanwhile does not change the window; an answer on another device does", async ({ page }) => {
   await emptySession(page, "Decide elsewhere");
   await scanned(page, { number: 4, shows: "rarityUnclear" });

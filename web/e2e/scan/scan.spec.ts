@@ -796,12 +796,43 @@ test("a message at the bottom does not cover Save at the end of the page", async
   await startScanningAgain(page);
   await lay(page, 66, "blurry");
   await page.waitForTimeout(1500);
+  await lay(page, null); // a hand takes it away first; the sudden swap has a test of its own
+  await page.waitForTimeout(300);
   await lay(page, 67);
   const said = messages(page).getByText("One card was not read. Lay it down again.");
   await expect(said).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const [save, box] = [await page.getByRole("button", { name: /^Save \d/ }).boundingBox(), await said.boundingBox()];
   expect(save!.y + save!.height <= box!.y || box!.y + box!.height <= save!.y || save!.x + save!.width <= box!.x || box!.x + box!.width <= save!.x).toBe(true);
+});
+
+test("a card swapped from one picture to the next is not counted twice, and the one before keeps its line", async ({ page }) => {
+  const file = await emptySession(page, "Swapped");
+  await startScanning(page);
+  for (const [first, next] of [[66, 67], [68, 69], [70, 71]] as const) {
+    await lay(page, first, "unreadable");
+    await page.waitForTimeout(700 + first); // in the middle of its further pictures
+    await lay(page, next);
+    await expect.poll(async () => (await items(page)).some(({ state, name }) => state === "ready" && String(name).endsWith(` ${next}`))).toBe(true);
+    await lay(page, null);
+    await page.waitForTimeout(300);
+  }
+  await expect.poll(async () => (await items(page)).map(({ state }) => state)).toEqual(["needs_review", "ready", "needs_review", "ready", "needs_review", "ready"]);
+  await page.getByRole("button", { name: "Save 3 of 6 cards" }).click();
+  await expect.poll(() => copiesIn(page, file)).toBe(3);
+});
+
+test("a second line of the same card is asked about, and only a yes saves it", async ({ page }) => {
+  const file = await emptySession(page, "Same again");
+  await startScanning(page);
+  await lay(page, 60);
+  await expect(recent(page)).toHaveCount(1);
+  await startScanningAgain(page); // loaded again, and the card still lies there
+  await lay(page, 60);
+  await expect(recent(page)).toHaveCount(2);
+  await expect(recent(page).first()).toContainText("Again?");
+  await page.getByRole("button", { name: "Save 1 of 2 cards" }).click();
+  await expect.poll(() => copiesIn(page, file)).toBe(1);
 });
 
 async function diagnostics(page: Page) {
