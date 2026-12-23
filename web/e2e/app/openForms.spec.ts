@@ -31,9 +31,10 @@ async function changedUnheard(page: Page, path: RegExp, act: () => Promise<void>
     if (route.request().method() === "GET") await heard.promise;
     await route.continue();
   });
-  // What it has asked for already would bring the change along, so that has to end first.
+  // What it has asked for already would bring the change along, so that has to end first. Only GET: whatever else it sends goes
+  // on with every change of somebody else.
   let last = Date.now();
-  const ended = (request: Request) => { if (path.test(decodeURIComponent(request.url()))) last = Date.now(); };
+  const ended = (request: Request) => { if (request.method() === "GET" && path.test(decodeURIComponent(request.url()))) last = Date.now(); };
   for (const event of ["requestfinished", "requestfailed"] as const) page.on(event as "requestfinished", ended);
   await expect.poll(() => Date.now() - last).toBeGreaterThan(500);
   for (const event of ["requestfinished", "requestfailed"] as const) page.off(event as "requestfinished", ended);

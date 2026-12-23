@@ -234,6 +234,7 @@ test("prices whose version just ended are loaded again without a word, and nothi
   const { other } = await start(page);
   const [asked, answer] = [later(), later()];
   let manifests = 0;
+  await page.goto("about:blank"); // or the page before asks once more, and that would be counted
   await page.route("**/api/v1/app/manifest", async (route) => {
     if (++manifests > 1) {
       asked.resolve();

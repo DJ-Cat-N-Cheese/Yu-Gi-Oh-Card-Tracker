@@ -228,6 +228,12 @@ def test_what_looks_like_a_first_edition_is_not_chosen_but_fits_the_answer(scann
     assert (one(scanner).state, one(scanner).first_edition) == ("ready", True)
 
 
+@pytest.mark.parametrize("line, open_", [(value(True), False), (value(True, "suggested"), True), (value(None), True)])
+def test_a_card_that_is_not_confirmed_is_not_asked_about_the_edition_that_was_read(scanner, line, open_):
+    scanner.scan(shows(seen(reason="unconfirmed", first_edition=line)))
+    assert one(scanner).question == "card" and ("edition" in one(scanner).open_parts) is open_
+
+
 def test_the_catalog_is_known_right_after_a_start_and_while_it_is_updated(monkeypatch):
     """Without it a code and a language that exclude each other would pass."""
     monkeypatch.setattr(scan_core, "_all_cards", lambda _service: catalog())

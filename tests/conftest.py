@@ -95,6 +95,19 @@ def no_waiting_between_requests(nothing_left_by_a_test, monkeypatch, request):
         monkeypatch.setattr("src.services.sources.SPACING.wait", lambda _: 0.0)
 
 
+@pytest.fixture(autouse=True)
+def locks_in_their_order(nothing_left_by_a_test):
+    """Taken in the wrong order, two of them can stop the app for good, see ``src/core/file_locks.py``."""
+    from tests import lock_order
+
+    lock_order.watch_files()
+    before = len(lock_order.wrong)
+    yield
+    found = lock_order.wrong[before:]
+    del lock_order.wrong[before:]
+    assert not found, found
+
+
 @pytest.fixture
 def real_spacing():
     """The spacing of requests as in the app."""

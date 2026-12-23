@@ -25,7 +25,7 @@ from src.services.scanner.core.readers import Line, ReaderUnavailable
 from src.services.scanner.core.second import SecondLook, Waiting
 from src.services.scanner.core.helper import Answer
 from src.services.scanner.core.session import FrameMeta, Known, ScanSession
-from src.services.scanner.core.small_print import GlyphNet, PrintEvidence, PrintLook, ctc_score
+from src.services.scanner.core.small_print import GlyphNet, PrintEvidence, PrintLook, ctc_score, read_edition
 
 LANTERN = "Reveal one lantern from your hand; every harbour keeper gains brightness until the evening tide returns"
 CLOCK = "Wind this clockwork heron twice, then banish any rusted spring found beneath the northern observatory"
@@ -1756,6 +1756,7 @@ def test_a_place_lit_differently_from_the_rest_is_not_taken_for_empty(left, top,
 
 def edition_look(code="TSTA-EN001", hints=(), **seen):
     from src.services.scanner.core.small_print import PrintLook
+    seen = {"edition_at_bottom": seen.get("edition_word", False), **seen}
     return PrintLook(set(hints), True, {code} if code else set(), supported={code} if code else set(), **seen)
 
 
@@ -1769,12 +1770,49 @@ def test_one_picture_with_something_in_the_empty_place_makes_it_a_question(more)
         assert evidence.code() == "TSTA-EN001" and evidence.first_edition() is None
 
 
+@pytest.mark.parametrize("code, language, first", [
+    ("TSTA-EN001", None, True), ("TSTA-DE001", None, True), ("TSTA-001", None, True), ("TSTA-001", "EN", True),
+    ("TSTA-FR001", None, None), ("TSTA-001", "FR", None), ("TSTA-IT001", "IT", None)])
+def test_where_the_word_comes_first_in_every_line_a_clear_first_is_needed(code, language, first):
+    """"Édition Limitée" with glare on its end: the word alone does not tell it from "1re Édition"."""
+    evidence = PrintEvidence({code: code}, False, None)
+    evidence.language, evidence.located = language, True
+    for _ in range(2):
+        evidence.count(edition_look(code, edition_word=True))
+    assert (evidence.code(), evidence.first_edition(), evidence.edition_hint()) == (code, first, True)
+    evidence.count(edition_look(code, edition_word=True, edition_first=True))
+    assert evidence.first_edition() is True
+
+
+@pytest.mark.parametrize("bottom, first", [(True, True), (False, None)])
+def test_under_the_picture_a_clear_first_is_needed(bottom, first):
+    """Nobody has measured where the word stands in a "Limited Edition" there."""
+    evidence = PrintEvidence({"TSTA-EN001": "TSTA-EN001"}, False, None)
+    for _ in range(2):
+        evidence.count(edition_look(edition_word=True, edition_at_bottom=bottom))
+    assert (evidence.first_edition(), evidence.edition_hint()) == (first, True)
+    evidence.count(edition_look(edition_word=True, edition_first=True, edition_at_bottom=bottom))
+    assert evidence.first_edition() is True
+
+    class Net(SeesText):
+        calls = 0
+
+        def explain(self, views, texts, worst=-20.):
+            if "" in texts and "1st" not in texts and "Edition" in texts:
+                Net.calls += 1
+                return {text: (30. if bottom or Net.calls > 6 else -30.) if text == "Edition" else 0. if text == "" else -50. for text in texts}
+            return {text: 0. if text in ("", "1st", "1stEdition") else -50. for text in texts}
+    seen = read_edition(np.zeros((1564, 1072), np.uint8), np.diag([4., 4., 1.]), Net({}))
+    assert (seen.has_word, seen.is_first, seen.at_bottom) == (True, False, bottom)
+
+
 @pytest.mark.parametrize("shown, other, first", [
     (dict(edition_word=True), dict(code=None, edition_word=True, edition_first=True), True),
     (dict(), dict(code=None, edition_word=True, edition_first=True), None),     # perhaps another copy
-    (dict(edition_word=True), dict(code=None, edition_word=True), None),        # nobody saw a "1st"
-    (dict(edition_word=True), dict(code=None, free={"TSTB-EN002"}, edition_word=True, edition_first=True), None),
-    (dict(edition_word=True), dict(code=None, hints={"TSTB-EN002"}, edition_word=True, edition_first=True), None),
+    (dict(edition_word=True), dict(), True),
+    (dict(edition_word=True), dict(edition_other=True), None),
+    (dict(), dict(code=None, free={"TSTB-EN002"}, edition_word=True, edition_first=True), None),
+    (dict(), dict(code=None, hints={"TSTB-EN002"}, edition_word=True, edition_first=True), None),
 ])
 def test_a_picture_without_a_code_adds_only_to_a_line_that_is_seen(shown, other, first):
     evidence = PrintEvidence({"TSTA-EN001": "TSTA-EN001"}, False, None, impossible=lambda code: code == "TSTB-EN002")
@@ -1786,12 +1824,12 @@ def test_a_picture_without_a_code_adds_only_to_a_line_that_is_seen(shown, other,
 
 @pytest.mark.parametrize("word, one, limited, first", [
     (30., 5., -20., True),
-    (30., -.5, -20., None),         # the word alone does not say "1st"
+    (30., -.5, -20., True),         # hardly to be read, but no more like the end of "Limited"
     (30., -9., -20., None),         # something else stands before it
     (-5., 5., -20., None),
     (30., 5., -4., None),           # may just as well be "Limited Edition"
 ])
-def test_the_network_must_see_the_word_the_first_and_no_other_line(tmp_path, word, one, limited, first):
+def test_the_network_must_see_the_word_nothing_else_before_it_and_no_other_line(tmp_path, word, one, limited, first):
     class Net(SeesText):
         def explain(self, views, texts, worst=-20.):
             if "1st" in texts:
@@ -1803,6 +1841,7 @@ def test_the_network_must_see_the_word_the_first_and_no_other_line(tmp_path, wor
             return super().explain(views, texts, worst)
 
     evidence = evidence_of(tmp_path, ["TSTA-EN001"], Net({}), 3)
+    evidence.language = "EN"
     assert evidence.first_edition() is first
     assert (evidence.edition_hint() is True) is (word > 0 and limited < -10 and one > -1)
 
@@ -1830,23 +1869,25 @@ def edition_net(states):
 
 
 @pytest.mark.parametrize("states, first, hint", [
-    (["word", "word", "word"], None, True),
-    (["word", "first", "word"], True, True),                        # once clearly is enough
+    (["word", "word", "word"], True, True),
+    (["word", "first", "word"], True, True),
+    (["word", "word", "other"], None, False),
     (["word", "first", "other"], None, False),                      # unless another picture contradicts
 ])
 def test_the_edition_is_collected_over_pictures(tmp_path, states, first, hint):
     evidence = evidence_of(tmp_path, ["TSTA-EN001"], edition_net(states), len(states))
+    evidence.language = "EN"
     assert (evidence.first_edition(), evidence.edition_hint()) == (first, hint)
 
 
-def test_a_likely_first_edition_is_a_hint_not_a_choice(table):
+def test_a_first_edition_whose_1st_is_hard_to_read_is_no_question(table):
     session, reader, cards = table
     session.net = edition_net(["word"] * 9)
     reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001", edition=False)
     for name in "ab":
         session.add_frame(photo(cards[10000001]), FrameMeta(name))
     item = session._table.shown
-    assert (item.reason, item.first_edition.value, item.first_edition.options) == ("edition", None, (True,))
+    assert (item.state, item.first_edition) == ("ready", type(item.first_edition)(True, "certain"))
 
 
 @pytest.mark.parametrize("set_name, rarity, state", [
@@ -2086,7 +2127,7 @@ def look(session, card, *names):
     return session._table.shown
 
 
-@pytest.mark.parametrize("states, hint", [(["word"] * 2, (True,)), (["other"] * 2, (False,)), (["word", "other"], (False,)),
+@pytest.mark.parametrize("states, hint", [(["other"] * 2, (False,)), (["word", "other"], (False,)),
                                           (["first", "other"], (False,)), (None, ())])
 def test_the_edition_question_says_what_was_seen(table, states, hint):
     """Nothing seen is no contradiction, but no proof either: a choice for the whole session must not fill it."""
@@ -2098,7 +2139,7 @@ def test_the_edition_question_says_what_was_seen(table, states, hint):
     item = look(session, cards[10000001], "b")
     assert (item.state, item.open) == ("needs_review", ("edition",))
     assert (item.first_edition.value, item.first_edition.options) == (None, hint)
-    # The word alone is no "1st", so that is asked. Another line is an answer, unless a second line was read, too.
+    # Another line is an answer, unless a second line was read, too.
     answered = states == ["other"] * 2
     assert item.proposal.first_edition is (False if answered else None)
     assert item.proposal.exists and item.proposal.complete is answered
@@ -2126,10 +2167,10 @@ def test_the_whole_card_can_be_confirmed_at_once(tmp_path):
     for name in "ab":
         session.add_frame(card, FrameMeta(name))
     item = session._table.shown
-    assert item.state == "needs_review" and item.open == ("edition", "rarity")
+    assert item.state == "needs_review" and item.open == ("rarity",)
     best = item.proposal
     assert (best.set_code, best.rarity, best.first_edition, best.exists, best.complete) == (
-        "TSTA-EN001", None, None, True, False), "the usual rarity is no reading"
+        "TSTA-EN001", None, True, True, False), "the usual rarity is no reading"
     assert item.rarity.options == ("Ultra Rare", "Starlight Rare")
 
 
