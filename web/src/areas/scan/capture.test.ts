@@ -462,13 +462,13 @@ test("a picture taken just as the card is swapped never lands on the line of the
   expect(sent.map(({ placement }, at) => [placement, seen[at]])).toEqual(sent.map(({ placement }) => [placement, placement === "1.1" ? "0" : "1"]));
 });
 
-test("a card that lay there only for one look is told, not mixed up with the next one", async () => {
+test("a card that lay there only for one look gets its line all the same", async () => {
   await show(0, 3); // still at rest for the first time
-  await swap(0, 1);
   await show(1, 12);
-  const seen = await shown();
-  sent.forEach(({ placement }, at) => expect([placement, seen[at]]).toEqual([placement, placement === "1.1" ? "0" : "1"]));
-  expect(sent.some(({ placement }) => placement === "1.1") || missed === 1).toBe(true);
+  expect(sent[0]).toMatchObject({ placement: "1.1" });
+  expect((await shown())[0]).toBe("0");
+  expect(sent.some(({ placement }) => placement === "1.2")).toBe(true);
+  expect(missed).toBe(0);
 });
 
 test("the button pressed as the card is swapped takes the new card", async () => {

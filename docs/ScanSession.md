@@ -38,7 +38,7 @@ Server side of the pages Scan and Review. How to use them is in `CardScanning.md
 A card that was in the picture has a line, and it stays until a person removes it, saves it or it turns out to be the card before.
 
 - The page sends `card: true` with a picture in which something printed can be seen (`printed()` in `web/src/areas/scan/follow.ts`; a hand or an empty table is smooth). `submit` then makes the entry at once: state `reading`, with the picture, in the order of laying down (`order`), also while others wait to be read. The answer names it (`item_id`). Until the server has the picture, the page itself shows the line (`laying.ts`) under the same key, so nothing jumps.
-- The page sends a picture only after the next look shows the same card (`settleFresh` in `capture.ts`): between a look and its picture the card may have been changed.
+- The page sends a picture only after the next look shows the same card (`settleFresh` in `capture.ts`): between a look and its picture the card may have been changed. Only if a card has no other picture does it go all the same: the card gets its line, and two equal ones are asked about.
 - More pictures of the same placement fill the same entry. If nothing could be read on any of them, it stays as `needs_review` with the question `card`. Only a picture without `card` can end without an entry.
 - If the scanner says later that it was the card before, the entry joins that one: `item.removed` with `into`, and the page lights up the other line. This happens only as long as nobody decided about it.
 - `fits` is the one printing that goes with everything that was read. The page shows it as a question ("BLGG-EN136, Ultra Rare?") with one press for yes, which is an ordinary answer. It is never taken by itself.

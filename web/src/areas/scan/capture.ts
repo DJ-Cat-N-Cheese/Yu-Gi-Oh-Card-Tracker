@@ -290,13 +290,16 @@ export class Capturer {
     this.change({ reading: false, placement: 0, taken: false, item: undefined, lamp: undefined });
   }
 
-  /** `isSame`: the look after it shows the same card. Otherwise the picture may show the next one, and nobody knows. */
+  /**
+   * `isSame`: the look after it shows the same card. Otherwise the picture may show the next one, and nobody knows. It goes
+   * only if there is no other one of this card: every card gets its line, and the server asks about two equal ones.
+   */
   private settleFresh(isSame: boolean): void {
     const { fresh } = this;
     this.fresh = undefined;
     if (!fresh) return;
     if (isSame && fresh.isPress) return this.post(fresh, "button", this.now);
-    if (isSame) return this.pictures.add(fresh, fresh.sharp, fresh.at);
+    if (isSame || (!fresh.isPress && this.latest.size === 0 && this.pictures.isEmpty)) return this.pictures.add(fresh, fresh.sharp, fresh.at);
     fresh.shot.free();
     if (fresh.isPress) this.pressed ??= this.now; // of what lies there now
   }
