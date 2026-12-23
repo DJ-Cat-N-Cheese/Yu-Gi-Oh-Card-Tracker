@@ -3,6 +3,8 @@ import type { CSSProperties } from "react";
 const WIDTH = 520;
 const LEAST = 300;
 const GAP = 12;
+/** So high it may always be, if the window is: the picture fits. */
+const LEAST_HEIGHT = 280;
 /** A line as wide as this has no side near the mouse. */
 const LINE = 500;
 
@@ -11,7 +13,7 @@ type Box = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
 /**
  * Where a summary stands: beside the card, on the side with more room, and from its edge to where the window has more
  * height. For a line, or without room beside: below or above it, and not under the mouse at `x`, so that the next
- * lines can still be reached.
+ * lines can still be reached. Where that leaves too little height, it stands over a part of the card.
  */
 export function placeAt({ left, right, top, bottom }: Box, x?: number): CSSProperties {
   const { clientWidth, clientHeight } = document.documentElement;
@@ -23,7 +25,8 @@ export function placeAt({ left, right, top, bottom }: Box, x?: number): CSSPrope
     const start = down ? Math.max(first, top) : Math.max(GAP, clientHeight - bottom);
     return { width, maxHeight: clientHeight - start - (down ? GAP : first), ...(after ? { left: right + GAP } : { left: left - GAP - width }), ...(down ? { top: start } : { bottom: start }) };
   }
-  const start = down ? bottom + 2 : clientHeight - top + 2;
+  const height = clientHeight - first - GAP;
+  const start = Math.min(down ? bottom + 2 : clientHeight - top + 2, (down ? first : GAP) + Math.max(0, height - LEAST_HEIGHT));
   const wide = Math.min(WIDTH, clientWidth - 2 * GAP);
   const from = x === undefined ? left : x + 2 * GAP + wide <= clientWidth - GAP ? x + 2 * GAP : x - 2 * GAP - wide;
   return { width: wide, maxHeight: clientHeight - start - (down ? GAP : first), left: Math.min(Math.max(GAP, from), clientWidth - GAP - wide), ...(down ? { top: start } : { bottom: start }) };

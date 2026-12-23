@@ -123,6 +123,19 @@ async def _own(one: Mapping[str, Any], once: Callable[..., Awaitable[Optional[st
     return path
 
 
+def without_picture(sets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The sets whose picture a page would load from the address in the list of sets."""
+    return [one for one in sets if one.get("code") and one.get("image") and _is_main(one) and _stored_path(one) is None]
+
+
+def keep(one: Mapping[str, Any], content: bytes) -> bool:
+    """Store the picture from the list of sets. ``False`` if it is too small. One that has arrived meanwhile stays."""
+    prepared = _prepared(content, NO_THUMBNAIL)
+    if prepared and loaded_path(one) is None:
+        _save(one, prepared)
+    return prepared is not None
+
+
 async def keep_imported(one: Mapping[str, Any], address: str) -> None:
     """Load the picture of a set that somebody imports, if it has none."""
     if await io_bound(loaded_path, one):

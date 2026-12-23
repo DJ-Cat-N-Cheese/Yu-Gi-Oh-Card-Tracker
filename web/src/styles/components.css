@@ -91,11 +91,11 @@ kbd { font: 650 var(--t-tiny)/1 var(--mono); padding: 3px 6px; border: 1px solid
 /* Placeholder while something loads */
 .bone {
   display: block; height: 1em; border-radius: 6px;
-  background: linear-gradient(110deg, var(--up) 30%, var(--up2) 50%, var(--up) 70%) 0/300% 100%;
-  animation: bone 1.4s linear infinite;
+  background: var(--up2);
+  animation: bone .9s ease-in-out infinite alternate;
 }
 .loading { display: grid; gap: var(--s3); }
-@keyframes bone { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes bone { to { opacity: .45; } } /* only the opacity: anything else is painted anew in every frame */
 
 @media (forced-colors: active) {
   .btn, .input, .note { border: 1px solid ButtonText; }

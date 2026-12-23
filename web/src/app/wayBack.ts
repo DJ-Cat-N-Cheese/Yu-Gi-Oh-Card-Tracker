@@ -7,6 +7,8 @@ import type { Here } from "./nav";
 interface Seen {
   /** Of this step in the history. */
   key: string;
+  /** Somebody who types another address of the app into the same tab begins a new one, and the places count from 0 again. */
+  visit: string | undefined;
   path: string;
   /** With what stands behind the `?`. */
   to: string;
@@ -37,13 +39,26 @@ function keep(next: (Seen | null)[]): void {
   }
 }
 
+interface Step {
+  idx?: number;
+  key?: string;
+  visit?: string;
+}
+const step = () => window.history.state as Step | null;
+/** Each step in the history carries the mark of its visit, so that a reload and a way back into an earlier visit know it. */
+let visitNow: string | undefined;
+
+function visitHere(): string {
+  return step()?.visit ?? (visitNow ??= `${Date.now()}-${Math.random()}`);
+}
+
 let lastPlace = 0;
 /**
  * The place of the page that is shown, or undefined while the browser stands on another one: for a moment after a back
  * that only closed a window, and while the page before is still loading.
  */
 function placeOf(key: string): number | undefined {
-  const state = window.history.state as { idx?: number; key?: string } | null;
+  const state = step();
   return (state?.key ?? "default") === key ? (state?.idx ?? 0) : undefined;
 }
 
@@ -54,18 +69,18 @@ export interface WayBack {
   go: () => void;
 }
 
-/** So many steps back, or undefined if the page before is not known. Steps within the same page do not count. */
-export function stepsBack(pages: readonly (Seen | null | undefined)[], at: number, path: string): number | undefined {
+/** So many steps back, or undefined if the page before is not known or of another visit. Steps within the same page do not count. */
+export function stepsBack(pages: readonly (Seen | null | undefined)[], at: number, path: string, visit: string): number | undefined {
   for (let place = at - 1; place >= 0; place--) {
     const page = pages[place];
-    if (!page) return undefined;
+    if (page?.visit !== visit) return undefined;
     if (page.path !== path) return at - place;
   }
   return undefined;
 }
 
-function wayTo(navigate: NavigateFunction, here: Here, path: string, at: number): WayBack | undefined {
-  const steps = stepsBack(seen, at, path);
+function wayTo(navigate: NavigateFunction, here: Here, path: string, at: number, visit: string): WayBack | undefined {
+  const steps = stepsBack(seen, at, path, visit);
   if (steps !== undefined) {
     const { title, to } = seen[at - steps]!;
     return { title, to, go: () => void navigate(-steps) }; // as the browser's own button, so the page is where it was
@@ -87,19 +102,24 @@ export function useWayBack(here: Here): WayBack | undefined {
   usePageTitle(); // a page can learn its name later than it opens
   const place = placeOf(key);
   const at = place ?? lastPlace;
-  const known = seen[at]?.path === pathname && (type !== "PUSH" || seen[at].key === key) ? seen[at] : undefined;
-  const before = seen[at - 1];
+  const visit = visitHere();
+  const ofVisit = (one: Seen | null | undefined) => (one?.visit === visit ? one : undefined);
+  const kept = ofVisit(seen[at]);
+  const known = kept?.path === pathname && (type !== "PUSH" || kept.key === key) ? kept : undefined;
+  const before = ofVisit(seen[at - 1]);
   // A filter that is set later is no such question: then nothing may move.
   const asked = known?.asked ?? (type === "PUSH" && (before?.path === pathname ? before.asked : search !== ""));
   useLayoutEffect(() => {
     if (place === undefined) return;
     lastPlace = place;
-    const now = { key, path: pathname, to: pathname + search, title: pageTitleNow() ?? known?.title ?? here.page?.label ?? "", asked };
+    visitNow = visit;
+    if (step()?.visit !== visit) window.history.replaceState({ ...step(), visit }, "");
+    const now = { key, visit, path: pathname, to: pathname + search, title: pageTitleNow() ?? known?.title ?? here.page?.label ?? "", asked };
     if (known && known.key === key && known.to === now.to && known.title === now.title) return;
     const next = type === "PUSH" ? seen.slice(0, at) : [...seen];
     while (next.length < at) next.push(null);
     next[at] = now;
     keep(next);
   });
-  return here.page && (here.page.to !== pathname || asked) ? wayTo(navigate, here, pathname, at) : undefined;
+  return here.page && (here.page.to !== pathname || asked) ? wayTo(navigate, here, pathname, at, visit) : undefined;
 }

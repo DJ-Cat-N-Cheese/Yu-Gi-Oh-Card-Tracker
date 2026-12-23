@@ -115,6 +115,35 @@ async def test_one_large_picture_does_not_make_a_site_silent(folders, monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ["path", None])
+async def test_a_site_is_silent_only_after_two_pictures_in_a_row_without_an_answer(folders, monkeypatch, answer):
+    """``None``: the site says that there is no such picture, which is an answer too."""
+    monkeypatch.setattr(media, "PATIENCE_SECONDS", 0.05)
+    fetcher, never = media.MissingPictures(), asyncio.Event()
+
+    async def slow():
+        await never.wait()
+
+    async def quick():
+        return "path"
+
+    async def answers():
+        return answer
+
+    for _ in range(2):  # the page asks for the same one again
+        assert await fetcher.fetch("slow", slow, "https://a.test/1") is None
+    assert await fetcher.fetch("one", quick, "https://a.test/2") == "path"
+    assert await fetcher.fetch("slow2", slow, "https://a.test/3") is None
+    assert await fetcher.fetch("two", answers, "https://a.test/4") == answer
+    assert await fetcher.fetch("slow3", slow, "https://a.test/5") is None
+    assert await fetcher.fetch("three", quick, "https://a.test/6") == "path"
+    for name in ("slow4", "slow5"):
+        assert await fetcher.fetch(name, slow, "https://a.test/7") is None
+    assert await fetcher.fetch("four", quick, "https://a.test/8") is None  # now it is
+    never.set()
+
+
+@pytest.mark.asyncio
 async def test_only_the_silent_site_is_left_alone_and_only_for_a_while(folders, monkeypatch):
     monkeypatch.setattr(media, "PATIENCE_SECONDS", 0.05)
     monkeypatch.setattr(media, "SILENCE_SECONDS", 0.3)
@@ -126,7 +155,8 @@ async def test_only_the_silent_site_is_left_alone_and_only_for_a_while(folders, 
     async def quick():
         return "path"
 
-    assert await fetcher.fetch("a", silent, "https://a.test/1") is None
+    for name in ("a", "a2"):
+        assert await fetcher.fetch(name, silent, "https://a.test/1") is None
     assert await fetcher.fetch("b", quick, "https://b.test/1") == "path"
     assert await fetcher.fetch("c", quick, "https://a.test/2") is None
     assert await fetcher.fetch("c", quick, "https://a.test/2", patient=True) == "path"  # work in the background goes on

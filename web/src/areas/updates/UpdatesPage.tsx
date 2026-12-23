@@ -28,6 +28,7 @@ import { useArrived } from "../../ui/useArrived";
 import { ByHand } from "./ByHand";
 import { allChanges, ONLY_PRICES } from "./changes";
 import { banListsQuery, catalogQuery, LOOK_FOR_PICTURES, picturesQuery, QUESTIONS, questionsQuery, repairQuery, repairsQuery, runsQuery, scansQuery, statusQuery, type UpdateJob, type UpdateStatus } from "./data";
+import { Offline } from "./Offline";
 import { PriceSpace } from "./PriceSpace";
 import { Rates } from "./Rates";
 import { RefusedBanLists } from "./RefusedBanLists";
@@ -99,6 +100,7 @@ function Loaded({ status, onRun }: { status: UpdateStatus; onRun: (key: string) 
           </>
         ) : <LoadingRows count={3} />}
       </div>
+      {hasChanges && <Offline />}
     </>
   );
 }

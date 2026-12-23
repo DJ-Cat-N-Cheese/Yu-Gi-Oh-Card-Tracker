@@ -9,7 +9,8 @@ while it asks. A person never replaces such a picture, only the app does when it
 repairs one; an own artwork gets a new number and so a new address. The pictures of sets and storage can be replaced.
 
 A browser has six connections to this server. A site that does not answer must not hold them, or no other page opens:
-after a moment the answer is "no picture", and the page asks again later.
+after a moment the answer is "no picture", and the page asks again later. Two pictures in a row without an answer make a
+site silent; one can just be large.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-from typing import Awaitable, Callable, Dict, Optional
+from typing import Awaitable, Callable, Dict, Optional, Set
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Path, Query, Request
@@ -52,6 +53,7 @@ class MissingPictures:
         self._running: Dict[str, asyncio.Task] = {}
         self._failed: Dict[str, float] = {}  # until when
         self._silent: Dict[str, float] = {}  # by site: until when
+        self._waiting: Dict[str, Set[str]] = {}  # by site: the pictures it gave no answer to since its last one
         self._answered: Dict[str, float] = {}  # by site: when the last picture arrived
         self._later: Dict[str, Dict[str, Callable[[], Awaitable[Optional[str]]]]] = {}  # by site: wanted while it was silent
 
@@ -83,11 +85,15 @@ class MissingPictures:
         done, _ = await asyncio.wait({task}, timeout=PATIENCE_SECONDS)
         if done:
             return task.result()
-        self._note_silence(site, began)
+        self._note_silence(key, site, began)
         return None
 
-    def _note_silence(self, site: str, began: float) -> None:
-        if self._answered.get(site, 0.0) < began:  # one large picture does not make a site silent
+    def _note_silence(self, key: str, site: str, began: float) -> None:
+        if self._answered.get(site, 0.0) >= began:
+            return
+        waiting = self._waiting.setdefault(site, set())
+        waiting.add(key)
+        if len(waiting) > 1:  # one large picture does not make a site silent
             self._silent[site] = time.monotonic() + SILENCE_SECONDS
 
     def _start(self, key: str, site: str, download: Callable[[], Awaitable[Optional[str]]]) -> "asyncio.Task[Optional[str]]":
@@ -116,11 +122,13 @@ class MissingPictures:
             self._answered[site] = time.monotonic()
             self._failed.pop(key, None)
             self._silent.pop(site, None)
+            self._waiting.pop(site, None)
         elif no_answer:  # it may only be the connection
             self.note_failure(key, SILENCE_SECONDS)
-            self._note_silence(site, began)
+            self._note_silence(key, site, began)
         else:
             self.note_failure(key)
+            self._waiting.pop(site, None)
         self._go_on(site)
         return path
 

@@ -2249,6 +2249,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/images/offline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Offline Pictures
+         * @description What a download of everything would load. Asks nobody and loads nothing.
+         */
+        get: operations["get_offline_pictures_api_v1_images_offline_get"];
+        put?: never;
+        /**
+         * Load Offline Pictures
+         * @description Load all card pictures and set pictures that are missing, one at a time. Takes hours; the answer is the job, see
+         *     `/jobs`. If it runs already, that is the answer. Stopped, it goes on with the next call.
+         */
+        post: operations["load_offline_pictures_api_v1_images_offline_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/images/{filename}": {
         parameters: {
             query?: never;
@@ -15155,6 +15180,31 @@ export interface components {
              * @enum {string}
              */
             player: "p1" | "p2";
+        };
+        /** OfflinePictures */
+        OfflinePictures: {
+            /**
+             * Pictures
+             * @description Card pictures, small and large, and set pictures that are not here yet
+             */
+            pictures: number;
+            /**
+             * Bytes
+             * @description Their size, estimated
+             */
+            bytes: number;
+            /**
+             * Seconds
+             * @description How long that takes, estimated
+             */
+            seconds: number;
+            /** Free Bytes */
+            free_bytes: number;
+            /**
+             * Needed Bytes
+             * @description Must be free before it starts: more than the size, so that the disk is never full
+             */
+            needed_bytes: number;
         };
         /**
          * OldEdit
@@ -29269,6 +29319,89 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["JobOut"];
                 };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_offline_pictures_api_v1_images_offline_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfflinePictures"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    load_offline_pictures_api_v1_images_offline_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Not enough free space, or the image sync is running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused */
             "4XX": {
