@@ -638,6 +638,32 @@ test("a copy whose removal was undone, and that went another way since, is put b
   await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x1$/)]);
 });
 
+test("Ctrl+Z and One more at nearly the same moment bring the copy back once", async ({ page }) => {
+  const [copy] = await demoCopies(page, 1);
+  const file = await stored(page, "Same moment", [], [{ copy: copy!, storage: null }]);
+  await page.routeWebSocket("**/api/v1/live", () => undefined); // the news comes late
+  await openSignedIn(page, "/add?owned=owned");
+  await tileOf(page, copy!.set_code).getByRole("button", { name: /^Remove one / }).click();
+  await expect.poll(() => places(page, file)).toEqual([]);
+  const list = await added(page);
+  const line = list.getByRole("listitem").filter({ hasText: copy!.set_code });
+  await expect(line.locator("[data-line]")).toHaveCount(0);
+  await expect(line.getByRole("textbox")).toHaveValue("−1");
+  let answered = 0;
+  await page.route("**/api/v1/undo", async (route) => {
+    const answer = await route.fetch();
+    await new Promise((done) => setTimeout(done, 800));
+    await route.fulfill({ response: answer });
+    answered++;
+  });
+  await toast(page, "1 copy removed").getByRole("button", { name: "Undo" }).click(); // the same as Ctrl+Z, which is not heard in a window
+  await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x1$/)]);
+  await line.getByRole("button", { name: "One more" }).click();
+  await expect.poll(() => answered).toBe(2);
+  await page.waitForTimeout(1000);
+  expect(await places(page, file)).toEqual([expect.stringMatching(/x1$/)]);
+});
+
 test("with a finger no hint lies over the cards, and the list opens without a keyboard", async ({ page }) => {
   test.skip(page.viewportSize()!.width >= 700, "a phone");
   const [copy, other] = await demoCopies(page, 2);

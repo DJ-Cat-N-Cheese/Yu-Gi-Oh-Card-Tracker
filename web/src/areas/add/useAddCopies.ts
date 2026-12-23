@@ -30,8 +30,8 @@ export interface Step extends Coming {
   file: string;
   /** Of the printing: under it the page counts what is on its way. */
   key: string;
-  /** "undo" takes back the changes that took the copies out. `add`: for those that were taken back before and went another way since. */
-  operation: Add | { op: "remove"; entry: Schemas["EntryRefModel"] } | { op: "undo"; outs: readonly Out[]; add: Add };
+  /** "undo" takes back the changes that took the copies out. `add`: for those that were taken back before and went another way since; `stack`: the key of the one they come back to. */
+  operation: Add | { op: "remove"; entry: Schemas["EntryRefModel"] } | { op: "undo"; stack: string; outs: readonly Out[]; add: Add };
   /** The stack that a copy is taken from, as it was. */
   from?: readonly [key: string, was: Touched] | undefined;
 }
@@ -166,9 +166,12 @@ export function useAddCopies(file: string) {
     if (operation.op === "undo") {
       free.current = false;
       let missing = 0;
-      const { outs, add } = operation;
+      const { outs, stack, add } = operation;
       const noteStale = (id: string) => { missing += outs.filter((one) => one.id === id).reduce((sum, { from, to }) => sum + from - to, 0); };
       void holdingNews(takeBackNow(client, outs.map(({ id }) => id), noteStale)).then((isBack) => {
+        // Ctrl+Z may have brought them back a moment before.
+        const now = client.getQueryData<Schemas["CompactCollection"]>(collectionKey(first.file));
+        if (now && missing > 0) missing = Math.max(0, first.copies - now.entries.quantity.reduce((sum, copies, one) => (keyOf(now, one) === stack ? sum + copies : sum), 0));
         const rest: Step[] = isBack && missing > 0 ? [{ ...first, copies: missing, operation: { ...add, quantity: missing } }] : [];
         queue.current.unshift(...rest);
         put([...rest, ...pressed.current.filter((one) => one !== first)]);

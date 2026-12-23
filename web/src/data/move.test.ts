@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { keyOf } from "./collectionChange";
-import { cardsIn, movedHere } from "./move";
+import { cardsIn, isJust, movedHere } from "./move";
 import { testLibrary } from "./testLibrary";
 
 const copy = { id: 1, code: "AAA-EN001", rarity: "Common" };
@@ -31,6 +31,21 @@ describe("moving is shown before the server has answered", () => {
     expect(places(one)).toEqual(["1 -", "1 P1-S2", "2 -", "2 -"]);
     const both = movedHere(collection, [{ key: red, to: "Blue", position: "P1-S1" }, { key: blue, to: "Blue", position: "P1-S2" }]);
     expect(places(both)).toEqual(["1 -", "2 P1-S1", "3 P1-S2"]);
+  });
+  test("the news of an own move is known by what it does", () => {
+    const [red, blue] = [keyOf(collection, 0), keyOf(collection, 1)];
+    const [moves, others] = [[{ key: red, to: "Blue", copies: 1 }], [{ key: red, to: "Blue", copies: 2 }]];
+    const answer = (of: typeof moves) => {
+      const now = movedHere(collection, of)!;
+      const [one] = now.entries.card_id.flatMap((_, at) => (keyOf(now, at) === red ? [now.entries.quantity[at]!] : []));
+      const row = { card_id: 1, name: "Azure Wizard", variant_id: collection.entries.variant_id[0]!, set_code: copy.code, rarity: copy.rarity, condition: "Near Mint", language: "EN", first_edition: false };
+      const changed = [{ ...row, key: blue, storage_location: "Blue", quantity: 5 - (one ?? 0) }, ...(one ? [{ ...row, key: red, storage_location: "Red", quantity: one }] : [])];
+      return { file: collection.file, complete: true, previous_revision: collection.revision, revision: "next", changed, removed: one ? [] : [red] } as unknown as Parameters<typeof isJust>[1];
+    };
+    expect(isJust(collection, answer(moves), moves)).toBe(true);
+    expect(isJust(collection, answer(others), others)).toBe(true);
+    expect(isJust(collection, answer(others), moves)).toBe(false);
+    expect(isJust(collection, { ...answer(moves), previous_revision: "older" }, moves)).toBe(false);
   });
   test("what is loaded is not changed", () => expect(collection.entries.quantity).toEqual([2, 3, 1]));
 });
