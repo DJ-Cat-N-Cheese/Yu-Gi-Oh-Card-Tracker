@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { type BlockerFunction, Outlet, ScrollRestoration, useBlocker, useLocation, useNavigate, useNavigationType } from "react-router";
+import { type BlockerFunction, Outlet, ScrollRestoration, useBlocker, useLocation, useNavigationType } from "react-router";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useLiveChannel } from "../data/live";
@@ -19,6 +19,7 @@ import { whenQuiet } from "./idle";
 import { AREAS, DOCUMENTATION_URL, type Here, isAt, MORE, whereIs } from "./nav";
 import { loadQuickSearch, QuickSearch } from "./QuickSearch";
 import { signInPage } from "./signIn";
+import { useWayBack, type WayBack } from "./wayBack";
 
 /** Only for a new installation, so nobody else loads it. */
 const DefaultPassword = lazy(() => import("./DefaultPassword"));
@@ -37,6 +38,7 @@ export function Shell() {
   useLiveChannel(useQueryClient());
   const { module: rest } = afterStart.useLater(false);
   const { module: parts } = useOverlays(false);
+  const back = useWayBack(here);
   return (
     <div className="shell">
       <a className="skip btn btn--main" href="#content">
@@ -44,8 +46,9 @@ export function Shell() {
       </a>
       <SideMenu here={here} path={pathname} />
       <div className="main">
-        <TopBar here={here} path={pathname} />
+        <TopBar here={here} path={pathname} back={back} />
         <SubTabs here={here} path={pathname} />
+        {back && <BackLink {...back} />}
         <main id="content" tabIndex={-1}>
           <Outlet />
         </main>
@@ -193,15 +196,31 @@ function SideMenu({ here, path }: { here: Here; path: string }) {
 /** A page below one of the menu, such as a card or a deck. */
 const isDeep = ({ page }: Here, path: string): boolean => page !== undefined && page.to !== path;
 
+/** Above the page, where the bar has no room for it: the page somebody came from, by its name. */
+function BackLink({ title, to, go }: WayBack) {
+  return (
+    <nav className="way-back" aria-label="Way back">
+      <a
+        className="btn btn--small"
+        href={to}
+        onClick={(event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; // a new tab
+          event.preventDefault();
+          go();
+        }}
+      >
+        <Icon name="back" /><span className="sr">Back to </span><span>{title}</span>
+      </a>
+    </nav>
+  );
+}
+
 /** On a phone it has the title of the page, and below the pages of the menu a way back instead of the collection. */
-function TopBar({ here, path }: { here: Here; path: string }) {
+function TopBar({ here, path, back }: { here: Here; path: string; back: WayBack | undefined }) {
   const title = usePageTitle() ?? here.page?.label ?? "OpenYuGi";
-  const navigate = useNavigate();
-  // Without a page before it, for example from a shared link, back is the list it belongs to.
-  const back = () => ((window.history.state as { idx?: number } | null)?.idx ? navigate(-1) : navigate(here.page!.to, { replace: true }));
   return (
     <header className={isDeep(here, path) ? "top top--deep" : "top"}>
-      {isDeep(here, path) && <span className="top-back"><IconButton icon="back" label="Back" onClick={() => void back()} /></span>}
+      {back && <span className="top-back"><IconButton icon="back" label={`Back to ${back.title}`} onClick={back.go} /></span>}
       <span className="top-title" aria-hidden="true">{path === "/" ? <Logo kind="name" alt="" className="top-logo" onClick={pressEarly} /> : title}</span>
       <QuickSearch look="field" />
       <CollectionChooser path={path} />
