@@ -31,14 +31,28 @@ export function openFile(chosen: Chosen | undefined, files: readonly string[] | 
 
 /** What this page shows, what was chosen on it but is not in its list yet, and which one it left only because that one
  * seemed to be gone. */
-export const page: { shown?: string | null; chosen?: string; left?: { gone: string; next: string | null } } = {};
+export const page: { shown?: string | null; chosen?: string; left?: Left | undefined } = {};
 
-/** The one that seemed to be gone has a new name: the page goes back to it, unless somebody has chosen another one. */
-export function backTo(from: string, to: string): boolean {
-  if (page.left?.gone !== from || page.shown !== page.left.next || page.chosen) return false;
+/** `message`: which says so. `window`: what was open then; a form opened since is about `next`. */
+export interface Left {
+  gone: string;
+  next: string | null;
+  message?: number;
+  window?: Element | null;
+}
+
+/** Somebody goes on in the one that is shown instead, as the message says: from now on the page stays with it. */
+export const stay = (): void => void (page.left = undefined);
+
+/** The one that seemed to be gone has a new name: the page goes back to it, unless somebody has chosen another one or
+ * went on in the one shown since. The answer is what it had left. */
+export function backTo(from: string, to: string, window: Element | null = null): Left | undefined {
+  const { left } = page;
+  if (left?.gone !== from) return undefined;
+  stay();
+  if (page.shown !== left.next || page.chosen || (window && window !== left.window)) return undefined;
   page.shown = to;
-  page.left = undefined;
-  return true;
+  return left;
 }
 
 /**

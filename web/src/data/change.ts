@@ -6,6 +6,7 @@ import { ApiError } from "../api/errors";
 import { say } from "../ui/say";
 import type { QueryArea } from "./keys";
 import { refresh } from "./refresh";
+import { stay } from "./whichOpen";
 import { type Attempt, hasFile, LEFT, newKey, NO_CONNECTION, NOT_SENT, type NotSaved, Tries } from "./tries";
 
 /** Add to the call of a change: `{ body, headers: once }`. */
@@ -29,6 +30,7 @@ interface Options<Input, Output> {
 
 /** Sends a change. Undefined: it was made on an earlier try, and the answer of then is no longer known. */
 export async function sendAttempt<Input, Output>(attempt: Attempt<Input, (input: Input, once: Once) => Promise<Output>>): Promise<Output | undefined> {
+  stay();
   const send = () => attempt.send(attempt.input, { "Idempotency-Key": attempt.key });
   try {
     return await send();

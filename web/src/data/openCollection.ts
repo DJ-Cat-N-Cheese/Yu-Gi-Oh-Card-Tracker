@@ -6,7 +6,7 @@ import { api, take } from "../api/client";
 import { preferencesQuery, useRememberChoice } from "./preferences";
 import { SHOWN } from "./recent";
 import { fileNow } from "./renames";
-import { backTo, openFile, openHere, page as onPage, replacedBy } from "./whichOpen";
+import { backTo, type Left, openFile, openHere, page as onPage, replacedBy, stay } from "./whichOpen";
 
 const ASK_AGAIN_MS = 500;
 
@@ -101,17 +101,22 @@ export const deleted = new Set<string>();
 const missing = new Set<string>();
 let replacedBefore: string | null | undefined; // undefined: nothing was shown yet
 
+/** The newest open form or question; a message is none. */
+const openWindow = () => [...document.querySelectorAll("[role=dialog]:not(.toast)")].at(-1) ?? null;
+
 /** After a rename that this page took for a deletion. The pages are drawn anew: the list and the choice may both be right already. */
-export function goBackTo(from: string, to: string): void {
-  if (backTo(from, to)) listeners.forEach((listener) => listener());
+export function goBackTo(from: string, to: string): Left | undefined {
+  const left = backTo(from, to, openWindow());
+  if (left) listeners.forEach((listener) => listener());
+  return left;
 }
 
 /** For code outside a page: the collection that is open. */
 export const openNow = (client: QueryClient): string | null | undefined =>
   openHere(client.getQueryData(preferencesQuery.queryKey), client.getQueryData(collectionsQuery.queryKey), lastShown());
 
-/** Once for the whole app: `say` when the open collection is gone and another one is open instead, whoever deleted it. */
-export function useCollectionGone(say: (gone: string, next: string | null, isDeleted: boolean) => void): void {
+/** Once for the whole app: `say` when the open collection is gone and another one is open instead, whoever deleted it. It gives the number of its message. */
+export function useCollectionGone(say: (gone: string, next: string | null, isDeleted: boolean) => number): void {
   const { own: file, files, replaced } = useOpenCollection(); // a look at a card of another one leaves nothing behind
   const tell = useEffectEvent(say);
   useEffect(() => {
@@ -120,13 +125,13 @@ export function useCollectionGone(say: (gone: string, next: string | null, isDel
     const isNew = replaced !== undefined && replacedBefore !== undefined && replacedBefore !== replaced;
     setShown(file);
     replacedBefore = replaced ?? null;
-    if (onPage.left && files.includes(onPage.left.gone)) onPage.left = undefined; // brought back: what is done to it now is another matter
+    if (onPage.left && files.includes(onPage.left.gone)) stay(); // brought back: what is done to it now is another matter
     if (!last || last === file || fileNow(last) === file) return;
     const isGone = !files.includes(last) || missing.has(last) || deleted.has(last) || (isNew && replaced === last);
     const isDeleted = deleted.has(last) || replaced === last; // otherwise it may have a new name that this page has not heard of
     const isTold = told.delete(last);
-    onPage.left = isGone && !isTold ? { gone: last, next: file } : undefined;
-    if (!isTold && isGone) tell(last, file, isDeleted);
+    if (isGone && !isTold) onPage.left = { gone: last, next: file, window: openWindow(), message: tell(last, file, isDeleted) };
+    else stay();
   }, [file, files, replaced]);
 }
 

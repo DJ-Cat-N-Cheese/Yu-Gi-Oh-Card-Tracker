@@ -1,5 +1,6 @@
 import { beforeEach, expect, test } from "vitest";
 
+import { savingEnded, savingStarted } from "./lastUndo";
 import { fileRenamed } from "./renames";
 import { backTo, choosing, openFile, openHere, page, replacedBy, without } from "./whichOpen";
 
@@ -24,17 +25,32 @@ test("a page stays with its collection when another device chooses one, until it
 const seemsGone = () => Object.assign(page, { shown: "B.json", chosen: undefined, left: { gone: "A.json", next: "B.json" } });
 test("a page goes back to the one that only had a new name, unless somebody chose another one", () => {
   seemsGone();
-  expect(backTo("C.json", "D.json")).toBe(false); // another one was renamed
-  expect(backTo("A.json", "New.json")).toBe(true);
+  expect(backTo("C.json", "D.json")).toBeUndefined(); // another one was renamed
+  expect(backTo("A.json", "New.json")).toBeDefined();
   expect(openHere({ collection: "New.json" }, ["B.json", "New.json"])).toBe("New.json");
-  expect(backTo("A.json", "Newer.json")).toBe(false); // only once
+  expect(backTo("A.json", "Newer.json")).toBeUndefined(); // only once
   seemsGone();
   page.shown = "C.json"; // chosen here since
-  expect(backTo("A.json", "New.json")).toBe(false);
+  expect(backTo("A.json", "New.json")).toBeUndefined();
   seemsGone();
   page.chosen = "B.json"; // stays on purpose
-  expect(backTo("A.json", "New.json")).toBe(false);
+  expect(backTo("A.json", "New.json")).toBeUndefined();
   expect(page.shown).toBe("B.json");
+});
+
+test("a page does not go back once something was changed, or a form was opened, in the one shown since", () => {
+  seemsGone();
+  savingStarted();
+  savingEnded(true);
+  expect(backTo("A.json", "New.json")).toBeUndefined();
+  const [before, since] = [{}, {}] as Element[];
+  seemsGone();
+  expect(backTo("A.json", "New.json", since)).toBeUndefined();
+  expect(backTo("A.json", "New.json")).toBeUndefined(); // nor when it is closed
+  expect(page.shown).toBe("B.json");
+  seemsGone();
+  page.left!.window = before!;
+  expect(backTo("A.json", "New.json", before)).toBeDefined();
 });
 
 test("the last choice is open while it exists, then the one before it, then the first by name", () => {

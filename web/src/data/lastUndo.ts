@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { stay } from "./whichOpen";
+
 /** What Ctrl+Z and "Undo last" take back, one at a time: the changes that were saved from this tab, the newest last. */
 let steps: readonly (() => void)[] = [];
 const MOST = 100;
@@ -26,6 +28,7 @@ let saving = 0;
 let wanted: (() => void)[] = [];
 
 export function savingStarted(): void {
+  stay();
   saving++;
 }
 /** Not saved: then there is nothing to take back, and an older change is not what was meant. */
