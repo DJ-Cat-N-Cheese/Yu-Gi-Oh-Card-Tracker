@@ -22,6 +22,7 @@ from src.services.scan_filing import OpeningFiler, follow_merge, follow_rename
 from src.services.scan_into_opening import opening_scanner
 from src.services.scan_saving import ScanSaver
 from src.services.scan_session import ScanSession
+from src.services.second_look import SecondLook
 from src.services.ygo_api import ygo_service
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,12 @@ def _older_choices() -> Dict[str, Any]:
 
 scan_session = ScanSession(os.path.join(storage.DATA_DIR, "scans"), os.path.join(storage.DATA_DIR, "scan_frames"), core=ScanCore(ygo_service),
                            old_queue=_older_queue, old_settings=_older_choices)
+
+
+second_look = SecondLook(os.path.join(storage.DATA_DIR, "models", "second_look"), scan_session.core.take_help)
+scan_session.core.wants_help = lambda: second_look.helps
+scan_session.core.on_question = second_look.offer
+scan_session.second_look_switched = second_look.switch
 
 
 def where_cards_go() -> preferences.Target:
@@ -128,9 +135,15 @@ async def add_new_printings(session: Any = None, service: Any = None) -> None:
 
 async def _start() -> None:
     await io_bound(scan_session.start)
+    await io_bound(second_look.switch, scan_session.state.settings.second_look, download=False)
     if scan_session.state.new_printings:
         await add_new_printings()
 
 
-background.register("scan session", _start, lambda: scan_session.stop())
+def _stop() -> None:
+    second_look.stop()
+    scan_session.stop()
+
+
+background.register("scan session", _start, _stop)
 scan_saver.operations()  # registers the session, so that a save cut off by a crash can be finished at the next start

@@ -21,6 +21,25 @@ export interface Camera {
 /** Browsers give a page the camera only with https, or on the computer itself. */
 export const cameraPossible = (): boolean => typeof navigator.mediaDevices?.getUserMedia === "function";
 
+const canFollow = (kinds: string[] | undefined) => kinds?.includes("continuous");
+
+/**
+ * Asks the camera to measure light and focus at one place, 0 to 1 across the picture as the camera gives it, not over
+ * all of it: a mirrored lamp would leave the small print black. Few browsers can; the others stay as they are.
+ */
+export async function aimCamera(video: HTMLVideoElement, x: number, y: number): Promise<boolean> {
+  const [track] = video.srcObject instanceof MediaStream ? video.srcObject.getVideoTracks() : [];
+  const can = navigator.mediaDevices.getSupportedConstraints() as Record<string, boolean>;
+  if (!track || !can.pointsOfInterest) return false;
+  const modes = (track.getCapabilities?.() ?? {}) as { exposureMode?: string[]; focusMode?: string[] };
+  const wanted = {
+    pointsOfInterest: [{ x, y }],
+    ...(canFollow(modes.exposureMode) && { exposureMode: "continuous" }),
+    ...(canFollow(modes.focusMode) && { focusMode: "continuous" }),
+  };
+  return track.applyConstraints({ advanced: [wanted as MediaTrackConstraintSet] }).then(() => true, () => false);
+}
+
 const PROBLEMS: Record<string, CameraStatus> = { NotAllowedError: "blocked", SecurityError: "blocked", NotFoundError: "none", OverconstrainedError: "none" };
 
 export function useCamera(video: RefObject<HTMLVideoElement | null>): Camera {

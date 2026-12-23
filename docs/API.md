@@ -314,6 +314,7 @@ For developers, **admin**:
 ### Scan session
 
 - `/scan/session`
+- `GET /scan/second-look`: how the small language model for hard cards is doing; `DELETE` switches it off and deletes it. Switched with `second_look` in `PATCH /scan/session`; see `ScannerCore.md`
 - `/scan/captures`
 - `/scan/items`: the list of the scan page; see `ScanSession.md`
 

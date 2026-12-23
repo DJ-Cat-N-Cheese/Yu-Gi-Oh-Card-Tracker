@@ -41,6 +41,7 @@ class ScanCounts(BaseModel):
 
 Reader = Literal["accurate", "fast", "doctr"]
 READER = "The text reader. automatic: the best one of this computer"
+SECOND_LOOK = "A small language model on this computer reads a set code or an edition that stayed open. Switching it on downloads it if it is missing, switching it off ends that; see `GET /scan/second-look`"
 
 
 class ScanEngineState(BaseModel):
@@ -84,7 +85,6 @@ class ScanSettings(BaseModel):
     auto_slot: ScanAutoSlot
     paused: bool
     hands_free: bool
-    stack_mode: bool
     sound: bool
     vibration: bool
     rotation: Literal[0, 90, 180, 270]
@@ -92,6 +92,7 @@ class ScanSettings(BaseModel):
     keep_camera_pictures: bool = Field(..., description="Keep the whole camera picture of each saved card: it may show the table, and it is in the backup")
     reading_paused: bool = Field(..., description="Pictures are taken, but wait to be read")
     reader: Literal["automatic", "accurate", "fast", "doctr"] = Field(..., description=READER)
+    second_look: bool = Field(..., description=SECOND_LOOK)
     result_ms: int = Field(..., description="How long the card that was read stands over the camera picture")
     not_from: List[str] = Field(..., description="Openings and sealed products these cards are not from")
 
@@ -190,7 +191,7 @@ class ScanSessionChange(Strict):
     auto_slot: Optional[ScanAutoSlotChange] = None
     paused: Optional[bool] = None
     hands_free: Optional[bool] = None
-    stack_mode: Optional[bool] = None
+    stack_mode: Optional[bool] = Field(None, deprecated=True, description="Does nothing any more: cards on a stack and cards laid down one by one are told apart by themselves")
     sound: Optional[bool] = None
     vibration: Optional[bool] = None
     rotation: Optional[Literal[0, 90, 180, 270]] = None
@@ -198,16 +199,29 @@ class ScanSessionChange(Strict):
     keep_camera_pictures: Optional[bool] = None
     reading_paused: Optional[bool] = Field(None, description="Pictures are taken, but wait to be read")
     reader: Optional[Literal["automatic", "accurate", "fast", "doctr"]] = Field(None, description=READER)
+    second_look: Optional[bool] = Field(None, description=SECOND_LOOK)
     result_ms: Optional[int] = Field(None, ge=0, le=10_000, description="How long the card that was read stands over the camera picture")
     not_from: Optional[List[ItemId]] = Field(None, max_length=200, description="Openings and sealed products that these cards are not from, whatever fits. Empty after the list was cleared")
 
     def changes(self) -> Dict[str, object]:
         """``null`` empties the collection or the storage; for everything else it means "not sent"."""
-        sent = self.model_dump(exclude_unset=True)
+        sent = self.model_dump(exclude_unset=True, exclude={"stack_mode"})
         for part in ("defaults", "auto_slot"):
             if sent.get(part):
                 sent[part] = {name: value for name, value in sent[part].items() if value is not None or name == "storage"}
         return {name: value for name, value in sent.items() if value is not None or name == "collection"}
+
+
+class SecondLookOut(BaseModel):
+    """The small language model that reads a set code or an edition the scanner left open."""
+
+    state: Literal["off", "missing", "downloading", "ready", "loading", "paused", "unavailable"] = Field(..., description="missing: switched on, but not downloaded; send `second_look: true` again. paused: it failed and is tried again. unavailable: not for this computer")
+    message: Optional[str] = Field(None, description="Why, in words")
+    done_bytes: int = Field(..., description="Of the download, while it runs")
+    download_bytes: int = Field(..., description="Size of the whole download; about as much stays on the disk")
+    memory_bytes: int = Field(..., description="About what it needs while it is loaded. Given back after some minutes without a question")
+    downloaded: bool = Field(..., description="Completely: it can be switched on without a download")
+    on_disk: bool = Field(..., description="Something of it is on the disk and can be deleted")
 
 
 class OlderCards(Strict):
@@ -237,7 +251,13 @@ class CaptureMeta(Strict):
                                                                          "Either way the picture is taken, also after a pause or when another device "
                                                                          "has the camera since. Left out: refused then")
     placement: Optional[Annotated[str, StringConstraints(max_length=64)]] = Field(None, description="Changes when a card was put down")
+    card: bool = Field(False, description="A card can be seen in the picture. It gets its entry at once, as being read, and keeps it if nothing "
+                                          "can be read. Left out: the entry comes with the reading")
     covered: Optional[float] = Field(None, ge=0, le=1, description="Largest share of the card area hidden since the last placement")
+    began: Optional[Literal["moved", "laid"]] = Field(None, description="How this placement began, if the page is sure. moved: a hand only pushed or "
+                                                                        "covered the card. laid: one more card was put on it, also if it is the same. "
+                                                                        "Left out: if it is the same card again, that is asked")
+    watched: bool = Field(False, description="The page saw the card without a gap since it was put down, and it did not change: whatever is read, it is one card")
     at: Optional[float] = Field(None, ge=0, description="The device's running clock in seconds")
     rotation: Optional[Literal[0, 90, 180, 270]] = Field(None, description="Default: that of the session")
     place: Optional[CapturePlace] = Field(None, description="What the page showed for new cards when the picture was taken. The card gets "
@@ -251,6 +271,7 @@ class CaptureAnswer(BaseModel):
     accepted: bool = Field(..., description="true: stored on the server and will be read")
     reason: Optional[Literal["paused", "other_camera", "scanner_unavailable", "queue_full"]] = None
     queue: int = Field(..., description="Pictures waiting to be read")
+    item_id: Optional[str] = Field(None, description="The entry of this card, if there is one already")
 
 
 class CaptureStatus(BaseModel):
@@ -263,6 +284,7 @@ class CaptureStatus(BaseModel):
     item_id: Optional[str] = None
     more: bool = Field(False, description="Another picture of the same card would help")
     after: float = Field(0.0, description="Seconds to wait for it")
+    lamp: bool = Field(False, description="A lamp mirrors on the card, so its edition cannot be read: the lamp should move to the side")
     undo_id: Optional[str] = Field(None, description="In the answer to ask and discard: the step that brings the picture back")
 
 
@@ -278,12 +300,25 @@ class ItemProduct(BaseModel):
     pull_id: str
 
 
+class FittingPrinting(BaseModel):
+    """The one printing that goes with everything that was read. Not chosen: a person agrees by answering with it."""
+
+    set_code: str
+    rarity: str
+    image_id: Optional[int]
+    variant_id: Optional[str]
+    language: Optional[str] = Field(..., description="null: has to be said")
+    first_edition: Optional[bool] = Field(..., description="null: has to be said")
+
+
 class ScanItemOut(BaseModel):
     """One physical card."""
 
     id: str
     revision: int
-    order: int = Field(..., description="Scan order")
+    person_revision: int = Field(0, description="The last revision that a person made. Above it, a reading came later: an answer about the card "
+                                                "as it was before is still taken")
+    order: int = Field(..., description="In the order the cards were put down")
     created_at: str
     changed_at: str
     state: ItemState
@@ -302,6 +337,7 @@ class ScanItemOut(BaseModel):
     quantity: int = Field(..., description="1, except for a question of the older review queue")
     question: Optional[QuestionField] = Field(..., description="What is or was unclear first")
     open: List[CardPart] = Field(..., description="Everything that is not certain")
+    fits: Optional[FittingPrinting] = Field(None, description="A proposal while something is open")
     for_all: List[CardPart] = Field(..., description="Certain, but not read on this card: said about all of them")
     derived: List[CardPart] = Field(..., description="Certain, but not read: it follows from the rest, for example English from a set code without a region")
     evidence: List[str] = Field(..., description="What agreed: name, artwork, set_code")
@@ -375,7 +411,7 @@ class ScanItemChange(Strict):
 
 
 class ScanItemsBatch(Strict):
-    action: Literal["change", "remove"]
+    action: Literal["change", "remove", "take_again"] = Field(..., description="take_again: removed, and the card may still lie there: the next picture of it is a new card")
     items: List[ItemSeen] = Field(..., min_length=1, max_length=MAX_IDS, description="As you saw them; `409 item_changed` names those that changed since")
     condition: Optional[Condition] = None
     storage: Optional[Place] = None

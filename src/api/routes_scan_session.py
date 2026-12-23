@@ -17,6 +17,7 @@ from starlette.exceptions import HTTPException
 
 from src.api import common
 from src.api import models_scan as m
+from src.api.auth import Principal, get_principal, scope_allows
 from src.api.common import _io_bound
 from src.api.errors import ApiError
 from src.api.routes_undo import guarded
@@ -89,7 +90,8 @@ def item_out(item: ScanItem, places: Optional[Mapping[str, InProduct]] = None) -
     place = (products_of([item]) if places is None else places).get(item.id) if item.filed else None
     session, url = scanning.scan_session, f"/api/v1/scan/items/{item.id}/frame"
     return m.ScanItemOut(
-        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "evidence", "derived", "for_all", "product"}), product=m.ItemProduct(**vars(place)) if place else None, undo_id=session.undo_id(item.id), open=item.open_parts if item.state != "ready" else [],
+        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "fits", "evidence", "derived", "for_all", "product"}), product=m.ItemProduct(**vars(place)) if place else None, undo_id=session.undo_id(item.id), open=item.open_parts if item.state != "ready" else [],
+        fits=m.FittingPrinting(**fits.model_dump()) if (fits := item.fits()) else None,
         derived=[part for part in item.derived if part in item.certain], for_all=list(item.for_all), evidence=list(item.evidence), frame_url=url if session.has_frame(item) else None,
         card_url=f"{url}?view=card" if session.has_frame(item, card=True) else None)
 
@@ -124,9 +126,12 @@ async def get_session(device_id: Optional[str] = DEVICE) -> m.ScanSessionOut:
 
 @router.patch("/scan/session", response_model=m.ScanSessionOut)
 @answers
-async def change_session(change: m.ScanSessionChange, device_id: Optional[str] = DEVICE) -> m.ScanSessionOut:
-    """Change settings. Pausing turns the card that is still being read into a question."""
+async def change_session(change: m.ScanSessionChange, device_id: Optional[str] = DEVICE, principal: Principal = Depends(get_principal)) -> m.ScanSessionOut:
+    """Change settings. Pausing turns the card that is still being read into a question. `second_look` needs the scope
+    `admin`: it downloads a program and runs it."""
     changes = change.changes()
+    if "second_look" in changes and not scope_allows(principal.scope, "admin"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient scope: requires 'admin' for second_look")
     if changes.get("collection"):
         changes["collection"] = common.safe_collection_filename(str(changes["collection"]))
 
@@ -136,6 +141,32 @@ async def change_session(change: m.ScanSessionChange, device_id: Optional[str] =
         return session_out(device_id).model_copy(update={"undo_id": scanning.scan_session.made_now()})
 
     return await one_step(work)
+
+
+def second_look_out() -> m.SecondLookOut:
+    return m.SecondLookOut(**vars(scanning.second_look.state()))
+
+
+@router.get("/scan/second-look", response_model=m.SecondLookOut)
+async def get_second_look() -> m.SecondLookOut:
+    """How the second look at hard cards is doing. It is switched with `second_look` in `PATCH /scan/session`."""
+    return await _io_bound(second_look_out)
+
+
+@router.delete("/scan/second-look", response_model=m.SecondLookOut, dependencies=common.ADMIN)
+@answers
+async def delete_second_look() -> m.SecondLookOut:
+    """Switch it off and delete its files. It can be downloaded again."""
+    def work() -> m.SecondLookOut:
+        if scanning.scan_session.state.settings.second_look:
+            scanning.scan_session.update_settings({"second_look": False})
+        try:
+            scanning.second_look.delete()
+        except OSError as error:
+            raise ApiError(409, f"The files were not deleted: {error.strerror or 'the disk refused it'}.", "not_deleted") from error
+        return second_look_out()
+
+    return await _io_bound(work)
 
 
 @router.delete("/scan/session", response_model=m.ScanCleared)
@@ -292,6 +323,7 @@ async def send_capture(request: Request) -> m.CaptureAnswer:
     except scan_api.InvalidImage as error:
         raise ApiError(422, str(error), "invalid_picture", field="frame") from None
     fields = about.model_dump(exclude={"capture_id", "device_id", "trigger", "place", "recording", "browser_ms"}, exclude_none=True)
+    fields["auto"] = about.trigger == "auto"  # nobody asked for this picture, so it can be left out when the card is clear
     if about.place:
         fields["place"] = about.place.model_dump()  # its null is an answer: no storage
     return m.CaptureAnswer(**await _io_bound(_submit, about, data, fields))
@@ -454,8 +486,8 @@ async def change_items(request: m.ScanItemsBatch) -> m.ScanItemsChanged:
     """Change or remove several cards: all or none, and one undo step."""
     def work() -> m.ScanItemsChanged:
         session, seen = scanning.scan_session, {item.id: item.revision for item in request.items}
-        if request.action == "remove":
-            return m.ScanItemsChanged(changed=session.remove(list(seen), seen=seen), items=[], undo_id=session.undo_id(next(iter(seen))))
+        if request.action != "change":
+            return m.ScanItemsChanged(changed=session.remove(list(seen), seen=seen, again=request.action == "take_again"), items=[], undo_id=session.undo_id(next(iter(seen))))
         items = session.edit(list(seen), request.changes(), seen=seen)
         return m.ScanItemsChanged(changed=len(items), undo_id=session.undo_id(items[0].id), items=[item_out(i) for i in items])
 
@@ -471,6 +503,7 @@ async def copy_item(item_id: str = Path(..., max_length=120)) -> m.ScanItemOut:
 
 @router.get("/scan/items/{item_id}/frame", response_class=Response, responses=PICTURE)
 @answers
-async def get_item_frame(item_id: str = Path(..., max_length=120), view: Literal["camera", "card"] = "camera") -> Response:
-    """The camera picture of a card, or the straightened card. Private: browsers must not store it."""
-    return picture_response(await _io_bound(scanning.scan_session.frame, item_id, view == "card"))
+async def get_item_frame(item_id: str = Path(..., max_length=120), view: Literal["camera", "card", "row"] = "camera") -> Response:
+    """The camera picture of a card, the straightened card, or a small one of it for a row of a list. Private: browsers must not store it."""
+    session = scanning.scan_session
+    return picture_response(await (_io_bound(session.small_frame, item_id) if view == "row" else _io_bound(session.frame, item_id, view == "card")))

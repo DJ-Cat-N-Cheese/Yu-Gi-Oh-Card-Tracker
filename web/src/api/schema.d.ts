@@ -4542,9 +4542,34 @@ export interface paths {
         head?: never;
         /**
          * Change Session
-         * @description Change settings. Pausing turns the card that is still being read into a question.
+         * @description Change settings. Pausing turns the card that is still being read into a question. `second_look` needs the scope
+         *     `admin`: it downloads a program and runs it.
          */
         patch: operations["change_session_api_v1_scan_session_patch"];
+        trace?: never;
+    };
+    "/api/v1/scan/second-look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Second Look
+         * @description How the second look at hard cards is doing. It is switched with `second_look` in `PATCH /scan/session`.
+         */
+        get: operations["get_second_look_api_v1_scan_second_look_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Second Look
+         * @description Switch it off and delete its files. It can be downloaded again.
+         */
+        delete: operations["delete_second_look_api_v1_scan_second_look_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/scan/session/older": {
@@ -4892,7 +4917,7 @@ export interface paths {
         };
         /**
          * Get Item Frame
-         * @description The camera picture of a card, or the straightened card. Private: browsers must not store it.
+         * @description The camera picture of a card, the straightened card, or a small one of it for a row of a list. Private: browsers must not store it.
          */
         get: operations["get_item_frame_api_v1_scan_items__item_id__frame_get"];
         put?: never;
@@ -7781,6 +7806,11 @@ export interface components {
              * @description Pictures waiting to be read
              */
             queue: number;
+            /**
+             * Item Id
+             * @description The entry of this card, if there is one already
+             */
+            item_id?: string | null;
         };
         /**
          * CaptureStatus
@@ -7818,6 +7848,12 @@ export interface components {
              * @default 0
              */
             after: number;
+            /**
+             * Lamp
+             * @description A lamp mirrors on the card, so its edition cannot be read: the lamp should move to the side
+             * @default false
+             */
+            lamp: boolean;
             /**
              * Undo Id
              * @description In the answer to ask and discard: the step that brings the picture back
@@ -12384,6 +12420,30 @@ export interface components {
              * @description Of an `adjust`: opening_balance, found, missing, not_sent, cancelled, lost, damaged, given_away, refund
              */
             reason: string | null;
+        };
+        /**
+         * FittingPrinting
+         * @description The one printing that goes with everything that was read. Not chosen: a person agrees by answering with it.
+         */
+        FittingPrinting: {
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Image Id */
+            image_id: number | null;
+            /** Variant Id */
+            variant_id: string | null;
+            /**
+             * Language
+             * @description null: has to be said
+             */
+            language: string | null;
+            /**
+             * First Edition
+             * @description null: has to be said
+             */
+            first_edition: boolean | null;
         };
         /**
          * FixedCard
@@ -18692,8 +18752,14 @@ export interface components {
             /** Revision */
             revision: number;
             /**
+             * Person Revision
+             * @description The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken
+             * @default 0
+             */
+            person_revision: number;
+            /**
              * Order
-             * @description Scan order
+             * @description In the order the cards were put down
              */
             order: number;
             /** Created At */
@@ -18750,6 +18816,8 @@ export interface components {
              * @description Everything that is not certain
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /** @description A proposal while something is open */
+            fits?: components["schemas"]["FittingPrinting"] | null;
             /**
              * For All
              * @description Certain, but not read on this card: said about all of them
@@ -18910,8 +18978,14 @@ export interface components {
             /** Revision */
             revision: number;
             /**
+             * Person Revision
+             * @description The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken
+             * @default 0
+             */
+            person_revision: number;
+            /**
              * Order
-             * @description Scan order
+             * @description In the order the cards were put down
              */
             order: number;
             /** Created At */
@@ -18968,6 +19042,8 @@ export interface components {
              * @description Everything that is not certain
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /** @description A proposal while something is open */
+            fits?: components["schemas"]["FittingPrinting"] | null;
             /**
              * For All
              * @description Certain, but not read on this card: said about all of them
@@ -20022,8 +20098,14 @@ export interface components {
             /** Revision */
             revision: number;
             /**
+             * Person Revision
+             * @description The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken
+             * @default 0
+             */
+            person_revision: number;
+            /**
              * Order
-             * @description Scan order
+             * @description In the order the cards were put down
              */
             order: number;
             /** Created At */
@@ -20080,6 +20162,8 @@ export interface components {
              * @description Everything that is not certain
              */
             open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /** @description A proposal while something is open */
+            fits?: components["schemas"]["FittingPrinting"] | null;
             /**
              * For All
              * @description Certain, but not read on this card: said about all of them
@@ -20156,9 +20240,10 @@ export interface components {
         ScanItemsBatch: {
             /**
              * Action
+             * @description take_again: removed, and the card may still lie there: the next picture of it is a new card
              * @enum {string}
              */
-            action: "change" | "remove";
+            action: "change" | "remove" | "take_again";
             /**
              * Items
              * @description As you saw them; `409 item_changed` names those that changed since
@@ -20399,7 +20484,11 @@ export interface components {
             paused?: boolean | null;
             /** Hands Free */
             hands_free?: boolean | null;
-            /** Stack Mode */
+            /**
+             * Stack Mode
+             * @deprecated
+             * @description Does nothing any more: cards on a stack and cards laid down one by one are told apart by themselves
+             */
             stack_mode?: boolean | null;
             /** Sound */
             sound?: boolean | null;
@@ -20421,6 +20510,11 @@ export interface components {
              * @description The text reader. automatic: the best one of this computer
              */
             reader?: ("automatic" | "accurate" | "fast" | "doctr") | null;
+            /**
+             * Second Look
+             * @description A small language model on this computer reads a set code or an edition that stayed open. Switching it on downloads it if it is missing, switching it off ends that; see `GET /scan/second-look`
+             */
+            second_look?: boolean | null;
             /**
              * Result Ms
              * @description How long the card that was read stands over the camera picture
@@ -20495,8 +20589,6 @@ export interface components {
             paused: boolean;
             /** Hands Free */
             hands_free: boolean;
-            /** Stack Mode */
-            stack_mode: boolean;
             /** Sound */
             sound: boolean;
             /** Vibration */
@@ -20527,6 +20619,11 @@ export interface components {
              * @enum {string}
              */
             reader: "automatic" | "accurate" | "fast" | "doctr";
+            /**
+             * Second Look
+             * @description A small language model on this computer reads a set code or an edition that stayed open. Switching it on downloads it if it is missing, switching it off ends that; see `GET /scan/second-look`
+             */
+            second_look: boolean;
             /**
              * Result Ms
              * @description How long the card that was read stands over the camera picture
@@ -20742,6 +20839,48 @@ export interface components {
              * @description File of the own picture, `GET /sealed/products/{id}/image`. Null: none; changed only there
              */
             picture?: string | null;
+        };
+        /**
+         * SecondLookOut
+         * @description The small language model that reads a set code or an edition the scanner left open.
+         */
+        SecondLookOut: {
+            /**
+             * State
+             * @description missing: switched on, but not downloaded; send `second_look: true` again. paused: it failed and is tried again. unavailable: not for this computer
+             * @enum {string}
+             */
+            state: "off" | "missing" | "downloading" | "ready" | "loading" | "paused" | "unavailable";
+            /**
+             * Message
+             * @description Why, in words
+             */
+            message?: string | null;
+            /**
+             * Done Bytes
+             * @description Of the download, while it runs
+             */
+            done_bytes: number;
+            /**
+             * Download Bytes
+             * @description Size of the whole download; about as much stays on the disk
+             */
+            download_bytes: number;
+            /**
+             * Memory Bytes
+             * @description About what it needs while it is loaded. Given back after some minutes without a question
+             */
+            memory_bytes: number;
+            /**
+             * Downloaded
+             * @description Completely: it can be switched on without a download
+             */
+            downloaded: boolean;
+            /**
+             * On Disk
+             * @description Something of it is on the disk and can be deleted
+             */
+            on_disk: boolean;
         };
         /** SeenRevision */
         SeenRevision: {
@@ -35219,6 +35358,88 @@ export interface operations {
             };
         };
     };
+    get_second_look_api_v1_scan_second_look_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondLookOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_second_look_api_v1_scan_second_look_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondLookOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     decide_older_cards_api_v1_scan_session_older_post: {
         parameters: {
             query?: never;
@@ -36035,7 +36256,7 @@ export interface operations {
     get_item_frame_api_v1_scan_items__item_id__frame_get: {
         parameters: {
             query?: {
-                view?: "camera" | "card";
+                view?: "camera" | "card" | "row";
             };
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */

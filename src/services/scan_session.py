@@ -28,7 +28,7 @@ import threading
 import time
 import uuid
 import weakref
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -54,13 +54,16 @@ QUESTIONS = {
     "edition": "edition", "rarity": "rarity", "language": "language", "artwork": "artwork",
     "same_card": "possible_copy",
 }
-MAX_WAITING = 8  # pictures that wait to be read
+MAX_WAITING = 60  # pictures that wait to be read: more than anybody lays down while a slow computer catches up
+ARRIVING = 1.0  # seconds; nobody lays down two cards this fast
 MAX_TRIES = 3
 SETTLE_SECONDS = 5.0  # without a new useful picture the card on the table is as clear as it gets
 UNAVAILABLE_SECONDS = 30.0  # then look again whether the scanner works
 CAMERA_SECONDS = 60.0  # a device that sent nothing for so long no longer holds the camera
-KEPT_UNDO, KEPT_RESULTS, KEPT_GONE, KEPT_FINISHED_CARDS = 50, 500, 5000, 300
-FRAME_SIDE = 1920
+KEPT_UNDO, KEPT_RESULTS, KEPT_GONE, KEPT_FINISHED_CARDS, KEPT_LAID = 50, 500, 5000, 300, 100
+KEPT_SHOWN = 300
+BLURRED_TRIES = 3  # pictures of one card that are read before those of the next, as long as nothing can be seen on them
+FRAME_SIDE, ROW_SIDE = 1920, 240
 
 State = Literal["reading", "needs_review", "ready", "saved", "removed"]
 Scope = Literal["scan", "review"]
@@ -99,12 +102,24 @@ class Proposal(LikelyPrinting):
     first_edition: bool
 
 
+class Fits(BaseModel):
+    """``language`` and ``first_edition`` are ``None`` if nothing is known about them: then agreeing is not enough."""
+
+    set_code: str
+    rarity: str
+    image_id: Optional[int]
+    variant_id: Optional[str]
+    language: Optional[str]
+    first_edition: Optional[bool]
+
+
 class ScanItem(BaseModel):
     model_config = {"frozen": True}
 
     id: str
     order: int
     revision: int = 1
+    person_revision: int = 0  # the last one that a person made; those after it are readings that came later
     created_at: str
     changed_at: str
     state: State
@@ -126,6 +141,9 @@ class ScanItem(BaseModel):
     note: str = ""
     for_all: Tuple[str, ...] = ()  # of ``certain``: not read on this card, but said about all of them
     device: Optional[str] = None  # whose camera saw it
+    laid_at: Optional[float] = None  # on the clock of that device
+    unseen: bool = False  # it was laid down, and nothing could be read on it yet
+    slot_due: bool = False  # it gets the next free slot as soon as it is known to be a card of its own
     derived: Tuple[str, ...] = ()  # of ``certain``: not printed on the card, but it follows from what was read
     codes: Tuple[str, ...] = ()
     rarities: Tuple[str, ...] = ()
@@ -162,6 +180,19 @@ class ScanItem(BaseModel):
         """Names its scan: the first save, also when that was undone and the card saved again."""
         return self.scan_of or self.operation_id
 
+    def fits(self) -> Optional["Fits"]:
+        """The one printing that goes with everything that was read, as something to agree to. Never chosen by itself."""
+        if self.state not in ("reading", "needs_review") or self.card_id is None or self.question in ("card", "possible_copy", "product"):
+            return None
+        read = [one for one in self.likely if one.read]
+        one = self.proposal or (read[0] if len(read) == 1 else self.likely[0] if len(self.likely) == 1 else None)
+        if one is None:
+            return None
+        named = self.proposal
+        return Fits(set_code=one.set_code, rarity=one.rarity, image_id=one.image_id or self.image_id, variant_id=one.variant_id,
+                    language=named.language if named else self.language or language_of_code(one.set_code),
+                    first_edition=named.first_edition if named else True if self.first_edition is None and self.looks_first else self.first_edition)
+
     @property
     def open_parts(self) -> List[str]:
         return [part for part in PARTS if part not in self.certain]
@@ -194,6 +225,7 @@ class CaptureResult(BaseModel):
     item_id: Optional[str] = None
     more: bool = False
     after: float = 0.0
+    lamp: bool = False
 
 
 class Defaults(BaseModel):
@@ -233,7 +265,6 @@ class SessionSettings(BaseModel):
     auto_slot: AutoSlot = AutoSlot()
     paused: bool = False
     hands_free: bool = True
-    stack_mode: bool = False
     sound: bool = True
     vibration: bool = True
     rotation: Literal[0, 90, 180, 270] = 0
@@ -241,6 +272,7 @@ class SessionSettings(BaseModel):
     keep_camera_pictures: bool = False
     reading_paused: bool = False  # pictures are taken, and wait
     reader: Reader = "automatic"
+    second_look: bool = False  # a small language model reads what the scanner left open; it has to be downloaded first
     result_ms: int = Field(2500, ge=0, le=10_000)  # how long the card that was read stands over the camera picture
     not_from: List[str] = Field(default_factory=list)  # openings and sealed products nobody wants to be asked about again
 
@@ -281,6 +313,18 @@ class LastSeen(BaseModel):
     card_id: Optional[int] = None
     device: Optional[str] = None
     placement: Optional[str] = None
+    order: int = 0  # of its first picture: a later one of an earlier card does not bring that back to the top
+
+
+class Laid(BaseModel):
+    """Which card a placement of a device turned out to be. More pictures of it may still wait, also after a restart."""
+
+    model_config = {"frozen": True}
+
+    item_id: str
+    order: int
+    device: Optional[str] = None
+    placement: str
 
 
 class SessionState(BaseModel):
@@ -293,7 +337,9 @@ class SessionState(BaseModel):
     results: Dict[str, CaptureResult] = Field(default_factory=dict)
     undo: List[UndoEntry] = Field(default_factory=list)
     gone: List[str] = Field(default_factory=list)  # cards that left the session; the scanner may still name them
+    joined: List[str] = Field(default_factory=list)  # entries of placements that turned out to be the card before
     last_seen: Optional[LastSeen] = None
+    laid: Dict[str, Laid] = Field(default_factory=dict)  # by ``item`` in the meta of its pictures, the newest last
     new_printings: List[NewPrinting] = Field(default_factory=list)
     cleared: List[str] = Field(default_factory=list)  # saved cards taken off the list; the last of them keep the straightened picture
     taken_over: List[str] = Field(default_factory=list)
@@ -381,13 +427,16 @@ def remove_file(path: str) -> bool:
         return False
 
 
-def _small(picture: bytes) -> bytes:
-    """For looking at in a question: no metadata, at most full HD."""
+def _small(picture: bytes, rotation: int = 0, side: int = FRAME_SIDE) -> bytes:
+    """For looking at in a question: upright, no metadata, at most full HD. ``rotation``: clockwise."""
     from PIL import Image, ImageOps
 
     with Image.open(io.BytesIO(picture)) as image:
+        image.draft("RGB", (side, side))  # a large JPEG is read smaller at once
         view = ImageOps.exif_transpose(image).convert("RGB")
-    view.thumbnail((FRAME_SIDE, FRAME_SIDE))
+    if rotation:
+        view = view.rotate(-rotation, expand=True)
+    view.thumbnail((side, side))
     out = io.BytesIO()
     view.save(out, "JPEG", quality=85)
     return out.getvalue()
@@ -518,10 +567,12 @@ class _Draft:
         self.now, self.touched = now, False
         self.step_id: Optional[str] = None
         self.put_aside: List[Capture] = []
+        self.followed: List[ScanItem] = []  # as they were before the scanner changed them
+        self.joins: Dict[str, str] = {}  # an entry that is gone, and the one it turned out to belong to
         self.state = state.model_copy()
-        for name in ("items", "captures", "results"):
+        for name in ("items", "captures", "results", "laid"):
             setattr(self.state, name, dict(getattr(state, name)))
-        for name in ("undo", "gone", "cleared", "taken_over", "kept_files", "new_printings"):
+        for name in ("undo", "gone", "joined", "cleared", "taken_over", "kept_files", "new_printings"):
             setattr(self.state, name, list(getattr(state, name)))
         self.state.hide_scans = dict(state.hide_scans)
 
@@ -539,7 +590,7 @@ class _Draft:
 
     def change(self, item: ScanItem, **fields: Any) -> ScanItem:
         self.touched = True
-        changed = ScanItem(**{**item.model_dump(), **fields, "revision": item.revision + 1, "changed_at": self.now})
+        changed = ScanItem(**{**item.model_dump(), "person_revision": item.revision + 1, **fields, "revision": item.revision + 1, "changed_at": self.now})
         self.state.items[item.id] = changed
         return changed
 
@@ -563,7 +614,8 @@ class _Draft:
 
     def follow(self, item: ScanItem, **fields: Any) -> ScanItem:
         """A change that nobody made. The last thing a person did to the card can still be undone, and brings back what was before."""
-        changed = self.change(item, **fields)
+        changed = self.change(item, person_revision=item.person_revision, **fields)
+        self.followed.append(item)
         self.state.undo = [_expects(entry, item.id, item.revision, changed.revision) for entry in self.state.undo]
         return changed
 
@@ -592,6 +644,21 @@ class _Draft:
             if item.state == "saved":  # if the saving is undone, it can be saved with its picture again
                 self.state.cleared.append(item_id)
 
+    def join(self, item: ScanItem, into: str, *, known: bool = False) -> None:
+        """This entry was no card of its own. Nobody decided about it yet, so nothing of it stays. ``known``: the scanner
+        has it as a card and may still name it; that brings it back no more."""
+        self.touched = True
+        self.never_there(item.id)
+        del self.state.items[item.id]
+        self.joins[item.id] = into
+        self.state.joined.append(item.id)
+        if known:
+            self.state.gone.append(item.id)
+        slot = self.state.settings.auto_slot
+        last = slot.model_copy(update={"page": slot.page - (slot.slot == 1), "slot": slot.slot - 1 or slot.slots_per_page})
+        if item.position and item.position == f"P{last.page}-S{last.slot}":  # the next card gets it
+            self.set_settings(self.state.settings.model_copy(update={"auto_slot": last}))
+
     def put_capture(self, capture: Capture) -> None:
         self.touched = True
         self.state.captures[capture.id] = capture
@@ -605,7 +672,7 @@ class _Draft:
         self.touched = True
         self.state.captures.pop(capture.id, None)
         self.state.results[capture.id] = CaptureResult(digest=capture.digest, accepted=reading.accepted, reason=reading.reason,
-                                                       item_id=reading.item_id, more=reading.more, after=reading.after)
+                                                       item_id=reading.item_id, more=reading.more, after=reading.after, lamp=reading.lamp)
 
     def hide_scans(self, operation_id: str, item_ids: Sequence[str]) -> None:
         self.touched = True
@@ -628,10 +695,20 @@ class _Draft:
     def place(self, capture: Capture) -> Dict[str, Any]:
         """Condition and place of a new card: what stood on the page when its picture was taken. It may be read much later,
         when the next cards already go somewhere else; then it gets no slot of theirs."""
-        now = _place_now(self.state.settings)
-        place = {**now, **capture.meta.get("place", {})}
-        slot = place["slot"] and place["storage"] == now["storage"]
-        return {"condition": place["condition"], "storage": place["storage"], "position": self.next_position() if slot else None}
+        place = {**_place_now(self.state.settings), **capture.meta.get("place", {})}
+        return {"condition": place["condition"], "storage": place["storage"], "position": self.position(place["storage"]) if place["slot"] else None}
+
+    def position(self, storage: Optional[str]) -> Optional[str]:
+        return self.next_position() if storage == self.state.settings.defaults.storage else None
+
+    def lay_down(self, capture: Capture) -> None:
+        """The page saw a card being put down. Its entry stands there before anything is read, in the order of putting down."""
+        item_id = capture.meta["item"]
+        if item_id in self.state.items or item_id in self.state.gone or item_id in self.state.joined:
+            return
+        place = {**_place_now(self.state.settings), **capture.meta["place"]}
+        self.add(item_id, order=capture.order, state="reading", question="card", unseen=True, slot_due=bool(place["slot"]),
+                 condition=place["condition"], storage=place["storage"], device=capture.meta["device"], laid_at=capture.meta.get("at"))
 
 
 def _place_now(settings: SessionSettings) -> Dict[str, Any]:
@@ -668,6 +745,7 @@ class ScanSession:
         self.core = core
         self.core.on_status = self._tell_engine
         self.core.known = self.known_cards
+        self.second_look_switched: Callable[[bool], None] = lambda on: None  # may take a moment, so without the lock
         self.core.wanted_reader = lambda: self.state.settings.reader
         self.core.on_item = self._item_followed
         self._old_queue, self._old_settings, self._start_worker = old_queue, old_settings, start_worker
@@ -682,6 +760,9 @@ class ScanSession:
         self._unstored: Optional[_Result] = None
         self._errands: Deque[Callable[[], None]] = deque()
         self._blocked_until = 0.0
+        self._looked_at: "OrderedDict[Tuple[Any, Any], None]" = OrderedDict()  # cards that were put down and read once, newest last
+        self._shown: "OrderedDict[Tuple[str, int], ScanItem]" = OrderedDict()  # what a page may still show of a card, see ``as_seen``
+        self._blurred: Dict[Tuple[Any, Any], int] = {}  # cards of which no picture was of use yet, and how many were read
         self._busy_at = time.monotonic()
         self._worker: Optional[threading.Thread] = None
         self._stopped = False
@@ -831,6 +912,10 @@ class ScanSession:
             persistence._atomic_write_text(self.path, lambda file: file.write(text))
             work_done.note_saved()
             self._state = new
+            for item in draft.followed:
+                self._shown[item.id, item.revision] = item
+            while len(self._shown) > KEPT_SHOWN:
+                self._shown.popitem(last=False)
             self._mine.step_id = draft.step_id or getattr(self._mine, "step_id", None)
             if old.taken_over != new.taken_over:
                 try:
@@ -843,7 +928,7 @@ class ScanSession:
                              metadata={"cards": len(ids)})
             for name in files - self._files(new):  # nobody can ask for them any more, and they are private
                 self._remove_picture(name)
-            self._tell(old, new, ids)
+            self._tell(old, new, ids, draft.joins)
             self._wake.notify_all()
 
     def _under_way(self, state: SessionState) -> bool:
@@ -938,9 +1023,12 @@ class ScanSession:
             del state.items[item_id]
             state.gone.append(item_id)
         state.gone = state.gone[-KEPT_GONE:]
+        state.joined = state.joined[-KEPT_RESULTS:]
         state.cleared = state.cleared[-KEPT_FINISHED_CARDS:]
         for capture_id in list(state.results)[:-KEPT_RESULTS]:
             del state.results[capture_id]
+        for laid in list(state.laid)[:-KEPT_LAID]:
+            del state.laid[laid]
 
     # ------------------------------------------------------------------ telling the pages
     def counts(self, state: Optional[SessionState] = None) -> Dict[str, int]:
@@ -960,11 +1048,11 @@ class ScanSession:
                 "pictures_unlinked": sum(item.state == "saved" and item.picture_note is not None for item in state.items.values()),
                 "pictures_missing": sum(item.state == "saved" and item.picture_problem is not None for item in state.items.values())}
 
-    def _tell(self, old: SessionState, new: SessionState, ids: Sequence[str]) -> None:
+    def _tell(self, old: SessionState, new: SessionState, ids: Sequence[str], joins: Mapping[str, str]) -> None:
         for item_id in ids:
             item = new.items.get(item_id)
             if item is None or item.state == "removed":
-                live.publish("scan", "item.removed", {"id": item_id})
+                live.publish("scan", "item.removed", {"id": item_id, **({"into": joins[item_id]} if item_id in joins else {})})
             else:
                 live.publish("scan", "item.changed", {"id": item_id, "revision": item.revision, "state": item.state})
         before, after = self.counts(old), self.counts(new)
@@ -981,6 +1069,11 @@ class ScanSession:
         """The camera picture, or with ``card`` the straightened card."""
         return os.path.join(self.frames, _card_file(item_id, card))
 
+    def small_frame(self, item_id: str) -> Optional[bytes]:
+        """For a row of the list."""
+        picture = self.frame(item_id, card=True) or self.frame(item_id)
+        return _small(picture, side=ROW_SIDE) if picture else None
+
     def frame(self, item_id: str, card: bool = False) -> Optional[bytes]:
         item = self.state.items.get(item_id)
         if item is None:
@@ -989,11 +1082,19 @@ class ScanSession:
             with open(self.picture_path(item_id, card), "rb") as file:
                 return file.read()
         except FileNotFoundError:
+            capture = None if card else self._capture_of(item)
+            if capture:
+                return self.capture_picture(capture.id)
             queue = self._old_queue() if item.review_entry and not card else None
             return queue.read_scan_frame(item.review_entry) if queue else None
 
     def has_frame(self, item: ScanItem, card: bool = False) -> bool:
-        return bool(item.review_entry and not item.from_import and not card) or os.path.exists(self.picture_path(item.id, card))
+        return bool(item.review_entry and not item.from_import and not card) or os.path.exists(self.picture_path(item.id, card)) or (
+            not card and self._capture_of(item) is not None)
+
+    def _capture_of(self, item: ScanItem) -> Optional[Capture]:
+        """The picture of a card that is still to be read."""
+        return next((capture for capture in list(self.state.captures.values()) if capture.meta.get("item") == item.id), None) if item.unseen else None
 
     def _sweep(self) -> None:
         """Remove the pictures nobody can ask for any more."""
@@ -1063,7 +1164,7 @@ class ScanSession:
             if known is not None:
                 if known.digest != digest:
                     raise SessionError("capture_id_reused", "This capture_id belongs to another picture.", field="capture_id")
-                return self._answer(True)
+                return self._answer(True, item_id=self._entry_of(known.meta) if isinstance(known, Capture) else known.item_id)
             holder = self.camera_now()
             earlier = meta.get("camera")  # the card was laid down while this device was scanning: it must not get lost
             if holder and holder.id != device_id and not earlier:
@@ -1077,11 +1178,17 @@ class ScanSession:
             capture = Capture(id=capture_id, order=state.order + 1, digest=digest, received_at=_iso(),
                               meta={"rotation": state.settings.rotation, **meta, "capture_id": capture_id, "device": device_id,
                                     "place": {**_place_now(state.settings), **(meta.get("place") or {})}})
+            laid = self._put_down(capture)
+            if laid:
+                capture.meta["item"] = f"laid-{_digest(f'{device_id} {laid[1]}', 24)}"
             path = self._capture_path(capture)
             write_private(path, picture)
             try:
                 with self.change(by_person=False) as draft:
-                    draft.put_capture(capture.model_copy(update={"order": draft.order()}))
+                    capture = capture.model_copy(update={"order": draft.order()})
+                    draft.put_capture(capture)
+                    if laid and meta.get("card"):
+                        draft.lay_down(capture)
             except BaseException:
                 remove_file(path)
                 raise
@@ -1092,10 +1199,16 @@ class ScanSession:
                 self.camera = Camera(device_id, "Another device", now, now)
             live.publish("scan", "capture.queued", {"capture_id": capture_id})
             self._ensure_worker()
-            return self._answer(True)
+            return self._answer(True, item_id=self._entry_of(capture.meta))
 
-    def _answer(self, accepted: bool, reason: Optional[str] = None) -> Dict[str, Any]:
-        return {"accepted": accepted, "reason": reason, "queue": self.counts()["waiting_pictures"]}
+    def _answer(self, accepted: bool, reason: Optional[str] = None, item_id: Optional[str] = None) -> Dict[str, Any]:
+        return {"accepted": accepted, "reason": reason, "queue": self.counts()["waiting_pictures"], "item_id": item_id}
+
+    def _entry_of(self, meta: Mapping[str, Any]) -> Optional[str]:
+        """The entry of the card on this picture, if there is one already."""
+        name = meta.get("item") or ""
+        item_id = self.state.laid[name].item_id if name in self.state.laid else name
+        return item_id if item_id in self.state.items else None
 
     def _capture_path(self, capture: Capture) -> str:
         return os.path.join(self.frames, capture.file_name)
@@ -1113,7 +1226,7 @@ class ScanSession:
             path = self._capture_path(capture)
             try:
                 with open(path, "rb") as file:
-                    write_private(self.picture_path(item_id), _small(file.read()))
+                    write_private(self.picture_path(item_id), _small(file.read(), capture.meta.get("rotation", 0)))
             except (OSError, ValueError) as error:  # the card counts more than its picture
                 logger.warning("The picture %s cannot be shown (%s)", os.path.basename(path), type(error).__name__)
             draft.add(item_id, state="needs_review", question="card", asked=True, edited=True, **draft.place(capture))
@@ -1127,6 +1240,9 @@ class ScanSession:
                 raise SessionError("being_read", "This picture is being read right now. Its card appears in a moment.")
             capture = self._waiting(draft, capture_id)
             draft.set_aside(capture, Reading(accepted=False, reason="discarded"))
+            laid = self._laid(draft, capture)
+            if laid and not self._more_of(draft, laid.id):
+                draft.drop(laid.id)
         self.was_read(capture_id, None, "discarded")
 
     def capture_picture(self, capture_id: str) -> Optional[bytes]:
@@ -1135,7 +1251,7 @@ class ScanSession:
             return None
         try:
             with open(self._capture_path(capture), "rb") as file:
-                return _small(file.read())
+                return _small(file.read(), capture.meta.get("rotation", 0))
         except (OSError, ValueError):
             return None
 
@@ -1214,8 +1330,17 @@ class ScanSession:
         if time.monotonic() < self._blocked_until or self.state.settings.reading_paused:
             return None
         waiting = [capture for capture in self.state.captures.values() if capture.state == "waiting"]
-        # A picture that failed is read again when nothing newer waits: the core knows by ``placement`` where it belongs.
-        return min(waiting, key=lambda capture: (capture.tries, capture.order), default=None)
+        # Each card once, in the order they were put down; only then more pictures, of the card that lies there now before
+        # those that are gone. Read by arrival, a slow computer falls further behind with every card. A picture that failed
+        # is read again when nothing newer waits. The core knows by ``placement`` where each belongs.
+        rank = {card: -place for place, card in enumerate(self._looked_at, 1)}
+        return min(waiting, key=lambda capture: (capture.tries, rank.get(self._put_down(capture), -len(rank) - 1), capture.order), default=None)
+
+    @staticmethod
+    def _put_down(capture: Capture) -> Optional[Tuple[Any, Any]]:
+        """The card of this picture. ``None``: a card of its own, such as one that a person added with the button."""
+        placement = capture.meta.get("placement")
+        return None if placement is None or capture.meta.get("force") else (capture.meta.get("device"), placement)
 
     def _read(self, capture: Capture) -> None:
         try:
@@ -1233,7 +1358,7 @@ class ScanSession:
             return self._failed(capture, PictureFailed("picture_missing", "The stored picture is gone.", again=False))
         except PictureFailed as error:
             return self._failed(capture, error)
-        self._unstored = _Result(capture, reading, *self._pictures_of(reading, picture))
+        self._unstored = _Result(capture, reading, *self._pictures_of(capture, reading, picture))
         self._store_result()
 
     def _store_result(self) -> None:
@@ -1242,13 +1367,28 @@ class ScanSession:
         assert result is not None
         capture, reading = result.capture, result.reading
         with self.lock:
+            if card := self._put_down(capture):
+                self._blurred[card] = self._blurred.get(card, 0) + 1
+                if reading.item_id or reading.reason == "no_card" or self._blurred[card] >= BLURRED_TRIES:
+                    self._looked_at.setdefault(card)
+                    del self._blurred[card]
+                while len(self._looked_at) > 100:
+                    self._looked_at.popitem(last=False)
             busy = set(self.being_saved())
             with self.change(by_person=False) as draft:
                 shown = [card.id for card in reading.cards if self._put_card(draft, card, reading.more, busy, capture)]
+                laid = self._laid(draft, capture)
+                if laid and reading.accepted and reading.item_id not in (None, laid.id) and (
+                        reading.item_id in draft.state.items or reading.item_id in draft.state.gone):
+                    draft.join(laid, reading.item_id)  # the card before, moved by a hand
+                    laid = None
+                # Said only while the edition is open and no other line, such as "Limited Edition", was seen there.
+                item = draft.state.items.get(reading.item_id or "")
+                reading = replace(reading, lamp=reading.lamp and item is not None and self._edition_open(item) and not item.looks_other)
                 # Not read, but the scanner knows which card it was: that card asks for itself, the picture need not.
                 tries = capture.tries + 1
                 again = reading.unread and tries < MAX_TRIES
-                left = reading.unread and not again and (reading.item_id not in draft.state.items)
+                left = reading.unread and not again and laid is None and (reading.item_id not in draft.state.items)
                 if again or left:
                     draft.put_capture(capture.model_copy(update={"tries": tries, "state": "waiting" if again else "unread", "problem": "not_read"}))
                 else:
@@ -1256,8 +1396,12 @@ class ScanSession:
                 # A blurry picture says nothing about the card that is being read: that ends with another card, with
                 # nothing lying there, or with time.
                 if reading.item_id or reading.reason == "no_card":
-                    self._settle_in(draft, reading.item_id if (reading.more or again) and not draft.state.settings.paused else None)
+                    self._settle_in(draft, (reading.item_id, laid and laid.id) if (reading.more or again) and not draft.state.settings.paused else ())
+                if reading.item_id or reading.reason == "no_card" or laid:
                     self._busy_at = time.monotonic()
+                enough = self._drop_needless(draft, capture, reading) if not (again or left) else []
+                if laid and laid.id not in shown and not os.path.exists(self.picture_path(laid.id)):
+                    shown.append(laid.id)
                 self._keep_pictures(shown, result)
                 if reading.item_id:
                     self._note_seen(draft, capture, reading)
@@ -1270,41 +1414,86 @@ class ScanSession:
             return
         live.publish("scan", "capture.done", {
             "capture_id": capture.id, "accepted": reading.accepted, "reason": reading.reason, "item_id": reading.item_id,
-            "more": reading.more, "after": reading.after})
+            "more": reading.more, "after": reading.after, "lamp": reading.lamp})
+        for needless in enough:
+            self.was_read(needless, None, "enough")
+            live.publish("scan", "capture.done", {"capture_id": needless, "accepted": True, "reason": None, "item_id": reading.item_id, "more": False,
+                                                  "after": 0.0, "lamp": False})
+
+    def _drop_needless(self, draft: _Draft, read: Capture, reading: Reading) -> List[str]:
+        """The page sends more pictures of a card before it hears about the first. If the card is clear, they need no reading."""
+        card, item = self._put_down(read), draft.state.items.get(reading.item_id or "")
+        if card is None or item is None or item.state != "ready" or reading.more or not reading.accepted or not reading.cards:
+            return []
+        needless = [one for one in draft.state.captures.values() if one.state == "waiting" and one.meta.get("auto") and one.id != read.id and self._put_down(one) == card]
+        for one in needless:
+            draft.finish_capture(one, Reading(item_id=item.id))
+        return [one.id for one in needless]
 
     @staticmethod
     def _note_seen(draft: _Draft, capture: Capture, reading: Reading) -> None:
         assert reading.item_id
+        name, order = capture.meta.get("item"), capture.order
+        if name:
+            order = draft.state.laid[name].order if name in draft.state.laid else order
+            draft.state.laid[name] = Laid(item_id=reading.item_id, order=order, device=capture.meta.get("device"), placement=capture.meta["placement"])
         item, last = draft.state.items.get(reading.item_id), draft.state.last_seen
+        if last and last.order > order:
+            return
         card_id = next((card.card_id for card in reading.cards if card.id == reading.item_id), None) or (
             last.card_id if last and last.item_id == reading.item_id else item.card_id if item else None)
-        draft.state.last_seen = LastSeen(item_id=reading.item_id, card_id=card_id, device=capture.meta.get("device"), placement=capture.meta.get("placement"))
+        draft.state.last_seen = LastSeen(item_id=reading.item_id, card_id=card_id, device=capture.meta.get("device"),
+                                         placement=capture.meta.get("placement"), order=order)
 
     def known_cards(self) -> List[Known]:
         """For the scanner after a restart: without it, a card that still lies there would be counted again. Saved, removed
         and cleared cards count as well."""
         with self.lock:
             last = self.state.last_seen
-            cards = [Known(item.id, item.card_id) for item in sorted(self.state.items.values(), key=lambda item: item.order)
-                     if item.card_id and item.source == "camera" and not (last and item.id == last.item_id)]
-            return [*cards[-KEPT_FINISHED_CARDS:], *([Known(last.item_id, last.card_id, last.device, last.placement)] if last and last.card_id else ())]
+            laid: Dict[str, List[Laid]] = {}
+            for one in self.state.laid.values():
+                laid.setdefault(one.item_id, []).append(one)
+            cards = [known for item in sorted(self.state.items.values(), key=lambda item: item.order)
+                     if item.card_id and item.source == "camera" and not (last and item.id == last.item_id)
+                     for known in [Known(item.id, item.card_id, one.device, one.placement) for one in laid.get(item.id, ())] or [Known(item.id, item.card_id)]]
+            if last and last.card_id:  # the last one, and of its placements the last
+                cards = [*cards, *(Known(last.item_id, last.card_id, one.device, one.placement) for one in laid.get(last.item_id, ()) if one.placement != last.placement),
+                         Known(last.item_id, last.card_id, last.device, last.placement)]
+            return cards[-KEPT_FINISHED_CARDS:]
 
     def _failed(self, capture: Capture, error: PictureFailed) -> None:
         tries = capture.tries + 1
         unread = not error.again or tries >= MAX_TRIES
         with self.change(by_person=False) as draft:
-            draft.put_capture(capture.model_copy(update={"tries": tries, "state": "unread" if unread else "waiting", "problem": error.code}))
+            laid = self._laid(draft, capture)
+            if unread and laid:  # its entry asks what it is, the picture need not
+                self._keep_pictures([laid.id], _Result(capture, Reading(), self.capture_picture(capture.id) or b"", {}))
+                draft.finish_capture(capture, Reading(accepted=False, reason=error.code, item_id=laid.id))
+                self._busy_at = time.monotonic()
+            else:
+                draft.put_capture(capture.model_copy(update={"tries": tries, "state": "unread" if unread else "waiting", "problem": error.code}))
         if unread:
             self.was_read(capture.id, None, error.code)
         live.publish("scan", "capture.failed", {"capture_id": capture.id, "reason": error.code, "unread": unread})
 
-    def _pictures_of(self, reading: Reading, picture: bytes) -> Tuple[bytes, Dict[str, bytes]]:
+    @staticmethod
+    def _laid(draft: _Draft, capture: Capture) -> Optional[ScanItem]:
+        """The entry that this picture made when it came in, as long as nothing could be read on it and nobody decided about it."""
+        item = draft.state.items.get(capture.meta.get("item") or "")
+        return item if item and item.unseen and not item.edited and item.state in ("reading", "needs_review") else None
+
+    @staticmethod
+    def _more_of(draft: _Draft, item_id: str) -> bool:
+        return any(capture.state == "waiting" and capture.meta.get("item") == item_id for capture in draft.state.captures.values())
+
+    def _pictures_of(self, capture: Capture, reading: Reading, picture: bytes) -> Tuple[bytes, Dict[str, bytes]]:
         """What to show with the cards. Never a reason to lose one."""
-        if not reading.cards:
+        item = self.state.items.get(capture.meta.get("item") or "")
+        if not reading.cards and not (item and item.unseen):
             return b"", {}
         straight = {card.id: jpeg for card in reading.cards for jpeg in [self.core.picture(card.id)] if jpeg}
         try:
-            return _small(picture), straight
+            return _small(picture, capture.meta.get("rotation", 0)), straight
         except (OSError, ValueError) as error:
             logger.warning("The picture of a scanned card cannot be shown (%s)", type(error).__name__)
             return b"", straight
@@ -1331,10 +1520,43 @@ class ScanSession:
         if old is None:
             if capture is None:
                 return False  # only a picture brings a new card
-            draft.add(card.id, **fields, **draft.place(capture), device=capture.meta.get("device"))
-        elif any(getattr(old, name) != value for name, value in fields.items()):
-            draft.follow_scanner(old, **fields)
+            taken = any(item.order == capture.order for item in draft.state.items.values())
+            draft.add(card.id, **fields, **draft.place(capture), device=capture.meta.get("device"), laid_at=capture.meta.get("at"),
+                      order=draft.order() if taken else capture.order)
+        else:
+            if old.unseen and card.card_id is not None:
+                fields["unseen"] = False
+                fields.update(self._slot_of(draft, old))
+            if any(getattr(old, name) != value for name, value in fields.items()):
+                draft.follow_scanner(old, **fields)
+        self._join_brief(draft, draft.state.items[card.id])
         return True
+
+    @staticmethod
+    def _slot_of(draft: _Draft, item: ScanItem) -> Dict[str, Any]:
+        """Its slot. Cards that were laid down before it and are not read yet get theirs first: the binder is filled in that order."""
+        if not item.slot_due:
+            return {}
+        for one in sorted(draft.state.items.values(), key=lambda one: one.order):
+            if one.order < item.order and one.slot_due and one.state in ("reading", "needs_review"):
+                draft.follow_scanner(one, slot_due=False, position=one.position or draft.position(one.storage))
+        return {"slot_due": False, "position": item.position or draft.position(item.storage)}
+
+    @staticmethod
+    def _join_brief(draft: _Draft, item: ScanItem) -> None:
+        """The edge of this card was in the picture for a moment before it was laid down, and the card below looked like one
+        more. Nobody lays down two cards that fast."""
+        if item.laid_at is None or item.card_id is None:
+            return
+        before = sorted((one for one in draft.state.items.values() if one.source == "camera" and one.device == item.device
+                         and one.laid_at is not None and one.laid_at < item.laid_at), key=lambda one: (one.laid_at, one.order))[-2:]
+        if len(before) < 2:
+            return
+        first, brief = before
+        assert brief.laid_at is not None
+        if (item.laid_at - brief.laid_at < ARRIVING and brief.state in ("reading", "needs_review") and not (brief.edited or brief.is_copy)
+                and first.card_id == brief.card_id != item.card_id and brief.copy_of in (first.id, first.copy_of or first.id)):
+            draft.join(brief, first.id, known=True)
 
     def _item_followed(self, card: CardSeen) -> None:
         """The scanner worked a card out anew, without a picture: a person had said that it is one more copy. Comes from any
@@ -1349,13 +1571,13 @@ class ScanSession:
                 # This ends no reading: pictures of the card may still come. What does is another card, an empty table or time.
                 old = draft.state.items.get(card.id)
                 if self._put_card(draft, card, old is not None and old.state == "reading", busy, None):
-                    self._settle_in(draft, next((item.id for item in draft.state.items.values() if item.state == "reading"), None))
+                    self._settle_in(draft, [item.id for item in draft.state.items.values() if item.state == "reading"])
 
     def confirm_copies(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
         """A person says: each of these is one more copy, not the card before once more. That is all it says; what else is
         open is asked next, and the scanner goes on with the card."""
         with self.lock:
-            items = self.open_items(item_ids, seen)
+            items = self.open_items(item_ids, seen, late=True)
             other = [item.id for item in items if item.question != "possible_copy" or item.review_entry]
             if other:
                 raise SessionError("no_question", "It is not asked whether this is one more copy.", current={"item_ids": other})
@@ -1377,12 +1599,15 @@ class ScanSession:
     def settle(self) -> None:
         """No better picture will come: what is still unclear becomes a question."""
         with self.change(by_person=False) as draft:
-            self._settle_in(draft, None)
+            self._settle_in(draft)
 
-    def _settle_in(self, draft: _Draft, still_reading: Optional[str]) -> None:
+    def _settle_in(self, draft: _Draft, still_reading: Iterable[Optional[str]] = ()) -> None:
+        """Every other card is as clear as it gets, unless a picture of it still waits to be read."""
+        names = [capture.meta.get("item") or "" for capture in draft.state.captures.values() if capture.state == "waiting"]
+        more = {*still_reading, *(draft.state.laid[name].item_id if name in draft.state.laid else name for name in names)}
         for item in list(draft.state.items.values()):
-            if item.state == "reading" and item.id != still_reading:
-                item = draft.follow_scanner(item, state="needs_review" if item.question else "ready")
+            if item.state == "reading" and item.id not in more:
+                item = draft.follow_scanner(item, state="needs_review" if item.question else "ready", **self._slot_of(draft, item))
             if item.state == "needs_review" and not item.asked:
                 draft.follow_scanner(item, asked=True)
         # A card gets its undo entry once, when it is first ready or asked about.
@@ -1404,9 +1629,18 @@ class ScanSession:
         if busy and not busy.isdisjoint(ids):
             raise SessionError("being_saved", "These cards are being saved right now. Try again in a moment.")
 
-    def open_items(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
-        """Cards that can still be changed; all of them, or an error. ``seen``: the revision a person looked at, by card."""
+    def as_seen(self, item: ScanItem, seen: Optional[int]) -> ScanItem:
+        """The card as a person saw it, if only the scanner changed it since. Then the person's answer is about that, and it
+        counts more than what was read later."""
+        shown = self._shown.get((item.id, seen)) if seen is not None and seen >= item.person_revision else None
+        return shown.model_copy(update={"revision": item.revision}) if shown and item.state in ("reading", "needs_review", "ready") else item
+
+    def open_items(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None, *, late: bool = False) -> List[ScanItem]:
+        """Cards that can still be changed; all of them, or an error. ``seen``: the revision a person looked at, by card.
+        ``late``: a reading that came since is no reason to refuse."""
         items = [self.item(item_id) for item_id in dict.fromkeys(item_ids)]
+        if late and seen:
+            seen = {**seen, **{item.id: item.revision for item in items if self.as_seen(item, seen.get(item.id)) is not item}}
         if not items:
             raise SessionError("nothing_chosen", "No card was chosen.", status=422, field="item_ids")
         changed = [item for item in items if seen is not None and seen.get(item.id) != item.revision]
@@ -1457,7 +1691,9 @@ class ScanSession:
             words = edition_words(first, len(answered)) if first is not None and answered else ""
             settings = self._update_settings(changes, answered, words)
             self.done_with(item_id for item_id, fields in answered.items() if fields.get("state") == "ready")
-            return settings
+        if "second_look" in changes:
+            self.second_look_switched(settings.second_look)
+        return settings
 
     def _update_settings(self, changes: Dict[str, Any], answered: Dict[str, Dict[str, Any]], words: str) -> SessionSettings:
         with self.change(words, undo="scan" if answered else None) as draft:
@@ -1478,14 +1714,14 @@ class ScanSession:
                 now["same_for_all"]["first_edition"] = None
             draft.set_settings(SessionSettings.model_validate(now))
             if draft.state.settings.paused:
-                self._settle_in(draft, None)
+                self._settle_in(draft)
             return draft.state.settings
 
     def edit(self, item_ids: Sequence[str], changes: Dict[str, Any], *, seen: Optional[Mapping[str, int]] = None, more_copies: int = 0) -> List[ScanItem]:
         """Change cards, all or none. What an unclear card is belongs to its question; only condition and place are free.
         ``more_copies``: so many more of each, in the same step."""
         with self.lock:
-            items = self.open_items(item_ids, seen)
+            items = self.open_items(item_ids, seen, late=len(item_ids) == 1 and not changes.keys() - {"condition", "storage", "position"})
             unclear = [item.id for item in items if item.state != "ready"]
             if unclear and (more_copies or changes.keys() - {"condition", "storage", "position"}):
                 raise SessionError("needs_review", f"{len(unclear)} of these cards still have an open question. Answer it first.",
@@ -1504,13 +1740,14 @@ class ScanSession:
             self.done_with(item.id for item in items if item.state == "ready")
             return [self.item(item.id) for item in items]
 
-    def remove(self, item_ids: Sequence[str], *, seen: Optional[Mapping[str, int]] = None, scope: Scope = "scan") -> int:
+    def remove(self, item_ids: Sequence[str], *, seen: Optional[Mapping[str, int]] = None, scope: Scope = "scan", again: bool = False) -> int:
+        """``again``: these cards are taken once more, so what lies there is a new card for the scanner, also the same one."""
         with self.lock:
-            items = self.open_items(item_ids, seen)
+            items = self.open_items(item_ids, seen, late=len(item_ids) == 1)
             with self.change(summary_of("Discarded" if scope == "review" else "Removed", items), undo=scope) as draft:
                 for item in items:
                     draft.change(item, state="removed", edited=True)
-            self.done_with(item.id for item in items)
+            self.done_with((item.id for item in items), again)
             return len(items)
 
     def add_copy(self, item_id: str) -> ScanItem:
@@ -1563,11 +1800,11 @@ class ScanSession:
         self._wake.notify_all()
         self._ensure_worker()
 
-    def done_with(self, item_ids: Iterable[str]) -> None:
+    def done_with(self, item_ids: Iterable[str], again: bool = False) -> None:
         """A person decided about these cards; the scanner need not follow them any more."""
         with self.lock:
             for item_id in item_ids:
-                self._errand(lambda item_id=item_id: self.core.done_with(item_id))
+                self._errand(lambda item_id=item_id: self.core.done_with(item_id, again))
 
     # ------------------------------------------------------------------ undo
     def undo_list(self, scope: Optional[Scope] = None, limit: int = 20, device: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -1753,7 +1990,7 @@ class ScanSession:
 
     def say_product(self, seen: Mapping[str, int], product: str, pack: Optional[int], order: Optional[str]) -> None:
         with self.lock:
-            items = self.open_items(list(seen), seen)
+            items = self.open_items(list(seen), seen, late=True)
             unclear = [item.id for item in items if item.state != "ready" and item.question != "product"]
             if unclear:
                 raise SessionError("needs_review", f"{len(unclear)} of these cards still have an open question. Answer it first.", current={"item_ids": unclear})

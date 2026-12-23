@@ -1,16 +1,15 @@
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { cardPicture } from "../../data/addresses";
 import type { Library } from "../../data/library";
 import { recordingWords } from "../../data/useRecording";
 import { Button, IconButton } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
-import { Thumb } from "../../ui/Row";
 import type { Rotation } from "./capture";
 import { GUIDE, type Outline } from "./follow";
 import { onPlane, placeInView, type Plane } from "./frames";
 import { SOUND } from "./icons";
-import { ItemPrinting, ItemProduct, Place } from "./ItemRow";
+import { ItemPrinting, ItemProduct, ItemThumb, Place } from "./ItemRow";
+import { nameOrState } from "./list";
 import { NotFromHere } from "./ProductPanel";
 import { cameraPossible, type Camera } from "../../ui/useCamera";
 import type { Scanner } from "./useScanner";
@@ -42,6 +41,7 @@ export function CameraView({ scanner, video, library, rotation, sound, onSound, 
                 <i className={`scan-dot scan-dot--${line.tone}`} aria-hidden="true" />
                 <span>{line.text}</span>
               </p>
+              {scanner.hint && <p className="scan-line" role="status"><i className="scan-dot scan-dot--warn" aria-hidden="true" /><span>{scanner.hint}</span></p>}
               {recording.state && <p className="scan-line"><i className="scan-dot scan-dot--bad" aria-hidden="true" /><span>{recording.state.isEnding ? "Saving" : "Recording"} {recordingWords(recording.state)}</span></p>}
               {sharing.isOn && <p className="scan-line"><i className="scan-dot scan-dot--bad" aria-hidden="true" /><span>Sharing the picture</span><Button small onClick={sharing.stop}>Stop sharing</Button></p>}
               {line.action && <Button small onClick={() => scanner.act(line.action!.does)}>{line.action.label}</Button>}
@@ -50,9 +50,9 @@ export function CameraView({ scanner, video, library, rotation, sound, onSound, 
           {camera.status === "blocked" && <BlockedHelp />}
           {latest && (
             <div className="scan-latest" key={latest.id}>
-              <Thumb picture={latest.image_id === null ? undefined : cardPicture(latest.image_id)} />
+              <ItemThumb item={latest} />
               <span className="txt">
-                <b>{latest.name ?? "Not recognized"}</b>
+                <b>{nameOrState(latest)}</b>
                 <ItemPrinting item={latest} library={library} />
                 {latest.product ? <ItemProduct item={latest} /> : latest.position && <Place storage={latest.storage} position={latest.position} />}
               </span>

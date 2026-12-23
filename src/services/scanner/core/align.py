@@ -7,6 +7,9 @@ from typing import Iterable, Optional, Tuple
 
 import cv2
 import numpy as np
+from rapidfuzz import fuzz
+
+from .catalog import fold
 
 # Card coordinates used throughout the core: the catalogue pictures' own size.
 CARD_W, CARD_H = 268, 391
@@ -90,15 +93,15 @@ class Picture:
             return None
         return matrix @ np.diag([_REF_W / CARD_W, _REF_H / CARD_H, 1.]), int(mask.sum())
 
-    def locate(self, image_ids: Iterable[int], images_dir: str) -> Optional[Placement]:
+    def locate(self, image_ids: Iterable[int], images_dir: str, passes=(False, True)) -> Optional[Placement]:
         """The best placement over all artworks of a card. Never downloads a picture.
 
         Artworks of one card are often recoloured or redrawn: every one is
-        compared, and those not ruled out are named in ``others``.
+        compared, and those not ruled out are named in ``others``. The second pass finds pale artworks.
         """
         image_ids = list(image_ids)
         best, fits, missing = None, {}, set()
-        for strong in (False, True):
+        for strong in passes:
             for image_id in image_ids:
                 path = os.path.join(images_dir, f"{image_id}.jpg")
                 try:
@@ -123,6 +126,9 @@ class Picture:
 # Printed lines that always stand at the same place (medians over 29 recorded cards), in card coordinates.
 _TYPE_LEFT, _VALUES_RIGHT = (19.1, 301.), (249.1, 364.3)
 _TITLE_LEFT, _TEXT_LEFT, _KIND_RIGHT = (18.2, 30.4), (19.3, 301.6), (243.3, 56.6)
+# A line is the title or the start of the text from this likeness on. The right end of a line counts less than its left
+# one; how stiff the card is; and by how many card pixels a line may miss its place.
+_SAME_TEXT, _FAR_END, _STIFF, _LINES_OFF = 80, .6, 60., 6.
 _TYPE_LINE = re.compile(r"\W?[A-ZÀ-Ü][A-ZÀ-Ü -]+\s?/.*[A-ZÀ-Ü]\s?\]?$")
 _VALUES_LINE = re.compile(r"ATK\s?/\s?[\d?]+.*(?:DEF|LINK)\W?\s?[\d?]+$")
 _KIND_LINE = re.compile(r"\W?(?:SPELL|TRAP) CARD\b|\W?(?:ZAUBER|FALLEN)KARTE\b")
@@ -132,6 +138,54 @@ def _ends(line) -> Tuple[complex, complex]:
     """Middle of the left and of the right end."""
     corners = [complex(x, y) for x, y in zip(line.corners[::2], line.corners[1::2])]
     return (corners[0] + corners[3]) / 2, (corners[1] + corners[2]) / 2
+
+
+def place_by_name(lines, names: Iterable[str], starts: Iterable[str]) -> Optional[np.ndarray]:
+    """Card -> picture from the printed lines of a known card: its title, its type line and values or the start of
+    its text. As ``place_by_text``, it proves nothing about which card it is.
+
+    ``names`` and ``starts`` are the folded names and beginnings of the text of this card, in every language.
+    """
+    folded = [fold(line.text) for line in lines]
+
+    def only(found):
+        return found[0] if len(found) == 1 else None
+
+    def like(text, wanted):
+        return max((fuzz.ratio(text, one[:len(text)] if len(one) > 1.2 * len(text) else one) for one in wanted), default=0)
+
+    title = only([line for line, text in zip(lines, folded) if len(text) >= 4
+                  and max((fuzz.ratio(text, name) for name in names), default=0) >= _SAME_TEXT])
+    kind = only([line for line in lines if len(line.text) >= 8 and _TYPE_LINE.match(line.text) and "ATK" not in line.text])
+    values = only([line for line in lines if _VALUES_LINE.search(line.text)])
+    text = None if kind else only([line for line, text in zip(lines, folded)
+                                   if len(text) >= 14 and like(text, starts) >= _SAME_TEXT])
+    # Where a line starts (the values: where they end), and whether its far end tells the tilt.
+    anchors = [(at, _ends(line)[end], _ends(line)[1 - end], line) for at, end, line in
+               ((_TITLE_LEFT, 0, title), (_TYPE_LEFT, 0, kind), (_TEXT_LEFT, 0, text), (_VALUES_RIGHT, 1, values)) if line]
+    if len(anchors) < 2:
+        return None
+    turn = np.linalg.lstsq(np.array([row for (x, y), *_ in anchors for row in ((x, -y, 1, 0), (y, x, 0, 1))]),
+                           np.array([value for _, seen, *_ in anchors for value in (seen.real, seen.imag)]), rcond=None)[0]
+    factor = complex(turn[0], turn[1])
+    if abs(factor) < .8:
+        return None
+    rows, wanted = [], []
+    for (x, y), seen, far, line in anchors:
+        left, right = _ends(line)
+        if left == right or abs(np.angle((right - left) / factor)) > np.radians(4):
+            return None                             # these lines do not belong to one card seen from above
+        rows += [(x, y, 1, 0, 0, 0), (0, 0, 0, x, y, 1)]
+        wanted += [seen.real, seen.imag]
+        if line is not values:                      # both ends stand at one height, which shows the tilt of the card
+            rows.append(tuple(_FAR_END * v for v in (0, 0, 0, x + abs(far - seen) / abs(factor), y, 1)))
+            wanted.append(_FAR_END * far.imag)
+    # Six numbers, held close to a turn and a size.
+    rows += [(_STIFF, 0, 0, 0, -_STIFF, 0), (0, _STIFF, 0, _STIFF, 0, 0)]
+    fit = np.linalg.lstsq(np.array(rows, float), np.array([*wanted, 0., 0.]), rcond=None)[0]
+    place = np.array([fit[:3], fit[3:], [0., 0., 1.]])
+    off = [abs(complex(*(place @ (x, y, 1.))[:2]) - seen) for (x, y), seen, *_ in anchors]
+    return place if max(off) <= _LINES_OFF * abs(factor) else None
 
 
 def place_by_text(lines) -> Optional[np.ndarray]:

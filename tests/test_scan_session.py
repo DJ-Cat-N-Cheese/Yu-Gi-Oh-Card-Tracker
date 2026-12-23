@@ -340,7 +340,7 @@ def test_later_pictures_do_not_change_what_a_person_decided(scanner, decide):
 
 # ---------------------------------------------------------------- pictures are not lost
 def test_a_picture_survives_a_crash_before_it_was_read(scanner):
-    assert scanner.send() == {"accepted": True, "reason": None, "queue": 1}
+    assert scanner.send() == {"accepted": True, "reason": None, "queue": 1, "item_id": None}
     scanner.start()
     scanner.engine.answers = [shows(seen())]
     scanner.work()
@@ -478,7 +478,7 @@ def test_a_full_disk_neither_loses_nor_doubles_a_card(scanner, monkeypatch):
 def test_the_queue_has_an_end_and_pausing_refuses(scanner):
     for _ in range(module.MAX_WAITING):
         assert scanner.send()["accepted"]
-    assert scanner.send() == {"accepted": False, "reason": "queue_full", "queue": module.MAX_WAITING}
+    assert scanner.send() == {"accepted": False, "reason": "queue_full", "queue": module.MAX_WAITING, "item_id": None}
     scanner.session.update_settings({"paused": True})
     assert scanner.send()["reason"] == "paused"
 
@@ -592,6 +592,43 @@ def test_pictures_are_private_and_unneeded_ones_go(scanner):
     scanner.start()
     scanner.items()
     assert sorted(os.listdir(scanner.session.frames)) == ["a.card.jpg", "a.jpg"]
+
+
+def test_a_mirrored_lamp_is_not_told_where_another_line_was_seen(scanner):
+    light = SimpleNamespace(sharpness=90.0, brightness=20.0, glare=0.1, advice="move_lamp")
+    scanner.scan(shows(seen(reason="edition", first_edition=value(None, options=(False,)), open=("edition",)), light=light))
+    assert [result.lamp for result in scanner.session.state.results.values()] == [False]
+
+
+@pytest.mark.parametrize("advice, reason, said, lamp", [
+    ("move_lamp", "edition", None, True), ("more_light", "edition", None, False), (None, "edition", None, False),
+    ("move_lamp", None, None, False),       # the edition was read all the same
+    ("move_lamp", "edition", False, False),  # "Unlimited" for all settles the card
+    ("move_lamp", "edition", True, True),   # "1st Edition" for all needs a sign of it, which the lamp hides
+])
+def test_a_mirrored_lamp_is_only_told_while_it_hides_the_edition(scanner, monkeypatch, advice, reason, said, lamp):
+    told = []
+    monkeypatch.setattr(live, "publish", lambda topic, kind, data=None: told.append(data) if kind == "capture.done" else None)
+    if said is not None:
+        scanner.session.update_settings({"same_for_all": {"first_edition": said}})
+    edition = dict(reason="edition", first_edition=value(None), open=("edition",)) if reason else {}
+    scanner.scan(shows(seen(**edition), light=SimpleNamespace(sharpness=90.0, brightness=20.0, glare=0.1, advice=advice)))
+    assert [data["lamp"] for data in told] == [lamp]
+    assert [result.lamp for result in scanner.session.state.results.values()] == [lamp]
+
+
+def test_every_card_is_read_once_before_any_is_read_again(scanner):
+    """On a slow computer the next cards come while earlier ones are still read."""
+    for placement in ("1", "2"):
+        scanner.engine.answers.append(shows(seen(placement, reason="set_code")))
+        scanner.send(placement=placement)
+        scanner.work()
+    for name, meta in {"old": {"placement": "1"}, "now": {"placement": "2"}, "new": {"placement": "3"}, "newer": {"placement": "4"},
+                       "pressed": {"placement": "2", "force": True}}.items():
+        scanner.engine.answers.append(shows(seen(f"{len(scanner.engine.answers)}", card_id=2)))
+        scanner.send(capture_id=name, **meta)
+    scanner.work()
+    assert [meta.capture_id for meta in scanner.engine.metas][2:] == ["new", "newer", "pressed", "now", "old"]
 
 
 def test_events_name_what_changed(scanner, monkeypatch):
@@ -846,7 +883,8 @@ def test_after_a_restart_the_scanner_knows_the_card_on_the_table(scanner, then):
     scanner.scan([frame("b")], placement="p3")
     (told,) = [what[1] for what in scanner.engine.told if what[0] == "remember"]
     assert told[-1] == Known("b", 2, "phone", "p3")
-    assert told[:-1] == ([] if then == "cleared" else [Known("a", 1)])
+    # and the names under which more pictures of the cards may still come
+    assert told[:-1] == ([] if then == "cleared" else [Known("a", 1, "phone", "p1")]) + [Known("b", 2, "phone", "p2")]
 
 
 def test_undo_in_a_message_means_its_own_change(scanner):

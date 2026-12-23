@@ -22684,7 +22684,7 @@
           "scan"
         ],
         "summary": "Change Session",
-        "description": "Change settings. Pausing turns the card that is still being read into a question.",
+        "description": "Change settings. Pausing turns the card that is still being read into a question. `second_look` needs the scope\n`admin`: it downloads a program and runs it.",
         "operationId": "change_session_api_v1_scan_session_patch",
         "security": [
           {
@@ -22814,6 +22814,140 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ScanCleared"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/second-look": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Get Second Look",
+        "description": "How the second look at hard cards is doing. It is switched with `second_look` in `PATCH /scan/session`.",
+        "operationId": "get_second_look_api_v1_scan_second_look_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecondLookOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Delete Second Look",
+        "description": "Switch it off and delete its files. It can be downloaded again.",
+        "operationId": "delete_second_look_api_v1_scan_second_look_delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "x-device-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page's own `device_id`: what it does here is offered to it for the undo",
+              "title": "X-Device-Id"
+            },
+            "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecondLookOut"
                 }
               }
             }
@@ -24367,7 +24501,7 @@
           "scan"
         ],
         "summary": "Get Item Frame",
-        "description": "The camera picture of a card, or the straightened card. Private: browsers must not store it.",
+        "description": "The camera picture of a card, the straightened card, or a small one of it for a row of a list. Private: browsers must not store it.",
         "operationId": "get_item_frame_api_v1_scan_items__item_id__frame_get",
         "security": [
           {
@@ -24392,7 +24526,8 @@
             "schema": {
               "enum": [
                 "camera",
-                "card"
+                "card",
+                "row"
               ],
               "type": "string",
               "default": "camera",
@@ -34749,6 +34884,18 @@
             "type": "integer",
             "title": "Queue",
             "description": "Pictures waiting to be read"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id",
+            "description": "The entry of this card, if there is one already"
           }
         },
         "type": "object",
@@ -34819,6 +34966,12 @@
             "title": "After",
             "description": "Seconds to wait for it",
             "default": 0.0
+          },
+          "lamp": {
+            "type": "boolean",
+            "title": "Lamp",
+            "description": "A lamp mirrors on the card, so its edition cannot be read: the lamp should move to the side",
+            "default": false
           },
           "undo_id": {
             "anyOf": [
@@ -46913,6 +47066,75 @@
         ],
         "title": "FirstItem",
         "description": "What the row shows a picture and a name of."
+      },
+      "FittingPrinting": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "null: has to be said"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition",
+            "description": "null: has to be said"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "rarity",
+          "image_id",
+          "variant_id",
+          "language",
+          "first_edition"
+        ],
+        "title": "FittingPrinting",
+        "description": "The one printing that goes with everything that was read. Not chosen: a person agrees by answering with it."
       },
       "FixedCard": {
         "properties": {
@@ -63809,10 +64031,16 @@
             "type": "integer",
             "title": "Revision"
           },
+          "person_revision": {
+            "type": "integer",
+            "title": "Person Revision",
+            "description": "The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken",
+            "default": 0
+          },
           "order": {
             "type": "integer",
             "title": "Order",
-            "description": "Scan order"
+            "description": "In the order the cards were put down"
           },
           "created_at": {
             "type": "string",
@@ -64000,6 +64228,17 @@
             "type": "array",
             "title": "Open",
             "description": "Everything that is not certain"
+          },
+          "fits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FittingPrinting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A proposal while something is open"
           },
           "for_all": {
             "items": {
@@ -64438,10 +64677,16 @@
             "type": "integer",
             "title": "Revision"
           },
+          "person_revision": {
+            "type": "integer",
+            "title": "Person Revision",
+            "description": "The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken",
+            "default": 0
+          },
           "order": {
             "type": "integer",
             "title": "Order",
-            "description": "Scan order"
+            "description": "In the order the cards were put down"
           },
           "created_at": {
             "type": "string",
@@ -64629,6 +64874,17 @@
             "type": "array",
             "title": "Open",
             "description": "Everything that is not certain"
+          },
+          "fits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FittingPrinting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A proposal while something is open"
           },
           "for_all": {
             "items": {
@@ -67665,10 +67921,16 @@
             "type": "integer",
             "title": "Revision"
           },
+          "person_revision": {
+            "type": "integer",
+            "title": "Person Revision",
+            "description": "The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken",
+            "default": 0
+          },
           "order": {
             "type": "integer",
             "title": "Order",
-            "description": "Scan order"
+            "description": "In the order the cards were put down"
           },
           "created_at": {
             "type": "string",
@@ -67856,6 +68118,17 @@
             "type": "array",
             "title": "Open",
             "description": "Everything that is not certain"
+          },
+          "fits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FittingPrinting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A proposal while something is open"
           },
           "for_all": {
             "items": {
@@ -68079,9 +68352,11 @@
             "type": "string",
             "enum": [
               "change",
-              "remove"
+              "remove",
+              "take_again"
             ],
-            "title": "Action"
+            "title": "Action",
+            "description": "take_again: removed, and the card may still lie there: the next picture of it is a new card"
           },
           "items": {
             "items": {
@@ -68712,7 +68987,9 @@
                 "type": "null"
               }
             ],
-            "title": "Stack Mode"
+            "title": "Stack Mode",
+            "description": "Does nothing any more: cards on a stack and cards laid down one by one are told apart by themselves",
+            "deprecated": true
           },
           "sound": {
             "anyOf": [
@@ -68804,6 +69081,18 @@
             ],
             "title": "Reader",
             "description": "The text reader. automatic: the best one of this computer"
+          },
+          "second_look": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Second Look",
+            "description": "A small language model on this computer reads a set code or an edition that stayed open. Switching it on downloads it if it is missing, switching it off ends that; see `GET /scan/second-look`"
           },
           "result_ms": {
             "anyOf": [
@@ -68993,10 +69282,6 @@
             "type": "boolean",
             "title": "Hands Free"
           },
-          "stack_mode": {
-            "type": "boolean",
-            "title": "Stack Mode"
-          },
           "sound": {
             "type": "boolean",
             "title": "Sound"
@@ -69041,6 +69326,11 @@
             "title": "Reader",
             "description": "The text reader. automatic: the best one of this computer"
           },
+          "second_look": {
+            "type": "boolean",
+            "title": "Second Look",
+            "description": "A small language model on this computer reads a set code or an edition that stayed open. Switching it on downloads it if it is missing, switching it off ends that; see `GET /scan/second-look`"
+          },
           "result_ms": {
             "type": "integer",
             "title": "Result Ms",
@@ -69063,7 +69353,6 @@
           "auto_slot",
           "paused",
           "hands_free",
-          "stack_mode",
           "sound",
           "vibration",
           "rotation",
@@ -69071,6 +69360,7 @@
           "keep_camera_pictures",
           "reading_paused",
           "reader",
+          "second_look",
           "result_ms",
           "not_from"
         ],
@@ -69735,6 +70025,72 @@
           "id"
         ],
         "title": "SealedProduct"
+      },
+      "SecondLookOut": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "off",
+              "missing",
+              "downloading",
+              "ready",
+              "loading",
+              "paused",
+              "unavailable"
+            ],
+            "title": "State",
+            "description": "missing: switched on, but not downloaded; send `second_look: true` again. paused: it failed and is tried again. unavailable: not for this computer"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message",
+            "description": "Why, in words"
+          },
+          "done_bytes": {
+            "type": "integer",
+            "title": "Done Bytes",
+            "description": "Of the download, while it runs"
+          },
+          "download_bytes": {
+            "type": "integer",
+            "title": "Download Bytes",
+            "description": "Size of the whole download; about as much stays on the disk"
+          },
+          "memory_bytes": {
+            "type": "integer",
+            "title": "Memory Bytes",
+            "description": "About what it needs while it is loaded. Given back after some minutes without a question"
+          },
+          "downloaded": {
+            "type": "boolean",
+            "title": "Downloaded",
+            "description": "Completely: it can be switched on without a download"
+          },
+          "on_disk": {
+            "type": "boolean",
+            "title": "On Disk",
+            "description": "Something of it is on the disk and can be deleted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "done_bytes",
+          "download_bytes",
+          "memory_bytes",
+          "downloaded",
+          "on_disk"
+        ],
+        "title": "SecondLookOut",
+        "description": "The small language model that reads a set code or an edition the scanner left open."
       },
       "SeenRevision": {
         "properties": {

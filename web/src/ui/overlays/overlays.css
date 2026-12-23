@@ -40,6 +40,9 @@
 .sheet .actions { bottom: calc(-20px - env(safe-area-inset-bottom)); margin-bottom: calc(-20px - env(safe-area-inset-bottom)); padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
 .sheet .actions .btn { flex: 1; }
 .sheet .dialog-head--bare { right: 16px; top: 30px; }
+/* A question with its answers: room for two beside each other; on a phone only the main button grows. */
+@media (min-width: 700px) { .dialog:has(> .dialog-question) { width: min(760px, calc(100vw - 32px)); } }
+.sheet:has(.dialog-question) .actions > .btn:not(.btn--main) { flex: none; }
 
 /* Messages: always on top. While a window is open they stand at the top, so they cover no field or button. */
 .msgs {

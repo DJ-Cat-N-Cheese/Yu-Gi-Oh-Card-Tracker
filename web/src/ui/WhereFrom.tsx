@@ -54,19 +54,19 @@ const titleOf = ({ order, opening, name }: Choice) => (order ? "The ordered copy
  * From which opened product scanned cards are: one press says it. `asked`: the server could not tell, so the answer can
  * also count for the next cards.
  */
-export function WhereFrom({ cards, asked = false, onDone }: { cards: readonly Card[]; asked?: boolean; onDone: (ids: string[]) => void }) {
+export function WhereFrom({ cards, asked = false, inWindow = false, onDone }: { cards: readonly Card[]; asked?: boolean; /** Its keys are those of the window. */ inWindow?: boolean; onDone: (ids: string[]) => void }) {
   const only = cards.length === 1 ? cards[0]! : undefined;
   const openings = useQuery(openingsQuery);
   const found = useQuery({ ...choicesQuery(only ?? { id: "", revision: 0, name: null, product: null, state: "ready" }), enabled: only !== undefined });
   const [keep, setKeep] = useState(true);
   const [other, setOther] = useState(false);
-  const say = useSayFrom(onDone);
+  const say = useSayFrom(onDone, inWindow);
   const running = openings.data?.filter(isRunning) ?? [];
   const isReady = openings.data !== undefined && (!only || found.data !== undefined);
   const choices = isReady ? choicesOf(cards, running, found.data) : [];
   const several = asked && choices.filter(({ opening }) => opening !== null).length > 1;
   const choose = ({ opening, pack, order, name }: Choice) => say.run({ items: cards, opening, pack, order, name, keep: several && keep });
-  useKeys(asked ? Object.fromEntries(choices.slice(0, 9).map((choice, index) => [`${index + 1}`, () => choose(choice)])) : {});
+  useKeys(asked ? Object.fromEntries(choices.slice(0, 9).map((choice, index) => [`${index + 1}`, () => choose(choice)])) : {}, inWindow);
   const error = openings.error ?? found.error;
   if (!isReady) {
     return error ? <Note kind="bad" action={<Button small onClick={() => void Promise.all([openings.refetch(), only && found.refetch()])}>Try again</Button>}>{messageOf(error)}</Note>

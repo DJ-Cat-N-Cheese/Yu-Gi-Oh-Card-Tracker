@@ -184,6 +184,14 @@ class Patch {
     return { outline: this.moved(pose), match: alike(there, this.values), hidden: hidden / CELLS, pose };
   }
 
+  /** From its last place; after a jerk of the hand further around. */
+  follow(gray: ArrayLike<number>, last: Pose): Found {
+    const found = this.find(gray, last);
+    if (found.match >= GONE) return found;
+    const again = this.find(gray, START, 24);
+    return again.match > found.match ? again : found;
+  }
+
   private improve(there: Float64Array): number[] {
     const error = there.map((value, cell) => value - this.values[cell]!);
     const middle = median(error);
@@ -248,6 +256,8 @@ export interface Step {
   gone: boolean;
   /** Largest hidden share since the last placement. */
   covered: number;
+  /** With `isNew`: sure what the movement before it was. */
+  began: "moved" | "laid" | undefined;
   outline: Outline;
 }
 
@@ -256,6 +266,135 @@ const GONE = 0.55; // surely not
 const COVERED = 0.3; // hidden share that counts as a hand over the card
 const CALM = 0.035; // movement between two pictures, as a share of the outline's height
 const CONTRAST = 6; // an empty, even table has nothing to follow
+
+const TILE = 10;
+const DETAIL = 6; // gray levels, second difference
+const ALIKE = 0.6;
+const [LEFT, TOP, RIGHT, BOTTOM] = [GUIDE[0][0], GUIDE[0][1], GUIDE[2][0], GUIDE[2][1]];
+
+/** Whether something is printed in the tile that begins there. */
+function hasPrint(gray: ArrayLike<number>, left: number, top: number): boolean {
+  let sum = 0;
+  for (let y = top; y < top + TILE; y++) {
+    for (let x = left; x < left + TILE; x++) {
+      const at = y * WIDTH + x;
+      sum += Math.abs(gray[at]! * 4 - gray[at - WIDTH]! - gray[at + WIDTH]! - gray[at - 1]! - gray[at + 1]!);
+    }
+  }
+  return sum > DETAIL * TILE * TILE;
+}
+
+/**
+ * Share of the guide in which something is printed. A hand or an empty table is smooth: under .2 in pictures of real
+ * tables and hands, over .37 with any card, also one in shadow.
+ */
+export function printed(gray: ArrayLike<number>): number {
+  let tiles = 0;
+  let full = 0;
+  for (let y = TOP + 1; y + TILE < BOTTOM; y += TILE) {
+    for (let x = LEFT + 1; x + TILE < RIGHT; x += TILE) {
+      tiles++;
+      if (hasPrint(gray, x, y)) full++;
+    }
+  }
+  return full / tiles;
+}
+
+/** Share of the guide that is printed and shows nothing of the pictures `known`, not even a little beside it. */
+export function foreign(gray: ArrayLike<number>, ...known: ArrayLike<number>[]): number {
+  const here = soften(gray);
+  const others = known.map(soften);
+  const beside = [-2, 0, 2];
+  let tiles = 0;
+  let full = 0;
+  for (let y = TOP; y + TILE <= BOTTOM; y += TILE) {
+    for (let x = LEFT; x + TILE <= RIGHT; x += TILE) {
+      tiles++;
+      if (!hasPrint(gray, x + 1, y + 1)) continue;
+      const tile = tileOf(here, x, y);
+      if (!others.some((other) => beside.some((dy) => beside.some((dx) => alike(tile, tileOf(other, x + dx, y + dy)) >= ALIKE)))) full++;
+    }
+  }
+  return full / tiles;
+}
+const tileOf = (soft: Float64Array, left: number, top: number): Float64Array =>
+  Float64Array.from({ length: TILE * TILE }, (_, at) => soft[(top + Math.floor(at / TILE)) * WIDTH + left + (at % TILE)]!);
+
+export const CARD_FROM = 0.3;
+
+const NEAR = { match: 0.97, shift: 1.5 }; // as alike and as near: nobody touched it
+const SEEN = 0.72; // this card, wherever it is
+const CLEAR = 0.9; // at least this alike: nothing lies over it
+const A_HAND = 0.1; // strange print: with less, nobody laid a card down
+// And with so much somebody did, if neither was seen in no, one, or more pictures. The band of a lamp lies on every card
+// alike, so with one few pictures show neither. Fitted on five recordings; a sixth, not used for it, was the only
+// independent check.
+const A_CARD = { none: 0.5, one: 0.25, more: 0.2 };
+const LONGEST = 45; // pictures
+
+/**
+ * What happened between two pictures at rest: was the card only moved, or one more laid on it, also if it is the same?
+ *
+ * The card before is followed forwards and the one that lies there now backwards. A hand that pushes a card leaves most
+ * of it in view, so at every moment one of the two is seen. A card that is laid down hides the one below, and is itself
+ * still tilted, blurred and far away then: for some pictures neither is seen, but print that lies in no picture at rest.
+ * Without such print a hand covered everything, and what it did there nobody knows.
+ */
+class Movement {
+  readonly card: Patch;
+  private readonly rest: ArrayLike<number>;
+  private pose = START;
+  private pictures: { gray: ArrayLike<number>; match: number }[] = [];
+  /** A picture in which it was not seen is gone from the memory. */
+  private lost = false;
+
+  constructor(card: Patch, rest: ArrayLike<number>) {
+    this.card = card;
+    this.rest = rest;
+  }
+
+  /** `match`: of the card, if it was looked for already. */
+  add(gray: ArrayLike<number>, match?: number): void {
+    let now = match;
+    if (now === undefined) {
+      const found = this.card.follow(gray, this.pose);
+      if (found.match >= GONE) this.pose = found.pose;
+      now = found.match;
+    }
+    this.pictures.push({ gray, match: now });
+    if (this.pictures.length > LONGEST) this.lost ||= this.pictures.shift()!.match < SEEN;
+  }
+
+  was(now: Patch): Step["began"] {
+    const last = this.pictures.at(-1)!.gray;
+    const first = this.pictures.findIndex(({ match }) => match < CLEAR);
+    let pose = START;
+    let unseen = 0;
+    let over = 0;
+    let strange = 0;
+    let together = first < 0; // one picture in which both are seen
+    for (const { gray, match } of first < 0 ? [] : this.pictures.slice(first).toReversed()) {
+      const found = now.follow(gray, pose);
+      if (found.match >= GONE) pose = found.pose;
+      const best = Math.max(match, found.match);
+      together ||= Math.min(match, found.match) >= GONE;
+      if (best >= CLEAR) continue;
+      const print = foreign(gray, this.rest, last);
+      strange = Math.max(strange, print);
+      if (best >= SEEN) continue;
+      unseen++;
+      over = Math.max(over, print);
+    }
+    if (strange >= (unseen > 0 ? A_CARD.one : A_CARD.none) || (unseen > 1 && over >= A_CARD.more)) return this.lost ? undefined : "laid";
+    if (this.lost || strange >= A_HAND) return undefined; // nobody knows: the person is asked
+    // No picture shows how one became the other: then it may be another card.
+    if (unseen === 0) return together || now.find(this.rest, START, 24).match >= GONE ? "moved" : undefined;
+    const { outline, match } = this.card.find(last, START, 24);
+    const shift = Math.max(...outline.map(([x, y], at) => Math.max(Math.abs(x - this.card.outline[at]![0]), Math.abs(y - this.card.outline[at]![1]))));
+    return match >= NEAR.match && shift <= NEAR.shift ? "moved" : undefined;
+  }
+}
+const AT_REST = 8; // pictures in which nothing moved
 
 /** Feed it about 15 pictures a second. Send one when `isNew`, then the sharpest steady ones. */
 export class PlacementFollower {
@@ -266,6 +405,8 @@ export class PlacementFollower {
   private calm = 0;
   private changed = true;
   private covered = 0;
+  /** Since a card lay still, with nothing in front of it. */
+  private movement: Movement | undefined;
 
   add(gray: ArrayLike<number>): Step {
     let steady = false;
@@ -281,11 +422,7 @@ export class PlacementFollower {
 
     let outline = GUIDE;
     if (this.card) {
-      let found = this.card.find(gray, this.pose);
-      if (found.match < GONE) {
-        const again = this.card.find(gray, START, 24); // a jerk of the hand: look further around
-        if (again.match > found.match) found = again;
-      }
+      const found = this.card.follow(gray, this.pose);
       if (found.match >= GONE) {
         this.pose = found.pose;
         outline = found.outline;
@@ -294,9 +431,17 @@ export class PlacementFollower {
         this.covered = 1;
       }
       this.changed ||= this.covered >= COVERED;
+      this.movement?.add(gray, this.movement.card === this.card ? found.match : undefined);
     }
     const isNew = this.changed && this.calm >= 2 && this.before.contrast >= CONTRAST;
     const { covered } = this;
+    let began: Step["began"];
+    if (isNew && printed(gray) >= CARD_FROM) { // a hand that lies still is no card
+      began = this.movement?.was(this.before);
+      this.movement = new Movement(this.before, gray);
+    } else if (this.movement && !this.changed && this.calm >= AT_REST) {
+      this.movement = new Movement(this.before, gray); // better than the first picture, where the hand was still there
+    }
     if (isNew) {
       this.placement++;
       this.card = this.before;
@@ -305,25 +450,50 @@ export class PlacementFollower {
       this.covered = 0;
       outline = GUIDE;
     }
-    return { placement: this.placement, isNew, steady, gone: this.changed, covered, outline };
+    return { placement: this.placement, isNew, steady, gone: this.changed, covered, began, outline };
   }
 }
 
+const SHARP_TILE = 16;
+
 /**
- * Detail in a gray picture: mean square of the second difference. Moving and unfocused pictures lose it first, and
- * with it the small print. Compare values of one card only.
+ * Detail in a gray picture: mean square of the second difference in each tile, and of these the value that 7 of 10
+ * tiles reach, so a hard edge or a reflection does not count for the rest. Moving and unfocused pictures lose detail
+ * first, and with it the small print. Compare values of one card only.
  */
 export function sharpness(gray: ArrayLike<number>, width: number, height: number): number {
-  let sum = 0;
-  let count = 0;
+  const across = Math.ceil((width - 2) / SHARP_TILE);
+  const sums = new Float64Array(across * Math.ceil((height - 2) / SHARP_TILE));
+  const counts = new Float64Array(sums.length);
   for (let y = 1; y < height - 1; y++) {
     for (let x = 1; x < width - 1; x++) {
       const at = y * width + x;
-      sum += (gray[at]! * 4 - gray[at - width]! - gray[at + width]! - gray[at - 1]! - gray[at + 1]!) ** 2;
-      count++;
+      const tile = Math.floor((y - 1) / SHARP_TILE) * across + Math.floor((x - 1) / SHARP_TILE);
+      sums[tile]! += (gray[at]! * 4 - gray[at - width]! - gray[at + width]! - gray[at - 1]! - gray[at + 1]!) ** 2;
+      counts[tile]!++;
     }
   }
-  return count > 0 ? sum / count : 0;
+  const tiles = sums.map((sum, tile) => sum / counts[tile]!).toSorted();
+  return tiles[Math.floor(0.3 * (tiles.length - 1))] ?? 0;
+}
+
+const WHITE = 248;
+
+/** Share of the card that is burnt out: a lamp mirrors on it. The edge is left out, there may be a white table. */
+export function whiteShare(gray: ArrayLike<number>, [a, b, c, d]: Outline): number {
+  const steps = 24;
+  let white = 0;
+  for (let i = 0; i < steps; i++) {
+    for (let j = 0; j < steps; j++) {
+      const u = 0.06 + (0.88 * (i + 0.5)) / steps;
+      const v = 0.06 + (0.88 * (j + 0.5)) / steps;
+      const at = (k: 0 | 1) => (1 - v) * ((1 - u) * a[k] + u * b[k]) + v * ((1 - u) * d[k] + u * c[k]);
+      const x = Math.round(clip(at(0), 0, WIDTH - 1));
+      const y = Math.round(clip(at(1), 0, HEIGHT - 1));
+      if (gray[y * WIDTH + x]! >= WHITE) white++;
+    }
+  }
+  return white / steps ** 2;
 }
 
 const FIRST_WAIT = 0.12; // seconds

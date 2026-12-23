@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { onPlane, placeInView, planeOf } from "./frames";
+import { inCamera, onPlane, placeInView, planeOf } from "./frames";
 
 test("a phone's whole picture is followed, a webcam's middle", () => {
   expect(planeOf(1080, 1920, 0)).toEqual({ width: 1080, height: 1920, crop: { x: 0, y: 0, width: 1080, height: 1920 } });
@@ -23,4 +23,14 @@ test.each([0, 90, 180, 270] as const)("turned by %i, the whole picture is seen i
       expect(Math.min(left, top)).toBeCloseTo(0);
     }
   }
+});
+
+test("the small print has its place in the picture as the camera gives it, however it is turned", () => {
+  // The upper left of the upright picture: with a quarter turn clockwise it was the lower left of the camera's.
+  const upright = planeOf(1080, 1920, 0);
+  const point = [108, 384] as const;
+  expect(inCamera(upright, 0, point)).toEqual([0.1, 0.2]);
+  expect(inCamera(upright, 90, point)).toEqual([0.2, 0.9]);
+  expect(inCamera(upright, 180, point)).toEqual([0.9, 0.8]);
+  expect(inCamera(upright, 270, point)).toEqual([0.8, 0.1]);
 });

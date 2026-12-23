@@ -75,6 +75,7 @@ class Reading:
     item_id: Optional[str] = None  # the card the picture belongs to
     more: bool = False  # another picture of the same card would help
     after: float = 0.0  # seconds to wait for it
+    lamp: bool = False  # a lamp mirrors on the card, and the camera leaves the rest of it dark
     cards: Tuple[CardSeen, ...] = ()
 
     @property
@@ -140,7 +141,7 @@ def reading_of(events: List[Any]) -> Reading:
     if frame is None:
         return Reading(cards=cards, item_id=cards[-1].id if cards else None)
     return Reading(accepted=frame.accepted, reason=frame.reason, item_id=frame.item_id, more=frame.more, after=frame.after,
-                   cards=cards)
+                   lamp=getattr(getattr(frame, "light", None), "advice", None) == "move_lamp", cards=cards)
 
 
 def _tell_the_lab(events: List[Any], reading: Reading) -> None:
@@ -215,6 +216,8 @@ class ScanCore:
         self.on_status = on_status
         self.wanted_reader: Callable[[], str] = lambda: "automatic"
         self._reader = "automatic"
+        self.wants_help: Callable[[], bool] = lambda: False  # whether somebody takes questions about what stays open
+        self.on_question: Callable[[Any], None] = lambda question: None  # returns at once
         self.known: Callable[[], List[Known]] = list  # the last cards, oldest first; one of them may still lie there
         self.on_item: Callable[[CardSeen], None] = lambda card: None  # a card that was finished without a new picture
         self._engine: Any = None
@@ -247,6 +250,10 @@ class ScanCore:
             except ValueError:  # it was there when it was chosen; a picture must not fail because of it
                 logger.warning("The text reader %s cannot run here; the scanner chooses by itself", wanted)
                 engine.set_reader(None)
+
+    def take_help(self, answer: Any) -> None:
+        """An answer to such a question. If it settles something, :attr:`on_item` gets the card."""
+        self._tell("take_help", answer)
 
     def can_start(self) -> bool:
         return self._engine is not None or self._make_engine is not None or installed()
@@ -289,6 +296,8 @@ class ScanCore:
                     engine.catalog_changed()
                 self._cards = cards
             self._use_reader(engine)
+            if hasattr(engine, "use_helper"):
+                engine.use_helper(self.wants_help())
             return engine
 
     def _started(self) -> Any:
@@ -299,6 +308,8 @@ class ScanCore:
                     raise CoreUnavailable("not_installed", "The scanner is not part of this installation.")
                 make = _engine_type()
             more = {"on_item": lambda item: self.on_item(_card(item))} if _takes(make, "on_item") else {}
+            if _takes(make, "on_question"):
+                more["on_question"] = lambda question: self.on_question(question)
             self._engine = make(self._catalog, IMAGES_DIR, NETWORK_DIR,
                                 on_status=lambda _status, _message: self.on_status(), **more)
             self._offer_limits(self._engine)
@@ -381,9 +392,9 @@ class ScanCore:
             logger.error("The scanner failed", exc_info=error)
         return PictureFailed(code, str(error) or "This picture could not be recognised.")
 
-    def done_with(self, item_id: str) -> None:
-        """A person corrected, saved or removed the card: later pictures must not change it."""
-        self._tell("forget", item_id)
+    def done_with(self, item_id: str, again: bool = False) -> None:
+        """A person corrected, saved or removed the card: later pictures must not change it. ``again``: it is taken once more."""
+        self._tell("forget", item_id, *([True] if again else []))
 
     def confirm_copy(self, item_id: str) -> Union[CardSeen, bool, None]:
         """A person says: the repeated card is one more copy. ``True``: :attr:`on_item` or a later picture brings it.

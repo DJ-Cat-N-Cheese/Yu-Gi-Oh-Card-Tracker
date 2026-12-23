@@ -729,6 +729,54 @@ test("prices of today name their source and age, and what was paid leads to its 
   await expectNoSidewaysScroll(page);
 });
 
+test("nothing beside the picture is wider than its column, on a narrow phone and with large text", async ({ page }) => {
+  test.skip(!isPhone(page), "a phone");
+  await openSignedIn(page, "/");
+  const [only] = await printingsOf(page, CARD);
+  const shop = "https://www.cardmarket.com/en/YuGiOh/Products";
+  const versions = [1, 2, 3].map((number) => ({ cardmarket_product: number, amount: "2.00", currency: "EUR", url: `${shop}?idProduct=${number}` }));
+  const answers = {
+    "Search on Cardmarket": { candidates: [], cardmarket_url: null },
+    Cardmarket: { candidates: versions.slice(0, 1), cardmarket_url: versions[0]!.url },
+    "Cardmarket, 3 versions": { candidates: versions, cardmarket_url: null },
+  };
+  let answer: object = {};
+  await page.route("**/api/v1/prices/links*", (route) => route.fulfill({ json: { item: "card:1/x", method: null, confirmed: false, tcgplayer_product: null, recorded: null, cardmarket_search: `${shop}/Search?searchString=x`, ...answer } }));
+  // One word that does not break, as the picture source of most cards has it.
+  await page.route(`**/api/v1/card-pictures/${CARD}`, async (route) => {
+    const response = await route.fetch();
+    const pictures = (await response.json()) as { catalog: object[] };
+    await route.fulfill({ response, json: { ...pictures, catalog: pictures.catalog.map((one) => ({ ...one, source: "somewhere", credit: "Card image from (pictures.cardexample.com). Card artwork © Somebody.", page: "https://example.com" })) } });
+  });
+  const beside = page.locator(".card-gallery-beside");
+  const tooWide = () => beside.evaluate((column) => {
+    const edge = column.getBoundingClientRect().right;
+    return [...column.querySelectorAll("*:not(.sr, .sr *, .card-shop-more)")].filter((one) => one.getBoundingClientRect().right > edge + 1).map((one) => one.outerHTML.slice(0, 120));
+  });
+  for (const [name, one] of Object.entries(answers)) {
+    answer = one;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(at(only!));
+    await expect(beside.locator(".card-shop").getByRole(name.includes("versions") ? "button" : "link", { name, exact: true })).toBeVisible();
+    await expect(beside).toContainText("cardexample");
+    // To see, not only to hear: a search is not the page of this printing.
+    await expect(beside.locator(".card-shop .icon--search")).toHaveCount(name.startsWith("Search") ? 1 : 0);
+    const stamp = beside.locator(".card-gallery-price .stamp > [aria-hidden]");
+    await stamp.evaluate((element) => (element.textContent = "ExScPR-GR"));
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const larger of [1, 1.5]) {
+        await page.evaluate((times) => {
+          const { style } = document.documentElement;
+          for (const [size, px] of [["--t-ui", 14], ["--t-small", 13], ["--t-figure", 24]] as const) style.setProperty(size, `${px * times}px`);
+        }, larger);
+        expect(await tooWide(), `${name}, ${width}, ${larger}`).toEqual([]);
+        await expectNoSidewaysScroll(page);
+      }
+    }
+  }
+});
+
 test("the page leads to the printing at Cardmarket, and says so if it is not certain which one that is", async ({ page }) => {
   const { first, german, second } = await start(page);
   const link = (name: string) => page.locator("main").getByRole("link", { name, exact: true });

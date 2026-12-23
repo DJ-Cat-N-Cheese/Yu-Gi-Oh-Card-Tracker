@@ -29,6 +29,9 @@ class Meta:
     covered: Optional[float] = None
     force: bool = False
     at: Optional[float] = None
+    item: Optional[str] = None
+    began: Optional[str] = None
+    watched: bool = False
 
 
 class ReaderUnavailable(RuntimeError):
@@ -63,7 +66,7 @@ def shows(card: Any, **changes: Any) -> List[Any]:
 
 
 class FakeEngine:
-    """Answers with ``answers`` in turn; an exception is raised."""
+    """Answers with ``answers`` in turn; an exception is raised, and a function is asked with the meta."""
 
     def __init__(self) -> None:
         self.answers: List[Any] = []
@@ -76,7 +79,7 @@ class FakeEngine:
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
-        return answer
+        return answer(meta) if callable(answer) else answer
 
     def picture(self, item_id: str) -> Any:
         return SimpleNamespace(jpeg=b"\xff\xd8\xffstraight " + item_id.encode())

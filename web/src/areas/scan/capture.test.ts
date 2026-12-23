@@ -13,7 +13,7 @@ const CARDS = Array.from({ length: 6 }, (_, at) => at + 1).map((card) => Float64
 }));
 
 let sent: CaptureMeta[];
-let answers: (Error | { accepted: boolean; reason?: "queue_full" | "paused"; queue: number })[];
+let answers: (Error | { accepted: boolean; reason?: "queue_full" | "paused"; queue: number; item_id?: string })[];
 let states: CaptureState[];
 let freed: number;
 let missed: number;
@@ -27,7 +27,6 @@ let place: () => Promise<CaptureMeta["place"]>;
 
 beforeEach(() => {
   [sent, answers, states, later, freed, missed, now, cut] = [[], [], [], [], 0, 0, 0, false];
-  let id = 0;
   place = () => Promise.resolve({ condition: "Near Mint", storage: "Box" });
   outbox = new Outbox({
     send: (_, meta) => {
@@ -38,21 +37,27 @@ beforeEach(() => {
     },
     mayPass, after: (seconds, run) => later.push({ at: now + seconds, run }),
   });
+  // One picture of a card at a time, so that each test sees which one goes out. Several: see "a slow answer".
+  start(1);
+});
+
+function start(unasked?: number, isRead = true): void {
+  let id = 0;
   capturer = new Capturer({
-    outbox, mayPass, page: "", onMissed: () => missed++,
+    outbox, mayPass, isRead: () => isRead, page: "", onMissed: () => missed++,
     ask: vi.fn((capture_id: string) => Promise.resolve({ capture_id, state: "done" as const })),
     place: () => place(),
     newId: () => `c${++id}`,
     device: "d",
     onChange: (state) => states.push(state),
-  });
+  }, unasked);
   capturer.open();
-});
+}
 
 /** The camera shows this card for so many pictures. */
-async function show(card: number, pictures = 6, between = 0.066): Promise<void> {
+async function show(card: number, pictures = 6, between = 0.066, all = CARDS): Promise<void> {
   const view: View = {
-    gray: CARDS[card]!, sharp: () => 1,
+    gray: all[card]!, sharp: () => 1,
     shot: () => ({ jpeg: () => Promise.resolve(new Blob(["x"])), free: () => freed++ }),
   };
   for (let i = 0; i < pictures; i++) {
@@ -94,6 +99,38 @@ test("the next card does not wait for the answer about the one before", async ()
   expect(states.at(-1)!.reading).toBe(true);
 });
 
+test("a card that goes before the answer about its only picture gets a later one: the hand was perhaps still there", async () => {
+  start();
+  await show(0, 12);
+  expect(sent).toHaveLength(1);
+  await show(1);
+  expect(sent.map(({ placement }) => placement)).toEqual(["1.1", "1.1", "1.2"]);
+  expect(sent[1]!.at! - sent[0]!.at!).toBeGreaterThan(0.25);
+});
+
+test("a slow answer costs no good picture: up to four go out by themselves, until one is enough", async () => {
+  start();
+  await show(0, 100);
+  expect(sent).toHaveLength(4);
+  const times = sent.map(({ at }) => at!);
+  expect(Math.min(...times.slice(1).map((at, i) => at - times[i]!))).toBeGreaterThanOrEqual(0.8);
+  await show(1, 20);
+  expect(sent).toHaveLength(6);
+  capturer.heard({ capture_id: "c5", state: "done", accepted: true, item_id: "i", more: false }, now); // about the first of the two
+  await show(1, 60);
+  expect(sent).toHaveLength(6);
+  expect(states.at(-1)!.reading).toBe(false);
+});
+
+test("while reading is paused one picture of each card has to do", async () => {
+  start(undefined, false);
+  await show(0, 60);
+  await show(1, 60);
+  await show(2, 60);
+  expect(new Set(sent.map(({ placement }) => placement)).size).toBe(3);
+  expect(sent).toHaveLength(3);
+});
+
 test("a picture that did not arrive is sent again as the same one", async () => {
   answers = [new Error("lost"), new Error("lost"), { accepted: true, queue: 1 }];
   await show(0);
@@ -109,6 +146,7 @@ test("a full queue and a pause are waited for: the card was laid down before", a
   expect(states.at(-1)!.stuck).toBe("queue_full");
   await show(0, 20);
   expect(sent.map(({ capture_id: id }) => id)).toEqual(["c1", "c1"]);
+  done("c1");
   answers = [{ accepted: false, reason: "paused", queue: 0 }];
   await show(1);
   expect(states.at(-1)).toMatchObject({ stuck: "paused", waiting: 1 });
@@ -151,7 +189,10 @@ test("a card every 1.2 seconds while each upload takes 2.5: none is lost", async
 });
 
 test.each([0.066, 0.2, 0.4])("a slow phone that looks every %s seconds loses no card, and sends each once", async (between) => {
-  for (let i = 0; i < 6; i++) await show(i, Math.max(4, Math.round(1.6 / between)), between); // a card every 1.6 seconds
+  for (let i = 0; i < 6; i++) {
+    await show(i, Math.max(4, Math.round(1.6 / between)), between); // a card every 1.6 seconds
+    done(`c${i + 1}`);
+  }
   await show(5, 3, between);
   expect(sent.map(({ placement }) => placement)).toEqual([1, 2, 3, 4, 5, 6].map((card) => `1.${card}`));
   expect(missed).toBe(0);
@@ -281,4 +322,123 @@ test("a picture of the next card never goes out under the name of the one before
   await look(1, 8);
   expect(new Set(seen.map(({ meta, card }) => `${card} as ${meta.placement}`))).toEqual(new Set(["0 as 1.1", "1 as 1.2"]));
   expect(missed).toBe(1);
+});
+
+/** The same card with the lamp mirrored on it, as a white bar. A much wider one that goes is a new card to the page, and the core asks. */
+async function showWithLamp(card: number, pictures = 6): Promise<void> {
+  const plain = CARDS[card]!;
+  CARDS[card] = plain.map((value, at) => (Math.abs(Math.floor(at / WIDTH) - 80) < 4 ? 255 : value));
+  await show(card, pictures);
+  CARDS[card] = plain;
+}
+
+test("the hint about the lamp stays while it mirrors, and then the card gets another picture", async () => {
+  await showWithLamp(0);
+  capturer.heard({ capture_id: "c1", state: "done", lamp: true, item_id: "i" }, now);
+  await showWithLamp(0, 30);
+  expect(states.at(-1)!.lamp).toBe("i");
+  expect(sent).toHaveLength(1);
+  await show(0, 40);
+  expect(states.at(-1)!.lamp).toBeUndefined();
+  expect(sent.map(({ placement }) => placement)).toEqual(["1.1", "1.1"]);
+});
+
+test("a lamp that is not seen on the card is no hint, and never leads to picture after picture", async () => {
+  await show(0);
+  capturer.heard({ capture_id: "c1", state: "done", lamp: true, item_id: "i" }, now);
+  await show(0, 30);
+  expect(states.some(({ lamp }) => lamp)).toBe(false);
+  expect(sent).toHaveLength(1);
+});
+
+test("a lamp that comes and goes does not lead to picture after picture of one card", async () => {
+  await showWithLamp(0);
+  for (let round = 0; round < 6; round++) {
+    capturer.heard({ capture_id: `c${sent.length}`, state: "done", lamp: true, item_id: "i" }, now);
+    await showWithLamp(0, 3);
+    if (round === 0) {
+      await show(0, 2); // a hand in front of the lamp for a moment
+      await showWithLamp(0, 3);
+      expect(states.at(-1)!.lamp).toBe("i");
+    }
+    await show(0, 30);
+    expect(states.at(-1)!.lamp).toBeUndefined();
+    await showWithLamp(0, 8);
+  }
+  expect(sent.map(({ placement }) => placement)).toEqual(["1.1", "1.1", "1.1", "1.1"]);
+});
+
+test("the hint goes with a later picture that shows the edition, not with a blurred one", async () => {
+  await showWithLamp(0);
+  capturer.heard({ capture_id: "c1", state: "done", more: true, lamp: true, item_id: "i" }, now);
+  await showWithLamp(0, 40);
+  capturer.heard({ capture_id: "c2", state: "done", accepted: false, reason: "blurry", more: true }, now);
+  expect(states.at(-1)!.lamp).toBe("i");
+  await showWithLamp(0, 40);
+  capturer.heard({ capture_id: "c3", state: "done" }, now);
+  expect(states.at(-1)!.lamp).toBeUndefined();
+});
+
+test("the hint goes when no card lies there, however white the table is, but not with a picture nobody could read", async () => {
+  await showWithLamp(0);
+  capturer.heard({ capture_id: "c1", state: "done", more: true, lamp: true, item_id: "i" }, now);
+  await showWithLamp(0, 40);
+  capturer.heard({ capture_id: "c2", state: "unread" }, now);
+  expect(states.at(-1)!.lamp).toBe("i");
+  await showWithLamp(0, 40);
+  capturer.press();
+  await showWithLamp(0, 2);
+  capturer.heard({ capture_id: "c3", state: "done", accepted: false, reason: "no_card" }, now);
+  expect(sent).toHaveLength(3);
+  expect(states.at(-1)!.lamp).toBeUndefined();
+});
+
+/** With fine print on them; a hand and an empty table have none. */
+const PRINTED = CARDS.map((card) => card.map((gray, at) => gray + (((at % WIDTH) >> 1) + (Math.floor(at / WIDTH) >> 1)) % 2 * 40));
+
+test("a card in the picture is said, so that it gets its line before it is read; a hand is none", async () => {
+  await show(0, 6, 0.066, PRINTED);
+  await show(1);
+  expect(sent.map(({ card, watched }) => [card, watched])).toEqual([[true, true], [undefined, true]]);
+  expect(states.map(({ taken }) => taken)).toContain(true);
+  expect(states.at(-1)!.taken).toBe(false);
+});
+
+test("the card that lies there at the start, after a pause and when the page comes back is taken like any other", async () => {
+  await show(0, 6, 0.066, PRINTED); // it lay there before the camera went on
+  expect(sent).toHaveLength(1);
+  now += 60; // a pause: nothing is looked at, and another card is laid down
+  capturer.resume();
+  await show(1, 6, 0.066, PRINTED);
+  expect(sent[1]).toMatchObject({ card: true, placement: "1.2", watched: true });
+  expect(sent[1]!.began).toBeUndefined(); // nobody saw it
+  done("c1");
+  done("c2", true);
+  now += 60; // a pause in which nothing is changed: it is the same line, but nobody can be sure
+  await show(1, 40, 0.066, PRINTED);
+  expect(sent).toHaveLength(3);
+  expect(sent[2]).toMatchObject({ placement: "1.2" });
+  expect(sent[2]).not.toHaveProperty("watched");
+});
+
+test("no news of an earlier card stops the first card of a page that is opened again", async () => {
+  const names = new Set<string | undefined>();
+  for (const page of ["a.", "b."]) {
+    const again = new Capturer({ outbox, mayPass, page, onMissed: () => undefined, ask: () => Promise.reject(new Error("lost")), place: () => place(), newId: () => `${page}1`, device: "d", onChange: () => undefined });
+    again.open();
+    const first = capturer;
+    capturer = again;
+    await show(0, 6, 0.066, PRINTED);
+    capturer = first;
+    names.add(sent.at(-1)!.placement);
+  }
+  expect([...names]).toEqual(["a.1.1", "b.1.1"]);
+});
+
+test("the line of the card that lies there is known from the answer to its picture", async () => {
+  answers = [{ accepted: true, queue: 1, item_id: "i1" }];
+  await show(0, 6, 0.066, PRINTED);
+  expect(states.at(-1)!.item).toBe("i1");
+  await show(1, 6, 0.066, PRINTED);
+  expect(states.at(-1)!.item).toBeUndefined();
 });
