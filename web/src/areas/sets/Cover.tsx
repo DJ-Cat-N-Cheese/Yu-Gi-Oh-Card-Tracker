@@ -21,10 +21,11 @@ function Drawn({ code, name, images }: { code: string; name: string | undefined;
   const shown = images.filter((image) => !failed.has(image));
   return (
     <span className="sets-plain" aria-hidden="true">
+      {shown.length > 0 && <img className="sets-glow" src={cardPicture(shown[0]!)} alt="" loading="lazy" decoding="async" />}
       <b>{code}</b>
       {shown.length > 0
         // The rarest in the middle and on top, the others in turn to its left and right.
-        ? <span className="sets-fan">{shown.map((image, at) => <img key={image} src={cardPicture(image)} alt="" loading="lazy" decoding="async" style={{ zIndex: shown.length - at, "--at": Math.ceil(at / 2) * (at % 2 ? -1 : 1) } as CSSProperties} onError={() => setFailed((before) => new Set(before).add(image))} />)}</span>
+        ? <span className={shown.length === 1 ? "sets-fan sets-fan--one" : "sets-fan"}>{shown.map((image, at) => <img key={image} src={cardPicture(image)} alt="" loading="lazy" decoding="async" style={{ zIndex: shown.length - at, "--at": Math.ceil(at / 2) * (at % 2 ? -1 : 1) } as CSSProperties} onError={() => setFailed((before) => new Set(before).add(image))} />)}</span>
         : name && <span>{name}</span>}
     </span>
   );

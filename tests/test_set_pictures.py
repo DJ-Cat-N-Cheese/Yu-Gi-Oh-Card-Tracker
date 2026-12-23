@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import time
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +14,8 @@ from src.core import persistence as persistence_module
 from src.core.audit import audit
 from src.core.models import ApiCard
 from src.core.persistence import PersistenceManager
-from src.services import catalog_sets, sample_generator, set_picture_files, set_pictures, sources
+from src.services import catalog_sets, product_picture, sample_generator, set_picture_files, set_pictures, sources
+from src.services import set_picture_choice as choice
 from src.services.image_manager import image_manager
 from src.services.jobs import JobKind, JobService
 from src.services.ygo_api import ygo_service
@@ -23,14 +25,14 @@ SETS = [{"id": code, "code": code, "name": name, "primary": True, "image": f"htt
         for code, name in (("AAA", "First Set"), ("BBB", "Second Set"), ("CCC", "Third | Set"))]
 
 
-def picture(shade=0, height=300):
+def picture(shade=0, height=300, width=200):
     out = io.BytesIO()
-    Image.new("RGB", (200, height), (shade, 0, 0)).save(out, "PNG")
+    Image.new("RGB", (width, height), (shade, 0, 0)).save(out, "PNG")
     return out.getvalue()
 
 
 def loaded(shade=0):
-    return set_pictures._scaled(picture(shade))
+    return set_pictures._prepared(picture(shade))
 
 
 def answer(content=b"", status=200, doc=None):
@@ -98,7 +100,7 @@ def file_of(code):
 def test_the_list_and_only_what_is_missing(world):
     (world.tmp / "sets").mkdir()
     (world.tmp / "sets" / "AAA.jpg").write_bytes(picture(9))
-    world.answers[SETS[1]["image"]] = answer(picture(height=100))  # too small to be worth it
+    world.answers[SETS[1]["image"]] = answer(picture(height=10, width=100))  # too small to be worth it
     run = world.run(set_pictures._from_ygoprodeck)
     assert (run.state, run.done, run.total, dict(run.counts)) == ("done", 3, 3, {"there": 1, "without": 1, "loaded": 1}), run.error
     assert file_of("AAA") == picture(9) and file_of("CCC") == loaded() and world.stored
@@ -109,11 +111,11 @@ def test_the_list_and_only_what_is_missing(world):
 def yugipedia(shade):
     def pages(params):
         titles = params["titles"].split("|")
-        assert titles == ["First Set", "Second Set", "Third   Set"]
+        assert titles == ["First Set", "Second Set", "Third Set"]
         return answer(doc={"query": {
-            "normalized": [{"from": "Third   Set", "to": "Third Set"}], "redirects": [{"from": "First Set", "to": "First Set (TCG)"}],
-            "pages": [{"title": "First Set (TCG)", "original": {"source": f"https://img.yugipedia.com/{shade}-a.png"}},
-                      {"title": "Second Set", "missing": True}, {"title": "Third Set", "original": {"source": f"https://img.yugipedia.com/{shade}-c.png"}}]}})
+            "redirects": [{"from": "First Set", "to": "First Set (TCG)"}],
+            "pages": [{"title": "First Set (TCG)", "pageimage": f"AAA{shade}-BoosterEN.png"},
+                      {"title": "Second Set", "missing": True}, {"title": "Third Set", "pageimage": f"CCC{shade}-BoosterEN.png"}]}})
     return pages
 
 
@@ -122,14 +124,14 @@ def test_yugipedia_takes_the_place_of_the_others_and_only_loads_new_ones_later(w
     for code in ("AAA", "BBB", "CCC"):
         (world.tmp / "sets" / f"{code}.jpg").write_bytes(picture(9))
     world.answers[set_pictures.YUGIPEDIA_API] = yugipedia(1)
-    world.answers["https://img.yugipedia.com/1-a.png"] = answer(picture(50))
-    world.answers["https://img.yugipedia.com/1-c.png"] = answer(b"<html>not a picture")
+    world.answers[choice.address("AAA1-BoosterEN.png")] = answer(picture(50))
+    world.answers[choice.address("CCC1-BoosterEN.png")] = answer(b"<html>not a picture")
     run = world.run(set_pictures._from_yugipedia)
     assert (run.state, dict(run.counts)) == ("done", {"loaded": 1, "without": 2}), run.error
-    assert file_of("AAA") == loaded(50) and file_of("BBB") == file_of("CCC") == picture(9)  # nothing is lost
+    assert file_of("AAA") == loaded(50) and file_of("BBB") == file_of("CCC") == loaded(9)  # nothing is lost
     world.asked.clear()
     assert dict(world.run(set_pictures._from_yugipedia).counts) == {"there": 1, "without": 2}
-    assert [url for url, _ in world.asked] == [set_pictures.YUGIPEDIA_API, "https://img.yugipedia.com/1-c.png"]
+    assert [url for url, _ in world.asked] == [set_pictures.YUGIPEDIA_API, choice.address("CCC1-BoosterEN.png")]
 
 
 @pytest.mark.parametrize("refusal", [answer(status=403), answer(status=503), sources.SourceError("ygoprodeck", "waiting")])
@@ -226,7 +228,7 @@ def test_the_picture_of_a_code_stays_with_its_set_when_another_one_becomes_the_m
         adopt(world, after)
     assert set_pictures.loaded_path(after[1]) is None
     assert open(set_pictures.loaded_path(after[0]), "rb").read() == picture(9)
-    assert set_pictures._known()[ALPHA["id"]] == set_pictures._known()["ALP"] and set_pictures._known()["X"] == "x"
+    assert set_pictures._known()[ALPHA["id"]] == set_pictures._known()["ALP"] and set_pictures._known()["X"] == {"from": "x"}
 
 
 def test_new_names_for_pictures_can_be_interrupted_and_delete_nothing(world, shared, monkeypatch):
@@ -276,9 +278,9 @@ def test_yugipedia_has_one_for_every_set(world, shared):
     (world.tmp / "sets" / "ALP.jpg").write_bytes(picture(9))
     adopt(world)
     world.answers[set_pictures.YUGIPEDIA_API] = answer(doc={"query": {"pages": [
-        {"title": one["name"], "original": {"source": f"https://img.yugipedia.com/{one['id']}.png"}} for one in SHARING.values()]}})
+        {"title": one["name"], "pageimage": f"{one['id']}-BoosterEN.png"} for one in SHARING.values()]}})
     for shade, one in enumerate(SHARING, 50):
-        world.answers[f"https://img.yugipedia.com/{one}.png"] = answer(picture(shade))
+        world.answers[choice.address(f"{one}-BoosterEN.png")] = answer(picture(shade))
     assert dict(world.run(set_pictures._from_yugipedia).counts) == {"loaded": 3}
     assert [shared(one) for one in SHARING] == [loaded(50), loaded(51), loaded(52)] and shared("ALP") == loaded(50)
 
@@ -309,14 +311,186 @@ def test_a_picture_from_an_unknown_site_is_not_asked_for(world, monkeypatch):
 
 def test_yugipedia_is_asked_for_originals_which_are_scaled_here(world):
     large = io.BytesIO()
-    Image.new("RGBA", (2000, 3300), (9, 9, 9, 0)).save(large, "PNG")
+    drawn = Image.new("RGBA", (2000, 3300), (0, 0, 0, 0))
+    drawn.paste((9, 9, 9, 255), (100, 100, 1900, 3200))
+    drawn.save(large, "PNG")
     world.answers[set_pictures.YUGIPEDIA_API] = yugipedia(1)
-    world.answers["https://img.yugipedia.com/1-a.png"] = world.answers["https://img.yugipedia.com/1-c.png"] = answer(large.getvalue())
+    world.answers[choice.address("AAA1-BoosterEN.png")] = world.answers[choice.address("CCC1-BoosterEN.png")] = answer(large.getvalue())
     assert dict(world.run(set_pictures._from_yugipedia).counts) == {"loaded": 2, "without": 1}
     [asked] = [params for _, params in world.asked if params]
-    assert asked["piprop"] == "original" and not any("size" in name for name in asked)
+    assert asked["piprop"] == "name" and not any("size" in name for name in asked)
     with Image.open(io.BytesIO(file_of("AAA"))) as stored:
-        assert stored.size == (630, 1040) and stored.getpixel((5, 5))[3] == 0  # still transparent
+        assert stored.size == (604, 1040)  # the product without the empty border
+
+
+def pages(**files):
+    """An answer of Yugipedia: for each set of ``SETS`` its files, the first one is that of the article."""
+    names = {"AAA": "First Set", "BBB": "Second Set", "CCC": "Third Set", "SNEAK": "First Set Sneak Peek Participation Card"}
+    return answer(doc={"query": {"pages": [{"title": names[code], "pageimage": own[0].replace(" ", "_"), "images": [{"title": f"File:{one}"} for one in own]}
+                                           for code, own in files.items()]}})
+
+
+def test_a_file_that_nobody_uploaded_leaves_the_next_one(world):
+    world.answers[set_pictures.YUGIPEDIA_API] = pages(AAA=["AAA-LogoEN.png", "AAA-BoosterEN.png", "AAA-BoxEN.png"])
+    world.answers[choice.address("AAA-BoosterEN.png")] = answer(status=404)
+    world.answers[choice.address("AAA-BoxEN.png")] = answer(picture(77))
+    assert dict(world.run(set_pictures._from_yugipedia).counts) == {"loaded": 1, "without": 2} and file_of("AAA") == loaded(77)
+
+
+def test_the_picture_that_is_here_stays_if_it_is_much_larger(world):
+    (world.tmp / "sets").mkdir()
+    (world.tmp / "sets" / "AAA.jpg").write_bytes(picture(9, height=600, width=400))
+    world.answers[set_pictures.YUGIPEDIA_API] = pages(AAA=["AAA-BoosterEN.png"])
+    for _ in range(2):  # nor is it asked for again
+        world.run(set_pictures._from_yugipedia)
+        assert file_of("AAA") == set_pictures._prepared(picture(9, height=600, width=400))
+    assert [url for url, _ in world.asked].count(choice.address("AAA-BoosterEN.png")) == 1
+
+
+def test_a_scaled_picture_of_an_earlier_version_is_not_loaded_again(world):
+    set_pictures._save(SETS[0], picture(9))
+    sources.write_json(set_pictures._known_path(), {"AAA": "https://ms.yugipedia.com/thumb/a/ab/AAA-BoosterEN.png/500px-AAA-BoosterEN.png"})
+    world.answers[set_pictures.YUGIPEDIA_API] = pages(AAA=["AAA-BoosterEN.png"])
+    assert world.run(set_pictures._from_yugipedia).counts["there"] == 1 and file_of("AAA") == loaded(9)
+    assert set_pictures._known()["AAA"]["from"] == choice.address("AAA-BoosterEN.png")
+
+
+def test_a_logo_gives_way_to_the_product_of_the_main_set(world, monkeypatch):
+    sneak = {"id": "SNEAK", "code": "SNK", "name": "First Set Sneak Peek Participation Card", "primary": True}
+    monkeypatch.setattr(set_pictures, "_sets", lambda: [{**one, "key": one["id"]} for one in (SETS[0], sneak)])
+    set_pictures._save(SETS[0], picture(1))
+    set_pictures._save(sneak, picture(2))
+    sources.write_json(set_pictures._known_path(), {"SNEAK": choice.address("SNK-LogoEN.png")})
+    world.answers[set_pictures.YUGIPEDIA_API] = pages(AAA=["AAA-BoosterEN.png"], SNEAK=["SNK-LogoEN.png"])
+    world.run(set_pictures._from_yugipedia)
+    assert set_pictures.loaded_path(sneak) is None and choice.address("SNK-LogoEN.png") not in [url for url, _ in world.asked]
+
+
+@pytest.fixture
+def daily(world, monkeypatch):
+    """``daily(day)`` is one look by itself on that day: what it loaded, and which sets it asked for."""
+    def on(day):
+        class Today(date):
+            @classmethod
+            def today(cls):
+                return day
+
+        monkeypatch.setattr(set_pictures, "date", Today)
+        world.asked.clear()
+        counts = asyncio.run(set_pictures.look(lambda _text: None))
+        return counts, [title for _, params in world.asked if params for title in params["titles"].split("|")]
+
+    return on
+
+
+def test_every_day_a_few_sets_get_their_picture_by_themselves(world, daily, monkeypatch):
+    for one, day in zip(SETS, ("2010-01-01", "2020-01-01", "2015-01-01")):
+        monkeypatch.setitem(one, "date", day)
+    monkeypatch.setitem(SETS[1], "picture", "chosen.jpg")
+    monkeypatch.setattr(set_pictures, "A_DAY", 1)
+    (world.tmp / "sets").mkdir()
+    (world.tmp / "sets" / "CCC.jpg").write_bytes(picture(9))
+    world.answers[set_pictures.YUGIPEDIA_API] = pages(AAA=["AAA-BoosterEN.png"], CCC=["CCC-BoosterEN.png"])
+    first = date(2026, 1, 1)
+    # First what shows nothing. A set with a chosen picture needs none.
+    assert daily(first) == ({"loaded": 1}, ["First Set", "Third Set"]) and file_of("CCC") == picture(9)
+    assert daily(first) == ({"loaded": 1}, ["Third Set"]) and file_of("CCC") == loaded()
+    assert daily(first + timedelta(days=400)) == ({}, [])
+
+
+def test_sets_that_somebody_looked_at_come_first(world, daily, shared, monkeypatch):
+    monkeypatch.setattr(set_pictures, "_viewed", set())
+    monkeypatch.setattr(set_pictures, "A_DAY", 1)
+    assert [one["key"] for one in set_pictures._due(set_pictures._sets(), date.today())][0] != OTHER["id"]
+    shared(OTHER["id"])
+    world.answers[set_pictures.YUGIPEDIA_API] = pages()
+    assert daily(date(2026, 1, 1))[1][0] == OTHER["name"]
+
+
+def test_a_set_without_a_picture_is_looked_for_again_after_some_weeks(world, daily, monkeypatch):
+    monkeypatch.setattr(set_pictures, "_sets", lambda: [{**SETS[0], "key": "AAA", "date": "2026-01-10"}])
+    world.answers[set_pictures.YUGIPEDIA_API] = pages(AAA=["AAA-LogoEN.png"])
+    world.answers[choice.address("AAA-LogoEN.png")] = answer(picture(5))
+    first = date(2026, 1, 1)
+    assert daily(first)[0] == {"loaded": 1}  # better the logo than nothing
+    assert daily(first + timedelta(days=20)) == ({}, [])
+    world.answers[set_pictures.YUGIPEDIA_API] = pages(AAA=["AAA-BoosterEN.png", "AAA-LogoEN.png"])
+    assert daily(first + timedelta(days=21))[0] == {"loaded": 1} and file_of("AAA") == loaded()
+    assert daily(first + timedelta(days=42))[0] == {"there": 1}  # still new, its picture may change
+    assert daily(first + timedelta(days=400)) == ({}, [])
+
+
+@pytest.mark.parametrize("first, others, products, signs", [
+    ("AAA-BoosterEN.png", ["AAA-BoosterDE.png", "AAA-BoxEN.png"], ["AAA-BoosterEN.png", "AAA-BoxEN.png", "AAA-BoosterDE.png"], []),
+    ("AAA-BoxEN.png", ["AAA-BoosterEN.png"], ["AAA-BoxEN.png", "AAA-BoosterEN.png"], []),  # the article knows best
+    ("AAA-LogoEN.png", ["AAA-SneakEN.png", "AAA-DeckEN.png"], ["AAA-DeckEN.png"], ["AAA-LogoEN.png", "AAA-SneakEN.png"]),
+    ("YF06-PromoJP.png", ["YF06-PromoEN.png"], ["YF06-PromoEN.png", "YF06-PromoJP.png"], []),
+    ("Yu-Gi-Oh!_TCG_new_logo.jpg", ["Zexalfrlogo.png", "Flag of France.svg"], [], []),
+    ("Yu-Gi-Oh!_Double_Pack.jpg", [], ["Yu-Gi-Oh! Double Pack.jpg"], []),
+    ("SJ_8.7.png", [], ["SJ 8.7.png"], []), (None, [], [], []), (None, ["OP06-BoosterEN.png"], ["OP06-BoosterEN.png"], [])])
+def test_which_file_shows_a_set(first, others, products, signs):
+    page = {"pageimage": first, "images": [{"title": f"File:{one}"} for one in others]}
+    assert choice.files_of(page) == (products, signs)
+
+
+def test_the_address_of_a_file():
+    assert choice.address("DUDE-DeckEN.png") == "https://img.yugipedia.com/5/50/DUDE-DeckEN.png"
+    assert choice.address("Yu-Gi-Oh! Double Pack.jpg") == "https://img.yugipedia.com/c/cf/Yu-Gi-Oh%21_Double_Pack.jpg"
+
+
+sees_edges = pytest.mark.skipif(product_picture.cv2 is None, reason="needs OpenCV")
+
+
+def test_without_opencv_a_picture_only_loses_its_transparent_border(monkeypatch):
+    monkeypatch.setattr(product_picture, "cv2", None)
+    two = [(10, 10, 120, 210), (150, 10, 260, 210)]
+    assert drawing((300, 250), two, **CLEAR_AROUND)[0] == (250, 200) and drawing((300, 250), two, **WHITE_AROUND) == ((300, 250), 255)
+
+
+def drawing(size, boxes, background, mode="RGB"):
+    out, drawn = io.BytesIO(), Image.new(mode, size, background)
+    for box in boxes:
+        drawn.paste((20, 40, 90, 255)[:len(mode)], box)
+    drawn.save(out, "PNG")
+    with Image.open(io.BytesIO(product_picture.prepare(out.getvalue()))) as stored:
+        return stored.size, stored.convert("RGBA").getpixel((0, 0))[3]
+
+
+CLEAR_AROUND = {"mode": "RGBA", "background": (0, 0, 0, 0)}
+WHITE_AROUND = {"mode": "RGB", "background": (255, 255, 255)}
+
+
+@sees_edges
+@pytest.mark.parametrize("around", [CLEAR_AROUND, WHITE_AROUND])
+def test_one_pack_of_a_picture_with_several(around):
+    three = [(10, 10, 120, 210), (150, 10, 260, 210), (290, 10, 400, 210)]
+    assert drawing((410, 220), three, **around)[0] == (110, 200)
+    assert drawing((410, 440), [*three, (10, 230, 120, 430), (150, 230, 260, 430)], **around)[0] == (110, 200)
+
+
+@pytest.mark.parametrize("boxes", [
+    [(10, 10, 120, 210), (150, 10, 300, 210)],  # a pack beside a box
+    [(10, 10, 200, 210), (230, 10, 420, 210)],  # two tins
+    [(10, 10, 120, 210), (118, 10, 228, 210)],  # they overlap
+])
+def test_a_picture_of_other_things_stays_whole(boxes):
+    left, top, right, bottom = min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)
+    assert drawing((430, 220), boxes, **CLEAR_AROUND)[0] == (right - left, bottom - top)
+
+
+@sees_edges
+def test_a_white_background_goes_only_where_the_edge_is_sure():
+    size, corner = drawing((300, 400), [(50, 50, 250, 350)], **WHITE_AROUND)
+    assert size == (200, 300) and corner < 255
+    assert drawing((400, 400), [(50, 50, 100, 350), (100, 300, 350, 350)], **WHITE_AROUND) == ((300, 300), 255)  # an L: it may have run into it
+    assert drawing((300, 400), [(0, 0, 300, 380)], **WHITE_AROUND)[0] == (300, 400)  # no border around it
+
+
+@sees_edges
+def test_a_product_may_reach_the_edges_and_packs_may_touch_at_their_corners():
+    size, corner = drawing((300, 400), [(0, 20, 300, 380), (20, 0, 280, 400)], **WHITE_AROUND)
+    assert size == (300, 400) and corner < 255
+    assert drawing((340, 200), [(0, 0, 110, 200), (115, 0, 225, 200), (230, 0, 340, 200), (0, 0, 340, 10)], **CLEAR_AROUND)[0] == (110, 200)
 
 
 def test_a_busy_wiki_does_not_mean_that_no_set_has_a_picture(world):

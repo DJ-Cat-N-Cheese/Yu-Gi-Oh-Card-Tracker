@@ -1,0 +1,66 @@
+"""Which file of a set's article on Yugipedia shows the set best. It goes by the names of the files, which follow a rule
+there (``CODE-BoosterEN.png``), so that sets that come out later need nobody to look at them.
+
+The picture the article itself shows first is the right one nearly always. Another file takes its place only if that is no
+picture of the product: a logo, a poster, or one from another language.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from typing import Any, Iterable, List, Mapping, Optional, Tuple
+from urllib.parse import quote
+
+from src.services.catalog_sets import belongs_to
+
+FILES = "https://img.yugipedia.com"
+LITERAL = "',()*;:@&=+$-_.~"  # what stays as it is in these addresses
+
+# For articles whose files the rule reads wrong: set id -> name of the file. Only the name; every installation loads it.
+CHOSEN: Mapping[str, str] = {
+    "JOTL~judgment-of-the-light-deluxe-edition": "JOTL-DeluxeEdition-PromoEN.png",
+    "MOV2~yu-gi-oh-3d-bonds-beyond-time-theater-distribution-card": "B2 YGO3D Poster-edit.jpg",
+    "PT03~pharaoh-tour-2007-promotional-cards": "Pharaoh Tour logo.png",
+}
+
+ENGLISH = re.compile(r"(?<![A-Za-z])(EN|NA|EU|AE|OC)(?![a-z])|(?<=[a-z])(EN|NA|EU|AE|OC)(?![a-z])")
+OTHER = re.compile(r"(?<![A-Z])(JP|JA|KR|DE|FR|IT|ES|SP|PT|TC|SC|AS|FC|LA)(?![A-Za-z])")
+# What is no picture of a product, but still says which set it is.
+SIGN = re.compile(r"logo|poster|sneak|symbol|backing|banner|onlinead|\bback\b|\bad\b", re.I)
+# What stands in articles for any reason, but not for the set.
+NOT_IT = re.compile(r"^(Yu-Gi-Oh! (TCG|OCG|Trading)|Yugioh logo|Zexal|Asian|Flag|Yugipedia|Ambox|Icon)|\.(svg|gif|ogg|pdf)$", re.I)
+KINDS = ("booster", "box", "tin", "deck", "promo")
+
+
+def _rank(name: str, main: bool) -> Optional[Tuple[int, ...]]:
+    """Smaller is better. ``None``: shows nothing of the set."""
+    if NOT_IT.search(name):
+        return None
+    sign = bool(SIGN.search(name))
+    foreign = bool(OTHER.search(name)) and not ENGLISH.search(name)
+    kind = next((at for at, word in enumerate(KINDS) if word in name.lower()), len(KINDS))
+    return sign, foreign, not main, kind, not ENGLISH.search(name)
+
+
+def files_of(page: Mapping[str, Any]) -> Tuple[List[str], List[str]]:
+    """The files of a page of the answer to ``prop=pageimages|images``, the best first: those that show a product, and
+    those that are a mere sign of the set."""
+    first = str(page.get("pageimage") or "").replace("_", " ")
+    names = {first, *(str(one.get("title") or "").partition(":")[2].replace("_", " ") for one in page.get("images") or [])} - {""}
+    ranked = sorted((rank, name) for name in names if (rank := _rank(name, name == first)))
+    return [name for rank, name in ranked if not rank[0]], [name for rank, name in ranked if rank[0]]
+
+
+def address(name: str) -> str:
+    """Where MediaWiki keeps a file, so that nobody has to be asked for it."""
+    name = name.replace(" ", "_")
+    digest = hashlib.md5(name.encode("utf-8")).hexdigest()  # nosec: no secret, a folder
+    return f"{FILES}/{digest[0]}/{digest[:2]}/{quote(name, safe=LITERAL)}"
+
+
+def main_of(one: Mapping[str, Any], sets: Iterable[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+    """The set whose name this one's begins with: "Alpha Set" for "Alpha Set Sneak Peek Participation Card"."""
+    name = one.get("name") or ""
+    found = [other for other in sets if len(other.get("name") or "") < len(name) and belongs_to(name, other["name"])]
+    return max(found, key=lambda other: (len(other["name"]), other.get("primary", True)), default=None)
