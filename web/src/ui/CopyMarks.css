@@ -2,6 +2,10 @@
 .flag { display: inline-block; flex: none; width: 21px; height: 14px; border-radius: 2.5px; box-shadow: 0 0 0 1px var(--mark-line); vertical-align: -2px; }
 .marks { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; vertical-align: middle; }
 .marks > span { display: inline-flex; align-items: center; }
+.flags-wide, .marks > .flags-narrow { gap: 6px; font-size: var(--t-tiny); color: var(--mute); }
+.marks > .flags-narrow, .wall--small .marks > .flags-wide { display: none; }
+.wall--small .marks > .flags-narrow { display: inline-flex; }
+@media (max-width: 699px) { .marks > .flags-wide { display: none; } .marks > .flags-narrow { display: inline-flex; } }
 .mark {
   display: inline-flex; align-items: center; height: 19px; padding: 0 5px; border-radius: 5px; background: var(--mark); color: var(--on-ink);
   font-size: var(--t-micro); font-weight: 750; line-height: 1; white-space: nowrap;

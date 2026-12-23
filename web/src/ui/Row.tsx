@@ -6,6 +6,7 @@ import { Link } from "./Link";
 import { Icon } from "./Icon";
 import type { IconShape } from "./icons";
 import { Tick } from "./Field";
+import { cardOfAddress } from "./summary/card";
 
 /** A small picture, or an icon where there is none or it cannot be loaded. */
 export function Thumb({ picture, icon = "cards" }: { picture?: string | undefined; icon?: IconShape }) {
@@ -34,6 +35,8 @@ interface RowProps {
   tip?: string | undefined;
   /** With a tick box in front; `name` is what it is called. Without `to` and `onOpen` the whole row ticks it. */
   select?: { name: string; checked: boolean; onChange: (checked: boolean) => void } | undefined;
+  /** The address of the card for its summary, where the row does not lead there. */
+  card?: string | undefined;
   /** What else the mouse does on the whole row, e.g. a right click. Never the only way. */
   mouse?: Pick<HTMLAttributes<HTMLElement>, "onContextMenu" | "onPointerDownCapture">;
   /** marked: will be removed. new: just came in; the word stays. here: a link led to this one. joined: another line turned out to be this one; it lights up once. */
@@ -41,12 +44,12 @@ interface RowProps {
 }
 
 /** One line of a list. The link is the title, but the whole row can be pressed. */
-export function Row({ title, detail, before, figure, actions, to, onOpen, expanded, tip, select, mouse, state }: RowProps) {
+export function Row({ title, detail, before, figure, actions, to, onOpen, expanded, tip, select, card, mouse, state }: RowProps) {
   const name = <b>{title}</b>;
   const ticks = select !== undefined && to === undefined && !onOpen;
   return (
     // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- in a long list the row stands in a part without a role
-    <li role="listitem" className={["row", state && `row--${state}`, ticks && "row--ticks"].filter(Boolean).join(" ")} data-tip={tip} {...mouse}>
+    <li role="listitem" className={["row", state && `row--${state}`, ticks && "row--ticks"].filter(Boolean).join(" ")} data-tip={tip} data-card={cardOfAddress(card ?? to ?? "")} {...mouse}>
       {select && <Tick {...select} />}
       {before}
       <span className="txt">

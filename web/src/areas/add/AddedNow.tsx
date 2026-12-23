@@ -7,13 +7,13 @@ import type { Library } from "../../data/library";
 import { overviewQuery } from "../../data/rowPicture";
 import { Button } from "../../ui/Button";
 import { KeptList } from "../../ui/keptPlaces";
-import { LargePicture } from "../../ui/LargePicture";
 import { MenuButton } from "../../ui/Menu";
 import { RightClick } from "../../ui/RightClick";
 import { type Added, forgetAdded, type Touched } from "./added";
 import { type Lines, takeFrom } from "./lines";
 import { GoneLine, StackLine } from "./StackLine";
 import { signed } from "../../ui/Stepper";
+import { CardSummaries } from "../../ui/summary/CardSummaries";
 
 export interface AddedLine {
   key: string;
@@ -57,11 +57,11 @@ interface AddedNowProps {
 export function AddedNow({ library, added, ...rest }: AddedNowProps) {
   const { came, went, ...sums } = useMemo(() => addedLines(library, added), [library, added]);
   return (
-    <div className="add-now"><RightClick run={takeFrom(rest.lines)}><LargePicture>
+    <div className="add-now"><RightClick run={takeFrom(rest.lines)}><CardSummaries library={library}>
       <Part {...rest} library={library} kind="added" lines={came} known={rest.lines} sum={sums.added} />
       <Part {...rest} library={library} kind="removed" lines={went} known={rest.lines} sum={sums.removed} />
       {came.length + went.length === 0 && <p className="small">Nothing yet.</p>}
-    </LargePicture></RightClick></div>
+    </CardSummaries></RightClick></div>
   );
 }
 

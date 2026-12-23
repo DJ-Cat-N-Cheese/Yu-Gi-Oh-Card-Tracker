@@ -17,7 +17,7 @@ import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
 import { Price } from "../../ui/Price";
 import { RangeField } from "../../ui/RangeField";
-import { useHinted } from "./cardFacts";
+import { hinted } from "./cardFacts";
 import { type Cards, copies, type Look, type Section } from "./deck";
 
 const FIRST = 40;
@@ -72,7 +72,6 @@ export function AddCards({ library, cards, look, limits, locked, counting, searc
   const { filter, sort } = search;
   const [more, setMore] = useState({ for: filter, count: FIRST });
   const [choosing, setChoosing] = useState(false);
-  const hinted = useHinted();
   const text = useDeferredValue(filter.text);
   const serverHits = useServerHits(filter.text);
   const result = useMemo(

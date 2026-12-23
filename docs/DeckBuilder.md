@@ -12,13 +12,14 @@ favourites and tags keep them in order. **Import** reads `.ydk` files and links 
 - Search on the left, and press plus to put a card into the deck. **Side** puts it into the Side Deck. Extra Deck monsters go
   to the Extra Deck by themselves.
 - Drag cards from one part of the deck to another.
-- Cards you do not have enough of say how many are **missing**.
+- Cards you do not have enough of are paler and say how many you have of how many the deck needs, such as **1/3**.
+- Rest the mouse on a card to read its text. You can move the mouse into that summary to scroll or copy from it.
 - Everything is saved as you go. The arrows at the top undo and redo.
 - **Rules** sets a ban list. Without one, the deck says "not checked".
 
 The tabs:
 
-- **Test hand**: five cards, shuffled anew each time, and the chances to open well.
+- **Test hand**: five cards, shuffled anew each time, how many monsters, spells, traps and hand traps are among them, and the chances to open well.
 - **Pull list**: where in your storages the cards are, to tick off or to print.
 - **Stats**: levels, attack, types and more.
 - **Suggestions**: what your [assistant](MCP.md) proposes. You decide what is taken.

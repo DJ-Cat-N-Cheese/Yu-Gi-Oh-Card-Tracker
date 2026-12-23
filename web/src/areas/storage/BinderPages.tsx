@@ -17,6 +17,7 @@ import { Link } from "../../ui/Link";
 import { MenuAt } from "../../ui/Menu";
 import { RarityStamp } from "../../ui/Rarity";
 import { useMedia } from "../../ui/useMedia";
+import { cardOfAddress } from "../../ui/summary/card";
 import { type Binder, freeSlots } from "./layout";
 
 /** On the cards: language, edition, condition and code, as on every tile. */
@@ -232,6 +233,7 @@ function SlotPlace({ slot, library, overview, slots, at, matching, picked, signs
     <li
       className={classes("storage-slot tile", !first && "storage-empty", here && "storage-here", isPicked && "storage-picked", first && matching && !stacks.some((stack) => matching.has(stack)) && "storage-faded")}
       data-slot={slot}
+      data-card={first && others.length === 0 ? cardOfAddress(first.to) : undefined}
       data-tip={first && [words, first.tip, ...others.map((one) => one.tip)].join("\n")}
       ref={ref}
       {...over}
@@ -248,7 +250,7 @@ function Loose({ stack, item, library, overview, matching, picked, signs, isHere
   const drag = useDrag(picked ? undefined : item);
   const look = <><Face name={name} address={address} quantity={quantity} signs={signsOf(library, [stack], signs)} />{quantity > 1 && <span className="sr">{counted(quantity, "copy")}</span>}<span className="name">{name}</span></>;
   return (
-    <li className={classes("storage-slot tile", isHere(stack) && "storage-here", isPicked && "storage-picked", matching && !matching.has(stack) && "storage-faded")} data-stack={item} data-tip={tip}>
+    <li className={classes("storage-slot tile", isHere(stack) && "storage-here", isPicked && "storage-picked", matching && !matching.has(stack) && "storage-faded")} data-stack={item} data-tip={tip} data-card={cardOfAddress(to)}>
       <div {...drag}>
         {picked ? <button type="button" className="tile-open" aria-pressed={isPicked} onClick={() => onPick([item], !isPicked)}>{look}</button> : <Link className="tile-open" to={to} draggable={false}>{look}</Link>}
       </div>

@@ -1,9 +1,10 @@
-/* Cards side by side */
-.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); gap: 26px 20px; margin: 0; padding: 0; list-style: none; }
-@media (max-width: 1099px) { .wall { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); } }
-@media (max-width: 699px) { .wall { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 14px; } }
+/* Cards side by side. In a row the lines below the names stand level, also where only one name needs two lines. */
+.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(160px, 13.2vw, 300px), 1fr)); gap: 26px 20px; margin: 0; padding: 0; list-style: none; }
+.wall--small { grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); }
+@media (max-width: 1099px) { .wall--small { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); } }
+@media (max-width: 699px) { .wall, .wall--small { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 14px; } }
 .tile { position: relative; display: flex; flex-direction: column; min-width: 0; -webkit-touch-callout: none; }
-.tile-open { display: block; border-radius: 8px; color: inherit; text-decoration: none; cursor: pointer; }
+.tile-open { display: block; margin-bottom: auto; border-radius: 8px; color: inherit; text-decoration: none; cursor: pointer; }
 .art {
   position: relative; display: block; width: 100%; aspect-ratio: 59/86; overflow: hidden; border-radius: var(--r-card); background: var(--up2);
   box-shadow: var(--shadow-card); transition: transform var(--d-pop) var(--e-out);
@@ -39,11 +40,11 @@ button.tile-open { width: 100%; padding: 0; border: 0; background: none; font: i
 @media (hover: hover) { .tile-add:hover .icon { background: var(--act); color: var(--on); } }
 .tile--missing .art { filter: grayscale(1) brightness(.5); }
 .tile .name {
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.5em; margin-top: 11px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 11px;
   color: var(--ink); font-size: var(--t-ui); font-weight: var(--w-strong); line-height: 1.25; overflow-wrap: anywhere;
 }
 .tile-facts { margin-top: 4px; color: var(--mute); font-size: var(--t-tiny); line-height: 1.35; }
-.tile .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; margin-top: 5px; }
+.tile .meta { display: flex; min-height: 20px; flex-wrap: wrap; align-items: center; gap: 3px 7px; margin-top: 5px; }
 .tile .price { margin-left: auto; font-size: var(--t-small); text-align: right; white-space: normal; } /* "from" gets a line of its own where it has to */
 .tile .code { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin-top: 5px; color: var(--mute); font-size: var(--t-tiny); overflow-wrap: anywhere; }
 .tile .check { position: absolute; left: 8px; top: 8px; z-index: 1; min-height: 0; }
