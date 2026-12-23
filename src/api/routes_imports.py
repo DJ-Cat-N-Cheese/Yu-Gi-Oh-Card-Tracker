@@ -120,7 +120,8 @@ class OrderOut(BaseModel):
     unclear: List[str]  # shipping or fees that are printed but not readable for certain, or the currency of prices without a sign; enter them
     duplicate_of: Optional[str]  # this purchase is recorded already: the same number, or without one the same day, seller, copies and prices
     moments: Moments  # when it was ordered, paid, sent and arrived, as the source says it
-    new_dates: Dict[str, str]  # of these, what the recorded order does not know yet: ``POST /imports/{id}/dates`` adds them
+    duplicate_day: Optional[str]  # it was saved without its number and is only very likely the same: its day. Options `again`: it is another order
+    new_dates: Dict[str, str]  # of these, and its number (`reference`), what the recorded order does not know yet: ``POST /imports/{id}/dates`` adds them
 
 
 class RateUseOut(BaseModel):
@@ -190,6 +191,17 @@ class EarlierOut(BaseModel):
     at: str
 
 
+class PresentOut(BaseModel):
+    """Cards of an order that the collection has already: perhaps the same ones, and then only their price is missing."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    copies: int  # cards of the order that came
+    found: int
+    unpriced: int  # of ``found``, without a price
+    rows: int
+
+
 class PreviewOut(BaseModel):
     before: int  # cards in the collection
     after: int
@@ -221,6 +233,7 @@ class ImportOut(ImportHead):
     saves: SavesOut
     money: MoneyOut
     preview: PreviewOut
+    present: PresentOut
     new_storages: List[str]
     warnings: List[str]
     ignored_lines: List[str]  # lines of the document that are no articles
@@ -247,16 +260,21 @@ class ImportOut(ImportHead):
                 fx_day=listed and listed.day, rates=order.rates, missing_rates=order.missing_rates, shipping=text(order.shipping), fees=text(order.fees),
                 amounts=[AmountOut(kind=one.kind, amount=text(one.amount), date=one.date, note=one.note) for one in order.amounts],
                 stated_articles=text(order.stated_articles), stated_total=text(order.stated_total), adds_up=money.adds_up,
-                difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of, moments=order.moments, new_dates=plan.new_dates),
+                difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of, duplicate_day=plan.duplicate_day, moments=order.moments, new_dates=plan.new_dates),
             saves=SavesOut.model_validate(plan.saves),
             money=MoneyOut(currency=order.currency, articles=text(money.articles), extras=text(money.extras), others=text(money.others), total=text(money.total),
                            ordered_total=text(money.ordered_total), paid=text(money.total - money.refunded),
                            left_out=text(money.left_out), not_received=text(money.not_received), refunded=text(money.refunded),
                            rows_without_price=money.unknown_price_rows, rows_in_other_currencies=money.other_currency_rows),
             earlier=EarlierOut(id=view.earlier.id, saved=view.earlier.operation_id is not None, at=view.earlier.updated_at) if view.earlier else None,
-            preview=PreviewOut(before=plan.copies_before, after=plan.copies_after), new_storages=plan.new_storages,
+            preview=PreviewOut(before=plan.copies_before, after=plan.copies_after), present=PresentOut.model_validate(plan.present), new_storages=plan.new_storages,
             warnings=plan.warnings, ignored_lines=draft.ignored_lines, block_reason=plan.block_reason, operation_id=draft.operation_id, dated=draft.dated,
             replayed=replayed)
+
+
+class PlaceOut(BaseModel):
+    storage: Optional[str]
+    copies: int
 
 
 class NotReceivedOut(BaseModel):
@@ -337,6 +355,11 @@ class RowOut(BaseModel):
     scanned_at: Optional[str]
     purchase_date: Optional[str]
     comment: Optional[str]
+    there: Optional[int]  # what was said with ``there``; null: as ``mode`` of the import says
+    found: int  # of the copies that came, so many are in the collection already, in ``places``
+    unpriced: int  # of ``found``, without a price
+    places: List[PlaceOut]
+    added_copies: int  # saving puts so many into the collection
     before_quantity: Optional[int]
     after_quantity: Optional[int]
     was: Optional[OrderedOut]
@@ -366,6 +389,7 @@ class RowOut(BaseModel):
             target_storage=plan.storage, unit_amount=text(row.unit_amount), line_amount=text(row.line_amount),
             extras=text(plan.extras), cost=text(plan.cost), market_amount=text(row.market_amount, market_currency), currency=currency, market_currency=market_currency,
             priced_copies=row.priced, unit_rate=plan.rates.get("unit"), market_rate=plan.rates.get("market"),
+            there=row.there, found=plan.found, unpriced=plan.unpriced, places=[PlaceOut(storage=name, copies=count) for name, count in plan.places], added_copies=plan.added,
             before_quantity=plan.before, after_quantity=plan.after,
             was=row.was and OrderedOut(**row.was.model_dump(include={"replaced", "kind", "name", "language", "condition", "first_edition", "quantity"}),
                                        printing=row.was.printing, unit_amount=text(row.was.unit_amount)),

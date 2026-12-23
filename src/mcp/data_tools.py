@@ -31,7 +31,7 @@ def _filled(row: Dict[str, Any], *keep: str) -> Dict[str, Any]:
 
 
 def _draft(data: Dict[str, Any]) -> Dict[str, Any]:
-    keys = ("id", "revision", "base", "state", "source", "rows", "options", "order", "counts", "kinds", "saves", "money", "preview",
+    keys = ("id", "revision", "base", "state", "source", "rows", "options", "order", "counts", "kinds", "saves", "money", "preview", "present",
             "new_storages", "warnings", "ignored_lines", "block_reason", "operation_id")
     out = _filled({k: data.get(k) for k in keys})
     out["ignored_lines"], out["ignored_lines_total"] = (data.get("ignored_lines") or [])[:10], len(data.get("ignored_lines") or [])
@@ -105,7 +105,7 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         base: Annotated[str, Field(description="`base` of the draft the user saw")],
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """The order is recorded already, and this document knows more (`order.new_dates`): when it was paid, sent, arrived, or the tracking code.
+        """The order is recorded already, and this document knows more (`order.new_dates`): its number, when it was paid, sent, arrived, or the tracking code.
         Adds only that, no cards and no costs."""
         r = await call("POST", f"/imports/{seg(import_id)}/dates", json={"revision": revision, "base": base}, request_id=request_id)
         return changed(r, "Added dates to an order that was there", dates=r.data["dates"], entry_id=r.data["entry_id"])
@@ -186,7 +186,7 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
             "column_map {our field: column of the file}, preset, separator, discard_corrections"))] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Change where a draft goes, the details of the order, or how the columns of a CSV file are read."""
+        """Change where a draft goes (`present`: the cards of the order may be there already; ask, then mode prices_only), the details of the order, or how the columns of a CSV file are read."""
         body = given(options=options, order=order, csv=csv)
         r = await call("PATCH", f"/imports/{seg(import_id)}", json=body, params={"revision": revision}, request_id=request_id)
         return changed(r, f"Changed draft {import_id}", draft=_draft(r.data), undo=None)
@@ -197,7 +197,7 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         revision: REVISION,
         change: Annotated[Dict[str, Any], Field(description=(
             "sent: 'changed' or 'replaced' (the line was read rightly, but the seller sent this instead; quantity: of so many copies), note, printing {card_id, variant_id}, product_id or new_product, quantity, condition, language, first_edition, storage, unit_amount "
-            "(null: unknown), purchase_date, exclude (leave the line out), missing, not_sent, cancelled, refunded, reset (take back all corrections)"))],
+            "(null: unknown), purchase_date, exclude (leave the line out), not_sent, refunded, refunded_on, there (copies that the collection has already: they only get price and date, the rest is added), reset (take back all corrections)"))],
         rows: Annotated[Optional[List[int]], Field(description="Line ids")] = None,
         add: Annotated[bool, Field(description="`change` is a line of its own that came in addition: also `kind`, `name` of an accessory")] = False,
         filter: Annotated[Optional[Dict[str, Any]], Field(description="Instead of rows: q, status, kind, set, rarity, storage, noted, edited, left_out")] = None,

@@ -48923,6 +48923,9 @@
           "preview": {
             "$ref": "#/components/schemas/PreviewOut"
           },
+          "present": {
+            "$ref": "#/components/schemas/PresentOut"
+          },
           "new_storages": {
             "items": {
               "type": "string"
@@ -49011,6 +49014,7 @@
           "saves",
           "money",
           "preview",
+          "present",
           "new_storages",
           "warnings",
           "ignored_lines",
@@ -56503,6 +56507,17 @@
           "moments": {
             "$ref": "#/components/schemas/Moments"
           },
+          "duplicate_day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duplicate Day"
+          },
           "new_dates": {
             "additionalProperties": {
               "type": "string"
@@ -56533,6 +56548,7 @@
           "unclear",
           "duplicate_of",
           "moments",
+          "duplicate_day",
           "new_dates"
         ],
         "title": "OrderOut"
@@ -57515,6 +57531,31 @@
         ],
         "title": "PictureStored"
       },
+      "PlaceOut": {
+        "properties": {
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "storage",
+          "copies"
+        ],
+        "title": "PlaceOut"
+      },
       "Play": {
         "properties": {
           "action": {
@@ -58079,6 +58120,35 @@
           "new_prefix"
         ],
         "title": "PrefixRename"
+      },
+      "PresentOut": {
+        "properties": {
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "found": {
+            "type": "integer",
+            "title": "Found"
+          },
+          "unpriced": {
+            "type": "integer",
+            "title": "Unpriced"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "copies",
+          "found",
+          "unpriced",
+          "rows"
+        ],
+        "title": "PresentOut",
+        "description": "Cards of an order that the collection has already: perhaps the same ones, and then only their price is missing."
       },
       "PreviewOut": {
         "properties": {
@@ -65532,6 +65602,19 @@
             ],
             "title": "Cancelled"
           },
+          "there": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "There",
+            "description": "Of an order whose cards are partly in the collection already: so many copies of this row are there and only get price and date; the others are added. null: as `mode` says (add: none, prices_only: all)"
+          },
           "refunded": {
             "anyOf": [
               {
@@ -66275,6 +66358,36 @@
             ],
             "title": "Comment"
           },
+          "there": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "There"
+          },
+          "found": {
+            "type": "integer",
+            "title": "Found"
+          },
+          "unpriced": {
+            "type": "integer",
+            "title": "Unpriced"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/PlaceOut"
+            },
+            "type": "array",
+            "title": "Places"
+          },
+          "added_copies": {
+            "type": "integer",
+            "title": "Added Copies"
+          },
           "before_quantity": {
             "anyOf": [
               {
@@ -66381,6 +66494,11 @@
           "scanned_at",
           "purchase_date",
           "comment",
+          "there",
+          "found",
+          "unpriced",
+          "places",
+          "added_copies",
           "before_quantity",
           "after_quantity",
           "was",

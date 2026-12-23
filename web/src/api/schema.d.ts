@@ -13204,6 +13204,7 @@ export interface components {
             saves: components["schemas"]["SavesOut"];
             money: components["schemas"]["MoneyOut"];
             preview: components["schemas"]["PreviewOut"];
+            present: components["schemas"]["PresentOut"];
             /** New Storages */
             new_storages: string[];
             /** Warnings */
@@ -15991,6 +15992,8 @@ export interface components {
             /** Duplicate Of */
             duplicate_of: string | null;
             moments: components["schemas"]["Moments"];
+            /** Duplicate Day */
+            duplicate_day: string | null;
             /** New Dates */
             new_dates: {
                 [key: string]: string;
@@ -16342,6 +16345,13 @@ export interface components {
              */
             image_id: number;
         };
+        /** PlaceOut */
+        PlaceOut: {
+            /** Storage */
+            storage: string | null;
+            /** Copies */
+            copies: number;
+        };
         /**
          * Play
          * @description What the menu of a card does. Without a place the first free one is taken.
@@ -16530,6 +16540,20 @@ export interface components {
         PrefixRename: {
             /** New Prefix */
             new_prefix: string;
+        };
+        /**
+         * PresentOut
+         * @description Cards of an order that the collection has already: perhaps the same ones, and then only their price is missing.
+         */
+        PresentOut: {
+            /** Copies */
+            copies: number;
+            /** Found */
+            found: number;
+            /** Unpriced */
+            unpriced: number;
+            /** Rows */
+            rows: number;
         };
         /** PreviewOut */
         PreviewOut: {
@@ -19271,6 +19295,11 @@ export interface components {
             /** Cancelled */
             cancelled?: number | null;
             /**
+             * There
+             * @description Of an order whose cards are partly in the collection already: so many copies of this row are there and only get price and date; the others are added. null: as `mode` says (add: none, prices_only: all)
+             */
+            there?: number | null;
+            /**
              * Refunded
              * @description Money back for this row; null: none
              */
@@ -19480,6 +19509,16 @@ export interface components {
             purchase_date: string | null;
             /** Comment */
             comment: string | null;
+            /** There */
+            there: number | null;
+            /** Found */
+            found: number;
+            /** Unpriced */
+            unpriced: number;
+            /** Places */
+            places: components["schemas"]["PlaceOut"][];
+            /** Added Copies */
+            added_copies: number;
             /** Before Quantity */
             before_quantity: number | null;
             /** After Quantity */

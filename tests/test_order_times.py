@@ -6,6 +6,7 @@ import pytest
 
 from src.services import order_times
 from src.services.import_drafts.service import DraftChange, OptionsInput, RowChange
+from src.services.ledger.model import Transaction
 from src.services.ledger.service import ConflictError
 from src.services.order_times import Moments, days_in_transit, days_until_sent, news
 from tests.ledger_helpers import world  # noqa: F401
@@ -95,10 +96,32 @@ def test_an_order_saved_without_its_number_is_found_again(imports):  # noqa: F81
     imports.ledger.run("test", lambda draft: draft.remove("order_times", old) or {}, summary="")
     assert moments(imports, old).model_dump() == dict.fromkeys(ALL)  # nobody knows which day that was
     found = read(imports, ARRIVED).plan
-    assert found.duplicate_of == old and found.new_dates == ALL
+    assert found.duplicate_of == old and found.new_dates == {**ALL, "reference": "1900000001"}
+    cards, view = imports.store.load_collection("main.json"), read(imports, ARRIVED)
+    done = imports.add_dates(view.draft.id, revision=view.draft.revision, base=view.plan.base)[1]
+    entry = imports._entries().get(old)
+    assert entry.transaction.reference == "1900000001" and moments(imports, old).model_dump() == ALL
+    assert imports.store.load_collection("main.json").model_dump() == cards.model_dump() and len([t for t in imports.ledger.records("tx", Transaction).values() if t.type == "buy"]) == 1
+    assert read(imports, ARRIVED).plan.new_dates == {}  # from now on the number says it
+    imports.operations.undo(done.operation_id)
+    assert imports._entries().get(old).transaction.reference is None
     for other in (ARRIVED.replace("2 Test Dragon", "1 Test Dragon"), ARRIVED.replace("Turmspringer-Karten", "Somebody Else"),
                   ARRIVED.replace("03.11.2026 14:02", "01.11.2026 14:02").replace("04.11.2026 09:15", "05.11.2026 09:15")):
         assert read(imports, other).plan.duplicate_of is None
+
+
+def test_an_order_saved_without_its_number_and_an_unread_line_is_asked_about(imports):  # noqa: F811
+    """The older reader left one line of some orders open, so neither copies nor sum are the same."""
+    whole = read(imports, ARRIVED)
+    cards = [p.row for p in whole.plan.rows if p.row.kind == "card"]
+    assert len(whole.plan.rows) >= 2
+    short = read(imports, "\n".join(line for line in ARRIVED.replace("Purchase #1900000001\n", "").splitlines() if line.strip() != cards[-1].source_text.strip()))
+    assert len(short.plan.rows) == len(whole.plan.rows) - 1
+    old = save(imports, short).result["transaction_id"]
+    plan = read(imports, ARRIVED).plan
+    assert plan.duplicate_of == old and plan.duplicate_day and plan.new_dates["reference"] == "1900000001" and "already recorded" in plan.block_reason
+    draft = read(imports, ARRIVED).draft
+    assert imports.change(draft.id, DraftChange(options=OptionsInput(again=True))).plan.duplicate_of is None  # it is another order
 
 
 def test_a_day_corrected_at_the_order_counts_from_then_on(imports, service, api):  # noqa: F811
