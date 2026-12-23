@@ -251,7 +251,8 @@ def test_review_steps(app):
     for name in "abc":
         app.scanner.scan(shows(seen(name, reason="rarity", rarity=value(None))))
     review = f"{API}/review"
-    assert app.client.post(f"{review}/items/a/skip").json()["status"] == "skipped"
+    assert app.client.post(f"{review}/items/a/skip").json()["status"] == "pending"  # outdated: the card stays open
+    assert app.client.post(f"{review}/items/a/discard", json={"revision": now(app, "a")[0]["revision"]}).json()["status"] == "discarded"
     assert app.client.post(f"{review}/items/b/discard", json={"revision": now(app, "b")[0]["revision"]}).json()["status"] == "discarded"
     assert app.client.post(f"{review}/items/b/reopen").json()["status"] == "pending"
     assert app.client.get(f"{review}/groups").json()["groups"][0]["quantity"] == 2
@@ -260,7 +261,7 @@ def test_review_steps(app):
     assert app.client.post(f"{review}/batch", json={"action": "accept_confident"}).json()["changed"] == 0
     assert app.client.post(f"{review}/undo", json={}).json()["scope"] == "review"
     assert app.client.get(f"{review}/items?state=all").json()["by_question"] == {"rarity": 3}
-    assert app.client.delete(f"{review}/frames?completed=true").json() == {"deleted": 0}
+    assert app.client.delete(f"{review}/frames?completed=true").json() == {"deleted": 1}
     assert app.client.delete(f"{review}/frames").status_code == 422
 
 

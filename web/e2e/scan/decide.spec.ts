@@ -41,7 +41,7 @@ test("all open cards are answered one after the other without leaving the window
   const question = (await asks(page, "Which rarity is it?").boundingBox())!;
   expect(pictures.y + pictures.height).toBeLessThanOrEqual(question.y);
   await expect(choices(page).first().getByRole("button")).toBeInViewport({ ratio: 1 });
-  await expect(dialog(page).getByRole("button", { name: /^Skip/ })).toBeInViewport({ ratio: 1 });
+  await expect(dialog(page).getByRole("button", { name: /^Next card/ })).toBeInViewport({ ratio: 1 });
   await expectNoSidewaysScroll(page);
   await expectAccessible(page, ".dialog");
   if (isPhone(page)) await choices(page).first().click({ position: { x: 30, y: 30 } }); // the picture counts as well
@@ -157,17 +157,20 @@ test("a card scanned meanwhile does not change the window; an answer on another 
   await expect(dialog(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
 });
 
-test("Skip goes to the next open card, Discard of the last one closes the window", async ({ page }) => {
-  await emptySession(page, "Decide skip");
+test("Next card leaves this one open, Discard of the last one closes the window", async ({ page }) => {
+  await emptySession(page, "Decide next");
   await scanned(page, { number: 4, shows: "rarityUnclear" }, { number: 9, shows: "editionUnclear" });
   await page.goto("/scan");
   await look(page, 0);
   await expect(asks(page, "Which rarity is it?")).toBeVisible();
-  await dialog(page).getByRole("button", { name: /^Skip/ }).click();
+  await dialog(page).getByRole("button", { name: /^Next card/ }).click();
   await expect(asks(page, "Is it a 1st Edition?")).toBeVisible();
   await dialog(page).getByRole("button", { name: /^Discard/ }).click();
+  await expect(asks(page, "Which rarity is it?")).toBeVisible(); // it still waits
+  await expect(dialog(page).getByRole("button", { name: /^Next card/ })).toBeDisabled();
+  await dialog(page).getByRole("button", { name: /^Discard/ }).click();
   await expect(dialog(page)).toHaveCount(0);
-  expect(await items(page)).toMatchObject([{ state: "needs_review", skipped: true }]);
+  expect(await items(page)).toHaveLength(0);
 });
 
 test("Open in Review leads to this card, and back to the scan page", async ({ page }) => {

@@ -48,7 +48,6 @@ export function Component() {
   const reason = params.get("show");
   const source = params.get("from");
   const question: ListQuestion = {
-    state: params.has("skipped") ? "skipped" : "pending",
     reason: reason && Object.hasOwn(KINDS, reason) ? (reason as Asked) : undefined,
     source: source === "scan" || source === "import" ? source : undefined,
     text: useDeferredValue(text.trim()),
@@ -73,7 +72,7 @@ export function Component() {
   const which = list.isPlaceholderData || !list.data ? undefined : JSON.stringify(question);
   const every = useKeptOrder(waiting, which);
   const equal = groupsOf(every, groups);
-  const inGroups = params.has("groups") && question.state === "pending" && equal.size > 0;
+  const inGroups = params.has("groups") && equal.size > 0;
   const firsts = useKeptOrder([...equal.values()].map((group) => group[0]!), which);
   const items = inGroups ? firsts : every;
   const ids = items.map(({ id }) => id);
@@ -108,13 +107,13 @@ export function Component() {
   const deletePictures = useDeletePictures();
   const { undo, tip } = useUndoHere(session.data, "review", () => setAnswered(new Set())); // it may come back as it was
   const lookAtLatest = async () => {
-    const newest = (await client.fetchQuery(itemsQuery).catch(() => [])).findLast(({ state, skipped: later, frame_url: picture }) => state === "needs_review" && !later && picture);
+    const newest = (await client.fetchQuery(itemsQuery).catch(() => [])).findLast(({ state, frame_url: picture }) => state === "needs_review" && picture);
     if (!newest) return void say("No scanned card waits.");
     setText("");
-    put({ show: undefined, from: undefined, skipped: undefined, card: newest.id });
+    put({ show: undefined, from: undefined, card: newest.id });
   };
   const move = (by: number) => {
-    const to = current && ids[ids.indexOf(current.id) + by];
+    const to = current && ids[(ids.indexOf(current.id) + by + ids.length) % ids.length]; // after the last one the first
     if (to) put({ card: to }, true); // at once: the next key already belongs to that card
   };
   useKeys({ z: undo, j: () => move(1), k: () => move(-1), ArrowDown: () => move(1), ArrowUp: () => move(-1) });
@@ -129,7 +128,7 @@ export function Component() {
     );
   }
 
-  const { by_question: kinds, by_source: sources, pending, skipped } = list.data;
+  const { by_question: kinds, by_source: sources, pending } = list.data;
   const clear = every.filter(isClear);
   const chosen = every.filter(({ id }) => ticked?.has(id));
   const isFiltered = question.reason !== undefined || question.source !== undefined || question.text !== "";
@@ -137,12 +136,12 @@ export function Component() {
     setText("");
     put({ show: undefined, from: undefined });
   };
-  const nothingAtAll = pending === 0 && skipped === 0 && !isFiltered;
+  const nothingAtAll = pending === 0 && !isFiltered;
   const ready = session.data?.counts.ready ?? 0;
   return (
     <Page
       title="Review" bare
-      intro={question.state === "skipped" ? `${cardsOf(skipped)} skipped. They are not saved until you answer.` : pending > 0 && `${cardsOf(pending)} ${pending === 1 ? "needs" : "need"} a decision.`}
+      intro={pending > 0 && `${cardsOf(pending)} ${pending === 1 ? "needs" : "need"} a decision.`}
       actions={
         <div className="review-top">
           <Button look="quiet" disabled={!undo} onClick={undo} data-tip={tip}><Icon name="undo" />Undo <kbd>Z</kbd></Button>
@@ -166,28 +165,25 @@ export function Component() {
       {!nothingAtAll && (
         <div className="review-bar">
           <Chips label="Questions">
-            <Chip on={!isFiltered && !inGroups && question.state === "pending"} onChange={() => { showAll(); put({ show: undefined, from: undefined, skipped: undefined, groups: undefined }); }}>{`All ${question.state === "pending" && !question.text ? total : pending}`}</Chip>
+            <Chip on={!isFiltered && !inGroups} onChange={() => { showAll(); put({ show: undefined, from: undefined, groups: undefined }); }}>{`All ${question.text ? pending : total}`}</Chip>
             {(Object.keys(KINDS) as Asked[]).filter((kind) => kinds[kind] || question.reason === kind).map((kind) => (
               <Chip key={kind} on={question.reason === kind} onChange={(on) => put({ show: on ? kind : undefined })}>{`${KINDS[kind]} ${kinds[kind] ?? 0}`}</Chip>
             ))}
-            {(equal.size > 0 || inGroups) && question.state === "pending" && <Chip on={inGroups} icon="copies" onChange={(on) => { setTicked(undefined); put({ groups: on ? "1" : undefined, card: undefined }); }}>{`Equal cards ${equal.size}`}</Chip>}
+            {(equal.size > 0 || inGroups) && <Chip on={inGroups} icon="copies" onChange={(on) => { setTicked(undefined); put({ groups: on ? "1" : undefined, card: undefined }); }}>{`Equal cards ${equal.size}`}</Chip>}
             {(sources["import"] || question.source) && <Chip on={question.source === "import"} onChange={(on) => put({ from: on ? "import" : undefined })}>{`From an import ${sources["import"] ?? 0}`}</Chip>}
-            {(skipped > 0 || question.state === "skipped") && <Chip on={question.state === "skipped"} onChange={(on) => put({ skipped: on ? "1" : undefined })}>{`Skipped ${skipped}`}</Chip>}
           </Chips>
           {(hasSearch || text) && <SearchInput label="Search" value={text} onChange={setText} />}
         </div>
       )}
       {!current ? (
         isFiltered ? <Empty icon="search" title="No question matches" action={<Button onClick={showAll}>Clear filters</Button>} />
-          : question.state === "skipped" || skipped > 0 ? (
-            <Empty icon="check" title={question.state === "skipped" ? "No card is skipped" : "Only skipped cards are left"} action={<Button look="main" onClick={() => put({ skipped: question.state === "skipped" ? undefined : "1" })}>{question.state === "skipped" ? "Back to the questions" : `Answer ${cardsOf(skipped)}`}</Button>} />
-          ) : (
+          : (
             <Empty icon="check" title="Nothing to review" action={ready > 0 ? <ButtonLink look="main" to="/scan/session">Look at {cardsOf(ready)} and save</ButtonLink> : <ButtonLink look="main" to="/scan"><Icon name="camera" />Scan more</ButtonLink>} />
           )
       ) : (
         <div className={ticked ? "review review--selecting" : "review"}>
           <section className="review-list" aria-labelledby="review-waiting">
-            <h2 id="review-waiting" data-tip="Arrow keys: next and last">{question.state === "skipped" ? "Skipped" : "Waiting"}</h2>
+            <h2 id="review-waiting" data-tip="Arrow keys: next and last">Waiting</h2>
             {ticked && <Button look="quiet" small onClick={() => setTicked(new Set(ids))}>Select all {items.length}</Button>}
             <VirtualList
               id="review" label="Waiting cards" count={items.length}
@@ -218,6 +214,7 @@ export function Component() {
             isAnswered={({ id, revision }) => answered.has(`${id} ${revision}`)}
             edition={edition}
             onDone={leave}
+            onNext={ids.length > 1 ? () => move(1) : undefined}
             onDiscard={(gone, again) => {
               scanAgain.current = again === true;
               discard.run(gone);

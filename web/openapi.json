@@ -21640,7 +21640,7 @@
           "review"
         ],
         "summary": "List Review Items",
-        "description": "Oldest first, with the number of cards per question and source.",
+        "description": "Oldest first, with the number of cards per question and source. No card is `skipped` any more; those that were are `pending`.",
         "operationId": "list_review_items_api_v1_review_items_get",
         "security": [
           {
@@ -22120,8 +22120,9 @@
           "review"
         ],
         "summary": "Skip Review Item",
-        "description": "Later. The card is not saved until it is answered.",
+        "description": "Outdated: does nothing any more. The card stays open, and is not saved until it is answered.",
         "operationId": "skip_review_item_api_v1_review_items__item_id__skip_post",
+        "deprecated": true,
         "security": [
           {
             "HTTPBearer": []
@@ -22286,7 +22287,7 @@
           "review"
         ],
         "summary": "Reopen Review Item",
-        "description": "Ask about a skipped or discarded card again.",
+        "description": "Ask about a discarded card again.",
         "operationId": "reopen_review_item_api_v1_review_items__item_id__reopen_post",
         "security": [
           {
@@ -22521,7 +22522,7 @@
           "review"
         ],
         "summary": "Undo Review",
-        "description": "Take back an answer, a skip or a discard; with an `id` any step, as `/scan/session/undo` does.",
+        "description": "Take back an answer or a discard; with an `id` any step, as `/scan/session/undo` does.",
         "operationId": "undo_review_api_v1_review_undo_post",
         "security": [
           {
@@ -48397,7 +48398,7 @@
               }
             ],
             "title": "Scans To Check",
-            "description": "Cards of Review without an answer, scanned and imported, without the skipped ones"
+            "description": "Cards of Review without an answer, scanned and imported"
           },
           "openings": {
             "anyOf": [
@@ -64298,7 +64299,8 @@
           },
           "skipped": {
             "type": "boolean",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always false"
           },
           "frame_url": {
             "anyOf": [
@@ -64944,7 +64946,8 @@
           },
           "skipped": {
             "type": "boolean",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always false"
           },
           "frame_url": {
             "anyOf": [
@@ -65179,7 +65182,8 @@
           },
           "skipped": {
             "type": "integer",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always 0: a card that was skipped waits like the others"
           },
           "by_question": {
             "additionalProperties": {
@@ -67488,11 +67492,12 @@
           "needs_review": {
             "type": "integer",
             "title": "Needs Review",
-            "description": "Open questions, without the skipped ones"
+            "description": "Open questions"
           },
           "skipped": {
             "type": "integer",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always 0: a card that was skipped waits like the others"
           },
           "ready": {
             "type": "integer",
@@ -68188,7 +68193,8 @@
           },
           "skipped": {
             "type": "boolean",
-            "title": "Skipped"
+            "title": "Skipped",
+            "description": "Outdated, always false"
           },
           "frame_url": {
             "anyOf": [

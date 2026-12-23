@@ -84,7 +84,7 @@ Found by comparing the old pages with this app once more. The lines below may sa
 | 9 Inline validation | "Enter a name" at the field | "Enter an amount, for example 12.50" | `e2e/cards/collection.spec.ts` "several", `e2e/card/card.spec.ts` "an own price" |
 | 10 Forgiving format | Search: codes without hyphen, small typing errors | Price "12,50" and "12.50" | `query.test.ts`, `e2e/card/card.spec.ts` "an own price" |
 | 11 Reversibility | One Undo for everything moved or removed, no question before | Undo for number, edit, scan | `e2e/cards/collection.spec.ts` "several", `e2e/card/card.spec.ts` |
-| 12 Direct manipulation | Tick several and act; nothing to drag here | Zoom by pinch and buttons, arrows between pictures | by eye; pinching not tested |
+| 12 Direct manipulation | Tick several and act; nothing to drag here | A press, the wheel or two fingers zoom (`PictureWindow`), arrows between pictures | `e2e/scan/zoom.spec.ts` |
 | 13 Spatial continuity | The place in the list is kept when coming back | Tab and printing stand in the address | `components.spec.ts`, `e2e/app/cards.spec.ts` |
 | 14 Haptic feedback | Does not apply: nothing is recognised or dropped here | Does not apply | - |
 | 15 Empty state | No cards, no match, loading failed: each with its next step | "You have no copy of this card." | `e2e/app/cards.spec.ts` "a failure says so" |

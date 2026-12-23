@@ -5,6 +5,7 @@ import type { Library } from "../../data/library";
 import type { CardScan, ExactPrinting, Picture } from "../../data/query/pictures";
 import { Flag } from "../../ui/Flag";
 import { Icon } from "../../ui/Icon";
+import type { LargeImage } from "../../ui/PictureWindow";
 import { RarityStamp } from "../../ui/Rarity";
 import { departed, departedOn, pictureId, POOR, scanDate, scanDay, scanPicture } from "./pictures";
 
@@ -16,14 +17,18 @@ function altOf(picture: Picture, name: string): string {
   return picture.kind === "real" ? `${name}, picture of ${picture.printing.set_code}` : name;
 }
 
-/** The large picture. If it is not there yet the small one stands in, and without any the name. */
-export function BigPicture({ picture, name, onOpen }: { picture: Picture; name: string; onOpen?: () => void }) {
+const NAMES = { catalog: "Catalog", real: "Real picture", scan: "Your card" } as const;
+/** The same for the window that shows a picture as large as it can. */
+export const largeOf = (picture: Picture, name: string): LargeImage =>
+  ({ name: NAMES[picture.kind], alt: altOf(picture, name), address: sourceOf(picture, "full"), small: sourceOf(picture, "small") });
+
+/** The large picture; a press shows it over the whole window. If it is not there yet the small one stands in, and without any the name. */
+export function BigPicture({ picture, name, onOpen }: { picture: Picture; name: string; onOpen: () => void }) {
   const [failed, setFailed] = useState(0);
   const address = [sourceOf(picture, "full"), sourceOf(picture, "small")][failed];
   const inside = address
     ? <img key={address} src={address} alt={altOf(picture, name)} draggable={false} style={{ backgroundImage: `url("${sourceOf(picture, "small")}")` }} onError={() => setFailed(failed + 1)} />
     : <span className="card-gallery-none">{name}</span>;
-  if (!onOpen) return <span className="card-gallery-big">{inside}</span>;
   return <button type="button" className="card-gallery-big grown" aria-label={`Enlarge: ${altOf(picture, name)}`} onClick={onOpen}>{inside}</button>;
 }
 

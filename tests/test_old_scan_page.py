@@ -74,8 +74,8 @@ def test_cards_and_questions_of_the_old_pages_are_there_once(tmp_path, monkeypat
     first = start(tmp_path)["before"]
     assert cards(first["scans"]) == [("Iron Dragon 10", "DS20-EN010", "Secret Rare")] * 2 + [("Lunar Dragon 11", "DS21-EN011", "Starlight Rare")]
     questions = {item["name"]: item for item in first["open"]["items"]}
-    assert len(questions) == first["open"]["total"] == 5, list(questions)
-    assert [item["name"] for item in first["skipped"]["items"]] == ["Frozen Dragon 6"]
+    assert len(questions) == first["open"]["total"] == 6, list(questions)
+    assert "Frozen Dragon 6" in questions and not first["skipped"]["items"]  # skipped there: it waits like the others
     assert "Gilded Dragon 7" not in questions  # discarded there
 
     # A question about a row whose rarity was no rarity, and a scanned card without one: both are asked, nothing is guessed.
@@ -89,7 +89,7 @@ def test_cards_and_questions_of_the_old_pages_are_there_once(tmp_path, monkeypat
     assert len(second["pictures"]) == 1
     assert second["refused"] == 422
     assert (second["answered"]["rarity"], second["answered"]["set_code"]) == ("Secret Rare", "DS14-EN004")
-    assert second["after"]["open"]["total"] == 4 and len(second["after"]["scans"]["items"]) == 4
+    assert second["after"]["open"]["total"] == 5 and len(second["after"]["scans"]["items"]) == 4
 
     for name, place in (("review_queue.json", data), ("scans_temp.json", data / "scans")):
         assert (place / name).read_bytes() == (OLD / name).read_bytes()  # for the way back

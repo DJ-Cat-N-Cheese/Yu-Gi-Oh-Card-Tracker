@@ -10,7 +10,8 @@ import { type CardPictures, type CardScan, type ExactPrinting, gallery, openingP
 import { Button, IconButton } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
-import { BigPicture, PrintingWords, Strip } from "./PictureParts";
+import { PictureWindow } from "../../ui/PictureWindow";
+import { BigPicture, largeOf, PrintingWords, Strip } from "./PictureParts";
 import { departedOn, pictureId, POOR, scanDate, stackOfScan, useCardPictures } from "./pictures";
 import { ScanViewer } from "./ScanViewer";
 
@@ -63,6 +64,7 @@ function Pictures({ library, card, file, chosen, onPrinting, beside, answer }: G
   const [picked, setPicked] = useState<string>();
   const [artwork, setArtwork] = useState<number>();
   const [large, setLarge] = useState(false);
+  const [near, setNear] = useState(false);
   const opening = openingPicture(pictures, chosen);
   const active: Picture = artwork !== undefined
     ? { ...catalogPicture(pictures, artwork) }
@@ -77,7 +79,7 @@ function Pictures({ library, card, file, chosen, onPrinting, beside, answer }: G
   return (
     <div className="card-gallery">
       <figure>
-        <BigPicture key={pictureId(active)} picture={active} name={name} onOpen={() => setLarge(true)} />
+        <BigPicture key={pictureId(active)} picture={active} name={name} onOpen={() => setNear(true)} />
         <div className="card-gallery-beside">
           {beside}
           <figcaption>
@@ -107,6 +109,12 @@ function Pictures({ library, card, file, chosen, onPrinting, beside, answer }: G
           if (printing === undefined || !chosen) setArtwork(image);
           else onPrinting(printing);
         }}
+      />
+      <PictureWindow
+        title={name}
+        pictures={[active, ...(scan ? shown.filter(({ kind }) => kind === "catalog").slice(0, 1) : [])].map((one) => largeOf(one, name))}
+        at={near ? 0 : undefined}
+        onClose={() => setNear(false)}
       />
       <ScanViewer
         open={large}

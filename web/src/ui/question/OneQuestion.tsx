@@ -9,11 +9,11 @@ import { onCard } from "../../data/setCodes";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { rarityOf, sessionQuery } from "../../data/scan";
 import { Button } from "../Button";
-import { Dialog } from "../Dialog";
 import { CheckBox } from "../Field";
 import { Fold } from "../Fold";
 import { Icon } from "../Icon";
 import { NotSavedNote } from "../NotSavedNote";
+import { type LargeImage, PictureButton, PictureWindow } from "../PictureWindow";
 import { RarityStamp } from "../Rarity";
 import { useKeys } from "../useKeys";
 import { Link } from "../Link";
@@ -21,11 +21,11 @@ import { type Answer, asksEdition, type Details, type Field, isOnly, isPrintingC
 import { ByHand } from "./ByHand";
 import { CardPictures } from "./CardPictures";
 import { CloseUps } from "./CloseUp";
-import { type Given, groupsQuery, printingsQuery, useAnswer, useOneMoreCopy, useSkip } from "./data";
+import { type Given, groupsQuery, printingsQuery, useAnswer, useOneMoreCopy } from "./data";
 import { MissingArtwork } from "./MissingArtwork";
 import { Traits } from "./Traits";
 import type { EditionForAll } from "./useQuestion";
-import { Zoom } from "./Zoom";
+import { picturesOf, type Scanned } from "./pictures";
 
 const FIRST = 6;
 const UNREAD_FIRST = 12; // no code was read, so the order says little
@@ -57,7 +57,8 @@ export interface OneQuestionProps {
   edition: EditionForAll;
   onDone: (ids: string[], given?: Given) => void;
   /** Without it `onDone` is called. */
-  onSkipped?: ((ids: string[]) => void) | undefined;
+  /** To the next open card; this one stays open. */
+  onNext?: (() => void) | undefined;
   /** `again`: to be scanned once more. */
   onDiscard: (items: readonly Question[], again?: boolean) => void;
   discarding: boolean;
@@ -65,7 +66,7 @@ export interface OneQuestionProps {
 }
 
 /** One card, its own picture beside what it could be. One press answers it; what else is open is asked, never guessed. */
-export function OneQuestion({ details, members, isAnswered, edition, onDone, onSkipped = onDone, onDiscard, discarding, inWindow }: OneQuestionProps) {
+export function OneQuestion({ details, members, isAnswered, edition, onDone, onNext, onDiscard, discarding, inWindow }: OneQuestionProps) {
   const { library: open } = useOpenLibrary();
   const library = inWindow ? inWindow.library : open;
   const { data: session } = useQuery(sessionQuery);
@@ -78,10 +79,10 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onS
   const together = ticked || members !== undefined;
   const [byHand, setByHand] = useState(false);
   const [pointed, setPointed] = useState<number>();
+  const [looked, setLooked] = useState<number>(); // the picture of a choice, large
   const heading = useRef<HTMLHeadingElement>(null);
   const answer = useAnswer(onDone, (error) => setFollow((now) => neededBy(error) ?? now), inWindow !== undefined);
   const oneMore = useOneMoreCopy(onDone, inWindow !== undefined);
-  const skip = useSkip(onSkipped);
   const { suggested, pictured } = details;
   const every = useQuery({ ...printingsQuery(details.card_id ?? 0), enabled: details.card_id !== null });
   const more = (every.data ?? []).filter(({ id }) => !details.choices.some((one) => one.id === id));
@@ -111,11 +112,10 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onS
   };
   const choose = (printing: Printing, image?: number) => send(printingAnswer(printing, choices, image), printing);
 
-  const skipped = details.status === "skipped";
   // Whether it counts at all comes first: an answer about the printing must not add a card by the way.
   const asksCopy = details.question === "possible_copy" && !follow;
   const part = asksCopy ? undefined : follow?.part ?? (isOnly(details, "edition") ? "edition" : isOnly(details, "language") ? "language" : undefined);
-  const forAll = edition.open && !edition.mixed && !together && !details.from_import && !skipped;
+  const forAll = edition.open && !edition.mixed && !together && !details.from_import;
   const sayMore = (word: Said, all_ = false) => send(chosen?.what ?? {}, chosen?.printing, { ...said, ...word }, all_);
   // A word is enough: these answers have buttons of their own instead of pictures.
   const words: { label: string; best?: boolean; run: () => void }[] = asksCopy
@@ -146,7 +146,6 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onS
     : artworks.length > 0 ? artworks.map((image) => () => choose(chosen!.printing!, image))
       : shown.map((printing) => () => choose(printing));
   useKeys({
-    s: skipped || members ? undefined : () => skip.run(details),
     Escape: inWindow ? undefined : back, // there it closes the window
     Enter: inPlace || answer.busy || oneMore.busy ? undefined : accept,
     Delete: discarding ? undefined : () => onDiscard(members ?? [details]),
@@ -188,13 +187,17 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onS
       )}
     </>
   );
+  // In the window a row has a small picture only, and the large one stands above them.
+  const isLargeChoice = !inWindow || details.question === "artwork";
+  const comparedWith = picturesOf(details, pictured, looked ?? null);
   const answers = (
     <>
+      <PictureWindow title={details.name ?? "What it could be"} pictures={comparedWith} at={looked === undefined ? undefined : comparedWith.length - 1} onClose={() => setLooked(undefined)} />
       {inPlace ? <div className="review-words">{hand}</div> : pictures ? (
         <ul className={artworks.length > 0 || details.question === "artwork" ? "review-choices review-choices--large" : "review-choices"} aria-label="What it could be">
           {artworks.length > 0 ? artworks.map((image, index) => (
             <li key={image} {...pointing(image)}>
-              <img src={cardPicture(image)} alt="" /><b>Artwork {index + 1}</b>
+              <PictureButton name={`Artwork ${index + 1}`} onOpen={() => setLooked(image)}><img src={cardPicture(image)} alt="" /></PictureButton><b>Artwork {index + 1}</b>
               <Button small busy={answer.busy} onClick={() => choose(chosen!.printing!, image)}>This one <span className="sr">Artwork {index + 1}</span>{index < 9 && <kbd>{index + 1}</kbd>}</Button>
             </li>
           )) : shown.map((one, index) => {
@@ -204,7 +207,7 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onS
             const name = inWindow && details.question !== "artwork" ? one.rarity : nameOf({ ...one, set_code: one.code }, choices.map((each) => ({ ...each, set_code: each.code })));
             return (
               <li key={one.id} className={one.id === printing?.id ? "review-chosen" : ""} {...pointing(image)}>
-                {image === null ? <span className="review-none"><Icon name="cards" /></span> : <img src={cardPicture(image)} alt="" />}
+                {image === null ? <span className="review-none"><Icon name="cards" /></span> : isLargeChoice ? <PictureButton name={`${name}, ${one.code}`} onOpen={() => setLooked(image)}><img src={cardPicture(image)} alt="" /></PictureButton> : <img src={cardPicture(image)} alt="" />}
                 <b>{name}</b>
                 <span className="review-printing">{one.code} {rarity && <RarityStamp rarity={rarity} />}</span>
                 {one.source === "region" && <small>Known from another language</small>}
@@ -226,12 +229,12 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onS
     <>
       {!(follow && neededBy(answer.problem?.error)) && <NotSavedNote change={answer} />}
       <NotSavedNote change={oneMore} />
-      <NotSavedNote change={skip} />
     </>
   );
   const leave = (
     <>
-      {!skipped && !members && <Button busy={skip.busy} onClick={() => skip.run(details)}>Skip <kbd>S</kbd></Button>}
+      {/* Always there, so that "Discard" does not move when another card comes. */}
+      <Button disabled={!onNext} onClick={onNext}>Next card{!inWindow && <> <kbd>↓</kbd></>}</Button>
       <Button look="danger" busy={discarding} onClick={() => onDiscard(members ?? [details])}>{members ? `Discard all ${members.length}` : "Discard"} <kbd>Del</kbd></Button>
     </>
   );
@@ -271,8 +274,8 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onS
       {traits}
       {equalCards}
       <div className="review-compare">
-        <OwnPicture details={details}>{closeUp && <CloseUps details={details} part={closeUp} library={library} />}</OwnPicture>
-        {pictured && <Picture address={pictured.card_url ?? pictured.frame_url} name="Scanned before" />}
+        <OwnPicture details={details} before={pictured} image={chosen?.printing?.image_id ?? details.image_id ?? first?.image_id ?? null}>{closeUp && <CloseUps details={details} part={closeUp} library={library} />}</OwnPicture>
+        {pictured && <Picture picture={picturesOf(details, pictured, null).find(({ name }) => name === "Scanned before")} name="Scanned before" />}
         {answers}
       </div>
       {notes}
@@ -307,22 +310,30 @@ function languagesFirst(library: Library | undefined, first: (string | null | un
   return [...new Set([...first.flatMap((wanted) => all.find(({ id }) => id === wanted) ?? []), ...all])];
 }
 
-export function OwnPicture({ details, children }: { details: Details; children?: ReactNode }) {
+/** `image`: the one of the catalog to compare with, large. */
+export function OwnPicture({ details, before, image = details.image_id, children }: { details: Details; before?: Scanned | null | undefined; image?: number | null; children?: ReactNode }) {
   const [large, setLarge] = useState(false);
   const address = details.card_url ?? details.frame_url;
   if (!address) return <div className="review-own"><span className="review-none"><Icon name="camera" /></span><span>No picture of this card</span></div>;
   return (
     <div className="review-own">
-      <img src={address} alt="Your card, as it was scanned" />
-      <span>Your card <Button look="quiet" small aria-haspopup="dialog" onClick={() => setLarge(true)}>Zoom</Button></span>
+      <PictureButton name="Your card" onOpen={() => setLarge(true)}><img src={address} alt="Your card, as it was scanned" /></PictureButton>
+      <span>Your card</span>
       {children}
-      <Dialog open={large} onClose={() => setLarge(false)} title={details.name ?? "Your card"} wide><Zoom address={address} /></Dialog>
+      <PictureWindow title={details.name ?? "Your card"} pictures={picturesOf(details, before, image)} at={large ? 0 : undefined} onClose={() => setLarge(false)} />
     </div>
   );
 }
 
-function Picture({ address, name }: { address: string | null; name: string }) {
-  return <div className="review-own">{address ? <img src={address} alt={name} /> : <span className="review-none"><Icon name="cards" /></span>}<span>{name}</span></div>;
+function Picture({ picture, name }: { picture: LargeImage | undefined; name: string }) {
+  const [large, setLarge] = useState(false);
+  return (
+    <div className="review-own">
+      {picture ? <PictureButton name={name} onOpen={() => setLarge(true)}><img src={picture.small ?? picture.address} alt={picture.alt} /></PictureButton> : <span className="review-none"><Icon name="cards" /></span>}
+      <span>{name}</span>
+      {picture && <PictureWindow title={name} pictures={[picture]} at={large ? 0 : undefined} onClose={() => setLarge(false)} />}
+    </div>
+  );
 }
 
 function Recognized({ details }: { details: Details }) {
@@ -340,9 +351,9 @@ function Recognized({ details }: { details: Details }) {
         {details.note && <div><dt>Note</dt><dd>{details.note}</dd></div>}
       </dl>
       <div className="review-pictures">
-        {details.frame_url && <Picture address={details.frame_url} name="Camera picture" />}
-        {details.card_url && <Picture address={details.card_url} name="Straightened" />}
-        {details.image_id !== null && <Picture address={cardPicture(details.image_id)} name="Catalog picture" />}
+        {details.frame_url && <Picture picture={{ name: "Camera picture", alt: "The camera picture", address: details.frame_url, otherShape: true }} name="Camera picture" />}
+        {details.card_url && <Picture picture={{ name: "Straightened", alt: "Your card, straightened", address: details.card_url }} name="Straightened" />}
+        {details.image_id !== null && <Picture picture={picturesOf(details, null, details.image_id).at(-1)} name="Catalog picture" />}
       </div>
     </div>
   );

@@ -658,7 +658,7 @@ test("a ready card can be compared with its scan", async ({ page }) => {
   await expect(dialog.getByRole("img", { name: "The card in the catalog" })).toBeVisible();
   await expectAccessible(page, ".dialog");
   await dialog.getByRole("button", { name: "Your card, large" }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(2);
+  await expect(page.locator(".dialog--picture")).toBeVisible();
 });
 
 test("two pages save the same cards: once, and the slower one is told", async ({ page }) => {

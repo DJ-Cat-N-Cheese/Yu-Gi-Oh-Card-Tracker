@@ -176,7 +176,7 @@ async def clear_session() -> m.ScanCleared:
     def work() -> m.ScanCleared:
         removed, undo_id = scanning.scan_session.clear()
         counts = scanning.scan_session.counts()
-        return m.ScanCleared(removed=removed, in_review=counts["needs_review"] + counts["skipped"], undo_id=undo_id)
+        return m.ScanCleared(removed=removed, in_review=counts["needs_review"], undo_id=undo_id)
 
     return await _io_bound(work)
 
@@ -234,7 +234,7 @@ async def save_session(request: m.ScanSaveRequest) -> m.ScanSaved:
         except Exception as error:
             raise saving_error(error) from error
         counts = session.counts()
-        return m.ScanSaved(**done.result, operation_id=done.operation_id, in_review=counts["needs_review"] + counts["skipped"],
+        return m.ScanSaved(**done.result, operation_id=done.operation_id, in_review=counts["needs_review"],
                        warnings=list(done.warnings))
 
     saved = await _io_bound(work)

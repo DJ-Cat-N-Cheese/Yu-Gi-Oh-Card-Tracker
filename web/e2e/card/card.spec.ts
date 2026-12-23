@@ -369,10 +369,13 @@ test("on a phone name, printing and price are there without scrolling, and compa
   await expect(page.locator(".card-gallery-price")).toContainText(first.set_code);
   await page.locator(`.card-gallery-strip button:has(img[src*="${scan}"])`).click();
   await page.getByRole("button", { name: "Enlarge" }).last().click();
-  for (const picture of await page.locator(".card-viewer-two .card-zoom-window").all()) expect((await picture.boundingBox())!.width).toBeGreaterThan(page.viewportSize()!.width * 0.42);
-  await expect(page.getByRole("button", { name: "Larger" })).toHaveCount(1);
-  await page.getByRole("button", { name: "Larger" }).click();
-  await expect(page.locator(".card-viewer-two .card-zoom-window > div").last()).toHaveAttribute("style", /150%/);
+  const pictures = page.locator(".card-viewer-two .card-gallery-big");
+  await expect(pictures).toHaveCount(2);
+  for (const picture of await pictures.all()) expect((await picture.boundingBox())!.width).toBeGreaterThan(page.viewportSize()!.width * 0.42);
+  await pictures.last().click();
+  const near = page.locator(".dialog--picture");
+  await expect(near.getByRole("radio", { name: "Catalog" })).toBeChecked();
+  await expect(near.getByRole("radio", { name: "Your card" })).toBeVisible();
   await expectAccessible(page, "[role=dialog]");
 });
 

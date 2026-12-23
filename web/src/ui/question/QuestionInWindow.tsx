@@ -23,13 +23,14 @@ interface QuestionInWindowProps {
   /** Whether this card still waits, for "The same answer for all". */
   isOpen: (id: string) => boolean;
   onAnswered: (given: Given | undefined) => void;
-  onSkipped: () => void;
+  /** To the next open card; this one stays open. Undefined: it is the only one. */
+  onNext: (() => void) | undefined;
   /** `again`: to be scanned once more. */
   onDiscarded: (again: boolean) => void;
 }
 
 /** The question about one card in the window over the scanned cards: the same answers as in Review. */
-export function QuestionInWindow({ item, library, isOpen, onAnswered, onSkipped, onDiscarded }: QuestionInWindowProps) {
+export function QuestionInWindow({ item, library, isOpen, onAnswered, onNext, onDiscarded }: QuestionInWindowProps) {
   const { data: session } = useQuery(sessionQuery);
   const { edition, change } = useEditions(session);
   const again = useRef(false);
@@ -46,7 +47,7 @@ export function QuestionInWindow({ item, library, isOpen, onAnswered, onSkipped,
       setAnswered(item.revision);
       onAnswered(given);
     },
-    onSkipped,
+    onNext,
     onDiscard: (_: unknown, scanAgain?: boolean) => {
       again.current = scanAgain === true;
       discard.run([item]);

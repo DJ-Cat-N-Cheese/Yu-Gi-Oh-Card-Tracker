@@ -89,8 +89,6 @@
 .scan-compare figure { display: grid; justify-items: center; gap: 6px; flex: 0 1 190px; min-width: 0; margin: 0; font-size: var(--t-small); }
 .scan-compare img, .scan-compare .scan-no-picture { display: block; width: 100%; aspect-ratio: 59/86; border-radius: var(--r-card); object-fit: contain; }
 .scan-no-picture, .scan-compare .scan-no-picture { display: grid; place-items: center; background: var(--up2); color: var(--mute); }
-.scan-compare button { padding: 0; border: 0; background: none; cursor: zoom-in; }
-.scan-large { display: block; max-width: 100%; max-height: 74dvh; margin: auto; }
 .scan-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); }
 .scan-position { min-width: 0; margin: 0; padding: 0; border: 0; }
 .scan-position legend { margin-bottom: 6px; padding: 0; color: var(--ink); font-size: var(--t-ui); font-weight: 560; }

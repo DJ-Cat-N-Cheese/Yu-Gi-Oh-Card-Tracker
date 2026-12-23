@@ -1,5 +1,5 @@
 /* One question about a scanned card, on the page Review and in the window over the scanned cards. */
-.review-actions, .review-words, .review-zooms { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.review-actions, .review-words { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .review-asks { font-size: var(--t-bar); }
 
 .review-traits { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
@@ -13,14 +13,15 @@
 .review-own { display: grid; justify-items: center; gap: 6px; width: 290px; max-width: 100%; font-size: var(--t-ui); }
 .review-own img, .review-own .review-none { width: 100%; max-height: 430px; border-radius: 12px; object-fit: contain; }
 /* Their room is there before they are: nothing below moves when they come. */
-.review-own > img { aspect-ratio: 268/391; }
+.review-own > .picture-open img { aspect-ratio: 268/391; }
 .review-none { display: grid; place-items: center; aspect-ratio: 59/86; border-radius: var(--r-card); background: var(--up); color: var(--mute); }
-.review-own .btn { color: var(--act); }
 .review-choices { flex: 1 1 340px; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px; min-width: 0; margin: 0; padding: 0; list-style: none; }
-/* The whole choice is the button: a press on the picture counts too. */
+/* The whole choice is the button, except a picture that can be looked at large. */
 .review-choices .btn::after { content: ""; position: absolute; inset: 0; }
 /* A pressed button that moves would let go of the picture. */
 .review-choices .btn:active { transform: none; }
+/* Over the button that takes the choice. */
+.review-choices .picture-open { z-index: 1; }
 .review-choices li { position: relative; display: grid; align-content: start; gap: 5px; min-width: 0; font-size: var(--t-small); }
 .review-choices :is(img, .review-none) { width: 100%; aspect-ratio: 59/86; border-radius: var(--r-card); object-fit: cover; box-shadow: var(--shadow-card); }
 .review-choices b { color: var(--ink); font-size: var(--t-ui); overflow-wrap: anywhere; }
@@ -42,10 +43,6 @@
 .review-how dd { margin: 0; color: var(--ink); text-align: right; overflow-wrap: anywhere; }
 .review-pictures { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; }
 .review-pictures > .review-own { width: 150px; font-size: var(--t-small); }
-.review-zoom > div { max-height: 66dvh; overflow: auto; border-radius: 12px; background: var(--bg); text-align: center; }
-.review-zoom img { display: block; max-width: none; margin: auto; }
-.review-zooms { justify-content: center; margin-top: 12px; }
-.review-zooms [aria-pressed="true"] { background: var(--tint); color: var(--act); }
 
 @media (max-width: 1099px) {
   .review-own { width: 220px; }
@@ -80,7 +77,6 @@
 .review-look figure { display: grid; justify-items: center; gap: 6px; min-width: 0; margin: 0; font-size: var(--t-small); }
 .review-look figure img { display: block; width: 100%; aspect-ratio: 59/86; border-radius: var(--r-card); object-fit: contain; }
 .review-look figure .review-none { width: 100%; background: var(--up2); }
-.review-look button { width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
 .review-look > .review-close { align-self: center; }
 .review-look .review-close img { position: absolute; max-width: none; }
 .review-window .review-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }

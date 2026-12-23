@@ -384,12 +384,11 @@ def test_one_answer_for_several_is_all_or_none(scanner):
     assert len(scanner.desk.resolve(["a", "b"], Answer(rarity="Common", image_id=1))) == 2
 
 
-def test_skip_discard_and_open_again(scanner):
+def test_discard_and_open_again_and_the_old_skip_changes_nothing(scanner):
     ask(scanner)
-    scanner.desk.skip("a")
-    assert scanner.session.counts()["skipped"] == 1 and not scanner.desk.items("pending")
-    scanner.session.clear()
-    scanner.desk.reopen("a")
+    before = scanner.session.item("a")
+    assert scanner.desk.skip("a") == before == scanner.session.item("a")
+    assert scanner.session.counts()["skipped"] == 0 and [i.id for i in scanner.desk.items("pending")] == ["a"]
     scanner.desk.discard(["a"])
     assert [i.id for i in scanner.desk.items("discarded")] == ["a"]
     scanner.desk.reopen("a")
@@ -408,10 +407,9 @@ def test_search_counts_and_groups(scanner):
     assert ([item["id"] for item in first["items"]], first["rarities"]) == (["a", "b"], ["Common", "Ultra Rare"])
 
 
-def test_pictures_of_skipped_questions_stay(scanner):
+def test_pictures_of_open_questions_stay(scanner):
     ask(scanner, "a")
     ask(scanner, "b")
-    scanner.desk.skip("a")
     scanner.desk.discard(["b"])
     assert scanner.session.delete_finished_pictures() == 1
     assert scanner.session.frame("a") and not scanner.session.frame("b")

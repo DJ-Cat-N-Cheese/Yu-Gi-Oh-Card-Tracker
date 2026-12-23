@@ -266,12 +266,24 @@ def test_an_unread_picture_that_becomes_a_question_keeps_its_place(scanner):
     assert scanner.session.item(scanner.session.ask_about("u")).storage == "Old"
 
 
-def test_a_skipped_card_is_not_answered_with_the_others(scanner):
+def test_a_card_skipped_before_the_update_or_in_a_restored_backup_waits_like_the_others(scanner):
     scanner.scan(shows(seen(card_id=2, **HINT)))
-    ReviewDesk(scanner.session, lambda: {}).skip("a")
-    assert scanner.session.counts()["asks_edition"] == 0
-    scanner.session.update_settings(FIRST)
-    assert waiting(scanner) == {"a": ("needs_review", "edition", None)}
+    scanner.session.edit(["a"], {"condition": "Good"})
+    with open(scanner.session.path, encoding="utf-8") as file:
+        stored = json.load(file)
+    stored["items"]["a"]["skipped"] = True
+    for step in stored["undo"]:  # taking back a later step must not hide it again
+        for before in filter(None, step["before"].values()):
+            before["skipped"] = True
+    with open(scanner.session.path, "w", encoding="utf-8") as file:
+        json.dump(stored, file)
+    scanner.start()
+    counts = scanner.session.counts()
+    assert (counts["needs_review"], counts["skipped"], counts["asks_edition"]) == (1, 0, 1)
+    desk = ReviewDesk(scanner.session, lambda: {})
+    assert [item.id for item in desk.items("pending")] == ["a"] and not desk.items("skipped")
+    scanner.session.undo()
+    assert not one(scanner).skipped and one(scanner).condition == "Near Mint"
 
 
 def test_a_card_without_a_name_is_not_asked_about_the_edition_again(scanner):

@@ -48,7 +48,7 @@ class ReviewDetails(ReviewItem):
 class ReviewList(BaseModel):
     total: int = Field(..., description="With all filters")
     pending: int = Field(..., description="Cards that wait, without any filter")
-    skipped: int
+    skipped: int = Field(..., description="Outdated, always 0: a card that was skipped waits like the others")
     by_question: Dict[str, int]
     by_source: Dict[str, int]
     items: List[ReviewItem]

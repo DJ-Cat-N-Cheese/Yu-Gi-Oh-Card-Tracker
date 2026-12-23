@@ -4308,7 +4308,7 @@ export interface paths {
         };
         /**
          * List Review Items
-         * @description Oldest first, with the number of cards per question and source.
+         * @description Oldest first, with the number of cards per question and source. No card is `skipped` any more; those that were are `pending`.
          */
         get: operations["list_review_items_api_v1_review_items_get"];
         put?: never;
@@ -4410,7 +4410,8 @@ export interface paths {
         put?: never;
         /**
          * Skip Review Item
-         * @description Later. The card is not saved until it is answered.
+         * @deprecated
+         * @description Outdated: does nothing any more. The card stays open, and is not saved until it is answered.
          */
         post: operations["skip_review_item_api_v1_review_items__item_id__skip_post"];
         delete?: never;
@@ -4450,7 +4451,7 @@ export interface paths {
         put?: never;
         /**
          * Reopen Review Item
-         * @description Ask about a skipped or discarded card again.
+         * @description Ask about a discarded card again.
          */
         post: operations["reopen_review_item_api_v1_review_items__item_id__reopen_post"];
         delete?: never;
@@ -4510,7 +4511,7 @@ export interface paths {
         put?: never;
         /**
          * Undo Review
-         * @description Take back an answer, a skip or a discard; with an `id` any step, as `/scan/session/undo` does.
+         * @description Take back an answer or a discard; with an `id` any step, as `/scan/session/undo` does.
          */
         post: operations["undo_review_api_v1_review_undo_post"];
         delete?: never;
@@ -13008,7 +13009,7 @@ export interface components {
         HomeStatus: {
             /**
              * Scans To Check
-             * @description Cards of Review without an answer, scanned and imported, without the skipped ones
+             * @description Cards of Review without an answer, scanned and imported
              */
             scans_to_check: number | null;
             /**
@@ -18840,7 +18841,10 @@ export interface components {
             new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always false
+             */
             skipped: boolean;
             /**
              * Frame Url
@@ -19066,7 +19070,10 @@ export interface components {
             new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always false
+             */
             skipped: boolean;
             /**
              * Frame Url
@@ -19161,7 +19168,10 @@ export interface components {
              * @description Cards that wait, without any filter
              */
             pending: number;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always 0: a card that was skipped waits like the others
+             */
             skipped: number;
             /** By Question */
             by_question: {
@@ -19921,10 +19931,13 @@ export interface components {
             reading: number;
             /**
              * Needs Review
-             * @description Open questions, without the skipped ones
+             * @description Open questions
              */
             needs_review: number;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always 0: a card that was skipped waits like the others
+             */
             skipped: number;
             /** Ready */
             ready: number;
@@ -20186,7 +20199,10 @@ export interface components {
             new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
-            /** Skipped */
+            /**
+             * Skipped
+             * @description Outdated, always false
+             */
             skipped: boolean;
             /**
              * Frame Url

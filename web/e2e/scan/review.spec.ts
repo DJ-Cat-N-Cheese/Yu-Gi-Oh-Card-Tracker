@@ -17,7 +17,7 @@ test("an answer makes the card ready and shows the next question; undo brings it
   await expect(choices(page).first()).toContainText("DS14-EN004");
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
-  if (isPhone(page)) await choices(page).first().click({ position: { x: 40, y: 40 } }); // the picture counts as well
+  if (isPhone(page)) await choices(page).first().locator("b").click({ force: true }); // the words count as well
   else await page.keyboard.press("1");
   await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeInViewport();
   await expect(waiting(page)).toHaveCount(1);
@@ -158,7 +158,7 @@ test("a card said to be German keeps its language when its printing is chosen", 
   await expectNoSidewaysScroll(page);
   await expect(choices(page).first()).toContainText("-DE004"); // as it is printed on the card
   await expectAccessible(page);
-  await choices(page).first().getByRole("button").click();
+  await choices(page).first().getByRole("button").last().click();
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
   expect(await items(page)).toMatchObject([{ state: "ready", language: "DE", set_code: expect.stringContaining("-DE004") as unknown }]);
 });
@@ -240,7 +240,7 @@ test("equal cards get one answer, others are selected and discarded together", a
   await scanned(page, { number: 4, shows: "rarityUnclear" }, { number: 4, shows: "rarityUnclear" }, { number: 8, shows: "editionUnclear" }, { number: 9, shows: "editionUnclear" }, { number: 7, shows: "nothingClear" });
   await page.goto("/review");
   await page.getByText("The same answer for all 2 of this card").click();
-  await choices(page).first().getByRole("button").click();
+  await choices(page).first().getByRole("button").last().click();
   await expect(waiting(page)).toHaveCount(3);
   await page.getByRole("button", { name: "Select several" }).click();
   await waiting(page).nth(0).getByRole("checkbox").check();
@@ -261,18 +261,22 @@ test("equal cards get one answer, others are selected and discarded together", a
   await expect(waiting(page)).toHaveCount(1);
 });
 
-test("a skipped card waits on its own list", async ({ page }) => {
-  await emptySession(page, "Skip");
+test("Next card leaves a question open, after the last one comes the first; an old link to the skipped ones shows all", async ({ page }) => {
+  await emptySession(page, "Next");
   await scanned(page, { number: 8, shows: "editionUnclear" }, { number: 4, shows: "rarityUnclear" });
-  await page.goto("/review");
-  await page.getByRole("button", { name: /^Skip( S)?$/ }).click();
-  await expect(waiting(page)).toHaveCount(1);
-  await page.getByRole("button", { name: "Skipped 1" }).click();
+  await page.goto("/review?skipped=1");
+  await expect(waiting(page)).toHaveCount(2);
+  await expect(page.getByRole("button", { name: /Skip/ })).toHaveCount(0);
+  const next = page.getByRole("button", { name: /^Next card/ });
   await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
-  await page.getByRole("button", { name: "Unlimited" }).click();
-  await expect(page.getByRole("heading", { name: "No card is skipped" })).toBeVisible();
-  await page.getByRole("button", { name: "Back to the questions" }).click();
+  await next.click();
+  await expect(page.getByRole("heading", { name: "Which rarity is it?" })).toBeVisible();
+  await next.click();
+  await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
+  await expect(waiting(page)).toHaveCount(2);
+  await page.getByRole("button", { name: /^Discard/ }).click();
   await expect(waiting(page)).toHaveCount(1);
+  await expect(next).toBeDisabled();
 });
 
 test("Undo in Review takes back the answer, not the card another device scanned since; one press is one step", async ({ page }) => {
@@ -346,7 +350,7 @@ test("the set code could not be read: the likely printings come first, beside th
   await expectAccessible(page);
   await page.getByRole("button", { name: /^All printings/ }).click();
   await expect(choices(page)).toHaveCount(3);
-  await choices(page).first().getByRole("button").click();
+  await choices(page).first().getByRole("button").last().click();
   await expect(page.getByRole("img", { name: "Where the edition is printed" })).toBeVisible();
   await expect(page.locator(".review-words .btn--main")).toHaveCount(0);
   await page.locator(".review-words").getByRole("button", { name: /^Unlimited/ }).click();
@@ -360,11 +364,11 @@ test("a whole answer of the scanner is confirmed with one press; another printin
   await page.goto("/review");
   await expect(page.getByText("Unlimited, please check")).toBeVisible();
   await expectAccessible(page);
-  if (isPhone(page)) await choices(page).first().getByRole("button").click();
+  if (isPhone(page)) await choices(page).first().getByRole("button").last().click();
   else await page.keyboard.press("Enter");
   await expect(waiting(page)).toHaveCount(1);
   expect((await items(page))[0]).toMatchObject({ state: "ready", variant_id: "v61-1", language: "EN", first_edition: false });
-  await choices(page).nth(1).getByRole("button").click();
+  await choices(page).nth(1).getByRole("button").last().click();
   await expect(page.locator(".review-words")).toBeVisible(); // the edition belonged to the other printing
   expect((await items(page))[1]).toMatchObject({ state: "needs_review" });
 });
@@ -453,14 +457,13 @@ test("cards that come while a question is shown leave it where it is, and stand 
   await emptySession(page, "Newcomers");
   await scanned(page, { number: 4, shows: "rarityUnclear" }, { number: 8, shows: "editionUnclear" });
   const [oldest] = await items(page);
-  await change(page, "POST", `/review/items/${oldest!.id}/skip`, { revision: oldest!.revision });
+  await change(page, "POST", `/review/items/${oldest!.id}/discard`, { revision: oldest!.revision });
   await page.goto("/review");
   await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
   await expect(page.locator(".review-words").getByRole("button").first()).toBeVisible();
   const places = () => page.locator(".review-one button, .review-top button").evaluateAll((all) => all.map((one) => [one.textContent, Math.round(one.getBoundingClientRect().x), Math.round(one.getBoundingClientRect().y)]));
   const before = await places();
-  const [skipped] = await items(page);
-  await change(page, "POST", `/review/items/${skipped!.id}/reopen`, { revision: skipped!.revision });
+  await change(page, "POST", `/review/items/${oldest!.id}/reopen`, undefined);
   await expect(waiting(page)).toHaveCount(2);
   await expect(waiting(page).last()).toContainText("Which rarity", { ignoreCase: true });
   await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();

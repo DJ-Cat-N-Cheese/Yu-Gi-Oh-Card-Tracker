@@ -12,7 +12,7 @@ export interface WindowProps {
   /** Buttons at the end, the most important one last. */
   actions?: ReactNode;
   /** Wider, for lists and previews. */
-  wide?: boolean | "full" | undefined;
+  wide?: boolean | "full" | "picture" | undefined;
   /** No heading to see; it is still read out. For windows that start with a search field. */
   bare?: boolean | undefined;
   opener: HTMLElement | null;
@@ -22,11 +22,11 @@ export interface WindowProps {
 }
 
 const PHONE = "(max-width: 699px)";
-const FIELD = "input:not([type=hidden], [type=file], :disabled), select:not(:disabled), textarea:not(:disabled)";
+const FIELD = "[data-first], input:not([type=hidden], [type=file], :disabled), select:not(:disabled), textarea:not(:disabled)";
 
 /** Centred, or a sheet from below on a phone. Which one is decided when it opens. */
 export function Window(props: WindowProps) {
-  const [sheet] = useState(() => window.matchMedia(PHONE).matches);
+  const [sheet] = useState(() => props.wide !== "picture" && window.matchMedia(PHONE).matches);
   const popup = useRef<HTMLDivElement>(null);
   useKeepFocus(popup);
   const place = useCallback((element: HTMLDivElement | null) => {
@@ -53,7 +53,7 @@ export function Window(props: WindowProps) {
     initialFocus: () => (isByTouch() && !props.bare ? popup.current : (firstField(popup) ?? popup.current)),
     finalFocus: () => focusAfter(opener),
   };
-  const className = wide ? `dialog dialog--${wide === "full" ? "full" : "wide"}` : "dialog";
+  const className = wide ? `dialog dialog--${wide === true ? "wide" : wide}` : "dialog";
   if (sheet) {
     return (
       <Drawer.Root {...root}>
