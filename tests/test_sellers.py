@@ -2,6 +2,10 @@
 
 import pytest
 
+from src.services import operations
+from src.services.ledger.model import Transaction
+from src.services.money_entries import MoneyEntries
+from src.services.sellers import Sellers
 from tests.ledger_helpers import world  # noqa: F401
 from tests.test_ledger_api import api, ok  # noqa: F401
 from tests.test_money_entries import entry, line, listed, record, sent
@@ -80,3 +84,32 @@ def test_the_same_name_written_differently_is_only_offered(world, service, api):
     assert len(ok(api("POST", f"/money/sellers/{first}/separate"))["sellers"]["sellers"]) == 5
     assert api("POST", f"/money/sellers/{first}/separate").status_code == 409
     assert api("GET", "/money/sellers/sl-000000000000", scope="read").status_code == 404
+
+
+@pytest.mark.parametrize("what", ["join", "apart", "separate"])
+def test_a_word_about_sellers_waits_for_the_operations_before_the_journal(world, service, api, monkeypatch, what):  # noqa: F811
+    """Saving an import takes the lock of the operations first and then that of the journal; the other way round both would wait for ever."""
+    scanned = bought(api, "- Turmspringer-Karten", line(1, 1, "1.00"))
+    bought(api, "Turmspringer-Karten", line(2, 1, "1.00"))
+
+    def ticked_off(draft):
+        tx = draft.all("tx", Transaction)[scanned].model_copy(deep=True)
+        tx.lines[0].arrived = ["scan-1"]  # only with such a line are the operations asked
+        draft.put_transaction(tx)
+        return {}
+
+    world.ledger.run("ticked off", ticked_off)
+    mine, ids = Sellers(MoneyEntries(service)), [one["id"] for one in sellers(api)["sellers"]]
+    if what == "separate":
+        mine.join(ids)
+    combined = operations.operations
+    journal, theirs, listed, seen = world.ledger.journal.lock, combined.reading(), combined.list, []
+
+    def watched(*args, **more):
+        if journal._is_owned():
+            seen.append(theirs._is_owned())
+        return listed(*args, **more)
+
+    monkeypatch.setattr(combined, "list", watched)
+    {"join": lambda: mine.join(ids), "apart": lambda: mine.apart(ids), "separate": lambda: mine.separate(ids[0])}[what]()
+    assert seen and all(seen)
