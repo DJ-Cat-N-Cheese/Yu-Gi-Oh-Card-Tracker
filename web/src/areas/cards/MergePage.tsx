@@ -73,6 +73,22 @@ function deleteOld(client: QueryClient, id: string, names: string): void {
   };
   void run();
 }
+/** Those that are missing because the server was stopped while it deleted them or brought them back. */
+async function bringBack(client: QueryClient, id: string, names: string): Promise<void> {
+  if (deleting.has(id)) return;
+  deleting.add(id);
+  const stopSaying = sayIfSlow(`Bringing back ${names}`);
+  try {
+    await take(api.POST("/api/v1/collections/merges/{merge_id}/restore-sources", { params: { path: { merge_id: id } }, headers: { "Idempotency-Key": newKey() } }));
+    say(`Brought back ${names}`);
+  } catch (error) {
+    say(failedText(error, "Not brought back"), { bad: true }); // the list says what is there, and the button is still in it
+  } finally {
+    deleting.delete(id);
+    stopSaying();
+    void refresh(client, AFTER);
+  }
+}
 /** Earlier merges whose old collections are still there, so their copies count twice. */
 function Earlier() {
   const client = useQueryClient();
@@ -82,15 +98,22 @@ function Earlier() {
     <section className="cards-merged">
       <h2>Merged, and the old ones still count</h2>
       <List label="Earlier merges">
-        {data.merges.map(({ merge_id: id, file, left, changed }) => {
+        {data.merges.map(({ merge_id: id, file, left, back, changed }) => {
           const names = left.map(collectionName).join(" and ");
+          const missing = back.map(collectionName).join(" and ");
+          const there = `${names} ${left.length === 1 ? "is" : "are"} still there`;
           const what = left.length === 1 ? "Delete the old one" : "Delete the two old ones";
           return (
             <Row
               key={id}
               title={collectionName(file)}
-              detail={changed.length > 0 ? `${changed.map(collectionName).join(" and ")} changed since the merge. Look at it, then delete it from the menu of the collection.` : `${names} ${left.length === 1 ? "is" : "are"} still there`}
-              actions={changed.length === 0 && <Button small aria-label={`${what}: ${names}, merged into ${collectionName(file)}`} onClick={() => deleteOld(client, id, names)}>{what}</Button>}
+              detail={changed.length > 0 ? `${changed.map(collectionName).join(" and ")} changed since the merge. Look at it, then delete it from the menu of the collection.` : left.length === 0 ? `${missing} can be brought back` : missing ? `${there}, ${missing} is missing` : there}
+              actions={
+                <>
+                  {missing && <Button small aria-label={`Bring back the old collections: ${missing}`} onClick={() => void bringBack(client, id, missing)}>Bring back the old collections</Button>}
+                  {changed.length === 0 && left.length > 0 && <Button small aria-label={`${what}: ${names}, merged into ${collectionName(file)}`} onClick={() => deleteOld(client, id, names)}>{what}</Button>}
+                </>
+              }
             />
           );
         })}

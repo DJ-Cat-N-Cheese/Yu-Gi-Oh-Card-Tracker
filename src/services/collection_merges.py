@@ -183,12 +183,16 @@ class CollectionMerges:
                 self._write(record)
 
     def still_there(self) -> List[Dict[str, Any]]:
-        """Merges of which an old collection still exists beside the merged one, the newest first."""
+        """Merges of which an old collection still exists beside the merged one, the newest first. ``back``: those that
+        :meth:`restore_sources` can bring back, because deleting them or bringing them back was interrupted."""
         there, out = set(self.store.list_collections()), []
         for record in reversed(self._all()):
             left = [source for source in record["sources"] if not source["gone"] and source["file"] in there]
-            if left and record["file"] in there:
-                out.append({"merge_id": record["id"], "file": record["file"], "left": [source["file"] for source in left],
+            back = [source["file"] for source in record["sources"] if source["content"] is not None
+                    and (source["gone"] or record.get("deleting") and source["file"] not in there)
+                    and (source["file"] not in there or self.store.holds(source["file"], source["content"]))]
+            if (left or there & set(back)) and record["file"] in there:
+                out.append({"merge_id": record["id"], "file": record["file"], "left": [source["file"] for source in left], "back": back,
                             "changed": [source["file"] for source in left if self.store.collection_revision(source["file"]) != source["revision"]]})
         return out
 

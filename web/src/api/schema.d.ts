@@ -15314,6 +15314,11 @@ export interface components {
              * @description Those of them that were changed since the merge; then ``delete-sources`` refuses
              */
             changed: string[];
+            /**
+             * Back
+             * @description Old collections that ``restore-sources`` can bring back, because deleting them or bringing them back was interrupted
+             */
+            back: string[];
         };
         /** OpenMerges */
         OpenMerges: {

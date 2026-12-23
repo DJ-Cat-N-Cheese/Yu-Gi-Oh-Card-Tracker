@@ -197,10 +197,10 @@ collection (`file#number`) has no record: a second time it says 409 `already_und
 - `DELETE /collections/{f}` (**admin**; `copies` and `deleted_id`)
 - `GET /collections/deleted` (the latest 20 that can come back)
 - `POST /collections/deleted/{id}/restore` (**admin**; `{"name"}` for a new name if its own is taken; brings it back unchanged with its undo log, scans and purchases find it again; the latest 20)
-- `POST /collections/{f}/rename` (`new_name`, `display_name`)
+- `POST /collections/{f}/rename` (`new_name`, `display_name`; if the server stops in between, its next start completes it)
 - `GET /collections/{f}/export` (full JSON, `schema_version: 1`; `download=true` for a file)
 - `POST /collections/merge` (`first`, `second`, `name`, `same_storage`, `same_copies`: makes a new one, both old ones stay; answers with `merge_id`)
-- `GET /collections/merges` (merges whose old collections are still there)
+- `GET /collections/merges` (merges whose old collections are still there; `back`: those that `restore-sources` can bring back after an interruption)
 - `POST /collections/merges/{id}/undo`
 - `POST /collections/merges/{id}/delete-sources` and `/restore-sources` (**admin**; the two old ones, both or none; their scans and purchases follow the copies)
 

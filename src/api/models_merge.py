@@ -56,6 +56,7 @@ class OpenMerge(BaseModel):
     file: str = Field(description="The merged collection")
     left: List[str] = Field(description="Old collections that are still there")
     changed: List[str] = Field(description="Those of them that were changed since the merge; then ``delete-sources`` refuses")
+    back: List[str] = Field(description="Old collections that ``restore-sources`` can bring back, because deleting them or bringing them back was interrupted")
 
 
 class OpenMerges(BaseModel):
