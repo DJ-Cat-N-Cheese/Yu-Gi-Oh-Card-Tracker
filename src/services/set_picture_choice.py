@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Any, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 from urllib.parse import quote
 
 from src.services.catalog_sets import belongs_to, name_key, stem
@@ -35,6 +35,10 @@ PART = re.compile(r"[\s:,(-]*(sneak peek|premiere|launch event|special (edition|
 KINDS = ("booster", "box", "tin", "deck", "promo")
 
 
+def is_sign(name: str) -> bool:
+    return bool(SIGN.search(name))
+
+
 def is_foreign(name: str) -> bool:
     return bool(OTHER.search(name)) and not ENGLISH.search(name)
 
@@ -43,7 +47,7 @@ def _rank(name: str, main: bool) -> Optional[Tuple[int, ...]]:
     """Smaller is better. ``None``: shows nothing of the set."""
     if NOT_IT.search(name):
         return None
-    sign = bool(SIGN.search(name))
+    sign = is_sign(name)
     foreign = is_foreign(name)
     kind = next((at for at, word in enumerate(KINDS) if word in name.lower()), len(KINDS))
     return sign, foreign, not main, kind, not ENGLISH.search(name)
@@ -65,10 +69,20 @@ def address(name: str) -> str:
     return f"{FILES}/{digest[0]}/{digest[:2]}/{quote(name, safe=LITERAL)}"
 
 
-def main_of(one: Mapping[str, Any], sets: Iterable[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
-    """The set whose product stands for this one: "Alpha Set" for "Alpha Set Sneak Peek Participation Card". Under a code of
-    its own a name that only goes on, like "Alpha Set 2", is a product of its own."""
-    name = one.get("name") or ""
-    found = [other for other in sets if len(other.get("name") or "") < len(name) and belongs_to(name, other["name"])
-             and (other.get("code") == one.get("code") or PART.match(name_key(name)[len(stem(other["name"])):]))]
-    return max(found, key=lambda other: (len(other["name"]), other.get("primary", True)), default=None)
+def mains(sets: Iterable[Mapping[str, Any]]) -> Dict[str, Mapping[str, Any]]:
+    """By id: the set whose product stands for that one, "Alpha Set" for "Alpha Set Sneak Peek Participation Card". Under a
+    code of its own a name that only goes on, like "Alpha Set 2", is a product of its own and not here."""
+    listed = [one for one in sets if one.get("name") and one.get("code")]
+    by_stem: Dict[str, List[Mapping[str, Any]]] = {}
+    for one in listed:
+        by_stem.setdefault(stem(one["name"]), []).append(one)
+    found = {}
+    for one in listed:
+        whole = name_key(one["name"])
+        for end in range(len(whole), 0, -1):
+            others = [other for other in by_stem.get(whole[:end], []) if len(other["name"]) < len(one["name"]) and belongs_to(one["name"], other["name"])
+                      and (other["code"] == one["code"] and not whole[end:].startswith(".") or PART.match(whole[end:]))]
+            if others:
+                found[one.get("id") or one["code"]] = max(others, key=lambda other: (other["code"] == one["code"], other.get("primary", True)))
+                break
+    return found

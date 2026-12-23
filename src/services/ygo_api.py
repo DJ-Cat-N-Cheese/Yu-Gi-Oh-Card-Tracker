@@ -2871,7 +2871,9 @@ class YugiohService:
                                   and named in map(catalog_sets.name_key, [one.get("name"), *(one.get("names") or [])])), None)
                     if entry:
                         listed = next((one for one in self._all_sets if one["code"] == set_code_prefix and one["name"] == entry.get("name")), entry)
-                        await image_manager.ensure_set_image(listed.get("id") or set_code_prefix, set_data["image_url"])
+                        from src.services import set_pictures  # it imports this module
+
+                        await set_pictures.keep_imported(listed, set_data["image_url"])
 
             if updated_count > 0 or created_count > 0:
                 def record(doc):

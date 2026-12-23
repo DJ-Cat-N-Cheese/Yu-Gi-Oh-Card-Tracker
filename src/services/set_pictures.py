@@ -18,8 +18,8 @@ import tempfile
 import threading
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any, Awaitable, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
-from urllib.parse import urlsplit
+from typing import Any, Awaitable, Callable, Container, Dict, Iterator, List, Mapping, Optional, Set, Tuple
+from urllib.parse import unquote, urlsplit
 
 from PIL import Image
 
@@ -41,11 +41,13 @@ BETTER = 1.1  # a new picture takes the place of the one that is here if it is t
 GOOD, FOREIGN, SIGN = 1.0, 0.6, 0.3  # what counts of a picture of the product, of one in another language, of a mere logo
 LOOK_AGAIN = timedelta(days=21)  # a new set often gets its picture weeks later
 NEW = timedelta(days=200)  # until then its first picture may be of the announcement
-A_DAY = 60  # pictures that are loaded by themselves
+A_DAY = 60  # pictures that are asked for by themselves
 TITLES_PER_REQUEST = 50
+PARTS = 20  # an answer about so many sets comes in up to three
 WIDTH = 500
 YUGIPEDIA_API = "https://yugipedia.com/api.php"
 
+_worked_out: Tuple[Optional[int], Dict[str, str]] = (None, {})
 _viewed: Set[str] = set()  # which sets somebody has looked at since the start: theirs come first
 
 
@@ -70,8 +72,8 @@ def loaded_path(one: Mapping[str, Any]) -> Optional[str]:
     path = image_manager.get_set_image_path(_key(one))
     if _is_main(one):
         return path if os.path.isfile(path) else None
-    # Earlier versions kept the picture of the main set under the id of the others too. Only Yugipedia's are their own.
-    return path if os.path.isfile(path) and _key(one) in _known() else None
+    # Earlier versions kept the picture of the main set under the id of the others too. Only those with an address are their own.
+    return path if os.path.isfile(path) and (_known().get(_key(one)) or {}).get("from") else None
 
 
 def _stored_path(one: Mapping[str, Any]) -> Optional[str]:
@@ -91,10 +93,25 @@ async def shown_path(ref: str, once: Callable[[str, Callable[[], Awaitable[Optio
     if len(_viewed) < 5000:
         _viewed.add(_key(one))
     found = await _own(one, once)
-    if found is None:
-        main = choice.main_of(one, await ygo_service.get_all_sets_info())
-        found = await _own(main, once) if main else None
-    return found
+    if found and not await io_bound(_is_sign, one):
+        return found
+    main = (await io_bound(_mains, await ygo_service.get_all_sets_info())).get(_key(one))
+    return await _own(main, once) or found if main else found
+
+
+def _mains(sets: List[Dict[str, Any]]) -> Mapping[str, Mapping[str, Any]]:
+    """Which set stands for which other one, worked out once per list."""
+    global _worked_out
+    seen = hash(tuple((one.get("id"), one.get("code"), one.get("name"), one.get("primary")) for one in sets))
+    if _worked_out[0] != seen:
+        _worked_out = seen, {key: _key(main) for key, main in choice.mains(sets).items()}
+    by_key = {_key(one): one for one in sets if one.get("code")}
+    return {key: by_key[main] for key, main in _worked_out[1].items() if main in by_key}
+
+
+def _is_sign(one: Mapping[str, Any]) -> bool:
+    """Whether its own picture is a mere logo. The product of the main set says more."""
+    return not one.get("picture") and (_known().get(_key(one)) or {}).get("worth") == SIGN
 
 
 async def _own(one: Mapping[str, Any], once: Callable[..., Awaitable[Optional[str]]]) -> Optional[str]:
@@ -102,6 +119,16 @@ async def _own(one: Mapping[str, Any], once: Callable[..., Awaitable[Optional[st
     if path is None and _is_main(one) and one.get("image"):
         path = await once(f"set/{_key(one)}", lambda: image_manager.ensure_set_image(_key(one), one["image"]))
     return path
+
+
+async def keep_imported(one: Mapping[str, Any], address: str) -> None:
+    """Load the picture of a set that somebody imports, if it has none."""
+    if await io_bound(loaded_path, one):
+        return
+    key = _key(one)
+    await io_bound(set_picture_files.put_aside, image_manager.get_set_image_path(key))  # that of another set, from an earlier version
+    if await image_manager.ensure_set_image(key, address):
+        await io_bound(_write_entry, key, {"from": address})
 
 
 def own_path(name: str) -> str:
@@ -177,7 +204,7 @@ def _from_ygoprodeck(job: JobRun) -> Iterator[None]:
     if job.position is None:
         job.step = "Loading the list of sets"
         yield
-        response = sources.fetch(SETS_API_URL)
+        response = sources.fetch(SETS_API_URL, early=True)
         if response.status_code != 200:
             raise RuntimeError(f"YGOPRODeck answered with an error ({response.status_code}). Try again later")
         asyncio.run(ygo_service.store_set_list(response.json()))
@@ -212,28 +239,32 @@ def _known() -> Dict[str, Dict[str, Any]]:
     known = sources.read_json(_known_path())
     if not isinstance(known, dict):
         return {}
-    return {key: entry if isinstance(entry, dict) else {"from": entry} for key, entry in known.items()}
+    entries = {key: entry if isinstance(entry, dict) else {"from": entry} for key, entry in known.items()}
+    return {key: {"worth": _worth(entry.get("from")), **entry} for key, entry in entries.items()}
 
 
-def _note(key: str, entry: Mapping[str, Any]) -> None:
+def _worth(address: Optional[str]) -> float:
+    name = unquote(str(address or "").rsplit("/", 1)[-1])
+    return SIGN if choice.is_sign(name) else FOREIGN if choice.is_foreign(name) else GOOD
+
+
+def _write_entry(key: str, entry: Mapping[str, Any]) -> None:
     with _noting:
-        known = _known()
-        known[key] = {**entry, "at": date.today().isoformat()}
-        sources.write_json(_known_path(), known)
+        sources.write_json(_known_path(), {**_known(), key: dict(entry)})
 
 
-def _pages(sets: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+def _pages(sets: List[Dict[str, Any]], early: bool = False) -> Dict[str, Dict[str, Any]]:
     """The article of each set with the names of its files, by picture key. Addresses follow from the names, and scaled
     pictures are not made for programs, so nothing else has to be asked."""
     titles = {one["key"]: " ".join(one["name"].replace("|", " ").split()) for one in sets}
     found: Dict[str, Dict[str, Any]] = {}
     moves: Dict[str, Dict[str, str]] = {"normalized": {}, "redirects": {}}
     more: Mapping[str, Any] = {}
-    while True:
+    for _ in range(PARTS):
         response = sources.fetch(YUGIPEDIA_API, {
             "action": "query", "format": "json", "formatversion": 2, "redirects": 1, "prop": "pageimages|images",
             "piprop": "name", "pilimit": TITLES_PER_REQUEST, "imlimit": 500, "maxlag": 5,
-            "titles": "|".join(dict.fromkeys(titles.values())), **more})
+            "titles": "|".join(dict.fromkeys(titles.values())), **more}, early=early and not more)
         if response.status_code != 200:
             raise RuntimeError(f"Yugipedia answered with an error ({response.status_code}). Try again later")
         answer = response.json()
@@ -245,9 +276,11 @@ def _pages(sets: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
             one["pageimage"] = page.get("pageimage") or one.get("pageimage")
         for step, moved in moves.items():
             moved.update({move["from"]: move["to"] for move in answer["query"].get(step) or []})
-        more = answer.get("continue") or {}
-        if not more:
+        if not answer.get("continue") or answer["continue"] == more:
             break
+        more = answer["continue"]
+    else:
+        logger.warning("Yugipedia has more to say about %d sets than is asked for", len(sets))
     for moved in moves.values():
         titles = {key: moved.get(title, title) for key, title in titles.items()}
     return {key: found[title] for key, title in titles.items() if title in found}
@@ -264,49 +297,49 @@ class Offer:
 Offers = Dict[str, List[Offer]]  # by key of the set, the best first
 
 
-def _of_yugipedia(some: List[Dict[str, Any]], sets: List[Dict[str, Any]]) -> Offers:
-    pages = _pages(some)
-    return {one["key"]: _files(one, pages.get(one["key"]) or {}, sets) for one in some}
+def _of_yugipedia(some: List[Dict[str, Any]], early: bool) -> Offers:
+    pages = _pages(some, early)
+    return {key: _files(key, page) for key, page in pages.items()}
 
 
-# Every source says for up to 50 sets what it has. A picture is then taken for how good it is, whatever source it is from.
-# A source that is new here is asked for every set, also where another one had something before.
-SOURCES: Dict[str, Callable[[List[Dict[str, Any]], List[Dict[str, Any]]], Offers]] = {"yugipedia": _of_yugipedia}
+# What each source has for up to 50 sets. ``early``: a person has just started this. A picture is then taken for how good it
+# is, whatever source it is from. A source that is new here is asked for every set, also where another one had something.
+SOURCES: Dict[str, Callable[[List[Dict[str, Any]], bool], Offers]] = {"yugipedia": _of_yugipedia}
 
 
-def _files(one: Mapping[str, Any], page: Mapping[str, Any], sets: Iterable[Mapping[str, Any]]) -> List[Offer]:
-    """Two files to try, the best first. A mere logo is none for a set that is a part of another one: the product of that
-    one says more."""
+def _files(key: str, page: Mapping[str, Any]) -> List[Offer]:
+    """Two files to try, the best first, or a mere logo."""
     products, signs = choice.files_of(page)
-    chosen = choice.CHOSEN.get(one["key"])
-    names = list(dict.fromkeys([*([chosen] if chosen else []), *products]))[:2]
-    if names:
-        return [Offer(choice.address(name), FOREIGN if choice.is_foreign(name) else GOOD) for name in names]
-    return [] if choice.main_of(one, sets) else [Offer(choice.address(name), SIGN) for name in signs[:1]]
+    chosen = [choice.CHOSEN[key]] if key in choice.CHOSEN else []
+    names = list(dict.fromkeys([*chosen, *products]))[:2] or signs[:1]
+    return [Offer(address, GOOD if name in chosen else _worth(address)) for name in names if (address := choice.address(name))]
 
 
-def _load(one: Dict[str, Any], offers: Mapping[str, List[Offer]], sets: List[Dict[str, Any]]) -> str:
+def _load(one: Dict[str, Any], offers: Mapping[str, List[Offer]], asked: Optional[List[str]] = None) -> str:
     """Load the picture of one set if there is a better one than what is here: ``loaded``, ``there`` or ``without``.
-    ``offers`` by source."""
+    ``offers`` by source. What is here never goes without a better one. ``asked`` gets the addresses that were asked for."""
     key, here = one["key"], loaded_path(one)
-    entry = {"from": None, "worth": GOOD, "tried": {}, **(_known().get(key) or {})} if here else {"from": None, "worth": 0.0, "tried": {}}
+    nothing = {"from": None, "worth": GOOD, "tried": {}}
+    entry = {**nothing, **(_known().get(key) or {})} if here else nothing
     if here and not entry.get("at"):  # stored before pictures were prepared
         _prepare_again(one, here)
     for listed in offers.values():
         same = next((offer for offer in listed if _same_file(entry["from"], offer.address)), None)
         if here and same:
             entry.update({"from": same.address, "worth": same.worth})
-    if here and not any(offers.values()) and entry["from"] and _main_shows(one, sets):
-        os.unlink(here)  # a logo from an earlier version, where the main set shows the product
-        here, entry = None, {"from": None, "worth": 0.0, "tried": {}}
-    best, content, tried = _quality(here) * entry["worth"], None, dict(entry["tried"])
+    # Any picture of the product is better than a logo.
+    best, content, tried = 0.0 if entry["worth"] == SIGN else _quality(here) * entry["worth"], None, dict(entry["tried"])
     for source, listed in offers.items():
         # An English one that comes later is looked at, also if the one in another language is still listed.
         addresses = [offer.address for offer in listed if offer.worth >= listed[0].worth]
-        if here and entry["from"] in addresses or tried.get(source) in addresses:
+        if here and entry["from"] in addresses or here and tried.get(source) in addresses:
             continue
         tried[source] = None
         for offer in listed:
+            if offer.worth == SIGN and (here or content):  # a logo only fills an empty place
+                break
+            if asked is not None:
+                asked.append(offer.address)
             found = _fetch_picture(offer.address)
             if found is None:  # a source can name a file that nobody has uploaded
                 continue
@@ -318,13 +351,8 @@ def _load(one: Dict[str, Any], offers: Mapping[str, List[Offer]], sets: List[Dic
             break
     if content:
         _save(one, content)
-    _note(key, {**entry, "tried": tried})
+    _write_entry(key, {**entry, "tried": tried, "at": date.today().isoformat()})
     return "loaded" if content else "there" if here and any([entry["from"], *tried.values()]) else "without"
-
-
-def _main_shows(one: Mapping[str, Any], sets: List[Dict[str, Any]]) -> bool:
-    main = choice.main_of(one, sets)
-    return main is not None and _stored_path(main) is not None
 
 
 def _quality(path: Optional[str]) -> float:
@@ -337,10 +365,11 @@ def _quality(path: Optional[str]) -> float:
         return 0.0
 
 
-def _offers(some: List[Dict[str, Any]], sets: List[Dict[str, Any]]) -> Dict[str, Dict[str, List[Offer]]]:
-    """By key of the set and source."""
-    answers = {source: ask(some, sets) for source, ask in SOURCES.items()}
-    return {one["key"]: {source: answer.get(one["key"]) or [] for source, answer in answers.items()} for one in some}
+def _offers(some: List[Dict[str, Any]], parts: Container[str], early: bool = False) -> Dict[str, Dict[str, List[Offer]]]:
+    """By key of the set and source. A mere logo is none for the ``parts`` of another set, whose product says more."""
+    answers = {source: ask(some, early) for source, ask in SOURCES.items()}
+    return {one["key"]: {source: [offer for offer in answer.get(one["key"]) or [] if offer.worth != SIGN or one["key"] not in parts]
+                         for source, answer in answers.items()} for one in some}
 
 
 def _same_file(earlier: Optional[str], address: str) -> bool:
@@ -358,14 +387,14 @@ def _prepare_again(one: Mapping[str, Any], path: str) -> None:
 def _from_yugipedia(job: JobRun) -> Iterator[None]:
     job.step = "Loading pictures"
     sets = _sets()
-    todo = _go_on(job, [one for one in sets if one.get("name")])
+    todo, parts = _go_on(job, [one for one in sets if one.get("name")]), _mains(sets)
     try:
         for start in range(0, len(todo), TITLES_PER_REQUEST):
             some = todo[start:start + TITLES_PER_REQUEST]
-            offers = _offers(some, sets)
+            offers = _offers(some, parts, early=True)
             yield
             for one in some:
-                _next(job, one, _load(one, offers[one["key"]], sets))
+                _next(job, one, _load(one, offers[one["key"]]))
                 yield
     finally:
         _tell_history(job, "Yugipedia")
@@ -393,17 +422,17 @@ def _due(sets: List[Dict[str, Any]], today: date) -> List[Dict[str, Any]]:
 
 
 def _some(job: JobRun) -> Iterator[None]:
-    sets = _sets()
-    todo = _due(sets, date.today())
+    sets, asked = _sets(), []
+    todo, parts = _due(sets, date.today()), _mains(sets)
     try:
         for start in range(0, len(todo), TITLES_PER_REQUEST):
             some = todo[start:start + TITLES_PER_REQUEST]
-            offers = _offers(some, sets)
+            offers = _offers(some, parts)
             yield
             for one in some:
-                job.counts[_load(one, offers[one["key"]], sets)] += 1
+                job.counts[_load(one, offers[one["key"]], asked)] += 1
                 yield
-                if job.counts["loaded"] >= A_DAY:
+                if len(asked) >= A_DAY:
                     return
     finally:
         _tell_history(job, "Yugipedia")

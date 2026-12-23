@@ -47,7 +47,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(image_manager, "sets_dir", str(tmp_path / "sets"))
     world = SimpleNamespace(asked=[], answers={}, stored=[], tmp=tmp_path)
 
-    def fetch(url, params=None, timeout=0, most=None):
+    def fetch(url, params=None, timeout=0, most=None, early=False):
         world.asked.append((url, params))
         found = world.answers.get(url, answer(picture()))
         if isinstance(found, BaseException):
@@ -228,7 +228,7 @@ def test_the_picture_of_a_code_stays_with_its_set_when_another_one_becomes_the_m
         adopt(world, after)
     assert set_pictures.loaded_path(after[1]) is None
     assert open(set_pictures.loaded_path(after[0]), "rb").read() == picture(9)
-    assert set_pictures._known()[ALPHA["id"]] == set_pictures._known()["ALP"] and set_pictures._known()["X"] == {"from": "x"}
+    assert {key: entry["from"] for key, entry in set_pictures._known().items()} == {ALPHA["id"]: "https://img.yugipedia.com/a.png", "ALP": "https://img.yugipedia.com/a.png", "X": "x"}
 
 
 def test_new_names_for_pictures_can_be_interrupted_and_delete_nothing(world, shared, monkeypatch):
@@ -243,6 +243,39 @@ def test_new_names_for_pictures_can_be_interrupted_and_delete_nothing(world, sha
     for _ in range(2):
         adopt(world, [ALPHA, beta])
         assert files(world) == {"ALPalpha.jpg": picture(1), "BET.jpg.earlier": picture(2), "BETbeta.jpg": picture(3), "UNKNOWN.jpg": picture(4)}
+
+
+def test_an_address_stays_with_the_picture_that_came_from_it(world, shared):
+    name, both = ALPHA["id"], {"ALP.jpg": picture(1), "ALPalpha.jpg": picture(2)}
+    for known, shown, after in (({}, picture(2), {}), ({"ALP": "a"}, picture(1), {"ALP": "a", name: "a"}), ({"ALP": "a", name: "b"}, picture(2), {"ALP": "a", name: "b"})):
+        for file, content in both.items():
+            (world.tmp / "sets" / file).write_bytes(content)
+        sources.write_json(set_pictures._known_path(), known)
+        for _ in range(2):
+            adopt(world)
+            assert shared(name) == shown and {key: entry["from"] for key, entry in set_pictures._known().items()} == after
+    assert sorted(files(world).values()) == sorted([picture(2), picture(1), picture(2), picture(1)])  # each that was put aside is still there
+
+
+def test_an_address_of_a_picture_that_is_gone_is_not_that_of_the_next_one(world, shared):
+    (world.tmp / "sets" / "ALP.jpg").write_bytes(picture(1))
+    sources.write_json(set_pictures._known_path(), {ALPHA["id"]: "gone"})
+    adopt(world)
+    assert shared(ALPHA["id"]) == picture(1) and set_pictures._known() == {}
+
+
+def test_an_imported_set_that_shares_its_code_shows_its_picture_at_once(world, shared, monkeypatch):
+    async def ensure(key, _url):
+        path = image_manager.get_set_image_path(key)
+        if not (world.tmp / "sets" / path.rsplit("/", 1)[1]).exists():
+            set_pictures._save(OTHER, picture(7))
+        return path
+
+    monkeypatch.setattr(image_manager, "ensure_set_image", ensure)
+    set_pictures._save(OTHER, picture(9))  # an earlier version kept the picture of the main set here
+    for _ in range(2):
+        asyncio.run(set_pictures.keep_imported(OTHER, "https://img.yugipedia.com/x.png"))
+        assert shared(OTHER["id"]) == picture(7) and list(set_pictures._known()) == [OTHER["id"]]
 
 
 def test_pictures_of_another_folder_are_left_alone(world, shared):
@@ -355,15 +388,27 @@ def test_a_scaled_picture_of_an_earlier_version_is_not_loaded_again(world):
     assert set_pictures._known()["AAA"]["from"] == choice.address("AAA-BoosterEN.png")
 
 
-def test_a_logo_gives_way_to_the_product_of_the_main_set(world, monkeypatch):
+def test_a_logo_is_not_shown_where_the_main_set_has_its_product(world, monkeypatch):
     sneak = {"id": "SNEAK", "code": "SNK", "name": "First Set Sneak Peek Participation Card", "primary": True}
-    monkeypatch.setattr(set_pictures, "_sets", lambda: [{**one, "key": one["id"]} for one in (SETS[0], sneak)])
+    both = {**SETS[0], "id": "AAA"}, sneak
+
+    async def info(ref):
+        return next(one for one in both if one["id"] == ref)
+
+    async def sets():
+        return list(both)
+
+    monkeypatch.setattr(ygo_service, "get_set_info", info)
+    monkeypatch.setattr(ygo_service, "get_all_sets_info", sets)
     set_pictures._save(SETS[0], picture(1))
     set_pictures._save(sneak, picture(2))
-    sources.write_json(set_pictures._known_path(), {"SNEAK": choice.address("SNK-LogoEN.png")})
-    world.answers[set_pictures.YUGIPEDIA_API] = pages(AAA=["AAA-BoosterEN.png"], SNEAK=["SNK-LogoEN.png"])
+    sources.write_json(set_pictures._known_path(), {"SNEAK": choice.address("SNK-LogoEN.png")})  # from an earlier version
+    assert open(asyncio.run(set_pictures.shown_path("SNEAK", None)), "rb").read() == picture(1)
+    world.answers[set_pictures.YUGIPEDIA_API] = answer(doc={"query": {"pages": [{"title": sneak["name"], "pageimage": "SNK-LogoDE.png"}]}})
     world.run(set_pictures._from_yugipedia)
-    assert set_pictures.loaded_path(sneak) is None and choice.address("SNK-LogoEN.png") not in [url for url, _ in world.asked]
+    assert choice.address("SNK-LogoDE.png") not in [url for url, _ in world.asked]
+    monkeypatch.setitem(sneak, "picture", set_pictures.store_own(picture(3)))  # what the person chose is no logo
+    assert asyncio.run(set_pictures.shown_path("SNEAK", None)) == set_pictures.own_path(sneak["picture"])
 
 
 @pytest.fixture
@@ -439,8 +484,31 @@ def test_which_file_shows_a_set(first, others, products, signs):
     ("Alpha Set Mega Pack", "MP1", "Alpha Set"), ("Alpha Set (POR)", "ALP", "Alpha Set"), ("Beta Pack 7 (POR)", "BP7", "Beta Pack 7"), ("Alpha Set Wave 2", "ALP", "Alpha Set")])
 def test_which_set_stands_for_another(name, code, main):
     sets = [{"name": "Alpha Set", "code": "ALP"}, {"name": "Beta Pack 7", "code": "BP7"}, *([{"name": "Alpha Set 2", "code": "AL2"}] if code == "AL2" and main else [])]
-    found = choice.main_of({"name": name, "code": code}, sets)
+    found = choice.mains([*sets, {"name": name, "code": code, "id": "this"}]).get("this")
     assert (found and found["name"]) == main
+
+
+REAL = {  # code: name, and the code of the set whose product stands for it
+    "HA01": ("Hidden Arsenal", None), "HA02": ("Hidden Arsenal 2", None), "HA03": ("Hidden Arsenal 3", None), "HA04": ("Hidden Arsenal 4: Trishula's Triumph", None),
+    "HA05": ("Hidden Arsenal 5: Steelswarm Invasion", None), "HA06": ("Hidden Arsenal 6: Omega Xyz", None), "HA07": ("Hidden Arsenal 7: Knight of Stars", None),
+    "HAC1": ("Hidden Arsenal: Chapter 1", None), "H5SE": ("Hidden Arsenal 5: Steelswarm Invasion: Special Edition", "HA05"), "HASE": ("Hidden Arsenal: Special Edition", "HA01"),
+    "GLD1": ("Gold Series", None), "GLD2": ("Gold Series 2009", None), "GLD3": ("Gold Series 3", None), "GLD4": ("Gold Series 4: Pyramids Edition", None), "GLD5": ("Gold Series: Haunted Mine", None),
+    "LC01": ("Legendary Collection", None), "LC02": ("Legendary Collection 2: The Duel Academy Years", None), "LC03": ("Legendary Collection 3: Yugi's World", None),
+    "LC05": ("Legendary Collection 5D's", None), "LC06": ("Legendary Collection Kaiba", None), "LCKC": ("Legendary Collection Kaiba Mega Pack", "LC06"), "LCYW": ("Legendary Collection 3: Yugi's World Mega Pack", "LC03"),
+    "LEDU": ("Legendary Duelists", None), "LED2": ("Legendary Duelists: Ancient Millennium", None), "LED7": ("Legendary Duelists: Rage of Ra", None), "LDS1": ("Legendary Duelists: Season 1", None),
+    "DRLG": ("Dragons of Legend", None), "DRL2": ("Dragons of Legend 2", None), "DRL3": ("Dragons of Legend: Unleashed", None), "DLCS": ("Dragons of Legend: The Complete Series", None),
+    "DP04": ("Duelist Pack: Jaden Yuki", None), "DP06": ("Duelist Pack: Jaden Yuki 3", None), "DP08": ("Duelist Pack: Yusei", None), "DP09": ("Duelist Pack: Yusei 2", None),
+    "RP01": ("Retro Pack", None), "RP02": ("Retro Pack 2", None), "PGLD": ("Premium Gold", None), "PGL2": ("Premium Gold: Return of the Bling", None),
+    "RA01": ("25th Anniversary Rarity Collection", None), "RA02": ("25th Anniversary Rarity Collection II", None), "MAGO": ("Maximum Gold", None), "MGED": ("Maximum Gold: El Dorado", None),
+    "GFTP": ("Ghosts From the Past", None), "GFP2": ("Ghosts From the Past: The 2nd Haunting", None), "SDK": ("Starter Deck: Kaiba", None), "YSKR": ("Starter Deck: Kaiba Reloaded", None),
+    "CRV": ("Cybernetic Revolution", None), "SP1": ("Cybernetic Revolution Sneak Peek Participation Card", "CRV"), "SBSC": ("Speed Duel: Scars of Battle", None),
+    "EVSD": ("Speed Duel: Scars of Battle Launch Event participation card", "SBSC"), "TN19": ("2019 Gold Sarcophagus Tin", None), "MP19": ("2019 Gold Sarcophagus Tin Mega Pack", "TN19"),
+}
+
+
+def test_a_product_of_its_own_never_shows_the_first_of_its_series():
+    found = choice.mains([{"code": code, "name": name} for code, (name, _) in REAL.items()])
+    assert {code: main["code"] for code, main in found.items()} == {code: main for code, (_, main) in REAL.items() if main}
 
 
 def test_the_address_of_a_file():
@@ -516,6 +584,59 @@ def test_an_open_box_stands_free_if_it_is_dark_all_around_and_stays_whole_if_not
         assert stored.size == (300, 300) and stored.mode == "RGB"
 
 
+def test_nothing_that_is_here_is_lost(world, shared):
+    good, logo = picture(4), choice.address("ALP-LogoEN.png")
+    world.answers[logo] = answer(picture(5, 900, 500))
+    part = {**SHARING["ALP~alpha-special-edition"], "key": "ALP~alpha-special-edition"}
+    for one, known in ((part, choice.address("ALP-SpecialEditionEN.png")), ({**ALPHA, "key": ALPHA["id"]}, None), ({**ALPHA, "key": ALPHA["id"]}, choice.address("ALP-BoosterEN.png"))):
+        for listed in ([], [set_pictures.Offer(logo, set_pictures.SIGN)]):  # the article is missing today, or has only a logo
+            set_pictures._save(one, good)
+            sources.write_json(set_pictures._known_path(), {one["key"]: known} if known else {})
+            set_pictures._load(one, {"yugipedia": listed})
+            assert open(set_pictures.loaded_path(one), "rb").read() == set_pictures._prepared(good)
+    assert world.asked == []
+
+
+def test_a_look_that_finds_nothing_brings_no_wrong_picture_back(world, shared):
+    set_pictures._save(OTHER, picture(9))  # an earlier version kept that of the main set here
+    assert set_pictures._load({**OTHER, "key": OTHER["id"]}, {"yugipedia": []}) == "without" and shared(OTHER["id"]) is None
+
+
+def test_the_daily_look_counts_what_it_asks_for_and_leaves_the_early_question(world, daily, monkeypatch):
+    many = [{"code": f"S{number}", "key": f"S{number}", "name": f"Set {number}"} for number in range(120)]
+    monkeypatch.setattr(set_pictures, "_sets", lambda: many)
+    early, fetch = [], sources.fetch
+    monkeypatch.setattr(sources, "fetch", lambda url, *args, early_=early, **more: early_.append(more.get("early", False)) or fetch(url, *args, **more))
+
+    def listed(params):
+        return answer(doc={"query": {"pages": [{"title": title, "pageimage": f"{title}-BoosterEN.png"} for title in params["titles"].split("|")]}})
+
+    world.answers[set_pictures.YUGIPEDIA_API] = listed
+    for one in many:
+        world.answers[choice.address(f"{one['name']}-BoosterEN.png")] = answer(b"<html>not a picture")
+    daily(date(2026, 1, 1))
+    assert len([url for url, _ in world.asked if url != set_pictures.YUGIPEDIA_API]) == set_pictures.A_DAY and not any(early)
+    early.clear()
+    world.run(set_pictures._from_yugipedia)
+    assert early[0] is True
+
+
+@pytest.mark.parametrize("more", [lambda number: {"imcontinue": "1|x"}, lambda number: {"imcontinue": f"{number}|x"}])
+def test_an_answer_that_never_ends_is_left(world, more):
+    world.answers[set_pictures.YUGIPEDIA_API] = lambda _params: answer(doc={"continue": more(len(world.asked)), "query": {"pages": [{"title": "First Set", "pageimage": "a.png"}]}})
+    assert list(set_pictures._pages([{**SETS[0], "key": "AAA"}])) == ["AAA"] and len(world.asked) <= set_pictures.PARTS
+
+
+def test_which_sets_belong_together_is_worked_out_once_per_list(monkeypatch):
+    worked, mains = [], choice.mains
+    monkeypatch.setattr(choice, "mains", lambda sets: worked.append(1) or mains(sets))
+    monkeypatch.setattr(set_pictures, "_worked_out", (None, {}))
+    sets = [{"id": "a", "code": "A", "name": "Alpha"}, {"id": "b", "code": "A", "name": "Alpha: Special Edition"}]
+    for _ in range(3):
+        assert set_pictures._mains([dict(one) for one in sets]) == {"b": sets[0]}
+    assert len(worked) == 1 and set_pictures._mains(sets[1:]) == {} and len(worked) == 2
+
+
 def offers(**by_source):
     return {source: [set_pictures.Offer(f"https://img.yugipedia.com/{source}-{name}.png", worth) for name, worth in listed] for source, listed in by_source.items()}
 
@@ -525,11 +646,11 @@ def test_the_better_picture_is_taken_whatever_source_it_is_from(world):
     world.answers.update({"https://img.yugipedia.com/one-small.png": answer(picture(1, 150, 100)), "https://img.yugipedia.com/two-large.png": answer(picture(2, 900, 500)),
                           "https://img.yugipedia.com/three-other.png": answer(picture(3, 900, 500)), "https://img.yugipedia.com/one-german.png": answer(picture(4, 900, 500))})
     both = offers(one=[("small", 1.0)], two=[("large", 1.0)])
-    assert set_pictures._load(one, both, [one]) == "loaded" and file_of("AAA") == set_pictures._prepared(picture(2, 900, 500))
+    assert set_pictures._load(one, both) == "loaded" and file_of("AAA") == set_pictures._prepared(picture(2, 900, 500))
     world.asked.clear()
-    assert set_pictures._load(one, both, [one]) == "there" and world.asked == []  # nothing is loaded twice
+    assert set_pictures._load(one, both) == "there" and world.asked == []  # nothing is loaded twice
     more = {**both, **offers(three=[("other", 1.0)])}  # a further source: only its picture is loaded, and one just as good changes nothing
-    assert set_pictures._load(one, more, [one]) == "there" and [address for address, _ in world.asked] == ["https://img.yugipedia.com/three-other.png"]
+    assert set_pictures._load(one, more) == "there" and [address for address, _ in world.asked] == ["https://img.yugipedia.com/three-other.png"]
     assert set_pictures._known()["AAA"]["from"] == "https://img.yugipedia.com/two-large.png"
 
 
@@ -537,8 +658,8 @@ def test_an_english_picture_takes_the_place_of_one_in_another_language(world):
     one = {**SETS[0], "key": "AAA"}
     world.answers.update({"https://img.yugipedia.com/one-german.png": answer(picture(4, 900, 500)), "https://img.yugipedia.com/one-english.png": answer(picture(5, 900, 500))})
     german = ("german", set_pictures.FOREIGN)
-    assert set_pictures._load(one, offers(one=[german]), [one]) == "loaded"
-    assert set_pictures._load(one, offers(one=[("english", 1.0), german]), [one]) == "loaded"
+    assert set_pictures._load(one, offers(one=[german])) == "loaded"
+    assert set_pictures._load(one, offers(one=[("english", 1.0), german])) == "loaded"
     assert file_of("AAA") == set_pictures._prepared(picture(5, 900, 500))
 
 

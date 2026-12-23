@@ -486,11 +486,13 @@ def _body(response: Any, most: int) -> None:
     response._content = body
 
 
-def fetch(url: str, params: Optional[Mapping[str, Any]] = None, timeout: float = 120, most: Optional[int] = None) -> Any:
+def fetch(url: str, params: Optional[Mapping[str, Any]] = None, timeout: float = 120, most: Optional[int] = None,
+          early: bool = False) -> Any:
     """One request for something a person asked for, outside the daily job: the first card database, a list of
     decks. Same name, spacing and respect for a refusal as every other request. Blocks: for worker threads.
     Returns the ``requests`` response whatever its status. ``most``: a longer answer is not read and comes back empty.
-    A source that refused the app is asked once more before its waiting time is over, because a person asks here."""
+    ``early``: a person has just asked for it, so a source that refused the app is asked once more before its waiting time
+    is over."""
     import requests
 
     client = SourceClient()
@@ -499,7 +501,7 @@ def fetch(url: str, params: Optional[Mapping[str, Any]] = None, timeout: float =
     until = client.blocked_until(source.key)
     once_more = False
     if until and not str(entry.get("last_error")).startswith("no answer"):  # being offline earlier is no reason to wait
-        once_more = client.once_more(source.key)
+        once_more = early and client.once_more(source.key)
         if not once_more:
             raise SourceError(source.key, PAUSED, until)
     time.sleep(SPACING.wait(source))
