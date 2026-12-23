@@ -21,8 +21,10 @@ from typing import Any, Callable, Collection, Dict, List, Optional, Sequence, Tu
 import cv2
 import numpy as np
 
+from src.core.utils import normalize_card_name
+
 from .align import Picture, Placement, place_by_name, place_by_text
-from .catalog import Card, CoreCatalog, NameMatch, Printing, code_language, fold
+from .catalog import Card, CoreCatalog, NameMatch, Printing, code_language, fold, nearest
 from .crop import Suggestion, suggest
 from .helper import Answer, Question
 from .light import BLUR, Light, measure
@@ -31,7 +33,7 @@ from .portrait import CardPicture
 from .rarity import by_likelihood
 from .readers import Line, TextReader, choose_reader, read_with_each
 from .second import SecondLook, Waiting
-from .small_print import GlyphNet, PrintEvidence, PrintLook, code_area, code_cut, edition_cuts, lower_card
+from .small_print import GlyphNet, PrintEvidence, PrintLook, code_area, code_cut, edition_cuts, lower_card, whole_picture
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +52,7 @@ class FrameMeta:
     began: Optional[str] = None         # how this placement began, if the device is sure: "moved" is the same card as
     #                                     before, only pushed or covered for a moment, "laid" is one more card
     watched: bool = False               # the device saw the card all the time and it did not change
+    card: bool = False                  # the device sees that a card lies there, whether it can be read or not
 
 
 @dataclass(frozen=True)
@@ -163,10 +166,15 @@ class _Placed:
     other: Optional[PrintEvidence] = None       # of the newest pictures, in which another code was read
     second: Optional["_Placed"] = None  # the same card as the second reader saw it, with evidence of its own
     unnamed: bool = False               # known from before a restart, but not which card it is
+    guessed: bool = False               # only the helper read its name: shown to be confirmed, and any other reading counts more
 
     @property
     def done(self) -> bool:
         return self.closed or self.shown is not None and self.shown.reason in (None, "same_card")
+
+    def unname(self) -> None:
+        self.card = self.evidence = self.where = self.other = self.second = self.repeats = self.shown = self.picture = None
+        self.certain = self.language_read = self.guessed = False
 
 
 @dataclass(frozen=True)
@@ -179,6 +187,16 @@ class _Seen:
     place: Optional[np.ndarray]         # card -> picture, from the artwork or else from printed lines
     lower: Sequence[Line]
     light: Light
+    picture: Optional[Picture] = None   # with what was worked out of it already, for a second try with a name
+
+
+@dataclass(frozen=True)
+class _Unread:
+    """A picture of a card without a name, while the helper is asked about it."""
+    seen: _Seen
+    image: np.ndarray
+    meta: FrameMeta
+    table: Optional[_Placed]            # what lay there for the session then
 
 
 class _Reading:
@@ -233,6 +251,7 @@ class ScanSession:
     SAME_VIEW = .8
     ARRIVING = 1.                       # seconds
     SHARPER = 1.15                      # than the picture the helper has already
+    MOST_UNREAD = 6                     # pictures of about 8 MB kept until the helper answers
 
     def __init__(self, catalog: CoreCatalog, reader: TextReader, images_dir: str,
                  net: Optional[GlyphNet] = None, new_id: Callable[[], str] = lambda: uuid.uuid4().hex, reader_folder: str = ""):
@@ -251,6 +270,7 @@ class ScanSession:
         self._helper = False                    # somebody answers questions about what stays open
         self._asked: "OrderedDict[str, float]" = OrderedDict()      # items with a question, and how sharp its picture was
         self._questions: Dict[str, Question] = {}       # since the last ``take_questions``
+        self._unread: "OrderedDict[str, _Unread]" = OrderedDict()   # the pictures of questions about cards without a name
 
     @property
     def _table(self) -> Optional[_Placed]:
@@ -280,7 +300,7 @@ class ScanSession:
             return self.unread(meta)
         events = self._answered[key] = self._use(seen, image, meta)
         self._ask_second(events[0], seen, image, meta)
-        self._ask_helper(events[0], seen, image)
+        self._ask_helper(events[0], seen, image, meta)
         while len(self._answered) > self.ANSWERS:
             self._answered.popitem(last=False)
         return events
@@ -363,6 +383,8 @@ class ScanSession:
         """Its readings are never added to those of the first reader: one picture is one vote. They make evidence of
         their own, by the same rules, and the item shows whichever says more."""
         match = seen.match
+        if match is not None:
+            self._drop_guess(placed, match.card)
         if match is None or placed.other is not None or placed.card not in (None, match.card):
             return                                      # another name than before is no answer
         second = placed.second or _Placed(placed.id, placed.key, forced=placed.forced, asked=placed.asked)
@@ -415,21 +437,59 @@ class ScanSession:
         if not on:
             self._asked.clear()
             self._questions.clear()
+            self._unread.clear()
 
     def take_questions(self) -> List[Question]:
         questions, self._questions = [*self._questions.values()], {}
         return questions
 
-    def _ask_helper(self, event, seen, image) -> None:
-        """Offer what this picture shows of an open code or edition. Of the pictures of a card only clearly sharper ones."""
-        placed = self._known.get(event.item_id) if self._helper else None
-        if placed is None:
+    def _ask_helper(self, event, seen, image, meta) -> None:
+        """Offer what this picture shows of an open code or edition, or all of it if nothing says which card it is. Of the
+        pictures of a card only clearly sharper ones."""
+        if not self._helper:
             return
+        placed = self._known.get(event.item_id)
+        if placed is None or placed.card is None or placed.guessed:
+            self._ask_name(event, seen, image, meta)
+            return
+        if self._unread.get(placed.id) is not None:     # it was read after all
+            self._ask_no_more(placed.id)
+        self._ask_print(placed, event.accepted, seen, image)
+
+    def _here(self, meta) -> Optional[_Placed]:
+        """The card this picture says it is of."""
+        table = self._table
+        return table if table is not None and self._same_placement(table, meta) else self._find(meta)
+
+    def _ask_name(self, event, seen, image, meta) -> None:
+        placed = self._here(meta) if event.item_id is None else self._known.get(event.item_id) if event.accepted else None
+        if placed is None:                              # too little was read even for that; the app may have an entry of it
+            item_id = meta.item if event.item_id is None and meta.card and meta.began != "moved" else None
+            if item_id is None or item_id in self._known:
+                return
+        elif placed.closed or placed.away or placed.card is not None and not placed.guessed:
+            return
+        else:
+            item_id = placed.id
+        if seen.match is not None or seen.light.sharpness < self.SHARPER * self._asked.get(item_id, 0.):
+            return
+        self._unread[item_id] = _Unread(seen, image, meta, self._table)
+        while len(self._unread) > self.MOST_UNREAD:
+            self._unread.popitem(last=False)
+        self._questions[item_id] = Question(item_id, 0, whole=whole_picture(image))
+        self._note_asked(item_id, seen)
+
+    def _note_asked(self, item_id, seen) -> None:
+        self._asked[item_id] = seen.light.sharpness
+        while len(self._asked) > self.KEEP:
+            self._asked.popitem(last=False)
+
+    def _ask_print(self, placed, accepted, seen, image) -> None:
         parts = self._open_print(placed)
         if not parts:
             self._ask_no_more(placed.id)
             return
-        if not event.accepted or seen.place is None or seen.match is None or seen.match.card is not placed.card \
+        if not accepted or seen.place is None or seen.match is None or seen.match.card is not placed.card \
                 or seen.light.sharpness < self.SHARPER * self._asked.get(placed.id, 0.):
             return
         card = placed.card
@@ -437,11 +497,10 @@ class ScanSession:
         self._questions[placed.id] = Question(
             placed.id, card.ids[0], code, tuple(placed.evidence.spellings) if code else (),
             edition_cuts(image, seen.place, card.link, card.pendulum) if "edition" in parts else ())
-        self._asked[placed.id] = seen.light.sharpness
-        while len(self._asked) > self.KEEP:
-            self._asked.popitem(last=False)
+        self._note_asked(placed.id, seen)
 
     def _ask_no_more(self, item_id: str) -> None:
+        self._unread.pop(item_id, None)
         if self._asked.pop(item_id, None) is not None:
             self._questions[item_id] = Question(item_id, 0)
 
@@ -454,6 +513,8 @@ class ScanSession:
 
     def take_help(self, answer: Answer) -> Optional[Item]:
         """The item, if the answer settled something that is still open. By the rules for all evidence, see ``help``."""
+        if answer.name:
+            return self._take_name(answer)
         placed = self._known.get(answer.item_id)
         if placed is None or not self._open_print(placed) or placed.card.ids[0] != answer.card_id:
             return None
@@ -467,6 +528,65 @@ class ScanSession:
             self._ask_no_more(placed.id)
         return placed.shown if placed.shown != before else None
 
+    def _take_name(self, answer: Answer) -> Optional[Item]:
+        """The name takes the place of the title that could not be read, by the usual rules: the artwork, or text and values of
+        the usual reading, confirm the card, and so does its set code. Otherwise it is only shown, for a person to say yes."""
+        unread, placed = self._unread.pop(answer.item_id, None), self._known.get(answer.item_id)
+        if unread is None or placed is not None and (placed.done or placed.card is not None and not placed.guessed):
+            return None                                 # settled meanwhile
+        seen, meta = unread.seen, unread.meta
+        self._device = meta.device
+        seen = self._with_name(seen, answer.name)
+        if seen is None:
+            return None
+        if placed is None:
+            placed = self._known[answer.item_id] = _Placed(answer.item_id, self._key(meta), since=meta.at, pictures=1,
+                                                           thumbnail=_thumbnail(seen.gray), laid=meta.began == "laid")
+            if self._table is unread.table:             # nothing was put down since
+                self._table = placed
+        before = placed.shown
+        self._touched.add(placed.id)
+        placed.unname()
+        # Without the network: it would hold up the next picture, and the helper is asked about the code anyway.
+        self._add_evidence(placed, seen, self._print_look(self._new_evidence(seen.match.card, seen.match.card.spellings(), False), seen))
+        code = (answer.code or "").strip().upper()
+        fits = nearest(code, placed.card.spellings()) is not None
+        # A code that is printed on another card speaks against the name, whatever else fits.
+        placed.certain = (placed.certain or fits) and not self.catalog.is_on_another(code, placed.card)
+        placed.guessed = not placed.certain
+        self._photograph(placed, seen, unread.image, meta)
+        placed.shown = self._item(placed)
+        self._asked.pop(placed.id, None)
+        if placed.done:
+            placed.evidence.release()
+        elif placed.certain:
+            self._ask_print(placed, True, seen, unread.image)
+        return placed.shown if placed.shown != before else None
+
+    def _with_name(self, seen: _Seen, name: str) -> Optional[_Seen]:
+        """The same picture, with this name read where a title stands. ``None``: it still says nothing about the card."""
+        if len(normalize_card_name(name)) < 4:
+            return None
+        lines, picture = [Line(name, 1., (0., -1e4) * 4, proof=False), *seen.lines], seen.picture or Picture(seen.gray)
+        matches = self._identify(lines)
+        match, where = self._name(picture, lines, matches)
+        if match is None:
+            match, where = self._by_shortlist(picture, lines, matches)
+        if match is None:
+            return None
+        place = where.matrix if where is not None else place_by_text(seen.lines)
+        if place is None:
+            place = place_by_name(seen.lines, match.card.names, match.card.text_starts)
+        return replace(seen, match=match, where=where, place=place)
+
+    @staticmethod
+    def _drop_guess(placed: Optional[_Placed], card: Card) -> None:
+        """The usual reading names a card: what the helper alone had read counts no more."""
+        if placed is not None and placed.guessed:
+            if placed.card is not card:
+                placed.unname()
+            placed.guessed = False
+
     def clear(self) -> None:
         """Forget all cards seen, for example when the collection changes."""
         self._tables.clear()
@@ -476,6 +596,7 @@ class ScanSession:
         self._second.clear()
         self._questions = {item_id: Question(item_id, 0) for item_id in self._asked}
         self._asked.clear()
+        self._unread.clear()
         self._cleared = True
 
     def forget(self, item_id: str, again: bool = False) -> None:
@@ -485,12 +606,12 @@ class ScanSession:
         more, so with the next placement it is a new one, wherever it lies.
         """
         placed = self._known.get(item_id)
+        self._ask_no_more(item_id)
         if placed is not None:
             self._touched.add(item_id)
             placed.asked, placed.repeats = placed.repeats or placed.asked, None
             placed.closed, placed.picture, placed.second = True, None, None
             self._second.forget(item_id)
-            self._ask_no_more(item_id)
             if placed.evidence is not None:
                 placed.evidence.release()
             if again:
@@ -681,7 +802,7 @@ class ScanSession:
                 place = place_by_name(lines, match.card.names, match.card.text_starts)
         if place is not None:
             lower = self._lines(lower_card(gray, place))        # of a finished card, too: it may be another copy
-        return _Seen(gray, lines, match, where, place, lower, measure(gray, where.matrix if where is not None else None))
+        return _Seen(gray, lines, match, where, place, lower, measure(gray, where.matrix if where is not None else None), picture)
 
     def _lines(self, gray) -> List[Line]:
         """A slow or broken reader starts again by itself; the picture gets a second try."""
@@ -699,6 +820,8 @@ class ScanSession:
 
         if match is None and len(seen.lines) < self.MIN_LINES:
             return skipped("blurry" if light.sharpness < BLUR else "no_card")
+        if match is not None and not meta.force:
+            self._drop_guess(self._table if meta.began == "moved" and self._table is not None else self._here(meta), match.card)
         nudges = self._nudges
         placed, problem = self._belongs(seen, meta)
         again = self._nudges != nudges
@@ -801,8 +924,8 @@ class ScanSession:
         for name, value in limits.items():
             setattr(self, name, value)
 
-    def _new_evidence(self, card, spellings) -> PrintEvidence:
-        return PrintEvidence(spellings, card.link, self.net, card.pendulum, self._impossible(card), card.ids)
+    def _new_evidence(self, card, spellings, network=True) -> PrintEvidence:
+        return PrintEvidence(spellings, card.link, self.net if network else None, card.pendulum, self._impossible(card), card.ids)
 
     def _impossible(self, card) -> Callable[[str], bool]:
         return lambda code: self.catalog.cannot_be_on(code, card)
@@ -933,8 +1056,7 @@ class ScanSession:
         # The device knows better: nothing was put down, so one of the two names was misread.
         if table.closed or table.certain and seen.where is None:
             return table, "unsure"
-        table.card = table.evidence = table.where = table.other = table.second = table.repeats = table.shown = table.picture = None
-        table.certain = table.language_read = False
+        table.unname()
         return table, None
 
     def _put_down(self, seen, meta) -> _Placed:

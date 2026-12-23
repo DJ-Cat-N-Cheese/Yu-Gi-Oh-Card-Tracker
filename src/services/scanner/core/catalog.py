@@ -271,9 +271,11 @@ class CoreCatalog:
         if code in card.printings:
             return False
         place = _place_in_set(code)
-        if place is None or place[0] not in self._sets:
-            return True
-        cards = self._places.get(place, ())
+        return place is None or place[0] not in self._sets or self.is_on_another(code, card)
+
+    def is_on_another(self, code: str, card: Card) -> bool:
+        """Whether exactly this code, in any language, is printed on other cards and not on this one."""
+        cards = self._places.get(_place_in_set(code) or ("", ""), ())
         return bool(cards) and not any(one is card for one in cards)
 
     def _index_text(self, vocabulary, pairs_word, pairs_doc) -> None:
