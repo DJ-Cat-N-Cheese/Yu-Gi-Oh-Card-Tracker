@@ -2,15 +2,16 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { api, take } from "../../api/client";
-import { type CollectionChange, keyOf, takeChange, useCollectionChange } from "../../data/collectionChange";
+import { type CollectionChange, holdingNews, keyOf, takeChange, useCollectionChange } from "../../data/collectionChange";
 import { useBatches } from "../../data/batches";
 import { collectionKey } from "../../data/keys";
 import { savingEnded, savingStarted } from "../../data/lastUndo";
 import { entryOf, type Library } from "../../data/library";
 import { usePreferences, useRememberChoice, withStorage } from "../../data/preferences";
 import { reload } from "../../data/refresh";
-import { sayDone } from "../../data/undo";
+import { sayDone, takeBackNow } from "../../data/undo";
 import { counted } from "../../ui/Figures";
+import { say } from "../../ui/say";
 import { rememberAdded } from "./added";
 import type { AddOperation } from "./copies";
 import type { Touched } from "./added";
@@ -26,8 +27,8 @@ export interface Step extends Coming {
   file: string;
   /** Of the printing: under it the page counts what is on its way. */
   key: string;
-  /** For one more. One that is put back brings along its place in the storage and what was paid. */
-  operation: AddOperation & Partial<Pick<Schemas["BatchAdd"], "storage_position" | "purchase_price" | "purchase_date">> | { op: "remove"; entry: Schemas["EntryRefModel"] };
+  /** For one more. One that is put back brings along its place in the storage and what was paid, or undoes the changes that took it out. */
+  operation: AddOperation & Partial<Pick<Schemas["BatchAdd"], "storage_position" | "purchase_price" | "purchase_date">> | { op: "remove"; entry: Schemas["EntryRefModel"] } | { op: "undo"; changes: readonly string[] };
   /** The stack that a copy is taken from, as it was. */
   from?: readonly [key: string, was: Touched] | undefined;
 }
@@ -150,11 +151,23 @@ export function useAddCopies(file: string) {
   function next(): void {
     const [first] = queue.current;
     if (!free.current || !first) return;
-    const additions = queue.current.filter((one) => one.file === first.file);
-    queue.current = queue.current.filter((one) => one.file !== first.file);
+    const { operation } = first;
+    const ofFile = queue.current.filter((one) => one.file === first.file);
+    const undoAt = ofFile.findIndex((one) => one.operation.op === "undo");
+    const additions = undoAt < 0 ? ofFile : ofFile.slice(0, Math.max(1, undoAt)); // an Undo goes by itself
+    queue.current = queue.current.filter((one) => !additions.includes(one));
     if (queue.current.length === 0 && awaited.current) {
       awaited.current = false;
       setTimeout(() => savingEnded(true)); // from here on the change itself says it
+    }
+    if (operation.op === "undo") {
+      free.current = false;
+      void holdingNews(takeBackNow(client, operation.changes)).then((isBack) => {
+        close(additions);
+        if (isBack) say(`${counted(first.copies, "copy")} put back`, { brief: true });
+        goOn();
+      });
+      return;
     }
     // One that came and went before it was sent changes nothing.
     const { came, went } = sumsOf(additions);
