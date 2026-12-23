@@ -12,11 +12,13 @@ from src.api import common
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet, Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
 from src.core.stack_cost import entry_cost
 from src.core.utils import generate_variant_id
+from src.mcp.server import build_server
 from src.services.card_scans import CardScans
 from tests.ledger_helpers import world  # noqa: F401
 from tests.test_collection_changes import _change, _send, _state, _undo, app, log  # noqa: F401
 from tests.test_ledger_api import api, ok  # noqa: F401
 from tests.test_ledger_results import results  # noqa: F401
+from tests.test_mcp_server import app_env, run  # noqa: F401
 from tests.test_printing_correction import OLD, _state as _paid_state, shop  # noqa: F401
 from tests.web_helpers import server  # noqa: F401
 
@@ -155,8 +157,8 @@ def pictured(app, monkeypatch):  # noqa: F811
 
 
 def _pictures(app, card=1):  # noqa: F811
-    return sorted((variant.set_code, variant.image_id, entry.quantity) for one in app.pm.load_collection(FILE).cards if one.card_id == card
-                  for variant in one.variants for entry in variant.entries)
+    return sorted(((variant.set_code, variant.image_id, entry.quantity) for one in app.pm.load_collection(FILE).cards if one.card_id == card
+                  for variant in one.variants for entry in variant.entries), key=lambda one: (one[0], one[1] or 0))
 
 
 @pytest.mark.parametrize("batch", [False, True])
@@ -183,6 +185,68 @@ def test_setting_without_a_picture_number_finds_what_was_added_so(pictured, log)
     assert _pictures(pictured) == [("AAA-EN001", 1, 3)]
     _change(pictured, "PATCH", "/cards/1", {**one, "quantity": 0})
     assert _pictures(pictured) == []
+
+
+def _hold(app, *stacks):  # noqa: F811
+    """``stacks``: picture number and copies, all of AAA-EN001 Common."""
+    app.pm.save_collection(Collection(name="Main", cards=[CollectionCard(card_id=1, name="Card 1", variants=[
+        CollectionVariant(variant_id=generate_variant_id(1, "AAA-EN001", "Common", image), set_code="AAA-EN001", rarity="Common", image_id=image,
+                          entries=[CollectionEntry(quantity=copies)]) for image, copies in stacks])]), FILE)
+
+
+@pytest.mark.parametrize("quantity", [0, 1, 9])
+@pytest.mark.parametrize("held", [[(1, 3), (5, 2)], [(5, 2), (1, 3)], [(None, 3), (5, 2)]])
+def test_setting_without_a_picture_number_never_guesses_between_artworks(pictured, log, held, quantity):
+    _hold(pictured, *held)
+    before = _state(pictured)
+    one = {"card_id": 1, "set_code": "AAA-EN001", "rarity": "Common", "quantity": quantity}
+    other = {**one, "op": "add", "quantity": 1, "image_id": 1}
+    for method, path, body in (("PATCH", "/cards/1", one), ("POST", "/batch", {"operations": [other, {"op": "set", **one}]})):
+        refused = _send(pictured, method, path, body, 409).json()
+        assert "variant_id or image_id" in refused["detail"] and all(generate_variant_id(1, "AAA-EN001", "Common", image) in refused["detail"] for image, _ in held)
+        assert _state(pictured) == before
+    _change(pictured, "PATCH", "/cards/1", {**one, "image_id": 5})
+    assert [copies for _, image, copies in _pictures(pictured) if image == 5] == ([quantity] if quantity else [])
+    assert [copies for _, image, copies in _pictures(pictured) if image != 5] == [3]
+
+
+def test_an_assistant_that_sets_a_number_names_the_artwork(app_env):  # noqa: F811
+    from mcp import Client
+
+    ids = {image: generate_variant_id(1, "LOB-001", "Ultra Rare", image) for image in (1, 777)}
+    app_env.pm.save_collection(Collection(name="Main", cards=[CollectionCard(card_id=1, name="Card 1", variants=[
+        CollectionVariant(variant_id=ids[image], set_code="LOB-001", rarity="Ultra Rare", image_id=image, entries=[CollectionEntry(quantity=copies)])
+        for image, copies in ((1, 3), (777, 2))])]), "main.json")
+
+    def held():
+        return {variant.image_id: entry.quantity for variant in app_env.pm.load_collection("main.json").cards[0].variants for entry in variant.entries}
+
+    async def story():
+        async with Client(build_server(app_env.api("write"), output_dir="")) as mcp:
+            printing = {"card_id": 1, "set_code": "LOB-001", "rarity": "Ultra Rare", "quantity": 0}
+            for tool, args in (("collection_set_quantity", printing), ("collection_batch", {"operations": [{"op": "set", **printing}]})):
+                refused = await mcp.call_tool(tool, {"collection": "main.json", **args})
+                assert refused.is_error and all(one in refused.content[0].text for one in ids.values()), refused
+                assert held() == {1: 3, 777: 2}
+            done = await mcp.call_tool("collection_set_quantity", {"collection": "main.json", **printing, "quantity": 1, "variant_id": ids[777]})
+            assert not done.is_error and held() == {1: 3, 777: 1}
+
+    run(story())
+
+
+def test_an_unclear_line_of_the_catalog_gives_no_picture_number(app, log, monkeypatch):  # noqa: F811
+    lines = [("AAA-EN001", None), ("AAA-EN001", 5), ("BBB-DE001", 5), ("BBB-EN001", 1), ("CCC-EN001", None)]
+
+    async def cards():
+        return [ApiCard(id=1, name="Card 1", type="", frameType="", desc="", card_images=[ApiCardImage(id=number, image_url="", image_url_small="") for number in (1, 5)],
+                        card_sets=[ApiCardSet(variant_id=generate_variant_id(1, code, "Common", image), set_name="Test Set", set_code=code, set_rarity="Common", image_id=image)
+                                   for code, image in lines])]
+
+    monkeypatch.setattr(common, "card_database", cards)
+    _save(app)
+    for code, language in (("AAA-EN001", "EN"), ("BBB-DE001", "DE"), ("CCC-EN001", "EN")):
+        _change(app, "POST", "/cards", {"card_id": 1, "set_code": code, "rarity": "Common", "quantity": 1, "language": language})
+    assert dict((code, image) for code, image, _ in _pictures(app)) == {"AAA-EN001": None, "BBB-DE001": None, "CCC-EN001": 1}
 
 
 def test_a_picture_number_is_only_filled_in_where_it_is_right(pictured, log):

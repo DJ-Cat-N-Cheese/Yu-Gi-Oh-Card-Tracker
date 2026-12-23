@@ -151,14 +151,21 @@ class _TypedCodes:
     def _with_picture(self, collection: Collection, request: CardMutationRequest) -> CardMutationRequest:
         """Without a picture number the same copies would be another stack than with it. If there is such a stack
         already, it is the one that is meant."""
+        code, rarity, first = code_of(request.set_code), _same_rarity(request.rarity), self.standard_image(request.card_id)
+        held = [variant for card in collection.cards if card.card_id == request.card_id for variant in card.variants
+                if code_of(variant.set_code) == code and _same_rarity(variant.rarity) == rarity]
+        if isinstance(request, CardSetQuantityRequest) and len({variant.image_id or first for variant in held}) > 1:
+            # Adding is safe to guess; a new number would replace that of another artwork.
+            which = " or ".join(f"{variant.variant_id} (image_id {variant.image_id or 'none'})" for variant in held)
+            raise ops.OperationError(f"The collection has {code} ({request.rarity}) with more than one artwork, so nothing was changed. "
+                                     f"Send variant_id or image_id to say which one: {which}", status=409)
         bare = generate_variant_id(request.card_id, request.set_code, request.rarity)
-        if any(variant.variant_id == bare for card in collection.cards if card.card_id == request.card_id for variant in card.variants):
+        if any(variant.variant_id == bare for variant in held):
             return request
-        first = self.standard_image(request.card_id)
-        listed = {one.image_id for one in Printings(lambda: self._cards.get(request.card_id, {})).with_code(request.card_id, code_of(request.set_code))
-                  if _same_rarity(one.rarity) == _same_rarity(request.rarity)} - {None}
-        if listed and first not in listed:  # the catalog has it only with another artwork
-            first = listed.pop() if len(listed) == 1 else None
+        lines = [one for one in Printings(lambda: self._cards.get(request.card_id, {})).with_code(request.card_id, code) if _same_rarity(one.rarity) == rarity]
+        every = {one.image_id for one in lines}
+        if every - {None} and first not in ({one.image_id for one in lines if one.source != "region"} or every):
+            first = every.pop() if len(every) == 1 else None  # only printed with another artwork, or not clear
         return request if first is None else request.model_copy(update={"image_id": first})
 
     def _refuse_unknown(self, collection: Collection, request: Any) -> None:
