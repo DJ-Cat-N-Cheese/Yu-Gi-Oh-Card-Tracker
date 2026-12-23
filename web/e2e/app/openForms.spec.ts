@@ -390,9 +390,17 @@ test("an own ban list is replaced only while it is the one that was read", async
   expect(await now()).toEqual({ 1001: "Limited", 1005: "Forbidden" });
   heard();
   await expect(form.locator("select").nth(4)).toHaveValue("Forbidden");
+  let written = 0;
+  page.on("request", (request) => { if (request.method() === "PUT") written++; });
   await save.click();
+  await page.waitForTimeout(500);
+  expect(written).toBe(0); // it asks first
   await expect(form.getByText("Save again to replace it")).toBeVisible();
-  await save.click();
-  await expect(form).toBeHidden();
+  // These words stood there from the first time already. A press before the list has been read again only asks once more.
+  await expect(async () => {
+    await save.click();
+    await expect(form).toBeHidden({ timeout: 2_000 });
+  }).toPass();
+  expect(written).toBe(1);
   expect(await now()).toEqual({ 1001: "Limited", 1002: "Limited", 1005: "Forbidden" });
 });

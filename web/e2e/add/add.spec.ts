@@ -515,6 +515,27 @@ test("a press counts once, also when the news of it comes before the answer", as
   await expect.poll(() => places(page, file)).toEqual([]);
 });
 
+for (const end of ["lost", "refused"] as const) {
+  test(`what another device changes shows as soon as the answer to a press is ${end}`, async ({ page }) => {
+    const [first, second] = await demoCopies(page, 2);
+    const file = await stored(page, `Answer ${end}`, [], [{ copy: { ...first!, quantity: 3 }, storage: null }, { copy: second!, storage: null }]);
+    await openSignedIn(page, "/add?owned=owned");
+    const other = tileOf(page, second!.set_code).getByRole("button", { name: /^Add / });
+    await expect(other).toHaveAccessibleName(/1 copy in the collection/);
+    await page.route("**/batch?*", async (route) => {
+      if (end === "lost") await route.fetch();
+      await change(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "add", quantity: 4, ...second!, storage_location: null }] });
+      await page.waitForTimeout(500); // the news is here by now
+      await (end === "lost" ? route.abort("connectionreset") : route.fulfill({ status: 409, json: { detail: "Somebody else has this card", code: "conflict" } }));
+    }, { times: 1 });
+    await tileOf(page, first!.set_code).getByRole("button", { name: /^Remove one / }).click();
+    await expect(other).toHaveAccessibleName(/5 copies in the collection/);
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(tileOf(page, first!.set_code).getByRole("button", { name: /^Add / })).toHaveAccessibleName(/2 copies in the collection/);
+    await expect.poll(async () => (await places(page, file)).map((one) => one.split(" ").at(-1)).toSorted()).toEqual(["x2", "x5"]);
+  });
+}
+
 test("a copy that was taken out comes back once, also with two quick presses; a typed number counts", async ({ page }) => {
   const [copy] = await demoCopies(page, 1);
   const file = await stored(page, "Back", [], [{ copy: { ...copy!, quantity: 3 }, storage: null }]);
@@ -657,7 +678,7 @@ test("1st edition and the order of the cards are remembered", async ({ page }) =
   await page.reload();
   await expect(button(page, "Sort: Set code")).toBeVisible();
   await search.fill("");
-  await expect(button(page, "Sort: Price")).toBeVisible();
+  await expect(button(page, "Sort: Price")).toBeVisible({ timeout: 60_000 }); // all cards are drawn again, see above
   await expect(page).toHaveURL(/\/add$/);
   await search.fill("crimson");
   await expect(button(page, "Sort: Best match")).toBeVisible();

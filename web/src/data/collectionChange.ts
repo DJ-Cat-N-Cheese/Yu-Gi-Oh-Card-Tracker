@@ -152,14 +152,11 @@ export function takeCollectionChange(client: QueryClient, change: CollectionChan
   if (!change.complete || change.removed.length > 0) void reload(client, { queryKey: ["images"] });
 }
 
-/** Own changes whose answer is not here yet, and the news that came meanwhile. */
+/** Own changes that hold the news until their answer is here, and the news that came meanwhile. */
 let asking = 0;
 let held: { client: QueryClient; change: CollectionChange }[] = [];
 
-/**
- * `takeCollectionChange` for news. The server sends an own change as news too, often before the answer. A page that shows
- * a press at once counts it until the answer, so with the news it would count twice. News therefore waits for the answer.
- */
+/** `takeCollectionChange` for news. It waits while a change asks for that, see `countsOnTop`. */
 export function takeCollectionNews(client: QueryClient, change: CollectionChange): void {
   if (asking > 0) held.push({ client, change });
   else takeCollectionChange(client, change);
@@ -210,10 +207,19 @@ export function useCollectionChange<Input>(options: {
   send: (input: Input, once: Once) => Promise<CollectionChange>;
   onSaved?: (change: CollectionChange | undefined, input: Input) => void;
   onNotSaved?: (problem: NotSaved, input: Input) => void;
+  /**
+   * The page adds what is on its way to the number that is loaded, until the answer. The server sends an own change as news
+   * too, often before the answer, and then it would count twice. So the news waits for the answer. Everywhere else it
+   * shows at once, also what another device does while an own change waits.
+   */
+  countsOnTop?: boolean;
 }) {
   return useChange<Input, CollectionChange>({
     ...options,
-    send: (input, once) => holdingNews(savingNow(options.send(input, once))),
+    send: (input, once) => {
+      const answer = savingNow(options.send(input, once));
+      return options.countsOnTop ? holdingNews(answer) : answer;
+    },
     refreshes: DEPENDENT,
     apply: takeCollectionAnswer,
   });
