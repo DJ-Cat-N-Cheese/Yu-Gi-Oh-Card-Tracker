@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { later, openSignedIn } from "../app/helpers";
+import { change, later, openSignedIn } from "../app/helpers";
 import { demoCopies, places, stored } from "./helpers";
 
 const isWide = (page: Page) => page.viewportSize()!.width >= 1100;
@@ -629,4 +629,72 @@ test("the search finds the name of a section", async ({ page }) => {
   await stored(page, "Sections", [{ name: "Staples", type: "Box" }], copies.map((copy, at) => ({ copy, storage: "Staples", ...(at === 0 && { position: "Div: Hand traps" }) })));
   await openSignedIn(page, "/cards?q=traps");
   await expect(page.locator(".wall:not(.wall--measure) .tile")).toHaveCount(1);
+});
+
+/** The server has the change at once and tells everybody; only the answer to whoever asked is late. */
+const lateAnswers = (page: Page, delay: number) => page.route("**/batch?*", async (route) => {
+  const answer = await route.fetch();
+  await new Promise((done) => setTimeout(done, delay));
+  await route.fulfill({ response: answer });
+});
+
+for (const pause of [60, 130, 330]) {
+  test(`with late answers every press counts just once, on two cards in turn, every ${pause} ms`, async ({ page }) => {
+    test.skip(!isWide(page), "a mouse");
+    const copies = await demoCopies(page, 4);
+    const file = await stored(page, `Late ${pause}`, [{ name: "Staples", type: "Box" }], copies.map((copy) => ({ copy: { ...copy, quantity: 4 }, storage: "Staples" })));
+    await openSignedIn(page, "/storage/Staples");
+    const tiles = page.locator(".wall:not(.wall--measure) .tile");
+    await expect(tiles).toHaveCount(4);
+    const [first, second] = [await stackOf(tiles.nth(0)), await stackOf(tiles.nth(1))];
+    await lateAnswers(page, 350);
+    // Each number the page shows for the two cards, whenever it changes: it only ever goes down.
+    const shown = await page.evaluateHandle((stacks) => {
+      const seen = stacks.map(() => [] as number[]);
+      const look = () => stacks.forEach((stack, at) => {
+        const tile = [...document.querySelectorAll<HTMLElement>(".wall:not(.wall--measure) .tile")].find((one) => one.matches(`[data-stack="${stack}"]`) || one.querySelector(`[data-stack="${stack}"]`));
+        const isThere = tile && !tile.closest(".kept-place") && !tile.querySelector(".kept-place");
+        const now = isThere ? Number(/^(\d+)/.exec(tile.querySelector(".count .sr, .sr.count, .sr")?.textContent ?? "")?.[1] ?? 1) : 0;
+        if (seen[at]!.at(-1) !== now) seen[at]!.push(now);
+      });
+      look();
+      new MutationObserver(look).observe(document.querySelector("main")!, { childList: true, subtree: true, characterData: true });
+      return seen;
+    }, [first, second]);
+    // The second one first: when it goes, the other one keeps its place.
+    const spots = [await middle(tiles.nth(1).locator(".art")), await middle(tiles.nth(0).locator(".art"))];
+    for (let press = 0; press < 4; press++) {
+      for (const place of spots) {
+        await page.mouse.move(...place);
+        await page.mouse.click(...place, { button: "right" });
+        await page.waitForTimeout(pause);
+      }
+    }
+    await expect(tiles).toHaveCount(2);
+    await expect.poll(async () => (await places(page, file)).map((one) => one.slice(one.indexOf(":"))).toSorted(), { timeout: 15_000 }).toEqual([": - - x4", ": - - x4", ": Staples - x4", ": Staples - x4"]);
+    await page.waitForTimeout(800);
+    expect(await shown.jsonValue()).toEqual([[4, 3, 2, 1, 0], [4, 3, 2, 1, 0]]);
+    await expect(page.getByText(/Not saved/)).toHaveCount(0);
+  });
+}
+
+test("a change by another device to the same card is still refused with a message, and the late answers of others count", async ({ page }) => {
+  test.skip(!isWide(page), "a mouse");
+  const copies = await demoCopies(page, 2);
+  const file = await stored(page, "Two devices", [{ name: "Staples", type: "Box" }], copies.map((copy) => ({ copy: { ...copy, quantity: 4 }, storage: "Staples" })));
+  await openSignedIn(page, "/storage/Staples");
+  const tiles = page.locator(".wall:not(.wall--measure) .tile");
+  await expect(tiles).toHaveCount(2);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/batch?*", async (route) => { await held; await route.continue(); });
+  await tiles.nth(0).locator(".art").click({ button: "right" });
+  await tiles.nth(1).locator(".art").click({ button: "right" });
+  const { card_id, set_code, rarity } = copies[0]!;
+  await change(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "remove", quantity: 1, entry: { card_id, set_code, rarity, storage_location: "Staples" } }] });
+  await page.waitForTimeout(500);
+  release();
+  await expect(page.getByText(/Not saved/).first()).toBeVisible();
+  await expect.poll(() => count(page, file, "Staples - x3")).toBe(2); // one went on the other device, one here
+  expect(await count(page, file, ": - - x1")).toBe(1);
 });
