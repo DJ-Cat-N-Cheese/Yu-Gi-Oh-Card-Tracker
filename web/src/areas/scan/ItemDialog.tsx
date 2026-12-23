@@ -20,7 +20,7 @@ import { LanguageStays } from "../../ui/LanguageStays";
 import { Loading } from "../../ui/Loading";
 import { loadLater } from "../../ui/loadLater";
 import { NotSavedNote } from "../../ui/NotSavedNote";
-import { PictureButton, PictureWindow } from "../../ui/PictureWindow";
+import { PictureButton, PictureHost, useShowPicture } from "../../ui/PictureWindow";
 import { picturesOf } from "../../ui/question/pictures";
 import { Stepper } from "../../ui/Stepper";
 import { fieldsReady, useField } from "../../ui/useField";
@@ -113,7 +113,7 @@ export function ChangeDialog({ items, library, onClose, onDone }: { items: reado
   return (
     <Dialog open={items !== undefined} onClose={close} title={first ? (only?.name ?? "Unknown card") : `Change ${cardsOf(items?.length ?? 0)}`} actions={actions}>
       {!first ? items && <SeveralForm {...props} items={items} /> : (
-        <div className={now?.asked ? "scan-one scan-one--asked dialog-question" : "scan-one"}>
+        <PictureHost><div className={now?.asked ? "scan-one scan-one--asked dialog-question" : "scan-one"}>
           <FromTheTop key={`${now?.id} ${asks} ${now?.turn}`} />
           {!only ? <form id={form} onSubmit={(event) => { event.preventDefault(); done(); }}><p>This card is not in the list any more.</p></form> : !asks || questions.failed ? (
             <OneForm key={`${only.id} ${now?.turn}`} {...props} item={only}>{now?.asked && !asks && !now.undone && <Answered id={`${form}-said`} item={only} here={now.answered} forWhom={now.forWhom} onUndone={() => setLast({ ...now, answered: false, undone: true })} />}</OneForm>
@@ -131,7 +131,7 @@ export function ChangeDialog({ items, library, onClose, onDone }: { items: reado
           <div className="scan-late" role="status">
             {isLate && <p>There is a better reading <Button small onClick={() => setLast({ ...now, held: newest, turn: now.turn + 1 })}>Show it</Button></p>}
           </div>
-        </div>
+        </div></PictureHost>
       )}
     </Dialog>
   );
@@ -297,20 +297,18 @@ function Fields({ id, item, library, onBusy, onDone, children }: FormProps & { i
 
 /** The card that was scanned beside the one of the catalog: a look tells whether they are the same. */
 function Compare({ item, artwork }: { item: Item; artwork: number | null }) {
-  const [large, setLarge] = useState<number>();
   const own = item.card_url ?? item.frame_url;
-  const pictures = picturesOf(item, null, artwork);
+  const show = useShowPicture(item.name ?? "Your card", picturesOf(item, null, artwork));
   return (
     <div className="scan-compare">
       <figure>
-        {own ? <PictureButton name="Your card" onOpen={() => setLarge(0)}><img src={own} alt="Your card, as it was scanned" /></PictureButton> : <span className="scan-no-picture"><Icon name="camera" /></span>}
+        {own ? <PictureButton name="Your card" onOpen={show("Your card")}><img src={own} alt="Your card, as it was scanned" /></PictureButton> : <span className="scan-no-picture"><Icon name="camera" /></span>}
         <figcaption>Your card</figcaption>
       </figure>
       <figure>
-        {artwork === null ? <span className="scan-no-picture"><Icon name="cards" /></span> : <PictureButton name="Catalog picture" onOpen={() => setLarge(pictures.length - 1)}><img src={cardPicture(artwork)} alt="The card in the catalog" /></PictureButton>}
+        {artwork === null ? <span className="scan-no-picture"><Icon name="cards" /></span> : <PictureButton name="Catalog picture" onOpen={show("Catalog")}><img src={cardPicture(artwork)} alt="The card in the catalog" /></PictureButton>}
         <figcaption>Catalog</figcaption>
       </figure>
-      <PictureWindow title={item.name ?? "Your card"} pictures={pictures} at={large} onClose={() => setLarge(undefined)} />
     </div>
   );
 }

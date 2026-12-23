@@ -101,6 +101,39 @@ test("the wheel zooms at the pointer; keys zoom, move and lead back step by step
   await expect(page.getByRole("heading", { name: "Which rarity is it?" })).toBeVisible();
 });
 
+test("a fast pull off the picture does not stay at the mouse, and the next press counts", async ({ page }) => {
+  test.skip(isPhone(page), "a mouse");
+  await start(page, "Near pull");
+  await page.goto("/review");
+  await page.getByRole("button", { name: "Your card, large" }).click();
+  const { x, y, width, height } = await seen(page);
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await seen(page);
+  const close = await boxOf(near(page).getByRole("button", { name: "Close" }));
+  await page.mouse.down();
+  await page.mouse.move(close.x + 10, close.y + 10); // the first movement ends outside at once
+  await page.mouse.up();
+  const before = await seen(page);
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.move(x + width / 2 + 80, y + height / 2 + 80, { steps: 4 });
+  expect(await seen(page)).toEqual(before);
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expectWhole(page);
+});
+
+test("a finger on the set code shows the whole code", async ({ page }) => {
+  test.skip(!isPhone(page), "a finger");
+  await start(page, "Near finger");
+  await page.goto("/review");
+  await page.getByRole("button", { name: "Your card, large" }).click();
+  const { x, y, width, height } = await seen(page);
+  await page.touchscreen.tap(x + width * 0.7, y + height * 0.73); // rather its beginning than its middle
+  await expect(whole(page)).toHaveAccessibleName(/Show all of it$/);
+  const large = await seen(page);
+  expect(large.x + large.width * 0.58).toBeGreaterThanOrEqual(0);
+  expect(large.x + large.width * 0.94).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
 test("the picture of a choice is looked at and not taken; only its button takes it", async ({ page }) => {
   await start(page, "Near choice");
   await page.goto("/review");
@@ -127,6 +160,29 @@ test("the scan window: both pictures open large, and it stands as before afterwa
   await expect(near(page)).toHaveCount(0);
   await expect(opened.getByRole("heading", { name: "Which rarity is it?" })).toBeVisible();
   await expect(opener).toBeFocused();
+});
+
+test("a picture opened while the question still loads stays open", async ({ page }) => {
+  await start(page, "Near early");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(/\/api\/v1\/review\/items\/[^/]+$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/scan");
+  await page.getByRole("list", { name: "Cards of this session" }).getByRole("listitem").first().click({ position: { x: 90, y: 20 } });
+  const opened = page.locator(".dialog").first();
+  await expect(opened.getByText("Loading the choices")).toBeAttached();
+  await opened.getByRole("button", { name: "Your card, large" }).click();
+  await expectWhole(page);
+  await near(page).evaluate((one) => { one.dataset.same = "yes"; });
+  release();
+  await expect(opened.getByRole("heading", { name: "Which rarity is it?", includeHidden: true })).toBeAttached();
+  await expect(near(page)).toHaveAttribute("data-same", "yes");
+  await page.keyboard.press("Escape");
+  await expect(near(page)).toHaveCount(0);
+  await expect(opened.getByRole("button", { name: "Your card, large" })).toBeFocused();
 });
 
 test("sideways on a phone the whole card fits as well, and two fingers zoom", async ({ page, browserName }) => {

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { movedBy, PRESSED, WHOLE, zoomAt } from "./zoom";
+import { movedBy, nearTo, PRESSED, WHOLE, zoomAt } from "./zoom";
 
 /** Where a place of the picture is seen. */
 const seenAt = ({ scale, x, y }: typeof WHOLE, place: { x: number; y: number }) => ({ x: x + place.x * scale, y: y + place.y * scale });
@@ -10,6 +10,15 @@ test("the pressed place stays under the pointer, up to the corners", () => {
     const seen = seenAt(zoomAt(WHOLE, PRESSED, place), place);
     expect(seen.x).toBeCloseTo(place.x);
     expect(seen.y).toBeCloseTo(place.y);
+  }
+});
+
+test("a press by finger brings the place to the middle, and the set code is seen from its first to its last letter", () => {
+  expect(seenAt(nearTo({ x: 0.1, y: -0.2 }), { x: 0.1, y: -0.2 }).x).toBeCloseTo(0);
+  const half = 390 / 358 / 2; // of a phone's window, as a share of the picture in it
+  for (const x of [0.2, 0.26, 0.4]) { // pressed on the code, which stands between 0.58 and 0.94 of the width
+    expect(seenAt(nearTo({ x, y: 0.23 }), { x: 0.08, y: 0.23 }).x).toBeGreaterThan(-half);
+    expect(seenAt(nearTo({ x, y: 0.23 }), { x: 0.44, y: 0.23 }).x).toBeLessThan(half);
   }
 });
 

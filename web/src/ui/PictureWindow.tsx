@@ -1,11 +1,11 @@
 import "./PictureWindow.css";
 
-import { type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent, useEffect, useEffectEvent, useRef, useState } from "react";
+import { createContext, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { Segmented } from "./Segmented";
-import { movedBy, type Place, PRESSED, type View, WHOLE, zoomAt } from "./zoom";
+import { movedBy, nearTo, type Place, PRESSED, type View, WHOLE, zoomAt } from "./zoom";
 
 export interface LargeImage {
   /** Says in a word or two which one it is. */
@@ -41,6 +41,20 @@ export function PictureWindow({ title, pictures, at, onClose }: PictureWindowPro
   return <Dialog open={at !== undefined} onClose={onClose} title={title} wide="picture"><Stage pictures={pictures} start={at ?? 0} onClose={onClose} /></Dialog>;
 }
 
+type Shown = Pick<PictureWindowProps, "title" | "pictures" | "at">;
+const Show = createContext<(shown: Shown) => void>(() => undefined);
+
+/** Around content that is made anew while it loads: a picture opened from it stays open. */
+export function PictureHost({ children }: { children: ReactNode }) {
+  const [shown, setShown] = useState<Shown>({ title: "", pictures: [], at: undefined });
+  return <Show value={setShown}>{children}<PictureWindow {...shown} onClose={() => setShown({ ...shown, at: undefined })} /></Show>;
+}
+/** Opens the picture called `name` in the `PictureHost` around. */
+export function useShowPicture(title: string, pictures: readonly LargeImage[]) {
+  const show = useContext(Show);
+  return (name: string) => () => show({ title, pictures, at: pictures.findIndex((one) => one.name === name) });
+}
+
 /** A small picture that opens the window. The magnifier in its corner says so, also where there is no pointer. */
 export function PictureButton({ name, onOpen, children }: { name: string; onOpen: () => void; children: ReactNode }) {
   return <button type="button" className="picture-open" aria-label={`${name}, large`} aria-haspopup="dialog" onClick={onOpen}>{children}<span className="picture-sign"><Icon name="M11 18a7 7 0 100-14 7 7 0 000 14zM20 20l-4-4M11 8.5v5M8.5 11h5" /></span></button>;
@@ -58,6 +72,7 @@ function Stage({ pictures, start, onClose }: { pictures: readonly LargeImage[]; 
   const whole = useRef<HTMLButtonElement>(null);
   const fingers = useRef(new Map<number, { x: number; y: number }>());
   const wasMoved = useRef(false);
+  const byFinger = useRef(false);
   const picture = pictures[index];
   const isLarge = view.scale > 1;
 
@@ -74,16 +89,18 @@ function Stage({ pictures, start, onClose }: { pictures: readonly LargeImage[]; 
     if (event.detail > 0 && wasMoved.current) return;
     // Enter and Space have no place.
     const place = event.detail === 0 ? { x: 0, y: 0 } : placeOf(event.clientX, event.clientY);
-    change(false, (now) => (now.scale > 1 ? WHOLE : zoomAt(now, PRESSED, place)));
+    change(false, (now) => (now.scale > 1 ? WHOLE : byFinger.current && event.detail > 0 ? nearTo(place) : zoomAt(now, PRESSED, place)));
   };
 
   const down = (event: PointerEvent) => {
     stay(event);
     if (event.pointerType === "mouse" && event.button !== 0) return;
     if (fingers.current.size === 0) wasMoved.current = false;
+    byFinger.current = event.pointerType === "touch";
     fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
   };
   const move = (event: PointerEvent) => {
+    if (event.pointerType === "mouse" && event.buttons === 0) return up(event); // let go where nobody heard it
     stay(event);
     const from = fingers.current.get(event.pointerId);
     if (!from) return;

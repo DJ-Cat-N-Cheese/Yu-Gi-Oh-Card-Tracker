@@ -1,9 +1,9 @@
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 
 import { cardPicture } from "../../data/addresses";
 import type { Item } from "../../data/scan";
 import { Icon } from "../Icon";
-import { PictureButton, PictureWindow } from "../PictureWindow";
+import { PictureButton, useShowPicture } from "../PictureWindow";
 import { picturesOf, type Scanned } from "./pictures";
 
 interface CardPicturesProps {
@@ -16,13 +16,11 @@ interface CardPicturesProps {
   children?: ReactNode;
 }
 
-/** The own card beside the one of the catalog, always at the top of the window: a look tells whether they are the same. A press shows them large. */
+/** The own card beside the one of the catalog, always at the top of the window: a look tells whether they are the same. A press shows them large, in the `PictureHost` of the window. */
 export function CardPictures({ item, before, image, children }: CardPicturesProps) {
-  const [large, setLarge] = useState<number>();
-  const pictures = picturesOf(item, before, image);
+  const show = useShowPicture(item.name ?? "Your card", picturesOf(item, before, image));
   const own = item.card_url ?? item.frame_url;
   const earlier = before && (before.card_url ?? before.frame_url);
-  const show = (name: string) => () => setLarge(pictures.findIndex((one) => one.name === name));
   return (
     <div className="review-look">
       <figure>
@@ -36,7 +34,6 @@ export function CardPictures({ item, before, image, children }: CardPicturesProp
         <figcaption>Catalog</figcaption>
       </figure>
       {children}
-      <PictureWindow title={item.name ?? "Your card"} pictures={pictures} at={large} onClose={() => setLarge(undefined)} />
     </div>
   );
 }
