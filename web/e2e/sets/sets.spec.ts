@@ -183,7 +183,12 @@ test("name, day and picture of a set are corrected on its page, and each step go
   await window.getByRole("button", { name: "Save" }).click();
   const shown = cover.locator("img").first(); // without a picture there are several, of its cards
   await expect(shown).toHaveAttribute("src", /^\/media\/own-sets\/[0-9a-f]{24}\.jpg$/);
-  await expect.poll(() => shown.evaluate((image) => (image as HTMLImageElement).naturalHeight)).toBe(400);
+  // The height of the file: what the picture itself says is smaller on a sharp screen, where it is not blown up.
+  await expect.poll(() => shown.evaluate(async (image: HTMLImageElement) => {
+    const file = Object.assign(new Image(), { src: image.currentSrc });
+    await file.decode();
+    return image.naturalHeight && [file.naturalHeight, Math.round(400 / image.naturalHeight * 10) / 10];
+  })).toEqual([400, await page.evaluate(() => devicePixelRatio > 1) ? 1.6 : 1]);
   await expectNoSidewaysScroll(page);
   await undoOf(page, `${nameOf(other)} has a new picture`);
   await expect(page.locator(`.sets-hero img[src*="own-sets"]`)).toHaveCount(0);
