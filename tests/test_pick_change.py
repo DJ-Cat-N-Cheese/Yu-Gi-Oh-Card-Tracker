@@ -8,7 +8,8 @@ import pytest
 from PIL import Image
 
 from src.core.audit_snapshots import entry_rows
-from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
+from src.api import common
+from src.core.models import ApiCard, ApiCardImage, Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
 from src.core.stack_cost import entry_cost
 from src.core.utils import generate_variant_id
 from src.services.card_scans import CardScans
@@ -133,6 +134,34 @@ def test_copies_that_become_equal_are_counted_together_and_come_apart_again(app,
     ((key, entry),) = _stacks(app).items()
     assert key[1] == aim and entry.quantity == 7
     assert entry_cost(entry).priced == 6 and entry_cost(entry).total == pytest.approx(2 * 2.5 + 4 * 1.0)
+    _undo(app, change)
+    assert _state(app) == before
+
+
+@pytest.mark.parametrize("own, there, sent, joins", [
+    (1, None, 1, True), (None, None, 1, True), (None, 1, None, True), (None, 1, 1, True),
+    (5, None, 5, False), (5, 1, 5, False), (1, 5, 1, False)])  # 5: another artwork
+def test_a_printing_without_a_picture_number_is_the_one_with_the_standard_picture(app, log, monkeypatch, own, there, sent, joins):  # noqa: F811
+    """The same stack was in the file twice after a change of language."""
+    async def cards():
+        return [ApiCard(id=1, name="Card 1", type="", frameType="", desc="", card_images=[
+            ApiCardImage(id=number, image_url="", image_url_small="") for number in (1, 5)])]
+
+    monkeypatch.setattr(common, "card_database", cards)
+    ids = [generate_variant_id(1, code, "Common", image) for code, image in (("AAA-EN001", own), ("AAA-DE001", there))]
+    app.pm.save_collection(Collection(name="Main", storage_definitions=[StorageDefinition(name="Box")], cards=[CollectionCard(card_id=1, name="Card 1", variants=[
+        CollectionVariant(variant_id=ids[0], set_code="AAA-EN001", rarity="Common", image_id=own, entries=[_full(quantity=3)]),
+        CollectionVariant(variant_id=ids[1], set_code="AAA-DE001", rarity="Common", image_id=there, entries=[_full(quantity=2, language="DE", purchase_price=1.0)])])]), FILE)
+    before = _state(app)
+    pick = _pick(_full(quantity=3), copies=2, german=True)
+    pick["entry"]["variant_id"] = ids[0]
+    pick["printing"]["image_id"] = sent
+    change = _change(app, "POST", "/batch", {"operations": [pick]})
+    german = [(variant, entry) for variant in app.pm.load_collection(FILE).cards[0].variants if variant.set_code == "AAA-DE001" for entry in variant.entries]
+    assert sorted(entry.quantity for _, entry in german) == ([4] if joins else [2, 2])
+    assert sum(entry_cost(entry).total for _, entry in german) == pytest.approx(2 * 2.5 + 2 * 1.0)
+    if joins:
+        assert (german[0][0].variant_id, german[0][0].image_id) == (ids[1], there)  # what is there keeps its name
     _undo(app, change)
     assert _state(app) == before
 

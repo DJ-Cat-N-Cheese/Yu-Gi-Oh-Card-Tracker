@@ -79,6 +79,8 @@ class Printing:
     set_code: str
     rarity: str
     image_id: Optional[int] = None
+    standard_image: Optional[int] = None
+    """The first picture of the card, if known. A stored printing without a picture number shows it too."""
 
 
 @dataclass
@@ -232,9 +234,9 @@ def edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any], *
 
 def _correction(collection: Collection, ref: EntryRef, changes: Dict[str, Any], copies: Optional[int], printing: Printing) -> Correction:
     card, variant, entry = find_entry(collection, ref)
-    target = _known_variant(card, printing)
+    target = _known_variant(card, printing, variant)
     return Correction(card.card_id, card.name, variant.variant_id, target.variant_id if target else _id_of(card, printing),
-                      printing.set_code, printing.rarity, printing.image_id, entry.quantity if copies is None else copies,
+                      printing.set_code, printing.rarity, target.image_id if target else printing.image_id, entry.quantity if copies is None else copies,
                       entry.language, changes.get("language") or entry.language, entry.condition, entry.first_edition)
 
 
@@ -250,7 +252,7 @@ def _edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any], 
     if copies is not None and not 1 <= copies <= entry.quantity:
         raise OperationError(f"copies must be between 1 and {entry.quantity}")
     part = copies is not None and copies < entry.quantity
-    target = _variant_of(card, printing) if printing else variant
+    target = _variant_of(card, printing, variant) if printing else variant
     if "quantity" in changes and (part or target is not variant):
         raise OperationError("Change the quantity in a step of its own")
     if part:
@@ -314,15 +316,21 @@ def _id_of(card: CollectionCard, printing: Printing) -> str:
     return generate_variant_id(card.card_id, printing.set_code, printing.rarity, printing.image_id)
 
 
-def _known_variant(card: CollectionCard, printing: Printing) -> Optional[CollectionVariant]:
+def _known_variant(card: CollectionCard, printing: Printing, source: CollectionVariant) -> Optional[CollectionVariant]:
+    """The variant that has this printing already, also if only one of them names the standard picture. Of ``source``,
+    where the copies are now, that would be no change; there the picture can still be given or taken away."""
     variant_id = _id_of(card, printing)
-    return next((one for one in card.variants if one.variant_id == variant_id
-                 or (one.set_code, one.rarity, one.image_id) == (printing.set_code, printing.rarity, printing.image_id)), None)
+    same = [one for one in card.variants if (one.set_code, one.rarity) == (printing.set_code, printing.rarity)]
+    exact = next((one for one in card.variants if one.variant_id == variant_id), None) or next((one for one in same if one.image_id == printing.image_id), None)
+    standard = (None, printing.standard_image)
+    if exact or printing.standard_image is None or printing.image_id not in standard:
+        return exact
+    return next((one for one in same if one is not source and one.image_id in standard), None)
 
 
-def _variant_of(card: CollectionCard, printing: Printing) -> CollectionVariant:
+def _variant_of(card: CollectionCard, printing: Printing, source: CollectionVariant) -> CollectionVariant:
     """The variant of the card for this printing; a new one if there is none."""
-    variant = _known_variant(card, printing)
+    variant = _known_variant(card, printing, source)
     if variant is None:
         variant = CollectionVariant(variant_id=_id_of(card, printing), set_code=printing.set_code, rarity=printing.rarity,
                                     image_id=printing.image_id, entries=[])

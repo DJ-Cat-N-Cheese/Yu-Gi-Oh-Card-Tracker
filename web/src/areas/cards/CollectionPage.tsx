@@ -1,7 +1,7 @@
 import "./cards.css";
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { messageOf } from "../../api/errors";
 import { cardAddress } from "../../data/addresses";
@@ -12,12 +12,13 @@ import { factsOf } from "../../data/facts";
 import { lastChangesQuery } from "../../data/history";
 import { useUndoEntry } from "../../data/lastUndo";
 import { type Library, printingName } from "../../data/library";
-import { useMove } from "../../data/move";
+import { type Target, useMove } from "../../data/move";
 import { useOtherCollection } from "../../data/openCollection";
 import { useOwnedLibrary } from "../../data/openLibrary";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
 import { COLLECTION_SORTS, evaluate, type Result, rowPrice, SORT_LABELS, sortBy, type View } from "../../data/query/evaluate";
 import { activeFilters, type Filter, resetFilters } from "../../data/query/filter";
+import { fileNow } from "../../data/renames";
 import { overviewQuery, rowPicture } from "../../data/rowPicture";
 import { Button, ButtonLink } from "../../ui/Button";
 import { CardLines, type RowParts } from "../../ui/CardLines";
@@ -47,7 +48,7 @@ import { useWallSize, VirtualWall } from "../../ui/Virtual";
 import { CardSummaries } from "../../ui/summary/CardSummaries";
 import { collectionWindows } from "./collectionTasks";
 import { type CardsQuestion, type CardsView, useCardsQuestion } from "./question";
-import { copiesPicked, NOTHING, outsideWords, type Picked, picksIn, removeOperations, rowKey, stacksByKey, stacksByRow, ticked, tickOf, withoutSaved } from "./selection";
+import { copiesPicked, NOTHING, outsideWords, type Picked, picksIn, putBack, removeOperations, rowKey, stacksByKey, stacksByRow, ticked, tickOf, withoutSaved } from "./selection";
 
 /** The filters with a chip of their own. Any other that is set gets one as well. */
 const CHIPS: ListFilter[] = ["sets", "rarities", "storages", "languages"];
@@ -100,6 +101,10 @@ export function Component() {
   const byCard = view === "cards";
   const filters = useFilters({ library, filter, onChange: setFilter, own: CHIPS, rows: result ? counted(byCard ? result.totals.cards : result.totals.printings, byCard ? "card" : "printing") : "" });
   const move = useMove();
+  const openNow = useRef(file);
+  useEffect(() => { openNow.current = file; }, [file]);
+  /** For an answer, which can come when another collection is open: equal copies there have the same names. */
+  const setPickedOf = (saved: string, change: (now: Picked | undefined) => Picked | undefined) => { if (fileNow(saved) === openNow.current) setPicked(change); };
   const saves = useBatches();
   // What an own change does to the selected copies is not said as news.
   const gone = picked && saves.waiting === 0 && move.waiting === 0 ? [...picked.values()].reduce((sum, copies) => sum + copies, 0) - count : 0;
@@ -112,7 +117,27 @@ export function Component() {
     saves.add({
       file, operations: removeOperations(library, some), text: `${counted(number, "copy")} removed`,
       same: { kind: `removed from ${file}`, count: number, all: (all) => `${counted(all, "copy")} removed` },
-      onDone: () => setPicked(done),
+      onDone: () => setPickedOf(file, done),
+    });
+  };
+
+  /**
+   * They show at their new place at once. So they are set aside until the answer: of a stack that moves in part, nobody
+   * can take the rest for them. If they do not move after all, they are selected as before.
+   */
+  const moveChosen = (target: Target) => {
+    if (!library || !file) return;
+    const copies = new Map(picks.map((one) => [one.stack, one.copies]));
+    const [back, done] = [putBack(library, picks), withoutSaved(library, picks)];
+    let isBack = false;
+    setPicked(NOTHING);
+    move.move(library, [...copies.keys()], target, (stack) => copies.get(stack)!, {
+      onNotSaved: () => {
+        if (isBack) return;
+        isBack = true;
+        setPickedOf(file, back);
+      },
+      onDone: () => isBack && setPickedOf(file, done), // tried again
     });
   };
 
@@ -256,9 +281,9 @@ export function Component() {
             start={<><Button small look="quiet" onClick={pickAll}>Select all</Button><Button small look="quiet" onClick={() => setPicked(undefined)}>Done</Button></>}
           >
             <Button small look="quiet" onClick={pickAll}>Select all</Button>
-            <Button small busy={saves.waiting > 0} onClick={() => setWindow("change")}>Change</Button>
+            <Button small busy={saves.waiting > 0 || move.waiting > 0} onClick={() => setWindow("change")}>Change</Button>
             <Button small look="main" busy={saves.waiting > 0} onClick={() => setWindow("move")}>Move</Button>
-            <Button small busy={saves.waiting > 0} onClick={() => (hidden > 0 ? setWindow("remove") : removeChosen())}>Remove</Button>
+            <Button small busy={saves.waiting > 0 || move.waiting > 0} onClick={() => (hidden > 0 ? setWindow("remove") : removeChosen())}>Remove</Button>
           </SelectionBar>
         </>
       )}
@@ -277,10 +302,8 @@ export function Component() {
                 note={hidden > 0 && <more.HiddenNote hidden={hidden} of={count} />}
                 onClose={() => setWindow(undefined)}
                 onMove={(target) => {
-                  const copies = new Map(picks.map((one) => [one.stack, one.copies]));
-                  move.move(library, [...copies.keys()], target, (stack) => copies.get(stack)!);
                   setWindow(undefined);
-                  setPicked(NOTHING);
+                  moveChosen(target);
                 }}
               />
               <more.ChangeWindow
@@ -292,7 +315,7 @@ export function Component() {
                 onChange={(operations, text) => {
                   setWindow(undefined);
                   const done = withoutSaved(library, picks);
-                  saves.add({ file, operations, text, onDone: () => setPicked(done) });
+                  saves.add({ file, operations, text, onDone: () => setPickedOf(file, done) });
                 }}
               />
               <more.RemoveWindow open={window_ === "remove"} picks={picks} hidden={hidden} onClose={() => setWindow(undefined)} onRemove={removeChosen} />
