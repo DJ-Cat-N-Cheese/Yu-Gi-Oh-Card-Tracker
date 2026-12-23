@@ -214,10 +214,10 @@ function undoOnce(client: QueryClient, changes: readonly string[], text?: string
   return () => void run();
 }
 
-/** Takes back `changes` as a part of something else, so without a word unless it fails. True once the page shows it. */
-export const takeBackNow = (client: QueryClient, changes: readonly string[]): Promise<boolean> => undoing(client, changes, undefined, undefined, true)();
+/** Takes back `changes` as a part of something else, so without a word unless it fails. True once the page shows it. `onStale`: this one had been taken back before, so nothing came of it now. */
+export const takeBackNow = (client: QueryClient, changes: readonly string[], onStale?: (id: string) => void): Promise<boolean> => undoing(client, changes, undefined, undefined, true, onStale)();
 
-function undoing(client: QueryClient, changes: readonly string[], text?: string, onStart?: () => void, isPart = false): () => Promise<boolean> {
+function undoing(client: QueryClient, changes: readonly string[], text?: string, onStart?: () => void, isPart = false, onStale?: (id: string) => void): () => Promise<boolean> {
   const tries = new Tries<string>();
   const waiting = [...changes];
   let running = false;
@@ -270,6 +270,7 @@ function undoing(client: QueryClient, changes: readonly string[], text?: string,
         say(problem.saved === "unknown" ? problem.text : problem.text.replace("Not saved", "Not undone"), { bad: true, ...(!problem.look && { action: { label: "Try again", run: undo } }) });
         return false;
       }
+      if (code === "already_undone") onStale?.(id);
     }
     waiting.pop();
     return true;
