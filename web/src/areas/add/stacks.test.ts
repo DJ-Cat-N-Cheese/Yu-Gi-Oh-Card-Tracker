@@ -102,6 +102,6 @@ test("putting copies back undoes the changes that took out just those", () => {
   expect(takeOuts("a.json", "s", 2)).toBeUndefined();
   expect(takeOuts("a.json", "s", 4)).toBeUndefined();
   expect(takeOuts("b.json", "s", 1)).toBeUndefined();
-  expect(takeOuts("a.json", "s", 3)).toEqual(["b", "c"]);
+  expect(takeOuts("a.json", "s", 3)?.map(({ id }) => id)).toEqual(["b", "c"]);
   expect(takeOuts("a.json", "s", 3)).toBeUndefined(); // only once
 });

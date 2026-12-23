@@ -29,7 +29,7 @@ function set(file: string, next: Added): void {
 }
 
 /** A saved change that took copies out of one stack and did nothing else. */
-interface Out {
+export interface Out {
   /** Its `undo_id`. */
   id: string;
   from: number;
@@ -44,14 +44,14 @@ export function noteOut(file: string, key: string, out: Out): void {
 }
 
 /** Of a stack that is gone: the last changes, the oldest first, if together they took out exactly so many copies. They are to be undone now. */
-export function takeOuts(file: string, key: string, copies: number): string[] | undefined {
+export function takeOuts(file: string, key: string, copies: number): Out[] | undefined {
   const known = outs.get(nameOf(file, key)) ?? [];
   let at = known.length;
   let left = 0;
   while (left < copies && known[at - 1]?.to === left) left = known[--at]!.from;
   if (left !== copies) return undefined;
   outs.set(nameOf(file, key), known.slice(0, at));
-  return known.slice(at).map(({ id }) => id);
+  return known.slice(at);
 }
 
 const touched = (stack: CollectionStack, before: number): Touched => ({ before, kind: kindOfAnswer(stack), paid: stack.purchase_price ?? null, bought: stack.purchase_date ?? null });

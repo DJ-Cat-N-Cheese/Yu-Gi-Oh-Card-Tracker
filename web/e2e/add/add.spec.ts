@@ -618,6 +618,26 @@ test("a card that was taken out and is put back has its scan again", async ({ pa
   expect(await isGone()).toBe(false);
 });
 
+test("a copy whose removal was undone, and that went another way since, is put back all the same", async ({ page }) => {
+  const [copy] = await demoCopies(page, 1);
+  const file = await stored(page, "Went twice", [], [{ copy: copy!, storage: null }]);
+  await openSignedIn(page, "/add?owned=owned");
+  await tileOf(page, copy!.set_code).getByRole("button", { name: /^Remove one / }).click();
+  await expect.poll(() => places(page, file)).toEqual([]);
+  await expect(toast(page, "1 copy removed")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x1$/)]);
+  await expect(toast(page, "Undone")).toBeVisible();
+  const { card_id, set_code, rarity } = copy!;
+  await change(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "remove", entry: { card_id, set_code, rarity } }] });
+  const list = await added(page);
+  const line = list.getByRole("listitem").filter({ hasText: set_code });
+  await expect(line.locator("[data-line]")).toHaveCount(0);
+  await expect(line.getByRole("textbox")).toHaveValue("−1");
+  await line.getByRole("button", { name: "One more" }).click();
+  await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x1$/)]);
+});
+
 test("with a finger no hint lies over the cards, and the list opens without a keyboard", async ({ page }) => {
   test.skip(page.viewportSize()!.width >= 700, "a phone");
   const [copy, other] = await demoCopies(page, 2);

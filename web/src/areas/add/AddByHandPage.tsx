@@ -138,9 +138,10 @@ export function Component() {
     const key = keyOfKind(was.kind);
     const coming = onItsWay(add.latest(key), was.kind);
     const back = out + was.before - coming;
-    const outs = back > 0 && coming === 0 ? takeOuts(file, stack, back) : undefined;
-    if (outs) add.step({ file, key, kind: was.kind, copies: back, operation: { op: "undo", changes: outs } });
-    else if (back > 0) add.step({ file, key, kind: was.kind, copies: back, operation: { op: "add", ...kind, exact_code: true, quantity: back, storage_position, purchase_price: was.paid, purchase_date: was.bought } });
+    if (back <= 0) return;
+    const again = { op: "add" as const, ...kind, exact_code: true, quantity: back, storage_position, purchase_price: was.paid, purchase_date: was.bought };
+    const outs = coming === 0 ? takeOuts(file, stack, back) : undefined;
+    add.step({ file, key, kind: was.kind, copies: back, operation: outs ? { op: "undo", outs, add: again } : again });
   };
   /** From the cards to the list beside them adds a copy, back takes one out. */
   const drop = (item: string, place: string) => {

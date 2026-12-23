@@ -12,7 +12,7 @@ import { reload } from "../../data/refresh";
 import { sayDone, takeBackNow } from "../../data/undo";
 import { counted } from "../../ui/Figures";
 import { say } from "../../ui/say";
-import { rememberAdded } from "./added";
+import { type Out, rememberAdded } from "./added";
 import type { AddOperation } from "./copies";
 import type { Touched } from "./added";
 import { type Coming, isSame, type Kind, kindOf } from "./stacks";
@@ -21,14 +21,17 @@ import type { components } from "../../api/schema";
 type Schemas = components["schemas"];
 type Operation = Schemas["BatchRequest"]["operations"][number];
 
+/** One that is put back brings along its place in the storage and what was paid. */
+type Add = AddOperation & Partial<Pick<Schemas["BatchAdd"], "storage_position" | "purchase_price" | "purchase_date">>;
+
 /** Copies of one kind that come in, or go out. */
 export interface Step extends Coming {
   /** Another collection may be open when it is sent. */
   file: string;
   /** Of the printing: under it the page counts what is on its way. */
   key: string;
-  /** For one more. One that is put back brings along its place in the storage and what was paid, or undoes the changes that took it out. */
-  operation: AddOperation & Partial<Pick<Schemas["BatchAdd"], "storage_position" | "purchase_price" | "purchase_date">> | { op: "remove"; entry: Schemas["EntryRefModel"] } | { op: "undo"; changes: readonly string[] };
+  /** "undo" takes back the changes that took the copies out. `add`: for those that were taken back before and went another way since. */
+  operation: Add | { op: "remove"; entry: Schemas["EntryRefModel"] } | { op: "undo"; outs: readonly Out[]; add: Add };
   /** The stack that a copy is taken from, as it was. */
   from?: readonly [key: string, was: Touched] | undefined;
 }
@@ -162,9 +165,14 @@ export function useAddCopies(file: string) {
     }
     if (operation.op === "undo") {
       free.current = false;
-      void holdingNews(takeBackNow(client, operation.changes)).then((isBack) => {
-        close(additions);
-        if (isBack) say(`${counted(first.copies, "copy")} put back`, { brief: true });
+      let missing = 0;
+      const { outs, add } = operation;
+      const noteStale = (id: string) => { missing += outs.filter((one) => one.id === id).reduce((sum, { from, to }) => sum + from - to, 0); };
+      void holdingNews(takeBackNow(client, outs.map(({ id }) => id), noteStale)).then((isBack) => {
+        const rest: Step[] = isBack && missing > 0 ? [{ ...first, copies: missing, operation: { ...add, quantity: missing } }] : [];
+        queue.current.unshift(...rest);
+        put([...rest, ...pressed.current.filter((one) => one !== first)]);
+        if (isBack && missing < first.copies) say(`${counted(first.copies - missing, "copy")} put back`, { brief: true });
         goOn();
       });
       return;
