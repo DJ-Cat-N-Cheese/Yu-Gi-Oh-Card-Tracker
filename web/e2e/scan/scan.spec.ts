@@ -428,7 +428,7 @@ test("cards laid down while the line is cut all arrive when it is back", async (
   await emptySession(page, "Cut");
   await startScanning(page);
   await lay(page, 60);
-  await expect(recent(page)).toHaveCount(1);
+  await expect.poll(async () => (await items(page)).length).toBe(1); // sent: its line alone stands there earlier
   let cut = true;
   await page.route("**/api/v1/scan/captures", (route) => (cut ? route.abort("connectionreset") : route.fallback()));
   for (const number of [61, 62, 63, 64]) {
