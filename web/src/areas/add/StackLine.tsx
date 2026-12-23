@@ -28,8 +28,8 @@ interface StackLineProps {
   lines: Lines;
   /** The mouse can drag it away. */
   lifts?: boolean;
-  /** Not the number of copies, but how many more or fewer there are than `before`. */
-  since?: { before: number; kind: "added" | "removed" };
+  /** Not the number of copies, but how many more or fewer there are than `before`. `coming`: so many are on their way; until they are there the number cannot be changed. */
+  since?: { before: number; kind: "added" | "removed"; coming: number };
 }
 
 interface Lift {
@@ -46,12 +46,13 @@ export function StackLine({ library, overview, file, stack, line, lines, lifts =
   const traits = traitsOf(library, stack);
   const name = cards.name[card]!;
   const code = stacks.code[stack]!;
-  const { quantity, set, undo, hold, locked, refused, isOpen, change } = useQuantity(file, entryOf(library, stack), name, (step) => noteOut(file, line, step));
+  const { quantity, set, undo, hold, locked: isLocked, refused, isOpen, change } = useQuantity(file, entryOf(library, stack), name, (step) => noteOut(file, line, step));
+  const locked = isLocked || (since?.coming ?? 0) !== 0;
   useStay(line, isOpen);
   const words = `${name}, ${code}, ${copyWords(traits)}`;
   const before = since?.before ?? 0;
   // A line stays in its part until it says 0.
-  const count = since?.kind === "removed" ? Math.min(0, quantity - before) : Math.max(0, quantity - before);
+  const count = since?.kind === "removed" ? Math.min(0, quantity + since.coming - before) : Math.max(0, quantity - before);
   const takeOne = useEffectEvent(() => {
     if (quantity > (since?.kind === "added" ? before : 0) && !locked) set(quantity - 1);
   });

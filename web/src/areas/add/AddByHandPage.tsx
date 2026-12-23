@@ -132,6 +132,8 @@ export function Component() {
     return printing === undefined ? "" : idOf(printing);
   };
   const stillOut = ({ before, kind }: Touched) => Math.min(0, onItsWay(add.coming.get(keyOfKind(kind)) ?? [], kind) - before);
+  /** For a stack that is there again. An Undo is not counted: what it brings back is what is there. */
+  const comingBack = ({ kind }: Touched) => onItsWay((add.coming.get(keyOfKind(kind)) ?? []).filter(({ operation }) => operation.op !== "undo"), kind);
   /** Until so many are still out, counting what is on its way already. If just that was taken out, this is undone: then its scan comes back too. */
   const putBack = ({ key: stack, was }: AddedLine, out: number) => {
     const { storage_position, ...kind } = was.kind;
@@ -218,7 +220,7 @@ export function Component() {
         {beside && (
           <Beside>
             <div className="add-beside-head"><h2 id="added-now">Changed now</h2><AddedMenu file={file} empty={!isChanged} /></div>
-            <AddedNow library={library} file={file} added={added} lines={known} stillOut={stillOut} putBack={putBack} lifts />
+            <AddedNow library={library} file={file} added={added} lines={known} stillOut={stillOut} comingBack={comingBack} putBack={putBack} lifts />
             <WholeLink />
           </Beside>
         )}
@@ -226,7 +228,7 @@ export function Component() {
       </Places>
       {filters.dialogs}
       <Dialog open={window_ === "added"} onClose={close} title="Changed now" actions={<><AddedMenu file={file} empty={!isChanged} /><Button onClick={close}>Done</Button></>}>
-        <AddedNow library={library} file={file} added={added} lines={known} stillOut={stillOut} putBack={putBack} />
+        <AddedNow library={library} file={file} added={added} lines={known} stillOut={stillOut} comingBack={comingBack} putBack={putBack} />
         <WholeLink />
       </Dialog>
       <Dialog open={asked !== undefined} onClose={() => setAsked(undefined)} title="Take out which copy?">
