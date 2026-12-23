@@ -67,7 +67,7 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
   const takes = take !== undefined && !select && count !== undefined && (count > 0 || taken);
   // Everything in words, one line for each kind of copy.
   const tip = [[code, rarity?.known && rarity.label].filter(Boolean).join(", "), ...(copies?.words ?? [])].filter(Boolean).join("\n");
-  const ownScans = scans && scans.count > 0 && <span className="marks"><ScansMark scans={scans} /></span>;
+  const ownScans = scans && scans.count > 0 && <span className="marks tile-scans"><ScansMark scans={scans} /></span>;
   // Without a printing the languages stand beside the price.
   const isOneLine = !code && !rarity;
   const flags = copies && copies.languages.length > 0 && (isOneLine ? <FlagsBesidePrice languages={copies.languages} /> : <LanguageFlags languages={copies.languages} />);

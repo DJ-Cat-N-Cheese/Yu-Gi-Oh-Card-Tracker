@@ -63,5 +63,18 @@ test("a tile that stands for a card has its flags beside the price, right under 
   });
   expect(Math.abs(flag.middle - price.middle)).toBeLessThan(4);
   expect(price.top - name.bottom).toBeLessThan(12);
-  expect(all - price.bottom).toBeLessThan(6);
+  expect(all - price.bottom).toBeLessThan(isPhone(page) ? 32 : 6); // on a phone the number of scans has the next line
+  // A long price, or a wider font: it stays in the tile and in this line.
+  await page.evaluate((spacing) => {
+    const wide = new CSSStyleSheet();
+    wide.replaceSync(`.price-amount { letter-spacing: ${spacing}px; }`);
+    document.adoptedStyleSheets.push(wide);
+  }, isPhone(page) ? 5 : 12);
+  const long = await tile.evaluate((element) => {
+    const [amount, first] = [element.querySelector(".price-amount")!.getBoundingClientRect(), [...element.querySelectorAll(".flag")].find((one) => one.getClientRects().length > 0)!.getBoundingClientRect()];
+    return { over: amount.right - element.getBoundingClientRect().right, apart: Math.abs(amount.top + amount.height / 2 - first.top - first.height / 2), between: amount.left - first.right };
+  });
+  expect(long.over).toBeLessThan(1);
+  expect(long.apart).toBeLessThan(4);
+  expect(long.between).toBeGreaterThan(0);
 });
