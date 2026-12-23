@@ -355,7 +355,7 @@ def _load(one: Dict[str, Any], offers: Mapping[str, List[Offer]], asked: Optiona
                 continue
             tried[source] = offer.address
             value = product_picture.quality(found) * offer.worth
-            if value > best * BETTER:
+            if value > best * BETTER or offer.worth >= GOOD and entry["worth"] == FOREIGN:
                 best, content = value, found
                 entry.update({"from": offer.address, "worth": offer.worth})
             break
