@@ -34,6 +34,21 @@ interface Said {
 }
 const shared = new Map<string, Said>(); // by kind
 
+/** The changes that a step of Ctrl+Z is about. */
+const changesOf = new Map<() => void, readonly string[]>();
+function addStep(step: () => void, changes: readonly string[]): void {
+  changesOf.set(step, changes);
+  addUndo(step);
+}
+/** Taken back as a part of something else, so there is nothing left for Ctrl+Z. */
+function forgetSteps(done: readonly string[]): void {
+  for (const [step, changes] of changesOf) {
+    if (!changes.every((id) => done.includes(id))) continue;
+    changesOf.delete(step);
+    forgetUndo(step);
+  }
+}
+
 /** `undo_ids`: for one that took several requests; the oldest first. */
 type Done = { undo_id?: string | null; undo_ids?: readonly string[] };
 
@@ -66,7 +81,7 @@ export function sayDone(client: QueryClient, text: string, change: Done | undefi
   });
   if (open) sayInstead(open.message, textOfAll, undo);
   const said = Object.assign(open ?? { message: say(text, { undo }) }, { count, changes, steps, undo });
-  addUndo(step);
+  addStep(step, ids);
   if (same) shared.set(same.kind, said);
 }
 
@@ -76,7 +91,7 @@ export function sayDone(client: QueryClient, text: string, change: Done | undefi
  */
 export function rememberDone(client: QueryClient, changes: readonly string[], text?: string): () => void {
   const undo = undoOnce(client, changes, text, () => forgetUndo(undo));
-  addUndo(undo);
+  addStep(undo, changes);
   return undo;
 }
 
@@ -223,7 +238,10 @@ function undoing(client: QueryClient, changes: readonly string[], text?: string,
       if (kept > 0) say(`Undone, except ${counted(kept, "card")} changed since`);
       else if (text && changes.length === 1 && isOfDecks(only!)) sayTakenBack(client, text, back, () => sayDone(client, text, { undo_id: only! }));
       else if (!isPart) sayUndone(text, whereOf(client, changes));
-      if (isPart) await refresh(client, ["collections"]);
+      if (isPart) {
+        forgetSteps(changes);
+        await refresh(client, ["collections"]);
+      }
       return true;
     } finally {
       stopSaying();
