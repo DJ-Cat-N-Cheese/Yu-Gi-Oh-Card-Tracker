@@ -358,7 +358,7 @@ class RowOut(BaseModel):
     purchase_date: Optional[str]
     comment: Optional[str]
     there: Optional[int]  # what was said with ``there``; null: as ``mode`` of the import says
-    found: int  # of the copies that came, so many are in the collection already, in ``places``
+    found: int  # of the copies that came (of ``there``, if that is given), so many are in the collection already, in ``places``
     unpriced: int  # of ``found``, without a price
     places: List[PlaceOut]
     choose: List[PlaceOut]  # the copies that have a price could be in one of these: say which with `place`, or their price is kept

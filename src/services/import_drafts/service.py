@@ -151,7 +151,7 @@ class RowChange(_Input):
     cancelled: Optional[int] = Field(None, ge=0)
     there: Optional[int] = Field(None, ge=0, description="Of an order whose cards are partly in the collection already: so many copies of this row are there and only get "
                                                        "price and date; the others are added. null: as `mode` says (add: none, prices_only: all)")
-    place: Optional[str] = Field(None, max_length=200, description="Which of the copies that are there are meant, if `choose` names several: those of this storage, '': those in none")
+    place: Optional[str] = Field(None, max_length=200, description="Which of the copies that have a price are meant, if `choose` names several: those of this storage, '': those in none")
     refunded: Optional[Amount] = Field(None, description="Money back for this row; null: none")
     refunded_on: Optional[date_type] = Field(None, description="The day it came back; null: the day of the order")
     sent: Optional[Literal["changed", "replaced"]] = Field(None, description="The other values say what the seller sent, and the row was read rightly. changed: the "

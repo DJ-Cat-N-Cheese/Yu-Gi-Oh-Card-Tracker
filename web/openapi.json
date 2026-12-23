@@ -65636,7 +65636,7 @@
               }
             ],
             "title": "Place",
-            "description": "Which of the copies that are there are meant, if `choose` names several: those of this storage, '': those in none"
+            "description": "Which of the copies that have a price are meant, if `choose` names several: those of this storage, '': those in none"
           },
           "refunded": {
             "anyOf": [

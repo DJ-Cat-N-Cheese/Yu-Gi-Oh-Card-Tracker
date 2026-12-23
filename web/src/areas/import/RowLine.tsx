@@ -70,7 +70,7 @@ export function RowLine({ row, draft, library, heading, onOpen, onRefund }: { ro
   const gone = goneOf(row);
   const found = order ? foundWords(row, draft.options) : "";
   const lacking = row.arrived - row.found;
-  const asksPlace = found !== "" && draft.options.record_purchase && (row.place !== null || (draft.options.overwrite_prices && row.choose.length > 0));
+  const asksPlace = found !== "" && draft.options.record_purchase && draft.options.overwrite_prices && (row.place !== null || row.choose.length > 0);
   const all = order && gone > 0 && row.arrived === 0;
   const why = order ? changeWords(row) : "";
   const plain = row.kind === "sealed" ? "Sealed" : row.kind === "accessory" ? "Accessory" : row.kind === "storage" ? "Storage" : undefined;

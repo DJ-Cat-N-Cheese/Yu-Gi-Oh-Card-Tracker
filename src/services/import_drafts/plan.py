@@ -404,7 +404,7 @@ class _Planner:
         return min(said, row.arrived) if self.options.mode in ("add", "prices_only") else 0
 
     def same_copies(self, row: Row) -> List[StackKey]:
-        return [key for key in self.alike[self.key(row, None)[:5]] if (row.storage in (None, key[5]) if row.place is None else row.place == (key[5] or "")) and self.before.get(key)]
+        return [key for key in self.alike[self.key(row, None)[:5]] if row.storage in (None, key[5]) and self.before.get(key)]
 
     def look(self, row: Row, out: RowPlan) -> None:
         """Which of its copies are there: first those without a price, then those that have one. Exactly these get the price
@@ -432,6 +432,8 @@ class _Planner:
 
         whole, left = left, take(keys, False)
         out.unpriced = whole - left
+        if row.place is not None:  # said by a person: of those that have a price, the ones there
+            left = take([key for key in keys if (key[5] or "") == row.place], True)
         others = {key: count for key in keys if (count := sum(free(entry, True) for entry in self.entries[key]))}
         exact = [key for key, count in others.items() if count == left]
         if left and others:

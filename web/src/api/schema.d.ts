@@ -19305,7 +19305,7 @@ export interface components {
             there?: number | null;
             /**
              * Place
-             * @description Which of the copies that are there are meant, if `choose` names several: those of this storage, '': those in none
+             * @description Which of the copies that have a price are meant, if `choose` names several: those of this storage, '': those in none
              */
             place?: string | null;
             /**

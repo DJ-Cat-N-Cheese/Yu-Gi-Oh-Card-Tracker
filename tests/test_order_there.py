@@ -157,6 +157,16 @@ def test_replacing_prices_reaches_only_the_copies_of_the_order(imports, there): 
     assert saved() == (0, 2, {"Box": (4, 3.2, 2)})
     held((1, "Box", None), (3, None, 1.0))
     assert saved() == (1, 2, {"Box": (1, 3.2, None), None: (3, pytest.approx(5.2 / 3), None)})
+    # The choice is only about copies that have a price: the one without comes first, wherever it is.
+    held((1, "Binder A", None), (5, "Box", 1.0), (3, None, 9.0))
+    assert saved()[:2] == (0, 1)
+    assert saved(RowChange(place="Box")) == (1, 2, {"Binder A": (1, 3.2, None), "Box": (5, 1.44, None), None: (3, 9.0, None)})
+    kept = look(RowChange(place="Box"))[0]
+    kept = imports.change(kept.draft.id, DraftChange(options=OptionsInput(overwrite_prices=False)))  # the choice stays and does nothing
+    assert kept.plan.saves.new_prices == 1
+    done = commit(imports, kept)
+    assert {k[1]: v[:3] for k, v in there().items()} == {"Binder A": (1, 3.2, None), "Box": (5, 1.0, None), None: (3, 9.0, None)}
+    imports.operations.undo(done.operation_id)
     held((2, "Box", 1.0), (2, None, 9.0))
     assert saved()[:2] == (0, 0) and saved(RowChange(place="")) == (2, 2, {"Box": (2, 1.0, None), None: (2, 3.2, None)})
 

@@ -101,7 +101,7 @@ class Row(_Stored):
     refunded: Optional[int] = None  # money back for this row, also for copies that were kept
     refunded_on: Optional[str] = None  # None: the day of the order
     # Of the copies that came, how many are in the collection already: they get price and date, the others are added.
-    place: Optional[str] = None  # which copies are meant: those of this storage, "": those in none
+    place: Optional[str] = None  # which of the copies that have a price are meant: those of this storage, "": those in none
     there: Optional[int] = None  # None: as ``Options.mode`` says, all or none
     was: Optional[Ordered] = None
     added: bool = False  # by hand, because it came in addition; the document does not name it
