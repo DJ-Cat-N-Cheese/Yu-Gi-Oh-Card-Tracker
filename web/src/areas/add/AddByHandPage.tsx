@@ -7,7 +7,7 @@ import { messageOf } from "../../api/errors";
 import { cardAddress } from "../../data/addresses";
 import { summarise } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
-import { groupOf, idOfPrinting, type Library, printingName, printingPrice } from "../../data/library";
+import { idOfPrinting, type Library, printingName, printingPrice } from "../../data/library";
 import { collectionName, useOtherCollection } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { evaluate, SORT_LABELS, sortBy } from "../../data/query/evaluate";
@@ -40,11 +40,11 @@ import { RightClick } from "../../ui/RightClick";
 import { useMedia } from "../../ui/useMedia";
 import { VirtualWall } from "../../ui/Virtual";
 import { CardSummaries } from "../../ui/summary/CardSummaries";
-import { type Touched, useAdded } from "./added";
+import { takeOuts, type Touched, useAdded } from "./added";
 import { type AddedLine, addedLines, AddedMenu, AddedNow } from "./AddedNow";
 import { addOperation, type NewCopies, oncePerPrinting, onePerPrinting, stacksInAllLanguages, withoutPrinting } from "./copies";
 import { useLines } from "./lines";
-import { type Kind, onItsWay, passes, type Source, sourcesOf, sourceToTake } from "./stacks";
+import { type Kind, onItsWay, passes, printingOfKind, type Source, sourcesOf, sourceToTake } from "./stacks";
 import { Facts } from "./StackLine";
 import { addStep, type Step, takeStep, useAddCopies } from "./useAddCopies";
 import { useNewCopies } from "./useNewCopies";
@@ -132,12 +132,16 @@ export function Component() {
     return printing === undefined ? "" : idOf(printing);
   };
   const stillOut = ({ before, kind }: Touched) => Math.min(0, onItsWay(add.coming.get(keyOfKind(kind)) ?? [], kind) - before);
-  /** Until so many are still out, counting what is on its way already. */
-  const putBack = ({ was }: AddedLine, out: number) => {
+  /** Until so many are still out, counting what is on its way already. If just that was taken out, this is undone: then its scan comes back too. */
+  const putBack = ({ key: stack, was }: AddedLine, out: number) => {
     const { storage_position, ...kind } = was.kind;
     const key = keyOfKind(was.kind);
-    const back = out + was.before - onItsWay(add.latest(key), was.kind);
-    if (back > 0) add.step({ file, key, kind: was.kind, copies: back, operation: { op: "add", ...kind, exact_code: true, not_in_catalog: true, quantity: back, storage_position, purchase_price: was.paid, purchase_date: was.bought } });
+    const coming = onItsWay(add.latest(key), was.kind);
+    const back = out + was.before - coming;
+    if (back <= 0) return;
+    const again = { op: "add" as const, ...kind, exact_code: true, not_in_catalog: true, quantity: back, storage_position, purchase_price: was.paid, purchase_date: was.bought };
+    const outs = coming === 0 ? takeOuts(file, stack, back) : undefined;
+    add.step({ file, key, kind: was.kind, copies: back, operation: outs ? { op: "undo", outs, add: again } : again });
   };
   /** From the cards to the list beside them adds a copy, back takes one out. */
   const drop = (item: string, place: string) => {
@@ -268,11 +272,6 @@ export function Component() {
 }
 
 const printingOf = (target: Element) => (target.closest(".tile-look") ? undefined : target.closest<HTMLElement>("[data-printing]")?.dataset.printing);
-
-function printingOfKind({ cards, printings, printingsOfCard, rarities }: Library, { card_id, set_code, rarity }: Kind): number | undefined {
-  const card = cards.id.indexOf(card_id);
-  return card < 0 ? undefined : [...groupOf(printingsOfCard, card)].find((one) => printings.code[one] === set_code && rarities[printings.rarity[one]!]!.label === rarity);
-}
 
 const Main = ({ children }: { children: ReactNode }) => <div className="add-main" {...useDrop("cards")}>{children}</div>;
 const Beside = ({ children }: { children: ReactNode }) => <aside className="add-beside" aria-labelledby="added-now" {...useDrop("added")}>{children}</aside>;

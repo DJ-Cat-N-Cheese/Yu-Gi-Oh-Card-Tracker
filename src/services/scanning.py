@@ -78,20 +78,26 @@ def storage_deleted(file: str, name: str, moved_to: Optional[str]) -> Tuple[List
     """For an operation that deletes a storage: what was to go there goes where its cards went, and with Undo exactly that
     comes back. Ask before it is deleted."""
     def step(old: Optional[str], new: Optional[str], only: Optional[Dict[str, List[str]]]) -> Dict[str, Any]:
-        return {"store": STORAGES, "data": {"file": file, "from": old, "to": new, "only": only}}
+        return {"store": STORAGES, "data": {"file": file, "from": old, "to": new, "only": only, "choices": choices}}
 
     choices = preferences.in_storage(file, name)
     if not moved_to:  # only the decks do not keep its name
         return [], [step(None, name, {"scans": [], "choices": [part for part in choices if part == "decks"]})]
-    scans = scan_session.in_storage(file, name, where_cards_go().collection == file)
-    return [step(name, moved_to, None)], [step(moved_to, name, {"scans": scans, "choices": choices})]
+    scans = scan_session.in_storage(file, name, moved_to, where_cards_go().collection == file)
+    return [step(name, moved_to, None)], [step(moved_to, name, {**scans, "choices": choices, "moved": preferences.moved_into(file, name)})]
 
 
 def _storage_follows(data: Dict[str, Any]) -> None:
-    file, names, only = data["file"], {data["from"]: data["to"]}, data["only"] or {}
-    if only.get("scans") != []:
-        scan_session.rename_storages(file, names, is_target=where_cards_go().collection == file, only=only.get("scans"))
-    preferences.storages_renamed(file, names, only.get("choices"))
+    file, old, new, only = data["file"], data["from"], data["to"], data["only"]
+    if only and old:  # the storage its cards went to, or the collection, may have another name by now
+        file, old = preferences.moved_storage(data["undoes"]) or (file, old)
+    if not only or only["scans"] or only.get("steps"):
+        scan_session.rename_storages(file, {old: new}, is_target=where_cards_go().collection == file, only=only)
+    preferences.storages_renamed(file, {old: new}, only and only["choices"], only and only.get("moved", ()))
+    if not only:
+        if "decks" in data.get("choices", ()):  # forgotten if this comes late, because the disk was full
+            preferences.storages_renamed(file, {None: new}, ["decks"], ())
+        preferences.note_moved(data["operation_id"], file, new)
 
 
 operations.add_store(STORAGES, _storage_follows, lock=lambda: scan_session.lock)

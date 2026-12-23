@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 
 import { cardAddress } from "../../data/addresses";
 import { copyWords } from "../../data/copies";
-import { type CopyTraits, entryOf, groupOf, type Library, printingName, type Rarity, traitsOf } from "../../data/library";
+import { type CopyTraits, entryOf, type Library, printingName, type Rarity, traitsOf } from "../../data/library";
 import type { PictureOverview } from "../../data/query/pictures";
 import { useQuantity } from "../../data/quantity";
 import { rowPicture } from "../../data/rowPicture";
@@ -13,9 +13,9 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { RarityStamp } from "../../ui/Rarity";
 import { Row, Thumb } from "../../ui/Row";
 import { Stepper, UndoPlace } from "../../ui/Stepper";
-import type { Touched } from "./added";
+import { noteOut, type Touched } from "./added";
 import type { Lines } from "./lines";
-import { traitsOfKind } from "./stacks";
+import { printingOfKind, traitsOfKind } from "./stacks";
 
 interface StackLineProps {
   library: Library;
@@ -46,7 +46,7 @@ export function StackLine({ library, overview, file, stack, line, lines, lifts =
   const traits = traitsOf(library, stack);
   const name = cards.name[card]!;
   const code = stacks.code[stack]!;
-  const { quantity, set, undo, hold, locked, refused, isOpen, change } = useQuantity(file, entryOf(library, stack), name);
+  const { quantity, set, undo, hold, locked, refused, isOpen, change } = useQuantity(file, entryOf(library, stack), name, (step) => noteOut(file, line, step));
   useStay(line, isOpen);
   const words = `${name}, ${code}, ${copyWords(traits)}`;
   const before = since?.before ?? 0;
@@ -110,7 +110,7 @@ export function GoneLine({ library, overview, was: { kind }, out, onBack }: { li
   if (card < 0) return <></>;
   const name = library.cards.name[card]!;
   const traits = traitsOfKind(library, kind);
-  const printing = [...groupOf(library.printingsOfCard, card)].find((one) => library.printings.code[one] === kind.set_code && library.rarities[library.printings.rarity[one]!]!.label === kind.rarity) ?? -1;
+  const printing = printingOfKind(library, kind) ?? -1;
   const { address } = rowPicture(library, overview, card, printing, [], { asCard: printing < 0, ownScans: false });
   const words = `${name}, ${kind.set_code}, ${copyWords(traits)}`;
   return (

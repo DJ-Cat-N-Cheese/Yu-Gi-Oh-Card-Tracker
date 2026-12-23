@@ -355,14 +355,35 @@ class SessionState(BaseModel):
     hide_scans: Dict[str, List[str]] = Field(default_factory=dict)  # undone save -> its cards, whose kept scans are still to be hidden
 
 
-def _in_storages(document: Any, names: Container[str], file: str, is_target: bool, owner: str = "") -> Iterator[Tuple[str, Dict[str, Any]]]:
-    """Every place in the stored session that names one of these storages of ``file``, with the id of its card or picture."""
+def _in_storages(document: Any, names: Container[str], file: str, is_target: bool, path: str = "") -> Iterator[Tuple[str, Dict[str, Any]]]:
+    """Every place in the stored session that names one of these storages of ``file``, with its path, such as ``items/<id>``
+    or ``undo/<id of the step>/before/<id>``."""
     if isinstance(document, dict):
-        owner = document.get("id") or owner
         if document.get("storage") in names and (document["collection"] == file if document.get("collection") else is_target):
-            yield owner, document
-    for part in document if isinstance(document, list) else document.values() if isinstance(document, dict) else ():
-        yield from _in_storages(part, names, file, is_target, owner)
+            yield path, document
+        parts: Iterable[Tuple[Any, Any]] = document.items()
+    else:
+        parts = ((part.get("id", at) if isinstance(part, dict) else at, part) for at, part in enumerate(document))
+    for name, part in parts:
+        if isinstance(part, (dict, list)):
+            yield from _in_storages(part, names, file, is_target, f"{path}/{name}" if path else str(name))
+
+
+def _coming_back(places: Mapping[str, Sequence[str]], steps: Container[str]) -> Callable[[str], bool]:
+    """Whether what now is at a path was in the storage when :meth:`ScanSession.in_storage` said ``places``. ``steps``: those
+    that can be undone now. A card whose steps were undone since is as it was before the first of them."""
+    was = set(places["scans"])
+    ids = was if any("/" not in one for one in was) else set()  # from an earlier version; "" for the settings
+    undone: Dict[str, bool] = {}
+    for path in places.get("steps", ()):
+        _, step, kind, item = path.split("/", 3)
+        if kind == "before" and step not in steps:
+            undone.setdefault(f"items/{item}", path in was)
+
+    def comes_back(path: str) -> bool:
+        return undone.get(path, path in was or not ids.isdisjoint(path.split("/")) or "" in ids and path.startswith("settings"))
+
+    return comes_back
 
 
 @dataclass(frozen=True)
@@ -1024,20 +1045,24 @@ class ScanSession:
         self._rename(edit, before_write, ("set_code", "rarity", "variant_id"))
         return True
 
-    def rename_storages(self, file: str, renamed: Mapping[str, str], is_target: bool, only: Optional[Sequence[str]] = None) -> None:
+    def rename_storages(self, file: str, renamed: Mapping[str, str], is_target: bool, only: Optional[Mapping[str, Sequence[str]]] = None) -> None:
         """Cards that lie in a storage of this collection, or are to go there, follow its new name; also what Undo brings
         back. ``is_target``: the cards that wait go to this collection. ``only``: an answer of :meth:`in_storage`."""
         def edit(document: Any) -> bool:
-            found = [part for owner, part in _in_storages(document, renamed, file, is_target) if only is None or owner in only]
+            comes_back = None if only is None else _coming_back(only, {step["id"] for step in document["undo"]})
+            found = [part for path, part in _in_storages(document, renamed, file, is_target) if comes_back is None or comes_back(path)]
             for part in found:
                 part["storage"] = renamed[part["storage"]]
             return bool(found)
 
         self._rename(edit, lambda: None, ("storage",))
 
-    def in_storage(self, file: str, name: str, is_target: bool) -> List[str]:
-        """What :meth:`rename_storages` would change: the ids of cards and pictures, and "" for the settings."""
-        return sorted({owner for owner, _ in _in_storages(self.state.model_dump(mode="json"), (name,), file, is_target)})
+    def in_storage(self, file: str, name: str, moved_to: str, is_target: bool) -> Dict[str, List[str]]:
+        """``scans``: what :meth:`rename_storages` would change. ``steps``: how cards were before a step that can be undone, if
+        in this storage or in ``moved_to``, the oldest first."""
+        document = self.state.model_dump(mode="json")
+        return {"scans": [path for path, _ in _in_storages(document, (name,), file, is_target)],
+                "steps": [path for path, _ in _in_storages({"undo": document["undo"]}, (name, moved_to), file, is_target)]}
 
     def _rename(self, edit: Callable[[Any], bool], before_write: Callable[[], None], fields: Sequence[str]) -> None:
         with self.change(by_person=False) as draft:
