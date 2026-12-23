@@ -7,7 +7,14 @@ import { test } from "../quiet";
 import { entriesOf, entryOf, line, message, ownName, record, send } from "./helpers";
 
 /** Names, numbers and days are invented. */
-const purchase = (seller: string, reference?: string) => `${reference ? `Purchase #${reference}\n` : ""}Arrived 09.11.2026 12:10
+const LINES = `2 Crimson Dragon 3 003 EN NM DS13 UR 3,00 EUR
+2 Emerald Dragon 5 005 EN NM DS15 STR 2,20 EUR
+1 Frozen Dragon 6 006 EN NM DS16 C 1,10 EUR`;
+/** Nobody else buys these. What a purchase records elsewhere counts for the same card in every collection. */
+const OWN_LINES = `2 Crimson Golem 159 159 EN NM DS25 UR 3,00 EUR
+2 Emerald Golem 161 161 EN NM DS11 STR 2,20 EUR
+1 Frozen Golem 162 162 EN NM DS12 C 1,10 EUR`;
+const purchase = (seller: string, reference?: string, lines = LINES) => `${reference ? `Purchase #${reference}\n` : ""}Arrived 09.11.2026 12:10
 Seller - ${seller}
 Unpaid: 03.11.2026 14:02 Paid: 04.11.2026 09:15 Sent: 06.11.2026 17:30 Arrived: 09.11.2026 12:10
 Contents 5 articles
@@ -15,9 +22,7 @@ Article Value 11,50 EUR
 Shipping 1,45 EUR
 Total 12,95 EUR
 Yugioh Singles:
-2 Crimson Dragon 3 003 EN NM DS13 UR 3,00 EUR
-2 Emerald Dragon 5 005 EN NM DS15 STR 2,20 EUR
-1 Frozen Dragon 6 006 EN NM DS16 C 1,10 EUR
+${lines}
 `;
 let orders = 0;
 const numbered = () => `${1_700_000_000 + (Date.now() % 90_000_000) + orders++}`;
@@ -30,13 +35,13 @@ const seen = (place: Locator) => place.filter({ visible: true }).first();
 test("an order whose cards are partly there: found, added, missing, and a refund beside the line", async ({ page }) => {
   await openSignedIn(page, "/import");
   const file = await ownFile(page, "There", [
-    { card_id: 1003, set_code: "DS13-EN003", rarity: "Ultra Rare", variant_id: "v3-0", quantity: 2, storage_location: "Binder A" },
-    { card_id: 1005, set_code: "DS15-EN005", rarity: "Starlight Rare", variant_id: "v5-0", quantity: 1, storage_location: "Binder A" },
+    { card_id: 1159, set_code: "DS25-EN159", rarity: "Ultra Rare", variant_id: "v159-0", quantity: 2, storage_location: "Binder A" },
+    { card_id: 1161, set_code: "DS11-EN161", rarity: "Starlight Rare", variant_id: "v161-0", quantity: 1, storage_location: "Binder A" },
   ], ["Binder A"]);
   const seller = ownName("Kartenhaus Nord");
-  const id = await makeImport(page, file, purchase(seller));
+  const id = await makeImport(page, file, purchase(seller, undefined, OWN_LINES));
   await page.goto(`/import/${id}`);
-  const [crimson, emerald, frozen] = ["Crimson Dragon 3", "Emerald Dragon 5", "Frozen Dragon 6"].map((name) => rows(page).filter({ hasText: name })) as [Locator, Locator, Locator];
+  const [crimson, emerald, frozen] = ["Crimson Golem 159", "Emerald Golem 161", "Frozen Golem 162"].map((name) => rows(page).filter({ hasText: name })) as [Locator, Locator, Locator];
   await expect(page.getByText("3 of 5 cards are in your collection already, without a price.")).toBeVisible();
   await expect(page.getByRole("radio", { name: "Add these cards" })).toBeChecked(); // suggested, never chosen
   await button(page, "Enter the order number").click();
@@ -48,26 +53,26 @@ test("an order whose cards are partly there: found, added, missing, and a refund
   await page.getByRole("radio", { name: /^They are already in my collection/ }).check();
   await expect(crimson).toContainText("2 of 2 found in Binder A");
   await expect(emerald).toContainText("1 of 2 found in Binder A");
-  await button(emerald, "Add it: Emerald Dragon 5").click();
+  await button(emerald, "Add it: Emerald Golem 161").click();
   await expect(emerald).toContainText("1 of 2 found in Binder A, 1 will be added");
   await expect(frozen).toContainText("Not found");
 
-  await button(rows(page), "Frozen Dragon 6").click();
-  await dialog(page, "Frozen Dragon 6").getByRole("radio", { name: "Missing", exact: true }).check();
-  await dialog(page, "Frozen Dragon 6").getByRole("checkbox", { name: "Not back yet" }).check();
-  await button(dialog(page, "Frozen Dragon 6"), "Done").click();
+  await button(rows(page), "Frozen Golem 162").click();
+  await dialog(page, "Frozen Golem 162").getByRole("radio", { name: "Missing", exact: true }).check();
+  await dialog(page, "Frozen Golem 162").getByRole("checkbox", { name: "Not back yet" }).check();
+  await button(dialog(page, "Frozen Golem 162"), "Done").click();
   await expect(frozen).toContainText("Missing");
   await expectAccessible(page);
   await expectNoSidewaysScroll(page);
-  await button(frozen, "Create refund for Frozen Dragon 6").click();
+  await button(frozen, "Create refund for Frozen Golem 162").click();
   await expect(dialog(page, "Create refund").getByLabel("Money back")).toHaveValue("1.10");
   await expectAccessible(page, "[role=dialog]");
   await button(dialog(page, "Create refund"), "Create").click();
-  await button(frozen, "€1.10 back for Frozen Dragon 6, change").click();
+  await button(frozen, "€1.10 back for Frozen Golem 162, change").click();
   await button(dialog(page, "Refund"), "Remove refund").click();
-  await button(frozen, "Create refund for Frozen Dragon 6").click();
+  await button(frozen, "Create refund for Frozen Golem 162").click();
   await button(dialog(page, "Create refund"), "Create").click();
-  await expect(button(frozen, "€1.10 back for Frozen Dragon 6, change")).toBeVisible();
+  await expect(button(frozen, "€1.10 back for Frozen Golem 162, change")).toBeVisible();
   await expectAccessible(page);
   const { saves } = await draftOf(page, id);
   await expect(page.getByText(/to claim back/)).toHaveCount(0);
