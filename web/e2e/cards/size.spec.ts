@@ -52,9 +52,16 @@ test("a tile that stands for a card has its flags beside the price, right under 
   await expect(tile.locator(".code")).toHaveCount(0);
   await expect(tile.locator(".flag").filter({ visible: true })).toHaveCount(isPhone(page) ? 1 : 3);
   await expect(tile.getByText(isPhone(page) ? "+4" : "+2", { exact: true }).filter({ visible: true })).toBeVisible();
-  const box = async (what: string) => (await tile.locator(what).filter({ visible: true }).first().boundingBox())!;
-  const [name, flag, price, all] = [await box(".name"), await box(".flag"), await box(".price"), (await tile.boundingBox())!];
-  expect(Math.abs(flag.y + flag.height / 2 - (price.y + price.height / 2))).toBeLessThan(4);
-  expect(price.y - name.y - name.height).toBeLessThan(12);
-  expect(all.y + all.height - price.y - price.height).toBeLessThan(6);
+  await expect(tile.locator(".price-amount")).toBeVisible();
+  // All at once: the page may still move while it loads.
+  const { name, flag, price, all } = await tile.evaluate((element) => {
+    const box = (what: string) => {
+      const { top, bottom, height } = [...element.querySelectorAll(what)].find((one) => one.getClientRects().length > 0)!.getBoundingClientRect();
+      return { top, bottom, middle: top + height / 2 };
+    };
+    return { name: box(".name"), flag: box(".flag"), price: box(".price"), all: element.getBoundingClientRect().bottom };
+  });
+  expect(Math.abs(flag.middle - price.middle)).toBeLessThan(4);
+  expect(price.top - name.bottom).toBeLessThan(12);
+  expect(all - price.bottom).toBeLessThan(6);
 });

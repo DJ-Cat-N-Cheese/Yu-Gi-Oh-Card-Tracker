@@ -38,6 +38,11 @@ test("the summary tells about all printings of a card, or about just the one", a
 
 test("the mouse can go into the summary, scroll and mark text there; leaving both, Escape or scrolling closes it", async ({ page }) => {
   test.skip(isPhone(page), "a mouse");
+  await page.route(/\/catalog\/[^/]+\/texts/, async (route) => {
+    const answer = await route.fetch();
+    const texts = (await answer.json()) as { text: (string | null)[] };
+    await route.fulfill({ response: answer, json: { ...texts, text: texts.text.map((one) => one && `${one} `.repeat(80)) } });
+  });
   await ownCollection(page, "Into", [WIZARD, KNIGHT]);
   await openSignedIn(page, "/cards");
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 560 });
@@ -58,11 +63,20 @@ test("the mouse can go into the summary, scroll and mark text there; leaving bot
   await page.keyboard.press("Control"); // as in Ctrl C
   await expect(summary(page)).toBeVisible();
   const words = page.locator(".card-summary-words");
-  await words.evaluate((element) => { element.style.maxHeight = "80px"; });
   await page.mouse.wheel(0, 60);
   await expect.poll(() => words.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
   await expect(summary(page)).toBeVisible();
   await page.mouse.move(2, 2);
+  await expect(summary(page)).toHaveCount(0);
+
+  await card.hover();
+  await expect(summary(page)).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.mouse.move(head.x + 1, head.y + 8, { steps: 12 });
+  await page.mouse.down();
+  await page.mouse.move(2, 2, { steps: 5 });
+  await expect(summary(page)).toBeVisible(); // as long as the text is being marked
+  await page.mouse.up();
   await expect(summary(page)).toHaveCount(0);
 
   await card.hover();
@@ -72,8 +86,12 @@ test("the mouse can go into the summary, scroll and mark text there; leaving bot
   await page.mouse.move(2, 2);
   await card.hover();
   await expect(summary(page)).toBeVisible();
-  await page.evaluate(() => window.scrollBy(0, 20));
+  await page.evaluate(() => window.scrollBy(0, 200));
   await expect(summary(page)).toHaveCount(0);
+  // It opens again for the card under the mouse, and never over the bar at the top.
+  await expect(summary(page)).toBeVisible();
+  const bar = (await page.locator(".top").boundingBox())!;
+  expect((await summary(page).boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height);
 });
 
 test("moving quickly over the cards opens nothing, resting does, then the next comes at once; the texts are asked for once", async ({ page }) => {

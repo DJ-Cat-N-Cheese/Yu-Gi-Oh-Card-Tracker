@@ -120,6 +120,7 @@ export function CardSummaries({ library, renderWords, prices = true, copiesOf, c
 
   const scrolled = useEffectEvent((event: Event) => {
     if (event.target instanceof Element && event.target.closest(".card-summary")) return;
+    if (marks.current) return; // marking to the edge of the window scrolls the page
     const { element, x } = near.current ?? {};
     // The keyboard scrolls to where it goes, which comes before the summary.
     if (element && x === undefined && !open.current) return;
@@ -132,11 +133,15 @@ export function CardSummaries({ library, renderWords, prices = true, copiesOf, c
     if (event.key === "Escape") done.current = near.current?.element ?? open.current;
     hide();
   });
-  const released = useEffectEvent(() => { marks.current = false; });
+  const released = useEffectEvent(({ target }: Event) => {
+    if (!marks.current) return;
+    marks.current = false;
+    if (!(target instanceof Element && target.closest(".card-summary"))) leave(); // let go outside, where the mouse may now rest
+  });
   useEffect(() => {
     const onScroll = (event: Event) => scrolled(event);
     const onKey = (event: KeyboardEvent) => key(event);
-    const onUp = () => released();
+    const onUp = (event: Event) => released(event);
     document.addEventListener("scroll", onScroll, true);
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("pointerup", onUp, true);

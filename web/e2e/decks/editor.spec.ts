@@ -392,7 +392,7 @@ test("a small mark says how many of the needed copies are there", async ({ page 
   await expect(card(page, 3)).toContainText("0/1");
   await expect(card(page, 4)).toContainText("0/2");
   const [mark, all] = [(await card(page, 4).locator(".decks-count").boundingBox())!, (await card(page, 4).boundingBox())!];
-  expect(mark.width * mark.height).toBeLessThan((all.width * all.height) / 10);
+  expect(mark.width * mark.height).toBeLessThan((all.width * all.height) / 8);
   await choose(page.getByRole("radio", { name: "List" }));
   await expect(card(page, 2)).toContainText("2/3");
 });

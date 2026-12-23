@@ -15,15 +15,16 @@ type Box = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
  */
 export function placeAt({ left, right, top, bottom }: Box, x?: number): CSSProperties {
   const { clientWidth, clientHeight } = document.documentElement;
+  const first = Math.max(0, document.querySelector(".top")?.getBoundingClientRect().bottom ?? 0) + GAP; // the bar above the page stays free
   const after = clientWidth - right >= left;
   const width = Math.min(WIDTH, (after ? clientWidth - right : left) - 2 * GAP);
-  const down = top + bottom < clientHeight;
+  const down = top - first < clientHeight - bottom;
   if (right - left < LINE && width >= LEAST) {
-    const start = Math.max(GAP, down ? top : clientHeight - bottom);
-    return { width, maxHeight: clientHeight - start - GAP, ...(after ? { left: right + GAP } : { left: left - GAP - width }), ...(down ? { top: start } : { bottom: start }) };
+    const start = down ? Math.max(first, top) : Math.max(GAP, clientHeight - bottom);
+    return { width, maxHeight: clientHeight - start - (down ? GAP : first), ...(after ? { left: right + GAP } : { left: left - GAP - width }), ...(down ? { top: start } : { bottom: start }) };
   }
   const start = down ? bottom + 2 : clientHeight - top + 2;
   const wide = Math.min(WIDTH, clientWidth - 2 * GAP);
   const from = x === undefined ? left : x + 2 * GAP + wide <= clientWidth - GAP ? x + 2 * GAP : x - 2 * GAP - wide;
-  return { width: wide, maxHeight: clientHeight - start - GAP, left: Math.min(Math.max(GAP, from), clientWidth - GAP - wide), ...(down ? { top: start } : { bottom: start }) };
+  return { width: wide, maxHeight: clientHeight - start - (down ? GAP : first), left: Math.min(Math.max(GAP, from), clientWidth - GAP - wide), ...(down ? { top: start } : { bottom: start }) };
 }
