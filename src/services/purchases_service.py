@@ -152,8 +152,11 @@ class PurchasesService:
 
     def find_outside_ledger(self, platform: str, external_order_id: Optional[str]) -> Optional[PurchaseOrder]:
         """The same, but only among orders that are no purchase of the ledger: not moved yet, or only notes."""
+        return self._duplicate(self.outside_ledger(), platform, external_order_id)
+
+    def outside_ledger(self) -> List[PurchaseOrder]:
         orders = self._all()
-        return self._duplicate((o for i, o in orders.shown.items() if orders.parts(i)[1] is None), platform, external_order_id)
+        return [order for i, order in orders.shown.items() if orders.parts(i)[1] is None]
 
     @staticmethod
     def _duplicate(orders: Iterable[PurchaseOrder], platform: str, external_order_id: Optional[str], fingerprint: Optional[str] = None,

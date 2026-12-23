@@ -14,7 +14,7 @@ import { RarityStamp } from "../../ui/Rarity";
 import { Row, Thumb } from "../../ui/Row";
 import { Stepper } from "../../ui/Stepper";
 import { type Draft, type ImportRow, type RowChange, useDraftChange } from "./data";
-import { amount, askWords, changeWords, checkWords, isLeftOut, isOpen, isOrder, rowRate, rowWords } from "./words";
+import { amount, askWords, changeWords, checkWords, foundWords, goneOf, isLeftOut, isOpen, isOrder, rowRate, rowWords } from "./words";
 
 const FEW = 4;
 
@@ -52,14 +52,14 @@ function useCopies(row: ImportRow, change: ReturnType<typeof useDraftChange>, fa
 }
 
 /** One row of the file, what becomes of it, and the few things that are changed most often. */
-export function RowLine({ row, draft, library, heading, onOpen }: { row: ImportRow; draft: Draft; library: Library | undefined; heading: string | undefined; onOpen: () => void }) {
+export function RowLine({ row, draft, library, heading, onOpen, onRefund }: { row: ImportRow; draft: Draft; library: Library | undefined; heading: string | undefined; onOpen: () => void; onRefund: () => void }) {
   const change = useDraftChange(draft.id);
   const { copies, choose } = useCopies(row, change, change.problem !== undefined);
   const order = isOrder(draft);
   const ready = draft.state === "ready" && row.saved_by === null;
   const [out, open] = [isLeftOut(row), isOpen(row)];
   const send = (what: RowChange) => change.run({ row: row.id, change: what });
-  const { printing, not_received: lost } = row;
+  const { printing, not_received: { refunded } } = row;
   const traits = row.kind === "card" ? traitsOf(row, library) : undefined;
   const rarity = rarityOf(library, printing?.rarity ?? null);
   const pictures = new Set((printing ? [printing] : row.alternatives).map((one) => cardPicture(one.image_id ?? one.card_id)));
@@ -67,7 +67,10 @@ export function RowLine({ row, draft, library, heading, onOpen }: { row: ImportR
   const name = printing?.name || row.name || row.source_text;
   const text = order && row.quantity > 1 ? `${name} ×${row.quantity}` : name;
   const price = row.unit_amount === null ? null : amount(order ? (row.line_amount ?? row.unit_amount) : row.unit_amount, row.currency);
-  const gone = lost.missing + lost.not_sent + lost.cancelled;
+  const gone = goneOf(row);
+  const found = order ? foundWords(row, draft.options) : "";
+  const lacking = row.arrived - row.found;
+  const asksPlace = found !== "" && draft.options.record_purchase && draft.options.overwrite_prices && (row.place !== null || row.choose.length > 0);
   const all = order && gone > 0 && row.arrived === 0;
   const why = order ? changeWords(row) : "";
   const plain = row.kind === "sealed" ? "Sealed" : row.kind === "accessory" ? "Accessory" : row.kind === "storage" ? "Storage" : undefined;
@@ -87,7 +90,7 @@ export function RowLine({ row, draft, library, heading, onOpen }: { row: ImportR
             {rarity && printing && <RarityStamp rarity={rarity} />}
             {plain && <span>{plain}</span>}
             {traits && row.target_storage && <StoragePlace traits={traits} />}
-            {open ? <span className="import-asks" data-tip={row.reason}><Icon name="warning" />{askWords(row)}</span> : !all && <span>{rowWords(row)}</span>}
+            {open ? <span className="import-asks" data-tip={row.reason}><Icon name="warning" />{askWords(row)}</span> : !all && <span>{found || rowWords(row)}</span>}
             {why && <span className="order-why">{why}</span>}
             {open && row.version_hint && <span>Cardmarket says {row.version_hint}</span>}
             {ready && !out && row.unit_rate && <span>{rowRate(row.unit_rate, row.currency, rateText(row.unit_rate.eur))}</span>}
@@ -95,7 +98,21 @@ export function RowLine({ row, draft, library, heading, onOpen }: { row: ImportR
           </span>
         )}
         figure={all && price !== null ? wasOrdered(price) : price}
-        actions={ready && (order && !out && !open ? <Changeable /> : (
+        actions={ready && (order && !out && !open ? (
+          <>
+            {(gone > 0 || (found && lacking > 0) || asksPlace) && (
+              <span className="import-actions">
+                {asksPlace && row.choose.slice(0, FEW).map(({ storage, copies: there }) => <Button key={storage ?? ""} small busy={change.busy} aria-label={`${name}: those in ${storage ?? "no storage"}`} onClick={() => send({ place: storage ?? "" })}>{storage ?? "No storage"}, {there}</Button>)}
+                {asksPlace && row.place !== null && <Button small look="quiet" busy={change.busy} aria-label={`${name}: another place`} onClick={() => send({ place: null })}>Another place</Button>}
+                {gone > 0 && <Button small aria-label={refunded === null ? `Create refund for ${name}` : `${amount(refunded, row.currency)} back for ${name}, change`} onClick={onRefund}>{refunded === null ? "Create refund" : `${amount(refunded, row.currency)} back`}</Button>}
+                {found && lacking > 0 && (row.added_copies === 0
+                  ? <Button small busy={change.busy} aria-label={`Add ${lacking === 1 ? "it" : "them"}: ${name}`} onClick={() => send({ there: row.found })}>Add {lacking === 1 ? "it" : `the ${lacking}`}</Button>
+                  : <Button small look="quiet" busy={change.busy} aria-label={`Do not add ${name}`} onClick={() => send({ there: draft.options.mode === "prices_only" ? null : row.arrived })}>Do not add</Button>)}
+              </span>
+            )}
+            <Changeable />
+          </>
+        ) : (
           <span className="import-actions">
             {open && row.kind === "card" && !printing && <Choices row={row} busy={change.busy} onChoose={(id, for_equal) => send({ printing: { card_id: id.card_id, variant_id: id.variant_id }, for_equal })} onOpen={onOpen} />}
             {open && row.kind === "sealed" && <Products row={row} busy={change.busy} onChoose={send} onOpen={onOpen} />}

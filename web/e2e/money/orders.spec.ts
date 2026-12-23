@@ -109,7 +109,7 @@ test("the same order again brings its new dates, and never its cards", async ({ 
   if (isPhone(page)) await expect(page.getByText(`The order ${reference} is already recorded.`).filter({ visible: true }).last()).toBeInViewport();
   await expect(order.getByText("The parcel has arrived")).toHaveCount(0);
   await order.getByRole("button", { name: "Add them to the order" }).click();
-  await expect(page.getByText("The dates were added to the order.")).toBeVisible();
+  await expect(page.getByText(/^Added to the order\. Its cards/)).toBeVisible();
   await page.getByRole("link", { name: "Show the order" }).click();
   await expect(page.getByRole("list", { name: "Way of this order" }).getByRole("listitem").last()).toHaveText(/12:10/);
   await expect(page.getByText("4 copies are still marked as on the way.")).toBeVisible();
@@ -122,7 +122,7 @@ test("the same order again brings its new dates, and never its cards", async ({ 
   const add = page.getByRole("button", { name: /^Import 4 copies/ });
   await expect(add).toHaveCount(0);
   await order.getByRole("button", { name: "Add them anyway" }).click();
-  await expect(order.getByText("The cards of this order are added a second time.")).toBeVisible();
+  await expect(order.getByText("The cards of this order are added, also if they are there already.")).toBeVisible();
   await expect(add).toBeVisible();
 });
 

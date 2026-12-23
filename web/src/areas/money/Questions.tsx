@@ -138,7 +138,7 @@ function ArrivedForm({ id, entry, change, onClose }: { onClose: () => void; id: 
   );
 }
 
-const WRONG = ["missing", "cancelled", "lost", "damaged", "given_away"] as const;
+const WRONG = ["missing", "lost", "damaged", "given_away"] as const;
 
 /** What can go wrong with a purchase after it was sent; what the seller did not send is `ChangeOrder`. It becomes an entry of its own, so the order stays as it was. */
 export function Report({ open, entry, onClose: onClosed }: Asked) {

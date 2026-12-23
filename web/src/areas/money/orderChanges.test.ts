@@ -35,9 +35,10 @@ test("what was changed is said in words", () => {
   expect(lineChanges(line({ item: item("Emerald Dragon 5", "DS15-DE005", "DE"), changes: [was] }), "EUR")).toEqual(["German instead of English"]);
   expect(lineChanges(line({ item: item("Silent Dragon 2", "DS12-EN002"), changes: [{ ...was, kind: "replaced" }] }), "EUR")).toEqual(["Instead of Emerald Dragon 5"]);
   const gone = { entry_id: "x", reason: "not_sent" as const, date: "2026-12-04", copies: 1, amount: "3.20", currency: "EUR", note: "Not available" };
-  expect(lineChanges(line({ gone: [gone] }), "EUR")).toEqual(["1 not available, €3.20 back on 4 Dec 2026"]);
+  expect(lineChanges(line({ gone: [gone], never_came: 1 }), "EUR")).toEqual(["1 of 2 missing"]); // the money stands beside it
+  expect(lineChanges(line({ gone: [gone, { ...gone, reason: "cancelled", amount: null, note: "Torn" }], never_came: 2 }), "EUR")).toEqual(["Missing. Torn"]);
   expect(lineChanges(line({ gone: [{ ...gone, copies: 0, reason: "refund", note: "Bent" }] }), "EUR")).toEqual(["€3.20 back on 4 Dec 2026. Bent"]);
-  expect(wantedWords(line(), { what: "gone", copies: 1, note: "" }, "EUR")).toBe("1 of 2: Not available");
+  expect(wantedWords(line(), { what: "gone", copies: 1, note: "" }, "EUR")).toBe("1 of 2: Missing");
 });
 
 test("what came back for a line is not proposed again", () => {

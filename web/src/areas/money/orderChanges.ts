@@ -1,5 +1,5 @@
 import type { components } from "../../api/schema";
-import { insteadWords, type Thing, thingOf, withNote } from "../../data/orderWords";
+import { insteadWords, missingWords, type Thing, thingOf, withNote } from "../../data/orderWords";
 import { type Addition, type Item, itemName, type Line, type LineChange, type Money } from "../../ui/OrderChange";
 import { amount, centsOf, dayWords, isZero, number, textOf } from "./words";
 
@@ -65,10 +65,14 @@ export function changesOf(wanted: readonly Wanted[], lines: readonly EntryLine[]
   });
 }
 
+type Gone = EntryLine["gone"][number];
+/** Every amount that came back for a line. */
+export const moneyBack = ({ gone }: Pick<EntryLine, "gone">): (Gone & { amount: string })[] => gone.filter((one): one is Gone & { amount: string } => one.amount !== null && !isZero(one.amount));
+
 /** What is already different about a line, in words. */
 export function lineChanges(line: EntryLine, currency: string): string[] {
   const now = line.item && thingOf(line.item);
-  const some = (count: number, words: string) => (count > 0 && count < line.quantity ? `${number(count)} ${words.toLowerCase()}` : words);
+  const came = line.gone.filter(({ reason }) => reason !== "refund");
   return [
     ...line.changes.map((one) => {
       if (one.kind === "added") return withNote("Added", one.note);
@@ -76,11 +80,9 @@ export function lineChanges(line: EntryLine, currency: string): string[] {
       const words = one.was && now ? insteadWords(thingOf(one.was), now, one.kind === "replaced") : "";
       return withNote(words || (one.was_amount !== null ? `${amount(one.was_amount, currency)} until ${dayWords(one.date)}` : "Price added"), one.note);
     }),
-    ...line.gone.map((one) => {
-      const back = one.amount !== null && !isZero(one.amount) && `${amount(one.amount, one.currency)} back on ${dayWords(one.date)}`;
-      const what = one.reason === "refund" ? "" : some(one.copies, { not_sent: "Not available", missing: "Did not arrive", cancelled: "Cancelled" }[one.reason]);
-      return withNote([what, back].filter(Boolean).join(", "), one.note === "Not available" ? "" : one.note);
-    }),
+    // The money for copies that are missing stands beside the line.
+    ...(line.never_came > 0 ? [withNote(missingWords(line.never_came, line.quantity), came.map(({ note }) => (note === "Not available" ? "" : note)).filter(Boolean).join(". "))]
+      : moneyBack(line).map((one) => withNote(`${amount(one.amount, one.currency)} back on ${dayWords(one.date)}`, one.note))),
   ].filter(Boolean);
 }
 
@@ -89,7 +91,7 @@ export function wantedWords(line: EntryLine, { what, copies, item, back, each, n
   const all = stillThere(line);
   const instead = item && line.item ? insteadWords(thingOfItem(itemOf(line)), thingOfItem(item), what === "replace") : what === "replace" && item ? `Instead of ${itemOf(line).name}` : "";
   const parts = [
-    what === "gone" ? "Not available" : instead, each !== undefined && !instead && `${amount(line.unit_amount, currency)} until now`, back !== undefined && `${amount(textOf(back), currency)} back`,
+    what === "gone" ? "Missing" : instead, each !== undefined && !instead && `${amount(line.unit_amount, currency)} until now`, back !== undefined && `${amount(textOf(back), currency)} back`,
   ].filter(Boolean).join(", ");
   return withNote(copies < all ? `${number(copies)} of ${number(all)}: ${parts}` : parts, note);
 }

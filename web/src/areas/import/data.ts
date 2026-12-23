@@ -205,7 +205,7 @@ export function useAddDates(id: string) {
     onSaved: (saved) => {
       focusNextPage();
       if (saved) client.setQueryData(draftKey(id), saved.draft);
-      sayDone(client, "Dates added to the order", { undo_id: saved?.operation_id ?? null });
+      sayDone(client, "Added to the order", { undo_id: saved?.operation_id ?? null });
     },
   });
 }

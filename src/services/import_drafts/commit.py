@@ -6,6 +6,7 @@ together or not at all, and one undo takes everything back.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date as date_type
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -52,11 +53,12 @@ def change_collection(collection: Collection, draft: Draft, plan: Plan) -> None:
     rows = [p for p in plan.rows if p.row.kind == "card" and p.row.printing is not None and not p.row.excluded
             and p.status not in UNRESOLVED]
     mode = draft.options.mode
-    if mode == "add":
-        if draft.options.arrived:
-            _add(collection, draft, [p for p in rows if p.status in SAVED])
-        return
     stacks = _entries(collection)
+    if mode in ("add", "prices_only"):  # first the copies that are there, so that what is added does not count among them
+        for key, wanted in plan.stacks.items():
+            _become(collection, stacks[key], wanted)
+        _add(collection, draft, [replace(p, row=p.row.part(p.added)) for p in rows if p.status in SAVED and p.added])
+        return
     if mode == "subtract":
         for plan_row in rows:
             if plan_row.status in SAVED:

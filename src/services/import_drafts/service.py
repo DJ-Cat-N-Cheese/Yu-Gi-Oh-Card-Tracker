@@ -17,11 +17,12 @@ import os
 import re
 import shutil
 import uuid
+from collections import Counter
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from datetime import date as date_type
 from datetime import datetime, timezone
-from typing import Any, Callable, ContextManager, Dict, Iterator, List, Literal, Optional, Set, Tuple
+from typing import Any, Callable, ContextManager, Dict, Iterator, List, Literal, NamedTuple, Optional, Set, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -105,7 +106,7 @@ class OptionsInput(_Input):
     record_purchase: Optional[bool] = Field(None, description="Also record a purchase in the ledger")
     without_prices: Optional[bool] = Field(None, description="Save although prices without an exchange rate stay empty")
     again: Optional[bool] = Field(None, description="Only for an order that was saved before, and only if somebody really got its cards twice: add them "
-                                  "a second time. Its costs are never recorded twice")
+                                  "a second time. Or for one with `duplicate_day` that is another order after all. Its costs are never recorded twice")
     arrived: Optional[bool] = Field(None, description="False: still on its way; copies count as expected until confirmed")
 
 
@@ -148,6 +149,9 @@ class RowChange(_Input):
     missing: Optional[int] = Field(None, ge=0, description="Copies that were sent but did not arrive")
     not_sent: Optional[int] = Field(None, ge=0)
     cancelled: Optional[int] = Field(None, ge=0)
+    there: Optional[int] = Field(None, ge=0, description="Of an order whose cards are partly in the collection already: so many copies of this row are there and only get "
+                                                       "price and date; the others are added. null: as `mode` says (add: none, prices_only: all)")
+    place: Optional[str] = Field(None, max_length=200, description="Which of the copies that have a price are meant, if `choose` names several: those of this storage, '': those in none")
     refunded: Optional[Amount] = Field(None, description="Money back for this row; null: none")
     refunded_on: Optional[date_type] = Field(None, description="The day it came back; null: the day of the order")
     sent: Optional[Literal["changed", "replaced"]] = Field(None, description="The other values say what the seller sent, and the row was read rightly. changed: the "
@@ -259,6 +263,7 @@ class ImportDraftService:
         self._given_history = history
         self.resolver = VariantResolver(catalog, doubts=doubts or _known_doubts)
         self._duplicate_order = duplicate_order or _older_order
+        self._older_unnumbered: Callable[[], List[_Bought]] = (lambda: []) if duplicate_order else _older_unnumbered
         self._owned_copies = owned_copies or ResultsService(ledger, store).owned_copies
         self._plans: Dict[str, Tuple[Any, Plan]] = {}
         self._collection: Optional[Tuple[Any, Collection]] = None  # last one compared with, only read
@@ -464,7 +469,8 @@ class ImportDraftService:
             for lot in book.lots.values() if owned else ():
                 if lot.item.kind == "card" and lot.on_hand > 0:
                     bought[lot.item.identity[2]] = bought.get(lot.item.identity[2], 0) + lot.on_hand
-        state = State(products=products, sealed_stock=stock, duplicate_of=key[5], saved_before=saved_before, new_dates=self._new_dates(draft, key[5]), owned=dict(owned), bought=bought, collection_problem=unread)
+        day, new_dates = self._new_dates(draft, key[5])
+        state = State(products=products, sealed_stock=stock, duplicate_of=key[5], saved_before=saved_before, duplicate_day=day, new_dates=new_dates, owned=dict(owned), bought=bought, collection_problem=unread)
         if name:
             try:
                 if self._collection is None or self._collection[0] != signature:
@@ -540,22 +546,34 @@ class ImportDraftService:
         days, bulk = _days(order), _bulk(draft)
         self.list()  # reads what is not known yet
         documents = {draft_id: known for draft_id, (_, _, known) in self._heads.items() if draft_id != draft.id}
+        if draft.options.again and reference:
+            return None  # somebody says that the one without a number is another order
         for tx in bought:
             if not (reference and tx.reference) and tx.date in days and (not tx.counterparty or not order.seller or same_seller(tx.counterparty, order.seller)) \
                     and bulk in ((sum(line.quantity for line in tx.lines), sum(line.amount or 0 for line in tx.lines)),
                                  *(documents.get(line.link.get("import", "")) for line in tx.lines)):
                 return tx.id
+        if reference:  # a line that the older reader could not read is not in it, so most of the lines have to do
+            named = Counter((row.was.quantity if row.was else row.quantity, row.ordered_amount) for row in draft.rows if row.kind in ("card", "sealed", "accessory") and not row.added)
+            for one in [_Bought(tx.id, tx.platform, tx.date, tx.counterparty, [(line.quantity, line.amount) for line in tx.lines]) for tx in bought if not tx.reference] + self._older_unnumbered():
+                lines = Counter(line for line in one.lines if line[1] is not None)  # what was entered by hand without a price says nothing
+                if same_site(one.platform, order.platform) and one.day in days and one.seller and order.seller and same_seller(one.seller, order.seller) \
+                        and not lines - named and 2 * sum(lines.values()) >= sum(named.values()):
+                    return one.id
         return None
 
-    def _new_dates(self, draft: Draft, found: Optional[str]) -> Dict[str, str]:
-        """What this document says about the way of the order that is recorded already, and the order does not know."""
+    def _new_dates(self, draft: Draft, found: Optional[str]) -> Tuple[Optional[str], Dict[str, str]]:
+        """The day of the recorded order, if it has no number and this document has one, and what this document says about the way of the order that is recorded already, and the order does not know."""
         said = draft.order.moments
-        if found is None or not said.said():
-            return {}
+        if found is None:
+            return None, {}
         try:
-            return news(self._entries().get(found).moments, said)
+            entry = self._entries().get(found)
         except NotFoundError:
-            return {}
+            return None, {}
+        known = entry.transaction.reference if entry.transaction else entry.order and entry.order.external_order_id
+        number = draft.order.reference if not known else None
+        return entry.date if number else None, {**({"reference": number} if number and entry.transaction else {}), **news(entry.moments, said)}
 
     def _entries(self) -> Any:
         from src.services.money_entries import MoneyEntries
@@ -842,7 +860,8 @@ class ImportDraftService:
                 raise ConflictError(f"row {row.id}: only some of its copies have a price, so it cannot be divided")
             if row.refunded and not row.lost:
                 raise ConflictError(f"row {row.id}: money came back for all of its copies; take that off first")
-            part = row.model_copy(deep=True, update={"id": _next_id(draft), "quantity": count, "missing": 0, "not_sent": 0, "cancelled": 0, "refunded": None, "refunded_on": None})
+            part = row.model_copy(deep=True, update={"id": _next_id(draft), "quantity": count, "missing": 0, "not_sent": 0, "cancelled": 0, "refunded": None, "refunded_on": None, "there": None})
+            row.there = None
             part.original.pop("quantity", None)
             for name in ("missing", "not_sent", "cancelled", "refunded"):
                 part.original.pop(name, None)
@@ -884,13 +903,19 @@ class ImportDraftService:
                 for name in ("kind", "name", "unit_amount", "language", "condition", "first_edition", "printing", "product_id", "new_product"):
                     setattr(row, name, getattr(row.was, name))
                 row.was = None
-            row.note, row.refunded_on = "", None
+            row.note, row.refunded_on, row.there, row.place = "", None, None, None
         if data.note is not None:
             row.note = data.note.strip()
         if data.refunded_on and is_to_come(data.refunded_on.isoformat()):
             raise ValueError(f"{data.refunded_on} has not come yet")
         if "refunded_on" in given:
             row.refunded_on = data.refunded_on and data.refunded_on.isoformat()
+        if "there" in given:
+            if row.kind != "card":
+                raise ValueError(f"row {row.id}: only of cards it can be said that they are there already")
+            row.there = data.there
+        if "place" in given:
+            row.place = data.place
         values: Dict[str, Any] = {}
         for name in ("kind", "name", "quantity"):
             if getattr(data, name) is not None:
@@ -999,11 +1024,16 @@ class ImportDraftService:
             entry = self._entries().get(plan.duplicate_of)
 
             def change(book: Any) -> Dict[str, Any]:
-                moments = Moments(**{**entry.moments.model_dump(), **plan.new_dates})
+                dates = {name: value for name, value in plan.new_dates.items() if name != "reference"}
+                if "reference" in plan.new_dates:
+                    book.put_transaction(book.transactions()[entry.transaction.id].model_copy(deep=True, update={"reference": plan.new_dates["reference"]}))
+                if not dates:
+                    return {"id": entry.id}
+                moments = Moments(**{**entry.moments.model_dump(), **dates})
                 book.put(ORDER_TIMES, entry.id, OrderTimes.at(moments, entry.date, entry.order.received_date))
                 return {"id": entry.id}
 
-            words = f"Added {', '.join(plan.new_dates)} to order {draft.order.reference or entry.id}"
+            words = f"Added {', '.join('number' if name == 'reference' else name for name in plan.new_dates)} to order {draft.order.reference or entry.id}"
             mark = {"id": draft.id, "rows": []}
             return Parts({"import_id": draft.id, "entry_id": entry.id, "dates": plan.new_dates}, words,
                          lambda key: self.ledger.run("order dates", change, summary=words, request_id=key, entity="purchase"),
@@ -1112,6 +1142,23 @@ def _older_order(platform: str, reference: str) -> Optional[str]:
 
     found = purchases_service.find_outside_ledger(platform, reference)
     return found.id if found else None
+
+
+class _Bought(NamedTuple):
+    """What a purchase without a number can be known by."""
+
+    id: str
+    platform: str
+    day: Optional[str]
+    seller: str
+    lines: List[Tuple[int, Optional[int]]]  # copies, and what they cost
+
+
+def _older_unnumbered() -> List[_Bought]:
+    from src.services.purchases_service import purchases_service
+
+    return [_Bought(one.id, one.platform, one.order_date, one.seller, [(item.quantity, None if item.unit_price is None else round(item.unit_price * item.quantity * 100)) for item in one.items])
+            for one in purchases_service.outside_ledger() if not one.external_order_id and one.status != "undone"]
 
 
 def _set_of(plan: RowPlan) -> Optional[str]:

@@ -100,6 +100,9 @@ class Row(_Stored):
     cancelled: int = 0
     refunded: Optional[int] = None  # money back for this row, also for copies that were kept
     refunded_on: Optional[str] = None  # None: the day of the order
+    # Of the copies that came, how many are in the collection already: they get price and date, the others are added.
+    place: Optional[str] = None  # which of the copies that have a price are meant: those of this storage, "": those in none
+    there: Optional[int] = None  # None: as ``Options.mode`` says, all or none
     was: Optional[Ordered] = None
     added: bool = False  # by hand, because it came in addition; the document does not name it
     note: str = ""  # why it is different, was not sent or was added
@@ -113,6 +116,11 @@ class Row(_Stored):
     @property
     def arrived(self) -> int:
         return self.quantity - self.lost
+
+    def part(self, copies: int) -> "Row":
+        """The same row with only so many copies, all of which came."""
+        priced = None if self.priced_quantity is None else min(self.priced_quantity, copies)
+        return self.model_copy(update={"quantity": copies, "missing": 0, "not_sent": 0, "cancelled": 0, "priced_quantity": priced})
 
     @property
     def line_amount(self) -> Optional[int]:

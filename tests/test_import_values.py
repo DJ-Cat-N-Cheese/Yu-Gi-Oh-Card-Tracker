@@ -179,7 +179,7 @@ def test_an_order_pays_for_the_copies_that_are_there(imports):
     view = read(imports, SMALL_ORDER.format(n=2), mode="prices_only")
     assert view.draft.options.record_purchase and view.plan.block_reason is None
     assert (view.plan.rows[0].reason, view.plan.saves.copies) == (
-        "Sets the price of 2 copies and the date of 1 copy. The others get no date: a stack has one for all of its copies.", 0)
+        "Sets the price of 2 copies and the date of 1 copy. The others get no date: equal copies in one place share one.", 0)
     done = save(imports, view)
     assert [(e.quantity, e.purchase_price, e.priced_quantity, e.purchase_date) for e in there(imports)] == [
         (1, 3.0, None, "2026-11-03"), (3, 3.0, 1, None)]
@@ -196,7 +196,7 @@ def test_an_order_of_one_copy_dates_no_other(imports):
     stacks = [dict(quantity=n, storage_location=name, purchase_price=2.0) for n, name in ((3, "Box"), (2, "Binder"), (2, None))]
     with_entries(imports, *stacks)
     view = read(imports, SMALL_ORDER.format(n=1), mode="prices_only")
-    assert view.plan.rows[0].reason == "A price is recorded already and is kept. No date: a stack has one for all of its copies."
+    assert view.plan.rows[0].reason == "A price is recorded already and is kept. No date: equal copies in one place share one."
     save(imports, view)
     assert [e.purchase_date for e in there(imports)] == [None] * 3
     with_entries(imports, *[{**one, "purchase_price": None} for one in stacks])
@@ -241,6 +241,8 @@ def test_a_new_price_for_the_whole_stack_is_said_before_saving(imports):
     view = read(imports, SMALL_ORDER.format(n=1), mode="prices_only")
     assert view.plan.saves.new_prices == 1  # only the copy without a price
     view = change(imports, view, options={"overwrite_prices": True})
+    assert view.plan.saves.new_prices == 1  # a purchase of one copy changes no more than one
+    view = change(imports, view, options={"record_purchase": False})
     assert view.plan.saves.new_prices == 4  # the two at 3.00 cost that already
     save(imports, view)
     assert [e.purchase_price for e in there(imports)] == [3.0, 3.0, 3.0]
