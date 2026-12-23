@@ -31,7 +31,6 @@ import { useFilters } from "../../ui/filters/useFilters";
 import { Icon } from "../../ui/Icon";
 import { Bone, LoadingWall } from "../../ui/Loading";
 import { loadLater } from "../../ui/loadLater";
-import { LargePicture } from "../../ui/LargePicture";
 import { MenuButton } from "../../ui/Menu";
 import { PlacesOf } from "../../ui/PlacesOf";
 import { reloadPage } from "../../ui/reloadPage";
@@ -44,7 +43,8 @@ import { SampleButton } from "../../ui/SampleButton";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { useMedia } from "../../ui/useMedia";
-import { VirtualWall } from "../../ui/Virtual";
+import { useWallSize, VirtualWall } from "../../ui/Virtual";
+import { CardSummaries } from "../../ui/summary/CardSummaries";
 import { collectionWindows } from "./collectionTasks";
 import { type CardsQuestion, type CardsView, useCardsQuestion } from "./question";
 import { chosenStacks, removeOperations, rowKey } from "./selection";
@@ -77,6 +77,8 @@ export function Component() {
   const { module: more, failed } = windows.useWindows(window_ !== undefined);
   const asList = choices?.look === "list";
   const [factsInList, setFactsInList] = useChoice("cards.facts_list", useMedia("(min-width: 1400px)")); // where they have a column
+  const [isSmall, setSmall] = useWallSize();
+  const hasSizes = useMedia("(min-width: 700px)"); // a phone has three in a row either way
   const [factsOnTiles, setFactsOnTiles] = useChoice("cards.facts_tiles", false);
   const showFacts = asList ? factsInList : factsOnTiles;
   const rowView: View = asList && view === "printings" ? "stacks" : view;
@@ -113,7 +115,7 @@ export function Component() {
     return (
       <Page title="Collection" actions={<Bone className="cards-top-bone" />}>
         <Bone className="cards-bar-bone" />
-        <LoadingWall label="Loading your cards" />
+        <LoadingWall label="Loading your cards" code={view === "printings"} />
       </Page>
     );
   }
@@ -213,7 +215,8 @@ export function Component() {
           label="What is shown"
           icon="eye"
           entries={[
-            { label: "Pictures", icon: "tiles", checked: !asList, onSelect: () => setLook("tiles") },
+            { label: "Pictures", icon: "tiles", checked: !asList && !isSmall, onSelect: () => { setLook("tiles"); setSmall(false); } },
+            ...(hasSizes ? [{ label: "Small pictures", icon: "sets" as const, checked: !asList && isSmall, onSelect: () => { setLook("tiles"); setSmall(true); } }] : []),
             { label: "List", icon: "list", checked: asList, onSelect: () => setLook("list") },
             "line",
             { label: "My scans", hint: view === "cards" ? "With printings only" : "Instead of catalog pictures", icon: "camera", checked: choices?.scans ?? false, onSelect: () => remember({ cards: { scans: !choices?.scans } }) },
@@ -234,7 +237,7 @@ export function Component() {
         />
       </div>
       {totals.rows > 0
-        ? <LargePicture>{asList ? <CardLines library={library} result={result} parts={parts} /> : <CardsWall library={library} result={result} parts={parts} />}</LargePicture>
+        ? <CardSummaries library={library} prices={showPrices}>{asList ? <CardLines library={library} result={result} parts={parts} /> : <CardsWall library={library} result={result} parts={parts} />}</CardSummaries>
         : <NothingThere question={question} hasCollection={open.file !== null || open.from === "all"} hasCopies={library.stacks.printing.length > 0} onCreate={() => setIsCreating(true)} onFilter={setFilter} onSearch={search} />}
       {isCreating && (creating.module ? <creating.module.CollectionWindow task="new" file={null} onClose={() => setIsCreating(false)} /> : <Waiting title="New collection" failed={creating.failed} onClose={() => setIsCreating(false)} />)}
       <NotSavedNote change={remove} />

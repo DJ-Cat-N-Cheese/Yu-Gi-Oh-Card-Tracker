@@ -289,14 +289,15 @@ test("a failed load can be tried again", async ({ page }) => {
   await expect(tiles(page)).toHaveCount(16);
 });
 
-test("the mouse resting on a card of a set shows it large", async ({ page }) => {
+test("the mouse resting on a card of a set shows it large, with what the owner has of it", async ({ page }) => {
   test.skip(isPhone(page), "a mouse");
   const { code } = await start(page);
   await page.goto(`/sets/${code}`);
   await wall(page).first().hover();
-  await expect(page.locator(".large-picture")).toHaveAttribute("src", /\/media\/cards\/\d+\?size=large/);
+  await expect(page.locator(".card-summary-picture img")).toHaveAttribute("src", /\/media\/cards\/\d+\?size=large/);
+  await expect(page.locator(".card-summary")).toContainText(/You (own|have no copy)/);
   await page.mouse.move(2, 2);
-  await expect(page.locator(".large-picture")).toHaveCount(0);
+  await expect(page.locator(".card-summary")).toHaveCount(0);
 });
 
 test("a set without a picture shows its rarest cards, and the import by link is one press away", async ({ page }) => {

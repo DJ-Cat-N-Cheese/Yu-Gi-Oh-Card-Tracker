@@ -25,7 +25,6 @@ import { counted } from "../../ui/Figures";
 import type { ListFilter } from "../../ui/filters/FilterDialog";
 import { useFilters } from "../../ui/filters/useFilters";
 import { Icon } from "../../ui/Icon";
-import { LargePicture } from "../../ui/LargePicture";
 import { Loading } from "../../ui/Loading";
 import { MenuButton } from "../../ui/Menu";
 import { NotSavedNote } from "../../ui/NotSavedNote";
@@ -36,6 +35,7 @@ import { say } from "../../ui/say";
 import { fieldsReady } from "../../ui/useField";
 import { useMedia } from "../../ui/useMedia";
 import { VirtualList } from "../../ui/Virtual";
+import { CardSummaries } from "../../ui/summary/CardSummaries";
 import { type Changes, changeOperations, changeWords } from "./copies";
 import { useGuard } from "./Guard";
 import { takeFrom, useLines } from "./lines";
@@ -95,7 +95,7 @@ export function Component() {
       <div className={beside ? "add-page add-page--beside" : "add-page"}>
         <div className="add-main">
           <p className="add-match" role="status"><b>{counted(copies, "copy")}</b> in {rows === 1 ? "1 line" : `${rows.toLocaleString("en-US")} lines`}{isFiltered && (rows === 1 ? " matches" : " match")}</p>
-          <RightClick run={takeFrom(lines)}><LargePicture>
+          <RightClick run={takeFrom(lines)}><CardSummaries library={library}>
             <VirtualList
               id="add-collection"
               label="Copies"
@@ -109,7 +109,7 @@ export function Component() {
                 return <StackLine key={`${file} ${key}`} library={library} overview={overview} file={file} stack={stack} line={key} lines={lines} />;
               }}
             />
-          </LargePicture></RightClick>
+          </CardSummaries></RightClick>
           {shown < rows && <Button look="quiet" onClick={() => setAll(true)}>{rows - shown === 1 ? "1 more line" : `${(rows - shown).toLocaleString("en-US")} more lines`}</Button>}
         </div>
         {rows > 0 && <ChangeAll key={begun} library={library} file={file} stacks={[...result.stack]} isFiltered={isFiltered} />}

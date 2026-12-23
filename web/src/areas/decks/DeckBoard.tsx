@@ -6,8 +6,9 @@ import { Button, IconButton } from "../../ui/Button";
 import { BoardArea, BoardCard } from "../../ui/dnd/Board";
 import { Icon } from "../../ui/Icon";
 import { Segmented } from "../../ui/Segmented";
+import { useSharpPicture } from "../../ui/sharpPicture";
 import { SwipeRow } from "../../ui/SwipeRow";
-import { useHinted } from "./cardFacts";
+import { hinted } from "./cardFacts";
 import { type Cards, LIMITS, type Look, type Section, SECTIONS, stacks } from "./deck";
 
 export const SECTION_NAMES = { main: "Main Deck", extra: "Extra Deck", side: "Side Deck" } as const;
@@ -25,7 +26,7 @@ export interface Moving {
   picked: string | undefined;
 }
 
-export const VIEWS = ["tiles", "list"] as const;
+export const VIEWS = ["tiles", "large", "list"] as const;
 export type View = (typeof VIEWS)[number];
 
 interface DeckBoardProps {
@@ -67,11 +68,11 @@ export function DeckBoard({ cards, kinds, look, limits, missing, locked, moving,
                   label="Show the deck as"
                   value={view}
                   onChange={onView}
-                  options={[{ value: "tiles", label: <><Icon name="tiles" /><span className="sr">Pictures</span></> }, { value: "list", label: <><Icon name="list" /><span className="sr">List</span></> }]}
+                  options={[{ value: "tiles", label: <><Icon name="tiles" /><span className="sr">Pictures</span></> }, { value: "large", label: <><Icon name="expand" /><span className="sr">Large pictures</span></> }, { value: "list", label: <><Icon name="list" /><span className="sr">List</span></> }]}
                 />
               )}
             </div>
-            <BoardArea area={section} className={view === "list" ? "decks-lines" : "decks-stacks"} aria-label={SECTION_NAMES[section]}>
+            <BoardArea area={section} className={view === "list" ? "decks-lines" : view === "large" ? "decks-stacks decks-stacks--large" : "decks-stacks"} aria-label={SECTION_NAMES[section]}>
               {stacks(cards[section], look).map(({ passcode, count }, at) => (
                 <Stack
                   key={passcode}
@@ -120,7 +121,6 @@ interface StackTileProps {
 /** What the picture and the line of a stack have in common: its words, keys and the right mouse button. */
 function useStack({ id, passcode, name, count, allowed, points, missing, locked, moving, picked, onOpen, onCount }: StackTileProps, tip?: string) {
   const mouse = useRef(false);
-  const hinted = useHinted();
   const word = limitWord(allowed);
   const words = [name, `${count} ${count === 1 ? "copy" : "copies"}`, word, points ? `${points} points each` : "", missing > 0 ? `${missing} missing` : ""].filter(Boolean);
   const keys = (event: KeyboardEvent) => {
@@ -163,7 +163,7 @@ function StackRow(props: StackTileProps) {
               <span aria-hidden="true" className="decks-line-text">
                 <b>{name}</b>
                 <small>
-                  {missing > 0 && <span className="decks-word">{missing} missing</span>}
+                  {missing > 0 && <Owned count={count} missing={missing} />}
                   {word && <span className="decks-word">{word}</span>}
                   {!!points && <span>{points} points each</span>}
                 </small>
@@ -198,10 +198,9 @@ function StackTile(props: StackTileProps) {
           >
             <span className="sr">{words}</span>
             <span aria-hidden="true" className={missing > 0 ? "decks-face decks-face--missing" : "decks-face"}>{picture}</span>
-            {missing > 0 && <span aria-hidden="true" className="decks-missing">{missing} missing</span>}
             {word && <span aria-hidden="true" className="decks-limit" data-tip={word}>{allowed}</span>}
             {points !== undefined && points > 0 && <span aria-hidden="true" className="decks-limit decks-limit--points">{points}</span>}
-            {count > 1 && <span aria-hidden="true" className="decks-count">×{count}</span>}
+            {missing > 0 ? <Owned count={count} missing={missing} /> : count > 1 && <span aria-hidden="true" className="decks-count">×{count}</span>}
           </button>
           {!moving && (
             <span className="decks-quick">
@@ -215,12 +214,17 @@ function StackTile(props: StackTileProps) {
   );
 }
 
+/** `1/3`: one of three is there. The name of the button says it in words. */
+const Owned = ({ count, missing }: { count: number; missing: number }) => <span aria-hidden="true" className="decks-count decks-count--missing">{count - missing}/{count}</span>;
+
 /** The picture, and under it the name for as long as there is none. */
 export function CardPicture({ passcode, name, large = false }: { passcode: number; name: string; large?: boolean }) {
+  const image = useRef<HTMLImageElement>(null);
+  const address = useSharpPicture(cardPicture(passcode), image);
   return (
     <span className="decks-picture">
       <span aria-hidden="true">{name}</span>
-      <img key={passcode} src={cardPicture(passcode, large ? "large" : "normal")} alt="" loading="lazy" decoding="async" draggable={false} onError={(event) => { event.currentTarget.hidden = true; }} />
+      <img key={passcode} ref={image} src={large ? cardPicture(passcode, "large") : address} alt="" loading="lazy" decoding="async" draggable={false} onError={(event) => { event.currentTarget.hidden = true; }} />
     </span>
   );
 }
