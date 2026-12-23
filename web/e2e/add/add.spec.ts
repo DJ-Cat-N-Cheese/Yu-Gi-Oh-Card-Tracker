@@ -475,6 +475,48 @@ test("the minus takes copies out, fast and never too many; the list shows them, 
   await expect.poll(async () => (await places(page, file)).filter((one) => one.endsWith("Blue - x1")).length).toBe(2);
 });
 
+test("in a small window a press on the summary never adds a copy or takes one out", async ({ page }) => {
+  test.skip(page.viewportSize()!.width < 700, "a mouse");
+  const file = await stored(page, "Covered", [{ name: "Blue" }]);
+  await openSignedIn(page, "/add?q=wizard&storage=Blue");
+  await page.setViewportSize({ width: 460, height: 360 });
+  const tile = page.locator(".wall:not(.wall--measure) .tile").nth(1);
+  for (let time = 0; time < 2; time++) await tile.locator(".tile-open").click();
+  await expect.poll(async () => (await places(page, file)).map((one) => one.slice(-2))).toEqual(["x2"]);
+  const before = await places(page, file);
+  const summary = page.locator(".card-summary");
+  for (const covered of [".tile-take", ".tile-look", ".tile-open"]) {
+    let spot: number[] | null = null;
+    await expect(async () => {
+      await page.mouse.move(2, 2);
+      await expect(summary).toHaveCount(0);
+      await tile.evaluate((one) => one.scrollIntoView({ block: "center", behavior: "instant" }));
+      const box = (await tile.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.45);
+      await expect(summary).toBeVisible({ timeout: 1500 });
+      await page.waitForTimeout(400);
+      // Where the summary lies over this part of the tile.
+      spot = await tile.locator(covered).first().evaluate((part) => {
+        const { left, right, top, bottom } = part.getBoundingClientRect();
+        for (let y = bottom - 1; y > top; y -= 3) for (let x = right - 1; x > left; x -= 3) {
+          const all = document.elementsFromPoint(x, y);
+          if (all[0]?.closest(".card-summary") && part.contains(all.find((one) => !one.closest(".card-summary")) ?? null)) return [x, y];
+        }
+        return null;
+      });
+      expect(spot).not.toBeNull();
+    }).toPass({ timeout: 15_000 });
+    await page.mouse.move(spot![0]!, spot![1]!, { steps: 8 });
+    await page.waitForTimeout(400);
+    await expect(summary).toBeVisible();
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForTimeout(1200); // a change would be saved by now
+    expect(await places(page, file)).toEqual(before);
+    await expect(page).toHaveURL(/\/add/);
+  }
+});
+
 test("quick presses on the minus after the last copy do not add one", async ({ page }) => {
   const [copy] = await demoCopies(page, 1);
   const file = await stored(page, "Last", [], [{ copy: { ...copy!, quantity: 2 }, storage: null }]);

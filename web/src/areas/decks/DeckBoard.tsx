@@ -141,7 +141,7 @@ function useStack({ id, passcode, name, count, allowed, points, missing, locked,
     word,
     words: words.join(", "),
     button: {
-      ...hinted(passcode, tip), type: "button", "aria-pressed": moving ? picked : undefined,
+      ...hinted(passcode, tip), type: "button", "aria-pressed": moving ? picked : undefined, "data-opens": moving ? undefined : "",
       onPointerDownCapture: (event: PointerEvent) => { mouse.current = event.pointerType === "mouse"; },
       onKeyDownCapture: keys, onContextMenu: takeOut, onClick: () => onOpen(id),
     } as const,

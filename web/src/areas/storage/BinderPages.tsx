@@ -225,7 +225,7 @@ function SlotPlace({ slot, library, overview, slots, at, matching, picked, signs
       </>
     );
     inside = picked
-      ? <button type="button" className="tile-open" aria-pressed={isPicked} onClick={(event) => (moving && !isPicked ? onPlace(slot, event.currentTarget) : onPick(keys, !isPicked))}>{look}</button>
+      ? <button type="button" className="tile-open" aria-pressed={isPicked} data-opens={moving && !isPicked ? undefined : ""} onClick={(event) => (moving && !isPicked ? onPlace(slot, event.currentTarget) : onPick(keys, !isPicked))}>{look}</button>
       : others.length === 0
         ? <Link className="tile-open" to={first.to} draggable={false}>{look}</Link>
         : <button type="button" className="tile-open" aria-haspopup="menu" onClick={(event) => setAnchor(event.currentTarget)}>{look}</button>;
@@ -253,7 +253,7 @@ function Loose({ stack, item, library, overview, matching, picked, signs, isHere
   return (
     <li className={classes("storage-slot tile", isHere(stack) && "storage-here", isPicked && "storage-picked", matching && !matching.has(stack) && "storage-faded")} data-stack={item} data-tip={tip} data-card={cardOfAddress(to)}>
       <div {...drag}>
-        {picked ? <button type="button" className="tile-open" aria-pressed={isPicked} onClick={() => onPick([item], !isPicked)}>{look}</button> : <Link className="tile-open" to={to} draggable={false}>{look}</Link>}
+        {picked ? <button type="button" className="tile-open" aria-pressed={isPicked} data-opens="" onClick={() => onPick([item], !isPicked)}>{look}</button> : <Link className="tile-open" to={to} draggable={false}>{look}</Link>}
       </div>
     </li>
   );
