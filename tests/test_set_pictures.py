@@ -43,10 +43,11 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(persistence_module, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(sources, "SOURCES_DIR", str(tmp_path / "sources"))
     monkeypatch.setattr(image_manager, "sets_dir", str(tmp_path / "sets"))
-    world = SimpleNamespace(asked=[], answers={}, stored=[], tmp=tmp_path)
+    world = SimpleNamespace(asked=[], answers={}, stored=[], early=[], tmp=tmp_path)
 
     def fetch(url, params=None, timeout=0, most=None, early=False):
         world.asked.append((url, params))
+        world.early.append(early)
         found = world.answers.get(url, answer(picture()))
         if isinstance(found, BaseException):
             raise found
@@ -164,6 +165,16 @@ def test_an_interrupted_run_goes_on_and_a_stopped_one_does_not(world):
     world.asked.clear()
     world.run(set_pictures._from_ygoprodeck, resume=True)
     assert [url for url, _ in world.asked] == [SETS[2]["image"]]  # not the list, not the ones before
+
+
+@pytest.mark.parametrize("handler", [set_pictures._from_ygoprodeck, set_pictures._from_yugipedia])
+def test_only_a_run_that_a_person_starts_asks_a_source_that_refused_before_its_time(world, handler):
+    world.answers[set_pictures.YUGIPEDIA_API] = world.answers[set_pictures.SETS_API_URL] = answer(status=503)
+    run = world.run(handler)
+    assert run.state == "failed" and world.early == [True]
+    (world.tmp / "jobs" / "pictures.json").write_text(json.dumps({**run.saved(), "state": "running"}))  # the app ended before the run did
+    world.early.clear()
+    assert world.run(handler, resume=True).state == "failed" and world.early == [False]
 
 
 ALPHA = {"id": "ALP~alpha", "code": "ALP", "name": "Alpha", "primary": True, "image": "https://images.ygoprodeck.com/images/sets/ALP.jpg"}

@@ -521,7 +521,7 @@ class YugipediaService:
             title = urllib.parse.unquote(title)
 
             # Fetch Page
-            wikitext = await self._fetch_wikitext(title)
+            wikitext = await self._fetch_wikitext(title, early=True)
             if not wikitext:
                 return None
 
@@ -648,7 +648,7 @@ class YugipediaService:
             import urllib.parse
             title = urllib.parse.unquote(title)
 
-            wikitext = await self._fetch_wikitext(title)
+            wikitext = await self._fetch_wikitext(title, early=True)
             if not wikitext:
                 return None
 
@@ -688,7 +688,8 @@ class YugipediaService:
             logger.error(f"Error fetching card data for {name}: {e}")
             return None
 
-    async def _fetch_wikitext(self, title: str) -> Optional[str]:
+    async def _fetch_wikitext(self, title: str, early: bool = False) -> Optional[str]:
+        """``early``: a person has just given the link, see ``sources.fetch``."""
         params = {
             "action": "query",
             "titles": title,
@@ -698,7 +699,7 @@ class YugipediaService:
         }
 
         try:
-            response = await io_bound(fetch, self.API_URL, params)
+            response = await io_bound(fetch, self.API_URL, params, early=early)
 
             if response.status_code == 200:
                 data = response.json()

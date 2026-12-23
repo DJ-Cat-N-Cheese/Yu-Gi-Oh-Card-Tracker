@@ -182,7 +182,7 @@ def _from_ygoprodeck(job: JobRun) -> Iterator[None]:
     if job.position is None:
         job.step = "Loading the list of sets"
         yield
-        response = sources.fetch(SETS_API_URL, early=True)
+        response = sources.fetch(SETS_API_URL, early=not job.by_itself)
         if response.status_code != 200:
             raise RuntimeError(f"YGOPRODeck answered with an error ({response.status_code}). Try again later")
         asyncio.run(ygo_service.store_set_list(response.json()))
@@ -215,12 +215,12 @@ def _known() -> Dict[str, str]:
     return known if isinstance(known, dict) else {}
 
 
-def _addresses(sets: List[Dict[str, Any]]) -> Dict[str, str]:
+def _addresses(sets: List[Dict[str, Any]], early: bool = False) -> Dict[str, str]:
     """The picture of each set's article, by picture key. Always the original: Yugipedia makes no scaled ones for programs."""
     titles = {one["key"]: one["name"].replace("|", " ") for one in sets}
     response = sources.fetch(YUGIPEDIA_API, {
         "action": "query", "format": "json", "formatversion": 2, "redirects": 1, "prop": "pageimages",
-        "piprop": "original", "maxlag": 5, "pilimit": TITLES_PER_REQUEST, "titles": "|".join(titles.values())}, early=True)
+        "piprop": "original", "maxlag": 5, "pilimit": TITLES_PER_REQUEST, "titles": "|".join(titles.values())}, early=early)
     if response.status_code != 200:
         raise RuntimeError(f"Yugipedia answered with an error ({response.status_code}). Try again later")
     query = response.json().get("query")
@@ -240,7 +240,7 @@ def _from_yugipedia(job: JobRun) -> Iterator[None]:
     try:
         for start in range(0, len(todo), TITLES_PER_REQUEST):
             some = todo[start:start + TITLES_PER_REQUEST]
-            addresses = _addresses(some)
+            addresses = _addresses(some, early=not job.by_itself)
             yield
             for one in some:
                 address = addresses.get(one["key"])

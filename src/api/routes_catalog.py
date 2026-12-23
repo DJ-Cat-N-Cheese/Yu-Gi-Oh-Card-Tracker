@@ -595,7 +595,7 @@ async def refresh_database(request: RefreshRequest = Body(RefreshRequest())) -> 
     """Advanced: the old blind refresh. Downloads YGOPRODeck's database and replaces the catalog with it
     (local edits are re-applied). Prefer the reviewed update (``/db/update``), see docs/Catalog.md."""
     try:
-        await ygo_service.fetch_card_database(request.language)
+        await ygo_service.fetch_card_database(request.language, early=True)
     except catalog_overlay.OverlayError as exc:
         raise _overlay_unreadable(exc) from exc
     except CatalogGuardError as exc:
