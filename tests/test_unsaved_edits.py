@@ -187,7 +187,7 @@ def test_a_file_that_is_being_saved_keeps_its_name_in_the_list(files, disk, monk
     go_on.set()
     saving.join(10)
     looking.join(10)
-    assert listed == [[] if saved else [{"name": name, "collection": "a.json", "interrupted": False}]]
+    assert listed == [[] if saved else [{"name": name, "collection": "a.json", "interrupted": False, "problem": None}]]
 
 
 def test_a_file_renamed_right_after_the_look_into_the_folder_is_not_left_out(files, disk, monkeypatch):  # noqa: F811
@@ -202,4 +202,4 @@ def test_a_file_renamed_right_after_the_look_into_the_folder_is_not_left_out(fil
         return found
 
     monkeypatch.setattr(os, "listdir", listdir)
-    assert unsaved_edits.waiting(files.pm) == [{"name": left_over, "collection": "a.json", "interrupted": True}]
+    assert unsaved_edits.waiting(files.pm) == [{"name": left_over, "collection": "a.json", "interrupted": True, "problem": None}]
