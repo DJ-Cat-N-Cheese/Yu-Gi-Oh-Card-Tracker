@@ -2276,6 +2276,9 @@ class YugiohService:
             self._set_registry = catalog_sets.from_prefix_index(index)
         if self._set_registry:
             self._rebuild_set_views()
+            from src.services.set_picture_files import name_by_id
+
+            name_by_id(self._all_sets, os.path.dirname(os.path.dirname(os.path.abspath(SETS_FILE))))
 
     def source_set_names(self, language: str = "en") -> Dict[Tuple[str, str], str]:
         """What the sources call the sets that somebody gave another name; see ``catalog_overlay.source_names``."""
@@ -2817,10 +2820,6 @@ class YugiohService:
                 else:
                     skipped_count += 1
 
-            # Update Set Image if provided and we have a prefix
-            if set_data.get("image_url") and set_code_prefix:
-                await image_manager.ensure_set_image(set_code_prefix, set_data["image_url"])
-
             # Update Global Sets Cache (for Browse Sets visibility)
             if set_code_prefix:
                 current_entry = self._sets_cache.get(set_code_prefix)
@@ -2864,6 +2863,15 @@ class YugiohService:
                             await self._run_off_loop(self._save_sets_file, dict(self._sets_cache))
                     except Exception as e:
                         logger.error(f"Error saving sets file: {e}")
+
+                if set_data.get("image_url"):
+                    named = catalog_sets.name_key(set_name)
+                    # Another set of this code must not get it.
+                    entry = next((one for one in [current_entry, *self._all_sets] if isinstance(one, dict) and one.get("code") == set_code_prefix
+                                  and named in map(catalog_sets.name_key, [one.get("name"), *(one.get("names") or [])])), None)
+                    if entry:
+                        listed = next((one for one in self._all_sets if one["code"] == set_code_prefix and one["name"] == entry.get("name")), entry)
+                        await image_manager.ensure_set_image(listed.get("id") or set_code_prefix, set_data["image_url"])
 
             if updated_count > 0 or created_count > 0:
                 def record(doc):

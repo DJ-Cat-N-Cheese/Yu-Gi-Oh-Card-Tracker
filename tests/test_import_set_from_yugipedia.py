@@ -78,6 +78,20 @@ class TestImportSetFromYugipedia(unittest.IsolatedAsyncioTestCase):
         self.mock_image_manager.ensure_set_image.assert_called_with("NEW", "http://image.url")
         self.service.save_card_database.assert_called_once()
 
+    async def test_the_picture_belongs_to_the_imported_set_only(self):
+        self.service.load_card_database = AsyncMock(return_value=[])
+        self.service._save_json_file = MagicMock()
+        big = {"id": "NEW~big", "name": "Big", "code": "NEW", "count": 90, "primary": True, "names": []}
+        small = {"id": "NEW~small", "name": "Small", "code": "NEW", "count": 3, "primary": False, "names": ["Small Set"]}
+        self.service._set_registry = {one["id"]: one for one in (big, small)}
+        self.service._all_sets, self.service._sets_cache = [big, small], {"NEW": dict(big)}
+        for name, saved in (("Small Set", "NEW~small"), ("Big", "NEW~big"), ("Unlisted", None)):
+            self.mock_image_manager.ensure_set_image.reset_mock()
+            success, message = await self.service.import_set_from_yugipedia(
+                {"name": name, "code": "NEW", "image_url": "http://image.url", "cards": [{"set_code": "NEW-EN001", "name": "Missing", "set_rarity": "Rare"}]})
+            calls = [call.args[0] for call in self.mock_image_manager.ensure_set_image.call_args_list]
+            self.assertEqual(calls, [saved] if saved else [], (success, message))
+
     async def test_import_set_duplicate(self):
         # Setup existing card with variant
         existing_card = ApiCard(

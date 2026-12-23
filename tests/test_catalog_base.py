@@ -409,3 +409,25 @@ def test_a_name_with_html_signs_in_the_set_list_is_read_as_text():
     before = {"A~alphas-deck": {"id": "A~alphas-deck", "code": "A", "name": "Alpha&apos;s Deck", "date": "2020-01-01", "names": []}}
     after = catalog_sets.merge(before, [{"name": "Alpha&apos;s Deck", "code": "A", "date": "2020-01-01"}])
     assert {sid: entry["name"] for sid, entry in after.items()} == {"A~alphas-deck": "Alpha's Deck"}
+
+
+def test_a_new_list_with_another_main_set_leaves_every_set_its_picture(svc, tmp_path, monkeypatch):
+    from src.services.image_manager import image_manager
+
+    data = os.path.dirname(os.path.dirname(os.path.abspath(ygo_api.SETS_FILE)))
+    monkeypatch.setattr(image_manager, "sets_dir", os.path.join(data, "sets"))
+    os.makedirs(image_manager.sets_dir)
+
+    def rows(one, two):
+        return [{"set_name": name, "set_code": "ZZZ", "num_of_cards": count, "tcg_date": "2020-01-01"} for name, count in (("One", one), ("Two", two))]
+
+    run(svc.store_set_list(rows(5, 4)))
+    one, two = (next(entry["id"] for entry in svc._all_sets if entry["name"] == name) for name in ("One", "Two"))
+    with open(image_manager.get_set_image_path("ZZZ"), "wb") as handle:  # an earlier version loaded it
+        handle.write(b"One")
+    later = type(svc)()  # the app starts again, and the next list says that the other set is larger
+    later.overlay = svc.overlay
+    run(later.store_set_list(rows(5, 6)))
+    assert next(entry["id"] for entry in later._all_sets if entry["code"] == "ZZZ" and entry["primary"]) == two
+    assert open(image_manager.get_set_image_path(one), "rb").read() == b"One"
+    assert not os.path.exists(image_manager.get_set_image_path(two)) and not os.path.exists(image_manager.get_set_image_path("ZZZ"))

@@ -14,7 +14,7 @@ from src.core.models import (ApiCard, Collection, CollectionCard, CollectionEntr
                              StorageDefinition)
 from src.core.persistence import PersistenceManager
 from src.core.utils import LANGUAGE_COUNTRY_MAP, normalize_set_code
-from src.services import app_data, ygo_api
+from src.services import app_data, catalog_sets, ygo_api
 from src.services.price_rule import cents as cents_of
 from src.services.pricing_service import PricingService
 from src.services.shown_price import ShownPrices
@@ -123,6 +123,16 @@ def test_printings_name_exact_sets_and_their_day(app):
         # Shares the code with another set, so its own day is not known.
         {"code": "AAA", "name": "Alpha Set: Special Edition", "released": None, "code_released": "2024-05-01", "picture": None, "cover": "AAA", "source_name": None},
         {"code": "BBB", "name": "Beta", "released": None, "code_released": None, "picture": None, "cover": "BBB", "source_name": None}]
+
+
+def test_a_set_whose_name_has_html_signs_in_one_place_only_is_the_same_set():
+    card = ApiCard(id=1, name="A", type="Normal Monster", frameType="normal", desc="", card_sets=[
+        {"set_name": name, "set_code": "DEC-EN001", "set_rarity": "Rare", "set_price": "0"} for name in ("Alpha&apos;s Decks", "Alpha's Decks")])
+    for listed in ("Alpha&apos;s Decks", "Alpha's Decks"):
+        found = app_data.printing_columns([card], [{"id": "DEC~alphas", "code": "DEC", "name": listed, "date": "2020-01-01", "primary": True, "picture": "own.jpg"}])
+        assert [(one["cover"], one["released"], one["picture"]) for one in found["sets"]] == [("DEC", "2020-01-01", "own.jpg")] * 2
+        assert catalog_sets.SetMatcher([{"id": "DEC~big", "code": "DEC", "name": "Big", "primary": True},
+                                        {"id": "DEC~alphas", "code": "DEC", "name": listed, "primary": False}]).set_id("DEC-EN001", "Alpha&apos;s Decks") == "DEC~alphas"
 
 
 def test_texts_come_in_the_order_of_the_cards_and_are_never_downloaded(app):

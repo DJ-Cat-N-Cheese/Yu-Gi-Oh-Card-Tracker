@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from PIL import Image
 
 from src.core.audit import audit
-from src.services import card_pictures, catalog_sets, image_sync, sources
+from src.services import card_pictures, catalog_sets, image_sync, set_picture_files, sources
 from src.services.image_manager import image_manager
 from src.services.jobs import JobKind, JobRun, jobs
 from src.services.offload import io_bound
@@ -56,8 +56,8 @@ def _is_main(one: Mapping[str, Any]) -> bool:
 def loaded_path(one: Mapping[str, Any]) -> Optional[str]:
     """The picture that was loaded for exactly this set."""
     path = image_manager.get_set_image_path(_key(one))
-    if _is_main(one):  # until every set had a file, the one of the code was that of the main set
-        return next((file for file in (path, image_manager.get_set_image_path(one["code"])) if os.path.isfile(file)), None)
+    if _is_main(one):
+        return path if os.path.isfile(path) else None
     # Earlier versions kept the picture of the main set under the id of the others too. Only Yugipedia's are their own.
     return path if os.path.isfile(path) and _key(one) in _known() else None
 
@@ -123,7 +123,7 @@ def _scaled(content: bytes) -> bytes:
 
 
 def _save(one: Mapping[str, Any], content: bytes) -> None:
-    path, earlier = image_manager.get_set_image_path(_key(one)), image_manager.get_set_image_path(one["code"])
+    path = image_manager.get_set_image_path(_key(one))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
     try:
@@ -133,8 +133,6 @@ def _save(one: Mapping[str, Any], content: bytes) -> None:
     except BaseException:
         os.unlink(temporary)
         raise
-    if _is_main(one) and earlier != path and os.path.exists(earlier):
-        os.unlink(earlier)
 
 
 def _fetch_picture(url: str) -> Optional[bytes]:
@@ -199,7 +197,7 @@ def _from_ygoprodeck(job: JobRun) -> Iterator[None]:
 
 def _known_path() -> str:
     """Which address the picture of a set came from, so that a later run only loads what is new."""
-    return os.path.join(sources.SOURCES_DIR, "set_pictures.json")
+    return os.path.join(sources.SOURCES_DIR, set_picture_files.KNOWN)
 
 
 def _known() -> Dict[str, str]:
@@ -238,7 +236,7 @@ def _from_yugipedia(job: JobRun) -> Iterator[None]:
                 address = addresses.get(one["key"])
                 if address is None:
                     _next(job, one, "without")
-                elif address in (known.get(one["key"]), _is_main(one) and known.get(one["code"])) and loaded_path(one):
+                elif address == known.get(one["key"]) and loaded_path(one):
                     _next(job, one, "there")
                 else:
                     content = _fetch_picture(address)

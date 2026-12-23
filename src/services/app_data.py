@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import json
 import logging
 import os
@@ -122,7 +123,7 @@ def catalog_columns(cards: List[ApiCard]) -> Dict[str, Any]:
 
 
 def printing_columns(cards: List[ApiCard], set_list: List[Dict[str, Any]]) -> Dict[str, Any]:
-    exact = {(str(entry.get("code", "")).upper(), name): entry for entry in set_list if isinstance(entry, dict)
+    exact = {(str(entry.get("code", "")).upper(), html.unescape(name or "")): entry for entry in set_list if isinstance(entry, dict)
              for name in [*(entry.get("names") or []), entry.get("name")]}
     mains = {code: entry for (code, _), entry in exact.items() if entry.get("primary", True)}
     sets, rarities = Words[Tuple[str, str]](), Words[str]()
@@ -137,14 +138,14 @@ def printing_columns(cards: List[ApiCard], set_list: List[Dict[str, Any]]) -> Di
             columns["image"].append(printing.image_id)
 
     def cover(code: str, name: str) -> Optional[str]:
-        this, main = exact.get((code, name)), mains.get(code)
+        this, main = exact.get((code, html.unescape(name))), mains.get(code)
         if this:
             return image_key(this)
         return code if main is None or belongs_to(name, main.get("name")) else None
 
     def described(code: str, name: str) -> Dict[str, Any]:
         entry = mains.get(code) or {}
-        this = exact.get((code, name)) or {}
+        this = exact.get((code, html.unescape(name))) or {}
         return {"code": code, "name": name, "released": this.get("date") or None, "code_released": entry.get("date") or None,
                 "picture": this.get("picture"), "cover": cover(code, name), "source_name": this.get("source_name")}
 

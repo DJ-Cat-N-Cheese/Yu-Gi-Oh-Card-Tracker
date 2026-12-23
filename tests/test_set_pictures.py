@@ -13,7 +13,7 @@ from src.core import persistence as persistence_module
 from src.core.audit import audit
 from src.core.models import ApiCard
 from src.core.persistence import PersistenceManager
-from src.services import catalog_sets, sample_generator, set_pictures, sources
+from src.services import catalog_sets, sample_generator, set_picture_files, set_pictures, sources
 from src.services.image_manager import image_manager
 from src.services.jobs import JobKind, JobService
 from src.services.ygo_api import ygo_service
@@ -201,11 +201,52 @@ def shared(world, monkeypatch):
     return shown
 
 
+def adopt(world, sets=None):
+    set_picture_files.name_by_id(sets or SHARING.values(), str(world.tmp))
+
+
 def test_a_set_never_shows_the_picture_of_another_one_with_its_code(world, shared):
     (world.tmp / "sets" / "ALP.jpg").write_bytes(picture(9))  # from an earlier version
+    adopt(world)
     assert shared("ALP") == shared("ALP~alpha") == picture(9)  # used again, not fetched again
     assert shared("ALP~alpha-special-edition") == picture(9)  # a part of it
     assert shared("ALP~magazine-prize") is None and world.asked == []
+
+
+def files(world):
+    return {file.name: file.read_bytes() for file in (world.tmp / "sets").iterdir()}
+
+
+def test_the_picture_of_a_code_stays_with_its_set_when_another_one_becomes_the_main_set(world, shared):
+    (world.tmp / "sets" / "ALP.jpg").write_bytes(picture(9))
+    sources.write_json(set_pictures._known_path(), {"ALP": "https://img.yugipedia.com/a.png", "X": "x"})
+    adopt(world)
+    after = [{**ALPHA, "primary": False}, {**OTHER, "primary": True}]
+    for _ in range(2):  # also when it runs again
+        adopt(world, after)
+    assert set_pictures.loaded_path(after[1]) is None
+    assert open(set_pictures.loaded_path(after[0]), "rb").read() == picture(9)
+    assert set_pictures._known()[ALPHA["id"]] == set_pictures._known()["ALP"] and set_pictures._known()["X"] == "x"
+
+
+def test_new_names_for_pictures_can_be_interrupted_and_delete_nothing(world, shared, monkeypatch):
+    beta = {**ALPHA, "id": "BET~beta", "code": "BET", "name": "Beta"}
+    old = {"ALP.jpg": picture(1), "BET.jpg": picture(2), "BETbeta.jpg": picture(3), "UNKNOWN.jpg": picture(4)}
+    for name, content in old.items():
+        (world.tmp / "sets" / name).write_bytes(content)
+    with monkeypatch.context() as broken:
+        broken.setattr(set_picture_files.os, "replace", lambda *_args: (_ for _ in ()).throw(OSError("disk")))
+        adopt(world, [ALPHA, beta])
+    assert files(world) == old
+    for _ in range(2):
+        adopt(world, [ALPHA, beta])
+        assert files(world) == {"ALPalpha.jpg": picture(1), "BET.jpg.earlier": picture(2), "BETbeta.jpg": picture(3), "UNKNOWN.jpg": picture(4)}
+
+
+def test_pictures_of_another_folder_are_left_alone(world, shared):
+    (world.tmp / "sets" / "ALP.jpg").write_bytes(picture(9))
+    set_picture_files.name_by_id(SHARING.values(), str(world.tmp / "elsewhere"))
+    assert list(files(world)) == ["ALP.jpg"]
 
 
 def test_what_an_earlier_version_kept_for_the_other_sets_of_a_code_is_not_shown(world, shared):
@@ -231,15 +272,15 @@ def test_the_chosen_picture_of_each_set_stays(world, shared, monkeypatch):
     assert shared("ALP") == shared("ALP~alpha") == chosen[0] and shared("ALP~magazine-prize") == chosen[1] != chosen[0]
 
 
-def test_yugipedia_has_one_for_every_set_and_the_file_of_the_code_goes(world, shared):
+def test_yugipedia_has_one_for_every_set(world, shared):
     (world.tmp / "sets" / "ALP.jpg").write_bytes(picture(9))
+    adopt(world)
     world.answers[set_pictures.YUGIPEDIA_API] = answer(doc={"query": {"pages": [
         {"title": one["name"], "original": {"source": f"https://img.yugipedia.com/{one['id']}.png"}} for one in SHARING.values()]}})
     for shade, one in enumerate(SHARING, 50):
         world.answers[f"https://img.yugipedia.com/{one}.png"] = answer(picture(shade))
     assert dict(world.run(set_pictures._from_yugipedia).counts) == {"loaded": 3}
     assert [shared(one) for one in SHARING] == [loaded(50), loaded(51), loaded(52)] and shared("ALP") == loaded(50)
-    assert not (world.tmp / "sets" / "ALP.jpg").exists()
 
 
 def test_without_the_list_of_sets_a_stored_picture_is_shown(world, shared, monkeypatch):
@@ -253,6 +294,7 @@ def test_without_the_list_of_sets_a_stored_picture_is_shown(world, shared, monke
 
 @pytest.mark.parametrize("name, main, part", [
     ("Alpha: Special Edition", "Alpha", True), ("Alpha Sneak Peek Participation Card", "Alpha", True), ("Alpha 12", "Alpha 12 (POR)", True),
+    ("Alpha (25th Anniversary Edition)", "Alpha", False), ("Alpha: 25th Anniversary Edition", "Alpha", False), ("Alpha 25th Anniversary Edition: Special Edition", "Alpha 25th Anniversary Edition", True),
     ("Alpha 12", "Alpha 1", False), ("Alpha Wave 2", "Alpha Wave 1", False), ("Alphabet", "Alpha", False), ("Alpha", "Alpha: Special Edition", False),
     ("Alpha", None, False), ("Alpha", "(2020)", False)])
 def test_what_belongs_to_the_main_set(name, main, part):
