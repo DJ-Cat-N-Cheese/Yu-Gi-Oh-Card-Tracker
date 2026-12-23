@@ -684,7 +684,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         offset: Annotated[int, Field(ge=0)] = 0,
     ) -> Dict[str, Any]:
         """Which cards a collection owns, and how many copies no other deck uses (every saved deck counts as built).
-        Use it to build with cards the person has."""
+        To build with owned cards."""
         return (await call("GET", "/deck-copies", params={
             "collection": collection, "q": query or None, "archetype": archetype or None, "type": type or None, "card_id": card_ids or None,
             "deck": for_deck, "folder": folder, "only_free": str(only_free).lower(), "limit": limit, "offset": offset})).data
@@ -701,7 +701,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         pull_list: Annotated[bool, Field(description="Also from which storage to take each copy of a saved deck; needs collection")] = False,
     ) -> Dict[str, Any]:
         """Check a deck, or cards that are not saved: sizes, parts, copies, ban list, opening hand, archetypes, and what is
-        missing. Lists every card with its name. Saves nothing; use it before deck_suggest and deck_propose."""
+        missing. Names every card. Saves nothing; use before deck_suggest and deck_propose."""
         cards = {"main": main, "extra": extra, "side": side}
         if (name is None) == (not any(cards.values())):
             raise ToolError("Give either name or cards")
@@ -1099,7 +1099,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         opening_id: str,
         request_id: NEW_ID,
         options: Annotated[Optional[Dict[str, Any]], Field(description=(
-            "The user's answers if the server says that something is not recorded: packs ({kept, not_scanned, sold, given_away, lost}, together all closed packs), sold_for, "
+            "The user's answers if the server says something is not recorded: packs ({kept, not_scanned, sold, given_away, lost}, together all closed packs), sold_for, "
             "accept_missing_cards, ... See info_describe_route('POST', '/openings/{opening_id}/finish')"))] = None,
     ) -> Dict[str, Any]:
         """Finish an opened product. Ask the user first if cards are missing or undecided."""

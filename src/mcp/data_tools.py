@@ -20,7 +20,7 @@ OFFSET = Annotated[int, Field(ge=0)]
 DAY = Annotated[Optional[str], Field(description="YYYY-MM-DD")]
 PRODUCT = Annotated[str, Field(description="Product id, see sealed_list")]
 IMPORT_ID = Annotated[str, Field(description="From import_start or import_get")]
-REVISION = Annotated[int, Field(ge=1, description="`revision` of the draft you looked at; refused if it changed since")]
+REVISION = Annotated[int, Field(ge=1, description="`revision` of the draft you looked at; refused if changed since")]
 NO_DECK = "deck_delete, with an admin key"
 Call = Callable[..., Awaitable[Result]]
 
@@ -73,8 +73,8 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         filename: Annotated[str, Field(description="Needed with a file; its ending says what it is")] = "",
         options: Annotated[Optional[Dict[str, Any]], Field(description=(
             "collection (file), mode, default_storage, missing_storages: create|map|unassigned|stop, record_purchase, arrived (false: "
-            "still on its way), overwrite_prices, again (only if the user says that they really got a saved order "
-            "twice; while it is recorded as a purchase, record_purchase: false is needed too)"))] = None,
+            "still on its way), overwrite_prices, again (only if the user says they really got a saved order "
+            "twice; if recorded as a purchase, also record_purchase: false)"))] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """Read an order, list or backup into a draft. Nothing is added yet. Next: import_rows for lines that need a
@@ -94,7 +94,7 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
     ) -> Dict[str, Any]:
         """The confirmation of any other shop, read by you, into a draft. Not for Cardmarket: give its PDF or text to import_start.
         Leave out what the confirmation does not name; never guess. Nothing is saved yet: show the user the draft and what is open, and call
-        import_save only when the user says so. The same order can be sent again: it stays one."""
+        import_save only when the user says so. Sent again, the same order stays one."""
         r = await call("POST", "/imports/orders", json=given(order=order, options=options), request_id=request_id)
         return changed(r, "Read into a draft; nothing is saved yet", draft=_draft(r.data), undo=None)
 
