@@ -158,7 +158,8 @@ def main() -> None:
         install_money_scenes(app)
         # The requests of the tests themselves use a connection again without looking whether the server closes it just then
         # (after 5 s), and fail with "socket hang up". What the page does when an answer is lost is tested in cards.spec.
-        config = server_config(app, host=HOST, port=PORT, log_level="warning", timeout_keep_alive=int(os.environ.get("KEEP_ALIVE", "300")))
+        # asyncio: uvloop looks up names by itself and would go past _stay_at_home.
+        config = server_config(app, host=HOST, port=PORT, log_level="warning", loop="asyncio", timeout_keep_alive=int(os.environ.get("KEEP_ALIVE", "300")))
         GracefulServer(config).run()
         os.chdir("/")
 
