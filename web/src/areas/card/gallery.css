@@ -72,7 +72,7 @@ button.card-gallery-big { cursor: zoom-in; }
   .card-gallery > figure { grid-template-columns: minmax(0, 47fr) minmax(0, 53fr); gap: var(--s4); }
   /* Printing and price stand beside the picture there, so nobody has to scroll for them. */
   .card-gallery-price { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 6px; font-size: var(--t-ui); overflow-wrap: anywhere; }
-  /* The column is narrow: the icon says that it leads away, and the full words are still read out. */
+  /* The column is narrow: the magnifier says that it is a search, and the full words are still read out. */
   .card-gallery-price .card-shop-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .card-gallery-price .price { font-size: var(--t-figure); font-weight: 700; color: var(--ink); white-space: normal; }
 }

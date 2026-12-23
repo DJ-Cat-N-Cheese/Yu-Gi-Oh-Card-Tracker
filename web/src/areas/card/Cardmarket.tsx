@@ -29,9 +29,9 @@ export function useProductLink(library: Library, card: number, printing: number)
 }
 export type ProductLinkOf = ReturnType<typeof useProductLink>;
 
-/** A button to a page of Cardmarket, in a new tab. */
-export function Away({ to, name, children }: { to: string; name?: string; children: ReactNode }) {
-  return <a className="btn btn--small" href={to} target="_blank" rel="noopener noreferrer" aria-label={name}>{children}<Icon name={NEW_TAB} /></a>;
+/** A button to a page of Cardmarket, in a new tab. A magnifier: not the page of this printing, only a search for it. */
+export function Away({ to, name, isSearch = false, children }: { to: string; name?: string; isSearch?: boolean; children: ReactNode }) {
+  return <a className="btn btn--small" href={to} target="_blank" rel="noopener noreferrer" aria-label={name}>{children}<Icon name={isSearch ? "search" : NEW_TAB} /></a>;
 }
 
 /** Stands with the price. Its place is there from the start, so nothing moves when it is known. */
@@ -42,7 +42,7 @@ export function CardmarketLink({ link: { data, failed, retry }, onChoose }: { li
         : !data ? null
         : data.cardmarket_url ? <Away to={data.cardmarket_url}>Cardmarket</Away>
         : data.candidates.length > 0 ? <Button small onClick={onChoose}>{`Cardmarket, ${data.candidates.length}\u00a0${data.candidates.length === 1 ? "version" : "versions"}`}</Button>
-        : data.cardmarket_search && <Away to={data.cardmarket_search}><span><span className="card-shop-more">Search on </span>Cardmarket</span></Away>}
+        : data.cardmarket_search && <Away to={data.cardmarket_search} isSearch><span><span className="card-shop-more">Search on </span>Cardmarket</span></Away>}
     </span>
   );
 }

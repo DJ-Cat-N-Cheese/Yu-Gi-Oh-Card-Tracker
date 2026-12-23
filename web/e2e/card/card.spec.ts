@@ -759,6 +759,8 @@ test("nothing beside the picture is wider than its column, on a narrow phone and
     await page.goto(at(only!));
     await expect(beside.locator(".card-shop").getByRole(name.includes("versions") ? "button" : "link", { name, exact: true })).toBeVisible();
     await expect(beside).toContainText("cardexample");
+    // To see, not only to hear: a search is not the page of this printing.
+    await expect(beside.locator(".card-shop .icon--search")).toHaveCount(name.startsWith("Search") ? 1 : 0);
     const stamp = beside.locator(".card-gallery-price .stamp > [aria-hidden]");
     await stamp.evaluate((element) => (element.textContent = "ExScPR-GR"));
     for (const width of [390, 360]) {
