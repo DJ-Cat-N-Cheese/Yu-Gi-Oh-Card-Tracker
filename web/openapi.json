@@ -10552,6 +10552,101 @@
         ]
       }
     },
+    "/api/v1/images/offline": {
+      "get": {
+        "tags": [
+          "images"
+        ],
+        "summary": "Get Offline Pictures",
+        "description": "What a download of everything would load. Asks nobody and loads nothing.",
+        "operationId": "get_offline_pictures_api_v1_images_offline_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfflinePictures"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "images"
+        ],
+        "summary": "Load Offline Pictures",
+        "description": "Load all card pictures and set pictures that are missing, one at a time. Takes hours; the answer is the job, see\n`/jobs`. If it runs already, that is the answer. Stopped, it goes on with the next call.",
+        "operationId": "load_offline_pictures_api_v1_images_offline_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not enough free space, or the image sync is running"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/images/{filename}": {
       "get": {
         "tags": [
@@ -54123,6 +54218,43 @@
           "player"
         ],
         "title": "OfSide"
+      },
+      "OfflinePictures": {
+        "properties": {
+          "pictures": {
+            "type": "integer",
+            "title": "Pictures",
+            "description": "Card pictures, small and large, and set pictures that are not here yet"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes",
+            "description": "Their size, estimated"
+          },
+          "seconds": {
+            "type": "integer",
+            "title": "Seconds",
+            "description": "How long that takes, estimated"
+          },
+          "free_bytes": {
+            "type": "integer",
+            "title": "Free Bytes"
+          },
+          "needed_bytes": {
+            "type": "integer",
+            "title": "Needed Bytes",
+            "description": "Must be free before it starts: more than the size, so that the disk is never full"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pictures",
+          "bytes",
+          "seconds",
+          "free_bytes",
+          "needed_bytes"
+        ],
+        "title": "OfflinePictures"
       },
       "OldEdit": {
         "properties": {

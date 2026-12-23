@@ -94,6 +94,32 @@ test("the mouse can go into the summary, scroll and mark text there; leaving bot
   expect((await summary(page).boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height);
 });
 
+test("in a small window it is high enough to read, inside the window, and its end can be reached", async ({ page }) => {
+  test.skip(isPhone(page), "a mouse");
+  await page.route(/\/catalog\/[^/]+\/texts/, async (route) => {
+    const answer = await route.fetch();
+    const texts = (await answer.json()) as { text: (string | null)[] };
+    await route.fulfill({ response: answer, json: { ...texts, text: texts.text.map((one) => one && `${one} `.repeat(80)) } });
+  });
+  await ownCollection(page, "Small window", [WIZARD]);
+  await openSignedIn(page, "/cards?owned=all");
+  await page.setViewportSize({ width: 460, height: 360 });
+  await expect(tiles(page).first()).toBeVisible();
+  const card = tiles(page).nth(2);
+  await card.evaluate((one) => one.scrollIntoView({ block: "center", behavior: "instant" }));
+  await card.hover();
+  await expect(summary(page)).toBeVisible();
+  const box = (await summary(page).boundingBox())!;
+  const bar = (await page.locator(".top").boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(270);
+  expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+  expect(box.y + box.height).toBeLessThanOrEqual(360);
+  const words = page.locator(".card-summary-words");
+  await words.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  const end = (await words.locator("> :last-child").boundingBox())!;
+  expect(end.y + end.height).toBeLessThanOrEqual(box.y + box.height);
+});
+
 test("moving quickly over the cards opens nothing, resting does, then the next comes at once; the texts are asked for once", async ({ page }) => {
   test.skip(isPhone(page), "a mouse");
   let asked = 0;

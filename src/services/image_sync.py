@@ -321,6 +321,18 @@ def write_image(images_dir: str, filename: str, data: bytes, replace: bool = Fal
     return True
 
 
+def store_picture(images_dir: str, filename: str, body: bytes, high: bool) -> bool:
+    """Keep a downloaded card picture as the pages show it: JPEG, the small one not too wide. False: it is not a
+    complete picture."""
+    info = image_info(body) if len(body) <= MAX_IMAGE_BYTES else None
+    if info is None:
+        return False
+    width = None if high else NORMAL_WIDTH  # some sources only have the original
+    fits = info[0] == "JPEG" and (width is None or info[1] <= width)
+    write_image(images_dir, filename, body if fits else to_jpeg(body, width))
+    return True
+
+
 # The views fetch a page of images while the user waits: higher limits for YGOPRODeck's CDN.
 VIEW_HOST_LIMITS = {"ygoprodeck": (8, 0.05), "yugipedia": (1, 1.0), "ygoresources": (2, 0.5), "konami": (1, 6.0),
                     "other": (2, 0.5)}
@@ -344,15 +356,9 @@ async def fetch_images(images_dir: str, url_map: Mapping[int, str], high: bool,
         try:
             filename = image_filename(image_id, high)
             response = await fetcher.get(url)
-            info = image_info(response.body) if response.status == 200 and len(response.body) <= MAX_IMAGE_BYTES else None
-            if info is None:
+            ok = response.status == 200 and await io_bound(store_picture, images_dir, filename, response.body, high)
+            if not ok:
                 logger.warning("Image %s from %s: HTTP %s, not a complete image", image_id, url, response.status)
-            else:
-                width = None if high else NORMAL_WIDTH  # some sources only have the original
-                fits = info[0] == "JPEG" and (width is None or info[1] <= width)
-                data = response.body if fits else await io_bound(to_jpeg, response.body, width)
-                await io_bound(write_image, images_dir, filename, data)
-                ok = True
         except Exception as exc:  # one bad image must not stop the page
             logger.warning("Image %s from %s failed: %s", image_id, url, exc)
             note_error(exc)

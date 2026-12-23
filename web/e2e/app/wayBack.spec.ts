@@ -222,3 +222,30 @@ test("the keyboard reaches it, a long name is cut off, and the heading stands st
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/cards$/);
 });
+
+test("a page of another visit in the same tab is not named, and the skip link is no step", async ({ page, browserName }) => {
+  await ownCollection(page, "Way of visits", [WIZARD]);
+  await openSignedIn(page, "/sets/DS18");
+  await expect(tiles(page).first()).toBeVisible();
+  const set = (await page.locator("#content h1").textContent())!;
+  await tiles(page).first().locator(".tile-open").click();
+  await expect(back(page, set)).toBeVisible();
+  if (browserName !== "webkit") { // Safari moves to links with Option+Tab only
+    const steps = await page.evaluate(() => window.history.length);
+    await page.locator("a.skip").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#content")).toBeFocused();
+    expect(await page.evaluate(() => window.history.length)).toBe(steps);
+    expect(page.url()).not.toContain("#");
+    await expect(back(page, set)).toBeVisible();
+  }
+  await page.goto("/history"); // typed into the same tab
+  await expect(page.locator("#content h1")).toHaveText("History");
+  await page.goBack();
+  await expect(page).toHaveURL(/\/cards\/\d+/);
+  await expect(page.locator("#content h1")).toBeVisible();
+  await expect(page.getByRole(isPhone(page) ? "button" : "link", { name: /^Back to/ })).toBeVisible();
+  await expect(back(page, "History")).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/sets\/DS18$/);
+});

@@ -9,6 +9,7 @@
   run (a report of what would be fetched from where, and what is missing).
 * ``POST /api/v1/images/sync/cancel`` (admin): stop a running sync.
 * ``POST /api/v1/images/sets`` (admin): load the set list and set pictures.
+* ``GET`` and ``POST /api/v1/images/offline`` (admin): how much is missing for use without a connection, and load it.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from pydantic import BaseModel, Field
 from src.api.common import ADMIN, bad_request, conflict, make_router, not_found
 from src.api.models_catalog import ImageSyncCancelled, ImageSyncStatus
 from src.api.routes_jobs import JobOut
-from src.services import image_sync, set_pictures
+from src.services import image_sync, offline_pictures, set_pictures
 from src.services.async_utils import io_bound
 from src.services.jobs import jobs
 
@@ -94,6 +95,31 @@ async def load_set_pictures(body: SetPicturesRequest) -> JobOut:
     """Takes minutes; the answer is the job, see `/jobs`. If it runs already, that is the answer."""
     kind = set_pictures.FROM_YGOPRODECK if body.source == "ygoprodeck" else set_pictures.FROM_YUGIPEDIA
     return JobOut(**(await io_bound(jobs.run_now, kind)).public())
+
+
+class OfflinePictures(BaseModel):
+    pictures: int = Field(..., description="Card pictures, small and large, and set pictures that are not here yet")
+    bytes: int = Field(..., description="Their size, estimated")
+    seconds: int = Field(..., description="How long that takes, estimated")
+    free_bytes: int
+    needed_bytes: int = Field(..., description="Must be free before it starts: more than the size, so that the disk is never full")
+
+
+@router.get("/images/offline", dependencies=ADMIN, response_model=OfflinePictures)
+async def get_offline_pictures() -> OfflinePictures:
+    """What a download of everything would load. Asks nobody and loads nothing."""
+    return OfflinePictures(**(await offline_pictures.download.size()))
+
+
+@router.post("/images/offline", dependencies=ADMIN, response_model=JobOut, status_code=status.HTTP_202_ACCEPTED,
+             responses={409: {"description": "Not enough free space, or the image sync is running"}})
+async def load_offline_pictures() -> JobOut:
+    """Load all card pictures and set pictures that are missing, one at a time. Takes hours; the answer is the job, see
+    `/jobs`. If it runs already, that is the answer. Stopped, it goes on with the next call."""
+    try:
+        return JobOut(**(await offline_pictures.download.start()).public())
+    except offline_pictures.NotNow as reason:
+        raise conflict(str(reason)) from None
 
 
 @router.get("/images/{filename}", summary="Download one card image file",

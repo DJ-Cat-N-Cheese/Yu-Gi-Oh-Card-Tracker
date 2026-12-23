@@ -37,6 +37,9 @@ export const LOOK_FOR_PICTURES = {
   send: (body: { dry_run: boolean; high_res: boolean }, once: Once) => take(api.POST("/api/v1/images/sync", { body: { ...body, yugipedia: true, konami: true, wait: false }, headers: once })),
   refreshes: ["jobs"] as const,
 };
+/** What a download of everything for offline use would load; `ended` makes it new after each run. */
+export const offlineQuery = (ended: string | null | undefined) =>
+  queryOptions({ queryKey: ["images", "offline", ended ?? null], queryFn: ({ signal }) => take(api.GET("/api/v1/images/offline", { signal })) });
 /** How many scans there are, and how many of them nobody could match to a printing. */
 export const scansQuery = (ended: string | null | undefined) =>
   queryOptions({

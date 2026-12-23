@@ -276,3 +276,55 @@ test("a file that lacks own changes is a question: use the copy, or keep the fil
   await expect(question).toBeVisible();
   expect(undone).toEqual(used);
 });
+
+test("everything for offline use: the size first, then progress, stop and go on", async ({ page }) => {
+  await withUpdates(page);
+  const run = { id: "off-1", kind: "offline_pictures", title: "Offline download", state: "running", step: null, total: 28_714, done: 3_120, counts: { loaded: 3_118, without: 2 }, can_cancel: true, error: null, started_at: at(1), ended_at: null as string | null };
+  let jobs: object[] = [];
+  let missing = { pictures: 28_714, bytes: 3_100_000_000, seconds: 18_664, free_bytes: 4_000_000_000, needed_bytes: 4_100_000_000 };
+  let started = 0;
+  await page.route("**/api/v1/jobs", (route) => route.fulfill({ json: { jobs } }));
+  await page.route("**/api/v1/images/offline", (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: missing });
+    started += 1;
+    jobs = [run];
+    return route.fulfill({ status: 202, json: run });
+  });
+  await page.route("**/api/v1/jobs/off-1/cancel", (route) => {
+    const ended = { ...run, state: "cancelled", step: null, ended_at: at(0) };
+    jobs = [ended];
+    missing = { ...missing, pictures: 25_594, bytes: 2_900_000_000 };
+    return route.fulfill({ json: ended });
+  });
+  await openSignedIn(page, "/updates");
+  const part = page.getByRole("region", { name: "Offline use" });
+  const button = part.getByRole("button", { name: "Download everything for offline use" });
+  await expect(part).toContainText("Not enough space: 4.1 GB must be free, 4.0 GB are.");
+  await expect(button).toBeDisabled();
+  const seen = async (name: string) => {
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/offline-${name}-${test.info().project.name}.png` });
+  };
+  missing = { ...missing, free_bytes: 21_000_000_000 };
+  await page.reload();
+  await expect(part).toContainText("28,714 pictures missing, about 3.1 GB. Takes about 5 hours.");
+  await expect(part).not.toContainText("space");
+  await part.scrollIntoViewIfNeeded();
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await seen("before");
+  expect(started).toBe(0);
+  await button.click();
+  await expect(part).toContainText("3,120 of 28,714");
+  await expect(button).toHaveCount(0);
+  await expectAccessible(page);
+  await seen("running");
+  await part.getByRole("button", { name: "Stop" }).click();
+  await expect(part).toContainText("was stopped");
+  await expect(part).toContainText("3,118 loaded, 2 not available");
+  await expect(part).toContainText("25,594 pictures missing");
+  await seen("stopped");
+  await button.click();
+  await expect(part).toContainText("3,120 of 28,714");
+  expect(started).toBe(2);
+});

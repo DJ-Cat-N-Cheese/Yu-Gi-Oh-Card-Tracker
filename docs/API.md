@@ -458,6 +458,7 @@ Storages of the old type:
 - `POST /images/sync` (**admin**: `{dry_run: true, high_res, max_downloads, max_lookups, yugipedia, konami, wait}`; `202` in the background or the report with `wait`; `409` while one runs)
 - `POST /images/sync/cancel` (**admin**)
 - `POST /images/sets` (**admin**: `{source}`: `ygoprodeck` for the list of sets and missing set pictures, `yugipedia` for its pictures in their place; `202` with the job). See `docs/Settings.md`, "Card images"
+- `GET /images/offline`, `POST /images/offline` (**admin**: how many pictures are missing for offline use, their size and the free space; `POST` loads them, `202` with the job, `409` without enough space; stop with `/jobs/{id}/cancel`)
 
 ### Jobs
 

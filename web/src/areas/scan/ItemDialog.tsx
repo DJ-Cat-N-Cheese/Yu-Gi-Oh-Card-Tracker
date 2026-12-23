@@ -22,6 +22,7 @@ import { loadLater } from "../../ui/loadLater";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { PictureButton, PictureHost, useShowPicture } from "../../ui/PictureWindow";
 import { picturesOf } from "../../ui/question/pictures";
+import { ScannedPicture } from "../../ui/question/ScannedPicture";
 import { Stepper } from "../../ui/Stepper";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useKeys } from "../../ui/useKeys";
@@ -302,7 +303,7 @@ function Compare({ item, artwork }: { item: Item; artwork: number | null }) {
   return (
     <div className="scan-compare">
       <figure>
-        {own ? <PictureButton name="Your card" onOpen={show("Your card")}><img src={own} alt="Your card, as it was scanned" /></PictureButton> : <span className="scan-no-picture"><Icon name="camera" /></span>}
+        <ScannedPicture address={own} name="Your card" alt="Your card, as it was scanned" onOpen={show("Your card")} none="scan-no-picture" />
         <figcaption>Your card</figcaption>
       </figure>
       <figure>

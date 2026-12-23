@@ -477,3 +477,18 @@ test("cards that come while a question is shown leave it where it is, and stand 
   await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
   expect(await places()).toEqual(before);
 });
+
+test("a waiting card whose photo is gone shows the sign for no picture, on the page and in the window", async ({ page }) => {
+  await emptySession(page, "Gone photo");
+  await scanned(page, { number: 4, shows: "rarityUnclear" });
+  const [item] = await items(page) as unknown as { frame_url: string }[];
+  await page.route((url) => url.pathname === new URL(item!.frame_url, page.url()).pathname, (route) => route.fulfill({ status: 404, json: { detail: "No picture" } }));
+  await page.goto("/review");
+  await expect(page.getByText("No picture of this card")).toBeVisible();
+  await expect(page.locator(".review-own .review-none").first()).toBeVisible();
+  await expect(page.getByRole("img", { name: "Your card, as it was scanned" })).toHaveCount(0);
+  await expectAccessible(page);
+  await page.goto("/scan");
+  await page.getByRole("list", { name: "Cards of this session" }).getByRole("listitem").first().click({ position: { x: 90, y: 20 } });
+  await expect(page.locator(".review-look figure").first().locator(".review-none")).toBeVisible();
+});

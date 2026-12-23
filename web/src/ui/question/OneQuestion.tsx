@@ -10,6 +10,7 @@ import { useOpenLibrary } from "../../data/openLibrary";
 import { rarityOf, sessionQuery } from "../../data/scan";
 import { Button } from "../Button";
 import { CheckBox } from "../Field";
+import { useFailedPictures } from "../failedPicture";
 import { Fold } from "../Fold";
 import { Icon } from "../Icon";
 import { NotSavedNote } from "../NotSavedNote";
@@ -26,6 +27,7 @@ import { MissingArtwork } from "./MissingArtwork";
 import { Traits } from "./Traits";
 import type { EditionForAll } from "./useQuestion";
 import { otherName, picturesOf, type Scanned } from "./pictures";
+import { ScannedPicture } from "./ScannedPicture";
 
 const FIRST = 6;
 const UNREAD_FIRST = 12; // no code was read, so the order says little
@@ -185,7 +187,7 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onN
     <>
       {members && !follow && (
         <ul className="review-members" aria-label={`${members.length} cards`}>
-          {members.map((one) => <li key={one.id}><Link to={`/review?card=${one.id}`} aria-label={`Only this one: ${one.name ?? "Card"}`} data-tip="Only this one">{(one.card_url ?? one.frame_url) ? <img src={(one.card_url ?? one.frame_url)!} alt="" loading="lazy" /> : <Icon name="camera" />}</Link></li>)}
+          {members.map((one) => <li key={one.id}><Link to={`/review?card=${one.id}`} aria-label={`Only this one: ${one.name ?? "Card"}`} data-tip="Only this one"><MemberPicture address={one.card_url ?? one.frame_url} /></Link></li>)}
         </ul>
       )}
       {equal && !members && !follow && (pictures || together) && details.question !== "possible_copy" && (
@@ -320,10 +322,11 @@ function languagesFirst(library: Library | undefined, first: (string | null | un
 export function OwnPicture({ details, before, image = details.image_id, children }: { details: Details; before?: Scanned | null | undefined; image?: number | null; children?: ReactNode }) {
   const [large, setLarge] = useState(false);
   const address = details.card_url ?? details.frame_url;
-  if (!address) return <div className="review-own"><span className="review-none"><Icon name="camera" /></span><span>No picture of this card</span></div>;
+  const [failed, fail] = useFailedPictures();
+  if (!address || failed.has(address)) return <div className="review-own"><span className="review-none"><Icon name="camera" /></span><span>No picture of this card</span></div>;
   return (
     <div className="review-own">
-      <PictureButton name="Your card" onOpen={() => setLarge(true)}><img src={address} alt="Your card, as it was scanned" /></PictureButton>
+      <PictureButton name="Your card" onOpen={() => setLarge(true)}><img src={address} alt="Your card, as it was scanned" onError={() => fail(address)} /></PictureButton>
       <span>Your card</span>
       {children}
       <PictureWindow title={details.name ?? "Your card"} pictures={picturesOf(details, before, image)} at={large ? 0 : undefined} onClose={() => setLarge(false)} />
@@ -331,11 +334,17 @@ export function OwnPicture({ details, before, image = details.image_id, children
   );
 }
 
+/** One of several equal cards, inside a link. */
+function MemberPicture({ address }: { address: string | null }) {
+  const [failed, fail] = useFailedPictures();
+  return address && !failed.has(address) ? <img src={address} alt="" loading="lazy" onError={() => fail(address)} /> : <Icon name="camera" />;
+}
+
 function Picture({ picture, name }: { picture: LargeImage | undefined; name: string }) {
   const [large, setLarge] = useState(false);
   return (
     <div className="review-own">
-      {picture ? <PictureButton name={name} onOpen={() => setLarge(true)}><img src={picture.small ?? picture.address} alt={picture.alt} /></PictureButton> : <span className="review-none"><Icon name="cards" /></span>}
+      <ScannedPicture address={picture && (picture.small ?? picture.address)} name={name} alt={picture?.alt ?? ""} onOpen={() => setLarge(true)} icon="cards" />
       <span>{name}</span>
       {picture && <PictureWindow title={name} pictures={[picture]} at={large ? 0 : undefined} onClose={() => setLarge(false)} />}
     </div>

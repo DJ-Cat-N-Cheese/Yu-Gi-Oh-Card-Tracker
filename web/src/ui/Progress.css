@@ -4,7 +4,8 @@
 .progress ::-webkit-progress-bar { background: var(--up2); }
 .progress ::-webkit-progress-value { background: var(--act); transition: width var(--d-move) var(--e-out); }
 .progress ::-moz-progress-bar { background: var(--act); }
-.progress progress:indeterminate { background: linear-gradient(110deg, var(--up2) 30%, var(--act) 50%, var(--up2) 70%) 0/300% 100%; animation: bone 1.4s linear infinite; }
+.progress progress:indeterminate { background: linear-gradient(110deg, var(--up2) 30%, var(--act) 50%, var(--up2) 70%) 0/300% 100%; animation: progress 1.4s linear infinite; }
+@keyframes progress { from { background-position: 100% 0; } to { background-position: 0 0; } }
 .progress progress:indeterminate::-webkit-progress-bar { background: none; }
 @media (forced-colors: active) {
   .progress progress { forced-color-adjust: none; }
