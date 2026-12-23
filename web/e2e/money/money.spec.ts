@@ -1,4 +1,4 @@
-import { expect as plain, type Locator, type Page, type Route } from "@playwright/test";
+import { expect as plain, type Locator, type Page, type Request, type Route } from "@playwright/test";
 
 import type { components } from "../../src/api/schema";
 import { expectAccessible, expectNoSidewaysScroll, later, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
@@ -353,11 +353,13 @@ for (const next of ["Try again", "Save sale"] as const) {
     // What can be sold is just being loaded again when the sale is sent, and the answer already knows of the sale.
     const isSold = later();
     const options = "**/api/v1/money/sale-options?*";
+    let hold!: (request: Request) => void;
+    const asked = new Promise<Request>((resolve) => { hold = resolve; }); // also if another test on this server makes the page ask at once
     await page.route(options, async (route) => {
+      hold(route.request());
       await isSold.promise;
       return route.continue();
     });
-    const asked = page.waitForRequest(options);
     await record(page, { type: "expense", date: "2026-02-13", counterparty: ownName("Post"), lines: [{ label: "Sleeves", quantity: 1, amount: "1.00" }] });
     const loading = await asked;
     await button(window, "Save sale").click();
