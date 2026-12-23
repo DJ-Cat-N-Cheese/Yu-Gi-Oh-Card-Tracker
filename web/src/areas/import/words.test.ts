@@ -69,8 +69,9 @@ test("a line says which of its cards are there already", () => {
   const [there, add] = [{ mode: "prices_only" as const, overwrite_prices: false }, { mode: "add" as const, overwrite_prices: false }];
   expect(foundWords(row, add)).toBe("");
   expect(foundWords(row, there)).toBe("1 of 2 found in Binder A");
+  expect(foundWords({ ...row, added_copies: 2 }, there)).toBe(""); // the rows are older than the mode
   expect(foundWords({ ...row, there: 1, added_copies: 1 }, add)).toBe("1 of 2 found in Binder A, 1 will be added");
-  expect(foundWords({ ...row, found: 2, unpriced: 0, places: [{ storage: "Binder A", copies: 1 }, { storage: null, copies: 1 }] }, there)).toBe("2 of 2 found in Binder A and no storage, with a price already");
+  expect(foundWords({ ...row, found: 2, unpriced: 0, places: [{ storage: null, copies: 1 }, { storage: "Binder A", copies: 1 }] }, there)).toBe("2 of 2 found in Binder A and no storage, with a price already");
   expect(foundWords({ ...row, found: 0, unpriced: 0, places: [] }, there)).toBe("Not found");
   expect(foundWords({ ...row, found: 0, similar: 2, places: [] }, there)).toBe("Not found, but 2 with another condition, language or edition");
   expect(foundWords({ ...row, there: 0 }, there)).toBe("");
