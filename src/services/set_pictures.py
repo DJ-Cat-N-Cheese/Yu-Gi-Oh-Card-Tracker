@@ -13,7 +13,7 @@ import io
 import logging
 import os
 import tempfile
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Awaitable, Callable, Dict, Iterator, List, Mapping, Optional
 from urllib.parse import urlsplit
 
 from PIL import Image
@@ -22,6 +22,7 @@ from src.core.audit import audit
 from src.services import card_pictures, catalog_sets, image_sync, sources
 from src.services.image_manager import image_manager
 from src.services.jobs import JobKind, JobRun, jobs
+from src.services.offload import io_bound
 from src.services.ygo_api import SETS_API_URL, ygo_service
 
 logger = logging.getLogger(__name__)
@@ -35,10 +36,53 @@ WIDTH = 500
 YUGIPEDIA_API = "https://yugipedia.com/api.php"
 
 
+def _key(one: Mapping[str, Any]) -> str:
+    """Every set has a file of its own, also if its code belongs to several."""
+    return one.get("id") or one["code"]
+
+
 def _sets() -> List[Dict[str, Any]]:
-    """In a fixed order, so that a run can go on after its last one. Sets that share a picture count once."""
-    found = {catalog_sets.image_key(one): one for one in asyncio.run(ygo_service.get_all_sets_info()) if one.get("code")}
+    """In a fixed order, so that a run can go on after its last one."""
+    found = {_key(one): one for one in asyncio.run(ygo_service.get_all_sets_info()) if one.get("code")}
     return [{**found[key], "key": key} for key in sorted(found)]
+
+
+def _is_main(one: Mapping[str, Any]) -> bool:
+    """YGOPRODeck has one picture per code. It shows the main set of the code, whichever set it is listed with."""
+    return bool(one.get("primary", True))
+
+
+def loaded_path(one: Mapping[str, Any]) -> Optional[str]:
+    """The picture that was loaded for exactly this set."""
+    path = image_manager.get_set_image_path(_key(one))
+    if _is_main(one):  # until every set had a file, the one of the code was that of the main set
+        return next((file for file in (path, image_manager.get_set_image_path(one["code"])) if os.path.isfile(file)), None)
+    # Earlier versions kept the picture of the main set under the id of the others too. Only Yugipedia's are their own.
+    return path if os.path.isfile(path) and _key(one) in _known() else None
+
+
+def _stored_path(one: Mapping[str, Any]) -> Optional[str]:
+    return own_path(one["picture"]) if one.get("picture") else loaded_path(one)
+
+
+async def shown_path(ref: str, once: Callable[[str, Callable[[], Awaitable[Optional[str]]]], Awaitable[Optional[str]]]) -> Optional[str]:
+    """The picture for a code or the id of a set: its own, or that of the main set it is a part of, else ``None``.
+    ``once`` runs a download, by key."""
+    try:
+        one = await ygo_service.get_set_info(ref)
+    except (OSError, ValueError):  # the list of sets is not here and cannot be loaded; a stored picture needs none
+        one = None
+    if one is None:
+        path = image_manager.get_set_image_path(ref)
+        return path if catalog_sets.SEPARATOR not in ref and await io_bound(os.path.isfile, path) else None
+    path = await io_bound(_stored_path, one)
+    if path is None and not _is_main(one):
+        main = await ygo_service.get_set_info(one["code"])
+        if main and _is_main(main) and catalog_sets.belongs_to(one.get("name"), main.get("name")):
+            one, path = main, await io_bound(_stored_path, main)
+    if path is None and _is_main(one) and one.get("image"):
+        path = await once(f"set/{_key(one)}", lambda: image_manager.ensure_set_image(_key(one), one["image"]))
+    return path
 
 
 def own_path(name: str) -> str:
@@ -66,8 +110,8 @@ def _good(content: bytes) -> bool:
         return False
 
 
-def _save(key: str, content: bytes) -> None:
-    path = image_manager.get_set_image_path(key)
+def _save(one: Mapping[str, Any], content: bytes) -> None:
+    path, earlier = image_manager.get_set_image_path(_key(one)), image_manager.get_set_image_path(one["code"])
     os.makedirs(os.path.dirname(path), exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
     try:
@@ -77,6 +121,8 @@ def _save(key: str, content: bytes) -> None:
     except BaseException:
         os.unlink(temporary)
         raise
+    if _is_main(one) and earlier != path and os.path.exists(earlier):
+        os.unlink(earlier)
 
 
 def _fetch_picture(url: str) -> Optional[bytes]:
@@ -122,14 +168,14 @@ def _from_ygoprodeck(job: JobRun) -> Iterator[None]:
         asyncio.run(ygo_service.store_set_list(response.json()))
     job.step = "Loading pictures"
     try:
-        for one in _go_on(job, _sets()):
-            path = image_manager.get_set_image_path(one["key"])
-            if os.path.exists(path) and image_manager.check_image_resolution(path):
+        for one in _go_on(job, [one for one in _sets() if _is_main(one)]):
+            path = loaded_path(one)
+            if path and image_manager.check_image_resolution(path):
                 _next(job, one, "there")
             else:
                 content = _fetch_picture(one["image"]) if one.get("image") else None
                 if content:
-                    _save(one["key"], content)
+                    _save(one, content)
                 _next(job, one, "loaded" if content else "without")
             yield
     finally:
@@ -142,6 +188,11 @@ def _from_ygoprodeck(job: JobRun) -> Iterator[None]:
 def _known_path() -> str:
     """Which address the picture of a set came from, so that a later run only loads what is new."""
     return os.path.join(sources.SOURCES_DIR, "set_pictures.json")
+
+
+def _known() -> Dict[str, str]:
+    known = sources.read_json(_known_path())
+    return known if isinstance(known, dict) else {}
 
 
 def _addresses(sets: List[Dict[str, Any]]) -> Dict[str, str]:
@@ -163,8 +214,7 @@ def _addresses(sets: List[Dict[str, Any]]) -> Dict[str, str]:
 def _from_yugipedia(job: JobRun) -> Iterator[None]:
     job.step = "Loading pictures"
     todo = _go_on(job, [one for one in _sets() if one.get("name")])
-    known = sources.read_json(_known_path())
-    known = known if isinstance(known, dict) else {}
+    known = _known()
     try:
         for start in range(0, len(todo), TITLES_PER_REQUEST):
             some = todo[start:start + TITLES_PER_REQUEST]
@@ -174,17 +224,18 @@ def _from_yugipedia(job: JobRun) -> Iterator[None]:
                 address = addresses.get(one["key"])
                 if address is None:
                     _next(job, one, "without")
-                elif known.get(one["key"]) == address and image_manager.set_image_exists(one["key"]):
+                elif address in (known.get(one["key"]), _is_main(one) and known.get(one["code"])) and loaded_path(one):
                     _next(job, one, "there")
                 else:
                     content = _fetch_picture(address)
                     if content:
-                        _save(one["key"], content)
+                        _save(one, content)
                         known[one["key"]] = address
                     _next(job, one, "loaded" if content else "without")
                     yield
             sources.write_json(_known_path(), known)
     finally:
+        sources.write_json(_known_path(), known)
         _tell_history(job, "Yugipedia")
 
 

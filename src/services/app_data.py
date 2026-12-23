@@ -21,6 +21,7 @@ from src.core.audit_snapshots import entry_rows
 from src.core.models import ApiCard, Collection
 from src.services import ygo_api
 from src.services.async_utils import io_bound
+from src.services.catalog_sets import belongs_to, image_key
 from src.services.market_values import CardRef, references
 from src.services.price_rule import cents
 from src.services.shown_price import STATES, ShownPrices, card_prices
@@ -121,8 +122,9 @@ def catalog_columns(cards: List[ApiCard]) -> Dict[str, Any]:
 
 
 def printing_columns(cards: List[ApiCard], set_list: List[Dict[str, Any]]) -> Dict[str, Any]:
-    known = {str(entry.get("code", "")).upper(): entry for entry in set_list if isinstance(entry, dict)}
-    exact = {(str(entry.get("code", "")).upper(), entry.get("name")): entry for entry in set_list if isinstance(entry, dict)}
+    exact = {(str(entry.get("code", "")).upper(), name): entry for entry in set_list if isinstance(entry, dict)
+             for name in [*(entry.get("names") or []), entry.get("name")]}
+    mains = {code: entry for (code, _), entry in exact.items() if entry.get("primary", True)}
     sets, rarities = Words[Tuple[str, str]](), Words[str]()
     columns: Dict[str, List[Any]] = {name: [] for name in ("card", "set", "code", "rarity", "image")}
     for position, card in enumerate(cards):
@@ -134,11 +136,17 @@ def printing_columns(cards: List[ApiCard], set_list: List[Dict[str, Any]]) -> Di
             columns["rarity"].append(rarities.number(printing.set_rarity))
             columns["image"].append(printing.image_id)
 
+    def cover(code: str, name: str) -> Optional[str]:
+        this, main = exact.get((code, name)), mains.get(code)
+        if this:
+            return image_key(this)
+        return code if main is None or belongs_to(name, main.get("name")) else None
+
     def described(code: str, name: str) -> Dict[str, Any]:
-        entry = known.get(code) or {}
+        entry = mains.get(code) or {}
         this = exact.get((code, name)) or {}
         return {"code": code, "name": name, "released": this.get("date") or None, "code_released": entry.get("date") or None,
-                "picture": this.get("picture"), "source_name": this.get("source_name")}
+                "picture": this.get("picture"), "cover": cover(code, name), "source_name": this.get("source_name")}
 
     return {"sets": [described(*names) for names in sets.list], "rarities": rarities.list, **columns}
 

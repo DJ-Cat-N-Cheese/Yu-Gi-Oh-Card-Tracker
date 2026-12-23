@@ -403,3 +403,9 @@ def test_the_history_gets_whole_records_only_of_cards_that_changed_beyond_their_
     assert [c["id"] for c in old] == [2, 3, 4, 4, 5] and [c["id"] for c in new] == [2, 3, 4, 6]
     assert old[0] == {"id": 2, "name": "Priced", "card_prices": 0} and new[0]["card_prices"] == 1
     assert old[1]["card_sets"][0]["set_rarity"] == "Common" and new[1]["card_sets"][0]["set_rarity"] == "Rare"
+
+
+def test_a_name_with_html_signs_in_the_set_list_is_read_as_text():
+    before = {"A~alphas-deck": {"id": "A~alphas-deck", "code": "A", "name": "Alpha&apos;s Deck", "date": "2020-01-01", "names": []}}
+    after = catalog_sets.merge(before, [{"name": "Alpha&apos;s Deck", "code": "A", "date": "2020-01-01"}])
+    assert {sid: entry["name"] for sid, entry in after.items()} == {"A~alphas-deck": "Alpha's Deck"}

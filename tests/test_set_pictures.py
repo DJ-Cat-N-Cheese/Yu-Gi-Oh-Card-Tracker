@@ -1,5 +1,6 @@
 """Set pictures as jobs: polite, stoppable, resumable, and a picture that is there is never lost. And the sample collection."""
 
+import asyncio
 import io
 import json
 import time
@@ -12,7 +13,7 @@ from src.core import persistence as persistence_module
 from src.core.audit import audit
 from src.core.models import ApiCard
 from src.core.persistence import PersistenceManager
-from src.services import sample_generator, set_pictures, sources
+from src.services import catalog_sets, sample_generator, set_pictures, sources
 from src.services.image_manager import image_manager
 from src.services.jobs import JobKind, JobService
 from src.services.ygo_api import ygo_service
@@ -87,7 +88,7 @@ def until(met, seconds=10):
 
 
 def file_of(code):
-    return open(image_manager.get_set_image_path(code), "rb").read()
+    return open(set_pictures.loaded_path(next(one for one in SETS if one["code"] == code)), "rb").read()
 
 
 def test_the_list_and_only_what_is_missing(world):
@@ -159,6 +160,99 @@ def test_an_interrupted_run_goes_on_and_a_stopped_one_does_not(world):
     world.asked.clear()
     world.run(set_pictures._from_ygoprodeck, resume=True)
     assert [url for url, _ in world.asked] == [SETS[2]["image"]]  # not the list, not the ones before
+
+
+ALPHA = {"id": "ALP~alpha", "code": "ALP", "name": "Alpha", "primary": True, "image": "https://images.ygoprodeck.com/images/sets/ALP.jpg"}
+SPECIAL = {**ALPHA, "id": "ALP~alpha-special-edition", "name": "Alpha: Special Edition", "primary": False}
+OTHER = {**ALPHA, "id": "ALP~magazine-prize", "name": "Magazine prize", "primary": False}
+SHARING = {one["id"]: one for one in (ALPHA, SPECIAL, OTHER)}
+
+
+@pytest.fixture
+def shared(world, monkeypatch):
+    """Three sets with one code. ``shown(ref)`` is the picture that ``/media/sets`` answers with."""
+    async def info(ref):
+        return ALPHA if ref == "ALP" else SHARING.get(ref)
+
+    async def sets():
+        return list(SHARING.values())
+
+    async def once(key, download):
+        world.asked.append((key, None))
+        return await download()
+
+    async def ensure(key, _url):
+        set_pictures._save(ALPHA, picture(1))
+        return image_manager.get_set_image_path(key)
+
+    monkeypatch.setattr(ygo_service, "get_set_info", info)
+    monkeypatch.setattr(ygo_service, "get_all_sets_info", sets)
+    monkeypatch.setattr(image_manager, "ensure_set_image", ensure)
+    (world.tmp / "sets").mkdir()
+
+    def shown(ref):
+        path = asyncio.run(set_pictures.shown_path(ref, once))
+        return path and open(path, "rb").read()
+
+    return shown
+
+
+def test_a_set_never_shows_the_picture_of_another_one_with_its_code(world, shared):
+    (world.tmp / "sets" / "ALP.jpg").write_bytes(picture(9))  # from an earlier version
+    assert shared("ALP") == shared("ALP~alpha") == picture(9)  # used again, not fetched again
+    assert shared("ALP~alpha-special-edition") == picture(9)  # a part of it
+    assert shared("ALP~magazine-prize") is None and world.asked == []
+
+
+def test_what_an_earlier_version_kept_for_the_other_sets_of_a_code_is_not_shown(world, shared):
+    (world.tmp / "sets" / "ALPmagazine-prize.jpg").write_bytes(picture(9))  # YGOPRODeck's picture of the main set
+    assert shared(OTHER["id"]) is None
+    sources.write_json(set_pictures._known_path(), {OTHER["id"]: "https://img.yugipedia.com/x.png"})
+    assert shared(OTHER["id"]) == picture(9)
+
+
+def test_a_missing_picture_is_fetched_for_the_main_set_only(world, shared):
+    assert shared("ALP~magazine-prize") is None and world.asked == []
+    assert shared("ALP~alpha-special-edition") == picture(1) and world.asked == [("set/ALP~alpha", None)]
+    world.asked.clear()
+    assert shared("ALP") == picture(1) and world.asked == []
+    assert dict(world.run(set_pictures._from_ygoprodeck).counts) == {"there": 1}
+
+
+def test_the_chosen_picture_of_each_set_stays(world, shared, monkeypatch):
+    for one, shade in ((ALPHA, 40), (OTHER, 80)):
+        monkeypatch.setitem(one, "picture", set_pictures.store_own(picture(shade)))
+        set_pictures._save(one, picture(2))  # what is loaded later does not take its place
+    chosen = [open(set_pictures.own_path(one["picture"]), "rb").read() for one in (ALPHA, OTHER)]
+    assert shared("ALP") == shared("ALP~alpha") == chosen[0] and shared("ALP~magazine-prize") == chosen[1] != chosen[0]
+
+
+def test_yugipedia_has_one_for_every_set_and_the_file_of_the_code_goes(world, shared):
+    (world.tmp / "sets" / "ALP.jpg").write_bytes(picture(9))
+    world.answers[set_pictures.YUGIPEDIA_API] = answer(doc={"query": {"pages": [
+        {"title": one["name"], "thumbnail": {"source": f"https://ms.yugipedia.com/{one['id']}.png"}} for one in SHARING.values()]}})
+    for shade, one in enumerate(SHARING, 50):
+        world.answers[f"https://ms.yugipedia.com/{one}.png"] = answer(picture(shade))
+    assert dict(world.run(set_pictures._from_yugipedia).counts) == {"loaded": 3}
+    assert [shared(one) for one in SHARING] == [picture(50), picture(51), picture(52)] and shared("ALP") == picture(50)
+    assert not (world.tmp / "sets" / "ALP.jpg").exists()
+
+
+def test_without_the_list_of_sets_a_stored_picture_is_shown(world, shared, monkeypatch):
+    async def offline(_ref):
+        raise OSError("no list")
+
+    monkeypatch.setattr(ygo_service, "get_set_info", offline)
+    (world.tmp / "sets" / "ALP.jpg").write_bytes(picture(9))
+    assert shared("ALP") == picture(9) and shared("BET") is None and shared("ALP~alpha") is None
+
+
+@pytest.mark.parametrize("name, main, part", [
+    ("Alpha: Special Edition", "Alpha", True), ("Alpha Sneak Peek Participation Card", "Alpha", True), ("Alpha 12", "Alpha 12 (POR)", True),
+    ("Alpha 12", "Alpha 1", False), ("Alpha Wave 2", "Alpha Wave 1", False), ("Alphabet", "Alpha", False), ("Alpha", "Alpha: Special Edition", False),
+    ("Alpha", None, False), ("Alpha", "(2020)", False)])
+def test_what_belongs_to_the_main_set(name, main, part):
+    assert catalog_sets.belongs_to(name, main) is part
 
 
 def test_a_picture_from_an_unknown_site_is_not_asked_for(world, monkeypatch):

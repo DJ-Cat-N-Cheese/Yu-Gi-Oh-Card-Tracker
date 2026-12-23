@@ -77,3 +77,14 @@ test("a language in small letters is the same language", () => {
   expect(library.languages).toEqual(["DE", "EN"]);
   expect([...library.stacks.language]).toEqual([0, 1, 0]);
 });
+
+test("a set shows the picture somebody chose, else its own one, never that of another set", () => {
+  const sources = testSources([DRAGON]);
+  const pictureWith = (more: object) => {
+    const [first] = sources.printings.sets;
+    return buildLibrary({ ...sources, printings: { ...sources.printings, sets: [{ ...first!, ...more }] } }).sets[0]!.picture;
+  };
+  expect(pictureWith({ cover: "AAA~prize" })).toBe("/media/sets/AAA~prize");
+  expect(pictureWith({ cover: "AAA", picture: "chosen.jpg" })).toBe("/media/own-sets/chosen.jpg");
+  expect(pictureWith({ cover: null })).toBeNull();
+});

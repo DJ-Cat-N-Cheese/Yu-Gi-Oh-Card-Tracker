@@ -119,10 +119,10 @@ def test_printings_name_exact_sets_and_their_day(app):
     assert body["code"] == ["AAA-EN001", "AAA-EN001", "AAA-SE1", "BBB-DE002"]
     assert body["image"] == [None, 11, None, None]
     assert body["sets"] == [
-        {"code": "AAA", "name": "Alpha Set", "released": "2024-05-01", "code_released": "2024-05-01", "picture": None, "source_name": None},
+        {"code": "AAA", "name": "Alpha Set", "released": "2024-05-01", "code_released": "2024-05-01", "picture": None, "cover": "AAA", "source_name": None},
         # Shares the code with another set, so its own day is not known.
-        {"code": "AAA", "name": "Alpha Set: Special Edition", "released": None, "code_released": "2024-05-01", "picture": None, "source_name": None},
-        {"code": "BBB", "name": "Beta", "released": None, "code_released": None, "picture": None, "source_name": None}]
+        {"code": "AAA", "name": "Alpha Set: Special Edition", "released": None, "code_released": "2024-05-01", "picture": None, "cover": "AAA", "source_name": None},
+        {"code": "BBB", "name": "Beta", "released": None, "code_released": None, "picture": None, "cover": "BBB", "source_name": None}]
 
 
 def test_texts_come_in_the_order_of_the_cards_and_are_never_downloaded(app):
@@ -342,3 +342,15 @@ def test_a_new_installation_without_internet_says_what_is_missing(app, monkeypat
     answer = app.client.get("/api/v1/app/manifest")
     assert answer.status_code == 503 and answer.json()["code"] == "no_catalog"
     assert "internet" in answer.json()["detail"]
+
+
+def test_a_set_with_the_code_of_another_one_has_its_own_cover():
+    main = {"id": "AAA~alpha", "code": "AAA", "name": "Alpha", "primary": True, "date": "2020-01-01", "names": ["First name"]}
+    prize = {"id": "AAA~prize", "code": "AAA", "name": "Prize", "primary": False, "date": "2009-01-01"}
+    names = {"Prize": "AAA~prize", "Alpha": "AAA", "First name": "AAA", "Alpha: Deluxe": "AAA", "Unknown one": None}
+    cards = [ApiCard(id=1, name="Test", type="Normal Monster", frameType="normal", desc="", card_sets=[
+        {"set_name": name, "set_code": f"AAA-EN{at:03}", "set_rarity": "Common"} for at, name in enumerate(names)])]
+    sets = app_data.printing_columns(cards, [main, prize])["sets"]
+    assert {one["name"]: one["cover"] for one in sets} == names
+    assert {one["code_released"] for one in sets} == {"2020-01-01"}  # that of the main set, whatever comes last in the list
+    assert {one["cover"] for one in app_data.printing_columns(cards, [])["sets"]} == {"AAA"}  # the list is not here yet

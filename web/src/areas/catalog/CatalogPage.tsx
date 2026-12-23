@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
 import { messageOf } from "../../api/errors";
-import { cardPicture, printingId, setPicture } from "../../data/addresses";
+import { cardPicture, printingId } from "../../data/addresses";
 import { useLibrary } from "../../data/catalog";
 import { useChoice } from "../../data/choice";
 import { type Library, printingName } from "../../data/library";
@@ -279,7 +279,7 @@ function Sets({ library, typed, search, to, selected }: { library: Library; type
                 key={set.id}
                 title={set.id === selected ? <span className="catalog-open">{set.name}<span className="sr"> (open)</span></span> : set.name}
                 to={to({ set: set.id })}
-                before={<Thumb picture={setPicture(set.code, set.picture)} icon="sets" />}
+                before={<Thumb picture={set.picture ?? undefined} icon="sets" />}
                 detail={[set.code, counted(progress[shown[row]!]!.cards, "card"), day && longDate(day)].filter(Boolean).join(" · ")}
               />
             );
