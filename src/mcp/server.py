@@ -532,8 +532,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
     async def collection_batch(
         collection: COLLECTION,
         operations: Annotated[List[Dict[str, Any]], Field(description=(
-            "Up to 1000, each with op = add | set | remove | edit | move and that operation's "
-            "fields; see info_describe_route('POST', '/collections/{filename}/batch')"))],
+            "Up to 10,000, each with op = add | set | remove | edit | move and that operation's "
+            "fields (edit: entry, changes, and copies for only a part of the stack); see info_describe_route('POST', '/collections/{filename}/batch')"))],
         description: Annotated[Optional[str], Field(description="Shown in the undo list")] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:

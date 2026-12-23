@@ -1,0 +1,11 @@
+.cards-picked, .cards-picked-change { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
+.cards-picked h3 { margin: 0 0 var(--s2); font-size: var(--t-ui); }
+.cards-picked-change p { margin: 0; min-height: 2.8em; }
+.cards-picked-change p span { display: block; }
+.cards-picked-cells { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.cards-picked-number { position: relative; z-index: 1; display: grid; justify-items: center; }
+/* The number below the text, in line with it. */
+@media (max-width: 699px) {
+  .cards-picked .row:has(.cards-picked-number) { flex-wrap: wrap; }
+  .cards-picked-number { flex: 0 0 100%; grid-template-columns: auto auto; align-items: center; justify-content: end; gap: 8px; }
+}

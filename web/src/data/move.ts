@@ -234,8 +234,8 @@ export function useMove() {
     ...change,
     /** Each of these copies to its own place, as one step. */
     place,
-    /** Whole stacks to one storage. Those that are there already keep their place in it. */
-    move: (library: Library, stacks: readonly number[], { to, make }: Target) =>
-      place(library, toMove(library, stacks, to).map((stack) => ({ stack, to })), undefined, make && to !== null ? { name: to, type: make } : undefined),
+    /** Stacks to one storage, whole or `copiesOf` each. Those that are there already keep their place in it. */
+    move: (library: Library, stacks: readonly number[], { to, make }: Target, copiesOf?: (stack: number) => number) =>
+      place(library, toMove(library, stacks, to).map((stack) => ({ stack, to, ...(copiesOf && { copies: copiesOf(stack) }) })), undefined, make && to !== null ? { name: to, type: make } : undefined),
   };
 }

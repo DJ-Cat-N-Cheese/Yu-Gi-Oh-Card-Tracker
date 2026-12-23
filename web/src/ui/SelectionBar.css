@@ -3,6 +3,14 @@
   border-radius: var(--r2); background: var(--up2); color: var(--ink); box-shadow: var(--shadow-pop);
 }
 .selbar b { flex: 1 0 auto; }
+.selbar-open { display: flex; flex: 1 0 auto; align-items: center; gap: 10px; min-height: var(--h-s); margin-left: -8px; padding: 0 8px; border: 0; border-radius: var(--r); background: none; color: inherit; text-align: left; cursor: pointer; }
+.selbar-open b { flex: none; }
+.selbar-open small { color: var(--mute); }
+.selbar-open .icon { width: 16px; height: 16px; }
+@media (hover: hover) { .selbar-open:hover { background: var(--up3); } }
+@media (pointer: coarse) { .selbar-open { min-height: 44px; } }
+/* One button fits beside the number, whatever it says, so the others do not change lines. */
+@media (max-width: 699px) { .selbar-open { flex-basis: calc(100% - 120px); } }
 @media (max-width: 699px) { .selbar { bottom: calc(var(--tabbar) + 10px + env(safe-area-inset-bottom)); } }
 @media (forced-colors: active) {
   .selbar { border: 1px solid ButtonText; }

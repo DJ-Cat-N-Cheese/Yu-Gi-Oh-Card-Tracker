@@ -12,7 +12,7 @@ import { factsOf } from "../../data/facts";
 import { lastChangesQuery } from "../../data/history";
 import { useUndoEntry } from "../../data/lastUndo";
 import { type Library, printingName } from "../../data/library";
-import { copiesIn, useMove } from "../../data/move";
+import { useMove } from "../../data/move";
 import { useOtherCollection } from "../../data/openCollection";
 import { useOwnedLibrary } from "../../data/openLibrary";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
@@ -47,7 +47,7 @@ import { useWallSize, VirtualWall } from "../../ui/Virtual";
 import { CardSummaries } from "../../ui/summary/CardSummaries";
 import { collectionWindows } from "./collectionTasks";
 import { type CardsQuestion, type CardsView, useCardsQuestion } from "./question";
-import { chosenStacks, removeOperations, rowKey } from "./selection";
+import { copiesPicked, NOTHING, outsideWords, type Picked, picksIn, removeOperations, rowKey, stacksByKey, stacksByRow, ticked, tickOf, withoutSaved } from "./selection";
 
 /** The filters with a chip of their own. Any other that is set gets one as well. */
 const CHIPS: ListFilter[] = ["sets", "rarities", "storages", "languages"];
@@ -61,12 +61,13 @@ export function Component() {
   const { library, error, pricesError, retry, open, isOld } = useOwnedLibrary(["open", "all"]);
   const { question, search, setFilter, setView, setSort } = useCardsQuestion();
   const { filter, view, sort, serverHits, typed } = question;
-  const [window_, setWindow] = useState<"breakdown" | "move">();
-  const [ticked, setPicked] = useState<ReadonlySet<string>>();
-  const picked = open.file ? ticked : undefined; // undefined: not selecting. All collections together are only for looking
+  const [window_, setWindow] = useState<"breakdown" | "move" | "change" | "remove" | "picked">();
+  // It stays through searches, filters and views, and goes with another collection. undefined: not selecting.
+  const [selection, setPicked] = useState<Picked>();
+  const picked = open.file ? selection : undefined; // all collections together are only for looking
   useOtherCollection(open.file, () => {
     setPicked(undefined);
-    setWindow((now) => (now === "move" ? undefined : now));
+    setWindow((now) => (now === "breakdown" ? now : undefined));
   });
   const [isCreating, setIsCreating] = useState(false);
   const creating = collectionWindows.useLater(isCreating);
@@ -88,19 +89,30 @@ export function Component() {
   const result = useMemo(() => (library && !waits ? evaluate(library, { filter, sort, view: rowView, serverHits, lastChanges, places: true }) : undefined), [library, filter, sort, rowView, serverHits, lastChanges, waits]);
   const needsStacks = picked !== undefined || window_ === "breakdown";
   const inStacks = useMemo(() => (needsStacks && library ? evaluate(library, { filter, sort, view: "stacks", serverHits, places: true }) : undefined), [needsStacks, library, filter, sort, serverHits]);
-  const chosen = useMemo(() => (library && picked && inStacks ? chosenStacks(library, rowView, inStacks, picked) : []), [library, picked, inStacks, rowView]);
+  const isSelecting = picked !== undefined;
+  const byKey = useMemo(() => (library && isSelecting ? stacksByKey(library) : new Map<string, number>()), [library, isSelecting]);
+  const byRow = useMemo(() => (library && isSelecting && inStacks ? stacksByRow(library, rowView, inStacks) : new Map<string, number[]>()), [library, isSelecting, inStacks, rowView]);
+  const shownStacks = useMemo(() => new Set([...byRow.values()].flat()), [byRow]);
+  const picks = useMemo(() => (library && picked ? picksIn(library, byKey, picked) : []), [library, picked, byKey]);
+  const count = copiesPicked(picks);
+  const hidden = copiesPicked(picks.filter(({ stack }) => !shownStacks.has(stack)));
   const file = open.file;
   const byCard = view === "cards";
   const filters = useFilters({ library, filter, onChange: setFilter, own: CHIPS, rows: result ? counted(byCard ? result.totals.cards : result.totals.printings, byCard ? "card" : "printing") : "" });
   const move = useMove();
-  const remove = useBatches();
-  const removeChosen = () => {
+  const saves = useBatches();
+  // What an own change does to the selected copies is not said as news.
+  const gone = picked && saves.waiting === 0 && move.waiting === 0 ? [...picked.values()].reduce((sum, copies) => sum + copies, 0) - count : 0;
+  const removeChosen = (shownOnly = false) => {
     if (!library || !file) return;
-    const count = copiesIn(library, chosen);
-    remove.add({
-      file, operations: removeOperations(library, chosen), text: `${counted(count, "copy")} removed`,
-      same: { kind: `removed from ${file}`, count, all: (all) => `${counted(all, "copy")} removed` },
-      onDone: () => setPicked((now) => now && new Set()),
+    const some = shownOnly ? picks.filter(({ stack }) => shownStacks.has(stack)) : picks;
+    const number = copiesPicked(some);
+    const done = withoutSaved(library, some);
+    setWindow(undefined);
+    saves.add({
+      file, operations: removeOperations(library, some), text: `${counted(number, "copy")} removed`,
+      same: { kind: `removed from ${file}`, count: number, all: (all) => `${counted(all, "copy")} removed` },
+      onDone: () => setPicked(done),
     });
   };
 
@@ -140,25 +152,14 @@ export function Component() {
       facts: showFacts ? factsOf(library, card) : undefined,
       leads: Boolean(file), // the storages of the open collection
       select: picked && result.copies[row]! > 0 ? {
-        checked: picked.has(key),
-        onChange: (checked) => setPicked((before) => {
-          const next = new Set(before);
-          if (checked) next.add(key);
-          else next.delete(key);
-          return next;
-        }),
+        ...tickOf(library, picked, byRow.get(key) ?? []),
+        onChange: (on) => setPicked((before) => before && ticked(library, before, byRow.get(key) ?? [], on)),
       } : undefined,
     };
   };
-  const setLook = (look: "tiles" | "list") => {
-    setPicked((before) => before && new Set()); // a line is not the same as a picture
-    remember({ cards: { look } });
-  };
-  const changeView = (next: CardsView) => {
-    setPicked((before) => before && new Set());
-    setView(next);
-  };
-  const pickAll = () => setPicked(new Set(Array.from({ length: totals.rows }, (_, row) => row).filter((row) => result.copies[row]! > 0).map((row) => rowKey(library, rowView, result.card[row]!, result.printing[row]!, result.stack[row]!))));
+  const setLook = (look: "tiles" | "list") => remember({ cards: { look } });
+  /** What this search shows, together with what is selected already. */
+  const pickAll = () => setPicked((before) => before && ticked(library, before, [...shownStacks], true));
   const save = (format: "csv" | "json") => {
     const stacks = evaluate(library, { filter, sort, view: "stacks", serverHits, places: true });
     void import("./exportList").then(
@@ -181,7 +182,7 @@ export function Component() {
       actions={
         <div className="cards-top">
           <Figures totals={totals} showValue={showPrices} onOpen={() => setWindow("breakdown")} />
-          <Segmented label="Show" value={view} onChange={changeView} options={views} />
+          <Segmented label="Show" value={view} onChange={setView} options={views} />
         </div>
       }
     >
@@ -229,7 +230,7 @@ export function Component() {
           label="More"
           entries={[
             undo,
-            { label: picked ? "Stop selecting" : "Select several", icon: "check", ...(!file && { hint: "Open one collection for this" }), disabled: !file, onSelect: () => setPicked(picked ? undefined : new Set()) },
+            { label: picked ? "Stop selecting" : "Select several", icon: "check", ...(!file && { hint: "Open one collection for this" }), disabled: !file, onSelect: () => setPicked(picked ? undefined : NOTHING) },
             "line",
             { label: "Export as CSV", hint: "What is shown", icon: "download", onSelect: () => save("csv") },
             { label: "Export as JSON", hint: "What is shown", icon: "download", onSelect: () => save("json") },
@@ -240,27 +241,24 @@ export function Component() {
         ? <CardSummaries library={library} prices={showPrices}>{asList ? <CardLines library={library} result={result} parts={parts} /> : <CardsWall library={library} result={result} parts={parts} />}</CardSummaries>
         : <NothingThere question={question} hasCollection={open.file !== null || open.from === "all"} hasCopies={library.stacks.printing.length > 0} onCreate={() => setIsCreating(true)} onFilter={setFilter} onSearch={search} />}
       {isCreating && (creating.module ? <creating.module.CollectionWindow task="new" file={null} onClose={() => setIsCreating(false)} /> : <Waiting title="New collection" failed={creating.failed} onClose={() => setIsCreating(false)} />)}
-      <NotSavedNote change={remove} />
+      <NotSavedNote change={saves} />
       <NotSavedNote change={move} />
-      <PartsSaved progress={remove.progress ?? move.progress} />
+      <PartsSaved progress={saves.progress ?? move.progress} />
       {picked && (
         <>
           <SelectionBar
-            count={copiesIn(library, chosen)}
+            count={count}
             unit="copy"
-            onClear={() => setPicked(new Set())}
-            hint="Tap cards to select them"
+            note={outsideWords(hidden, gone)}
+            onOpen={() => setWindow("picked")}
+            onClear={() => setPicked(NOTHING)}
+            hint={gone > 0 ? "The selected copies are gone" : "Tap cards to select them"}
             start={<><Button small look="quiet" onClick={pickAll}>Select all</Button><Button small look="quiet" onClick={() => setPicked(undefined)}>Done</Button></>}
           >
             <Button small look="quiet" onClick={pickAll}>Select all</Button>
-            <Button small look="main" onClick={() => setWindow("move")}>Move</Button>
-            <Button
-              small
-              busy={remove.waiting > 0}
-              onClick={removeChosen}
-            >
-              Remove
-            </Button>
+            <Button small busy={saves.waiting > 0} onClick={() => setWindow("change")}>Change</Button>
+            <Button small look="main" busy={saves.waiting > 0} onClick={() => setWindow("move")}>Move</Button>
+            <Button small busy={saves.waiting > 0} onClick={() => (hidden > 0 ? setWindow("remove") : removeChosen())}>Remove</Button>
           </SelectionBar>
         </>
       )}
@@ -270,17 +268,50 @@ export function Component() {
         <>
           <more.Breakdown open={window_ === "breakdown"} library={library} stacks={inStacks} filter={filter} onFilter={setFilter} onClose={() => setWindow(undefined)} />
           {file && (
-            <more.MoveDialog
-              open={window_ === "move"}
-              library={library}
-              stacks={chosen}
-              onClose={() => setWindow(undefined)}
-              onMove={(target) => {
-                move.move(library, chosen, target);
-                setWindow(undefined);
-                setPicked(new Set());
-              }}
-            />
+            <>
+              <more.MoveDialog
+                open={window_ === "move"}
+                library={library}
+                stacks={picks.map(({ stack }) => stack)}
+                copies={count}
+                note={hidden > 0 && <more.HiddenNote hidden={hidden} of={count} />}
+                onClose={() => setWindow(undefined)}
+                onMove={(target) => {
+                  const copies = new Map(picks.map((one) => [one.stack, one.copies]));
+                  move.move(library, [...copies.keys()], target, (stack) => copies.get(stack)!);
+                  setWindow(undefined);
+                  setPicked(NOTHING);
+                }}
+              />
+              <more.ChangeWindow
+                open={window_ === "change"}
+                library={library}
+                picks={picks}
+                hidden={hidden}
+                onClose={() => setWindow(undefined)}
+                onChange={(operations, text) => {
+                  setWindow(undefined);
+                  const done = withoutSaved(library, picks);
+                  saves.add({ file, operations, text, onDone: () => setPicked(done) });
+                }}
+              />
+              <more.RemoveWindow open={window_ === "remove"} picks={picks} hidden={hidden} onClose={() => setWindow(undefined)} onRemove={removeChosen} />
+              <more.PickedWindow
+                open={window_ === "picked"}
+                library={library}
+                picked={picked ?? NOTHING}
+                byKey={byKey}
+                shown={shownStacks}
+                copies={count}
+                gone={gone}
+                onPick={(change) => setPicked((before) => before && change(before))}
+                onClose={() => setWindow(undefined)}
+                onClear={() => {
+                  setPicked(NOTHING);
+                  setWindow(undefined);
+                }}
+              />
+            </>
           )}
         </>
       )}
