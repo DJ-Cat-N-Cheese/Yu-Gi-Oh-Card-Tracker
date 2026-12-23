@@ -19,11 +19,12 @@ import os
 import re
 import time
 from contextlib import nullcontext
-from typing import Any, ContextManager, Dict, List, Optional, Tuple
+from typing import Any, ContextManager, Dict, List, Optional, Set, Tuple
 
 from src.core.audit_snapshots import collection_snapshot
 from src.core.models import Collection
 from src.core.persistence import sanitize_collection_filename
+from src.core.process_lock import LockTimeout
 from src.core.save_merge import SaveConflictError, merge_collection_snapshots
 from src.services.undo_service import save_and_log
 
@@ -81,39 +82,60 @@ def _read(persistence: Any, name: str) -> Tuple[str, Any, Collection]:
 
 
 def waiting(persistence: Any) -> List[Dict[str, Any]]:
-    """The recovery files: ``{"name", "collection", "interrupted"}``, oldest first per
-    collection. ``collection`` is ``None`` if the file cannot be read; it is still
-    listed, so the user learns about it. ``interrupted``: see the module text."""
+    """The recovery files: ``{"name", "collection", "interrupted", "problem"}``, oldest first per collection.
+    ``interrupted``: see the module text. ``problem``: ``None``, or why nobody can say what is in it. ``"busy"`` (the
+    collection is in use elsewhere) and ``"not_opened"`` (the disk refuses the file) pass, so such edits must not be
+    thrown away. ``"damaged"``: its content makes no sense; only then ``collection`` is ``None``."""
     if not os.path.isdir(persistence.data_dir):
         return []
-    found, seen = [], set()
+    found: List[Dict[str, Any]] = []
+    seen: Set[str] = set()
+    in_use: Set[Optional[str]] = set()
+
+    def settled(name: str) -> str:
+        if _collection_of(name) in in_use:  # waiting once is enough
+            raise LockTimeout("still in use")
+        return _settled(persistence, name)
+
     for name in sorted(n for n in os.listdir(persistence.data_dir) if n.endswith(SUFFIX)):
-        filename = None
+        filename = problem = None
         try:
             if name.endswith(SAVING):
-                name = _settled(persistence, name)
+                name = settled(name)
             try:
                 filename = _read(persistence, name)[0]
             except FileNotFoundError:
-                name = _settled(persistence, name)
+                name = settled(name)
                 filename = _read(persistence, name)[0]
         except FileNotFoundError:
             continue  # just saved or discarded on another page
+        except LockTimeout:
+            filename, problem = _collection_of(name), "busy"
+            in_use.add(filename)
+        except OSError as error:
+            logger.warning("Cannot open the recovery file %s now: %s", name, error)
+            filename, problem = _collection_of(name), "not_opened"
         except Exception as error:  # whatever is wrong with one file must not hide the others
             logger.error("Cannot read the recovery file %s: %s", name, error)
+            problem = "damaged"
         if name not in seen:
             seen.add(name)
-            found.append({"name": name, "collection": filename, "interrupted": name.endswith(SAVING)})
+            found.append({"name": name, "collection": filename, "interrupted": name.endswith(SAVING), "problem": problem})
     return found
 
 
-def _lock_of(persistence: Any, name: str) -> ContextManager[Any]:
-    """The lock of the collection that a recovery file is about."""
+def _collection_of(name: str) -> Optional[str]:
+    """The collection that a recovery file is about, by its name alone. ``None``: none that there can be."""
     match = _NAME.fullmatch(name)
     try:
-        return persistence.collection_lock(sanitize_collection_filename(match[1])) if match else nullcontext()
-    except ValueError:  # it belongs to no collection there can be
-        return nullcontext()
+        return sanitize_collection_filename(match[1]) if match else None
+    except ValueError:
+        return None
+
+
+def _lock_of(persistence: Any, name: str) -> ContextManager[Any]:
+    filename = _collection_of(name)
+    return persistence.collection_lock(filename) if filename else nullcontext()
 
 
 def _settled(persistence: Any, name: str) -> str:

@@ -49990,16 +49990,19 @@
               }
             ],
             "title": "Collection",
-            "description": "Null if the file cannot be read"
+            "description": "Null if the file is damaged"
           },
           "state": {
             "type": "string",
             "enum": [
               "not_saved",
               "maybe_saved",
+              "busy",
+              "not_opened",
               "damaged"
             ],
-            "title": "State"
+            "title": "State",
+            "description": "busy: the collection is in use elsewhere. not_opened: the disk refuses the file. Both pass: ask again later"
           },
           "kept_at": {
             "anyOf": [

@@ -13617,14 +13617,15 @@ export interface components {
             name: string;
             /**
              * Collection
-             * @description Null if the file cannot be read
+             * @description Null if the file is damaged
              */
             collection?: string | null;
             /**
              * State
+             * @description busy: the collection is in use elsewhere. not_opened: the disk refuses the file. Both pass: ask again later
              * @enum {string}
              */
-            state: "not_saved" | "maybe_saved" | "damaged";
+            state: "not_saved" | "maybe_saved" | "busy" | "not_opened" | "damaged";
             /** Kept At */
             kept_at?: string | null;
             /**

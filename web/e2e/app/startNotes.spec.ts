@@ -57,6 +57,66 @@ test("what may be saved already is only saved after a question, and Cancel is th
   expect(await copiesOf(page, file)).toEqual([5]);
 });
 
+test("edits of a collection in use wait: nothing offers to discard them, and later they are saved", async ({ page }) => {
+  const file = await makeCollection(page, "In use", [WIZARD]);
+  await keep(page, file, { quantity: "5", interrupted: "true" });
+  const hold = async (seconds: number) => expect((await page.request.post(`/e2e/hold?${new URLSearchParams({ file, seconds: String(seconds) })}`)).ok()).toBe(true);
+  await hold(60);
+  await openSignedIn(page, "/");
+  const note = noteOf(page, file);
+  await expect(note).toContainText("is in use, so its unsaved edits cannot be shown yet", { timeout: 15_000 });
+  await expect(note.getByRole("button")).toHaveText(["Try again"]);
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  await note.getByRole("button", { name: "Try again" }).click();
+  await expect(note).toContainText("is in use");
+  await hold(0);
+  await expect(note).toContainText("may already be saved", { timeout: 15_000 }); // by itself
+  await note.getByRole("button", { name: "View" }).click();
+  const window = page.getByRole("dialog");
+  await window.getByRole("button", { name: "Save them" }).click();
+  await window.getByRole("button", { name: "Save again" }).click();
+  await expect(note).toHaveCount(0);
+  expect(await copiesOf(page, file)).toEqual([5]);
+});
+
+test("a window that is open when the collection gets busy offers no Discard until it is free", async ({ page }) => {
+  const file = await makeCollection(page, "Busy meanwhile", [WIZARD]);
+  await keep(page, file, { quantity: "5", interrupted: "true" });
+  await openSignedIn(page, "/");
+  await noteOf(page, file).getByRole("button", { name: "View" }).click();
+  const window = page.getByRole("dialog");
+  await window.getByRole("button", { name: "Discard" }).click();
+  const hold = async (seconds: number) => expect((await page.request.post(`/e2e/hold?${new URLSearchParams({ file, seconds: String(seconds) })}`)).ok()).toBe(true);
+  await hold(60);
+  await window.getByRole("button", { name: "Discard for good" }).click();
+  await expect(window).toContainText("is in use, so its unsaved edits cannot be shown yet", { timeout: 20_000 });
+  await expect(window.getByRole("button", { name: "Try again" })).toHaveCount(1);
+  await expect(window.getByRole("button", { name: "Discard" })).toHaveCount(0);
+  await expect(window.getByRole("link", { name: "Download" })).toBeVisible();
+  await expectAccessible(page);
+  await hold(0);
+  await expect(window.getByRole("button", { name: "Discard" })).toBeVisible({ timeout: 15_000 });
+  await expect(window.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(noteOf(page, file)).toHaveCount(1);
+  expect(await copiesOf(page, file)).toEqual([2]);
+});
+
+test("a damaged file is only discarded after a question, and can be downloaded", async ({ page }) => {
+  const file = await makeCollection(page, "Damaged file", [WIZARD]);
+  await keep(page, file, { quantity: "5", damaged: "true" });
+  await openSignedIn(page, "/");
+  const note = page.locator(".shell-note", { hasText: file });
+  await expect(note).toContainText("it cannot be read");
+  await note.getByRole("button", { name: "View" }).click();
+  const window = page.getByRole("dialog");
+  await expect(window.getByRole("link", { name: "Download" })).toBeVisible();
+  await window.getByRole("button", { name: "Discard" }).click();
+  await expect(window.getByRole("alert")).toContainText("cannot be undone");
+  await window.getByRole("button", { name: "Discard for good" }).click();
+  await expect(note).toHaveCount(0);
+});
+
 test("a conflict with later changes is asked, not decided", async ({ page }) => {
   const file = await makeCollection(page, "Conflict", [WIZARD]);
   await keep(page, file, { quantity: "2", condition: "Played" });
