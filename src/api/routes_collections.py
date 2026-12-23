@@ -30,6 +30,7 @@ from src.api.models import (
     BatchResponse,
     BatchSet,
     CardAddRequest,
+    CardMutationRequest,
     CardSetQuantityRequest,
     CardsListResponse,
     CollectionCreateRequest,
@@ -120,7 +121,7 @@ class _TypedCodes:
     async def of(cls, requests: Iterable[Any]) -> "_TypedCodes":
         requests = list(requests)
         typed = {found[0] for found in map(_typed_code, requests) if found}
-        wanted = typed | {found[0] for found in map(_named_printing, requests) if found}
+        wanted = typed | {found[0] for found in map(_named_printing, requests) if found} | {one.card_id for one in requests if _lacks_picture(one)}
         cards: Dict[int, Dict[str, List[Any]]] = {card_id: {} for card_id in wanted}
         if wanted:
             try:
@@ -145,7 +146,20 @@ class _TypedCodes:
         """The request with the code that is stored."""
         request = self._lettered(collection, request)
         self._refuse_unknown(collection, request)
-        return request
+        return self._with_picture(collection, request) if _lacks_picture(request) else request
+
+    def _with_picture(self, collection: Collection, request: CardMutationRequest) -> CardMutationRequest:
+        """Without a picture number the same copies would be another stack than with it. If there is such a stack
+        already, it is the one that is meant."""
+        bare = generate_variant_id(request.card_id, request.set_code, request.rarity)
+        if any(variant.variant_id == bare for card in collection.cards if card.card_id == request.card_id for variant in card.variants):
+            return request
+        first = self.standard_image(request.card_id)
+        listed = {one.image_id for one in Printings(lambda: self._cards.get(request.card_id, {})).with_code(request.card_id, code_of(request.set_code))
+                  if _same_rarity(one.rarity) == _same_rarity(request.rarity)} - {None}
+        if listed and first not in listed:  # the catalog has it only with another artwork
+            first = listed.pop() if len(listed) == 1 else None
+        return request if first is None else request.model_copy(update={"image_id": first})
 
     def _refuse_unknown(self, collection: Collection, request: Any) -> None:
         found = _named_printing(request)
@@ -200,6 +214,10 @@ class _TypedCodes:
             assert request.printing is not None
             return request.model_copy(update={"printing": request.printing.model_copy(update={"set_code": stored})})
         return request.model_copy(update={"set_code": stored})
+
+
+def _lacks_picture(request: Any) -> bool:
+    return isinstance(request, CardMutationRequest) and request.image_id is None and request.variant_id is None and bool(request.set_code.strip())
 
 
 def _same_rarity(name: str) -> str:

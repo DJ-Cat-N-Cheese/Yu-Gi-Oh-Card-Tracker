@@ -9,7 +9,7 @@ from PIL import Image
 
 from src.core.audit_snapshots import entry_rows
 from src.api import common
-from src.core.models import ApiCard, ApiCardImage, Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
+from src.core.models import ApiCard, ApiCardImage, ApiCardSet, Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
 from src.core.stack_cost import entry_cost
 from src.core.utils import generate_variant_id
 from src.services.card_scans import CardScans
@@ -136,6 +136,72 @@ def test_copies_that_become_equal_are_counted_together_and_come_apart_again(app,
     assert entry_cost(entry).priced == 6 and entry_cost(entry).total == pytest.approx(2 * 2.5 + 4 * 1.0)
     _undo(app, change)
     assert _state(app) == before
+
+
+@pytest.fixture
+def pictured(app, monkeypatch):  # noqa: F811
+    """Card 1 has two artworks; ZZZ is only printed with the second one. The catalog knows no picture of card 2."""
+    def printing(code, image):
+        return ApiCardSet(variant_id=generate_variant_id(1, code, "Common", image), set_name="Test Set", set_code=code, set_rarity="Common", image_id=image)
+
+    async def cards():
+        return [ApiCard(id=1, name="Card 1", type="", frameType="", desc="", card_sets=[printing("AAA-EN001", 1), printing("AAA-EN001", 5), printing("ZZZ-EN001", 5)],
+                        card_images=[ApiCardImage(id=number, image_url="", image_url_small="") for number in (1, 5)]),
+                ApiCard(id=2, name="Card 2", type="", frameType="", desc="")]
+
+    monkeypatch.setattr(common, "card_database", cards)
+    _save(app)
+    return app
+
+
+def _pictures(app, card=1):  # noqa: F811
+    return sorted((variant.set_code, variant.image_id, entry.quantity) for one in app.pm.load_collection(FILE).cards if one.card_id == card
+                  for variant in one.variants for entry in variant.entries)
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("first, second", [({}, {"image_id": 1}), ({"image_id": 1}, {}), ({}, {})])
+def test_added_with_and_without_a_picture_number_is_one_stack(pictured, log, batch, first, second):
+    def add(more):
+        one = {"card_id": 1, "set_code": "AAA-EN001", "rarity": "Common", "quantity": 2, **more}
+        return _change(pictured, "POST", "/batch", {"operations": [{"op": "add", **one}]}) if batch else _change(pictured, "POST", "/cards", one)
+
+    states, changes = [_state(pictured)], []
+    for more in (first, second):
+        changes.append(add(more))
+        states.append(_state(pictured))
+    assert _pictures(pictured) == [("AAA-EN001", 1, 4)]
+    for change, before in zip(reversed(changes), reversed(states[:-1])):
+        _undo(pictured, change)
+        assert _state(pictured) == before
+
+
+def test_setting_without_a_picture_number_finds_what_was_added_so(pictured, log):
+    one = {"card_id": 1, "set_code": "AAA-EN001", "rarity": "Common"}
+    _change(pictured, "POST", "/cards", {**one, "quantity": 2})
+    _change(pictured, "PATCH", "/cards/1", {**one, "quantity": 3})
+    assert _pictures(pictured) == [("AAA-EN001", 1, 3)]
+    _change(pictured, "PATCH", "/cards/1", {**one, "quantity": 0})
+    assert _pictures(pictured) == []
+
+
+def test_a_picture_number_is_only_filled_in_where_it_is_right(pictured, log):
+    def add(card, code, **more):
+        _change(pictured, "POST", "/cards", {"card_id": card, "set_code": code, "rarity": "Common", "quantity": 1, "not_in_catalog": True, **more})
+
+    add(1, "ZZZ-EN001")  # the catalog has it only with the other artwork
+    add(1, "AAA-EN001", image_id=5)
+    add(1, "BBB-EN009")  # not in the catalog
+    add(2, "AAA-EN002")
+    assert _pictures(pictured) == [("AAA-EN001", 5, 1), ("BBB-EN009", 1, 1), ("ZZZ-EN001", 5, 1)]
+    assert _pictures(pictured, 2) == [("AAA-EN002", None, 1)]
+
+
+def test_copies_stored_without_a_picture_number_get_the_next_ones(pictured, log):
+    pictured.pm.save_collection(Collection(name="Main", cards=[CollectionCard(card_id=1, name="Card 1", variants=[CollectionVariant(
+        variant_id=generate_variant_id(1, "AAA-EN001", "Common"), set_code="AAA-EN001", rarity="Common", entries=[CollectionEntry(quantity=2)])])]), FILE)
+    _change(pictured, "POST", "/cards", {"card_id": 1, "set_code": "AAA-EN001", "rarity": "Common", "quantity": 1})
+    assert _pictures(pictured) == [("AAA-EN001", None, 3)]
 
 
 @pytest.mark.parametrize("own, there, sent, joins", [
