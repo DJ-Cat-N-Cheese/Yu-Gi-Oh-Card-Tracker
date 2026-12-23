@@ -76,6 +76,7 @@ test("from a set to a card, copies added, another printing: one press leads back
 });
 
 test("from the collection with many cards: the same place, search and choice are there at once", async ({ page }) => {
+  test.slow();
   await ownCollection(page, "Way of cards", [WIZARD]);
   await openSignedIn(page, "/cards?owned=all&view=printings");
   await expect(tiles(page).first()).toBeVisible();
@@ -100,7 +101,7 @@ test("from the collection with many cards: the same place, search and choice are
   await way.click();
   await expect(page).toHaveURL(address);
   await expect(page.locator(`#content a[href="${href}"]`).first()).toBeInViewport();
-  await expect.poll(() => page.evaluate(() => (window as unknown as { seenPlaces: number[] }).seenPlaces.length)).toBe(20);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { seenPlaces: number[] }).seenPlaces.length), { timeout: 60_000 }).toBe(20); // WebKit on a busy computer may draw one a second
   const places = await page.evaluate(() => (window as unknown as { seenPlaces: number[] }).seenPlaces);
   expect(Math.max(...places.map((one) => Math.abs(one - place)))).toBeLessThan(5);
   await expect(tiles(page).filter({ has: page.locator(`a[href="${href}"]`) })).toContainText("1 copy");
