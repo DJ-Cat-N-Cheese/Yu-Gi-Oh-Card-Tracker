@@ -48,9 +48,12 @@ test("from a set to a card, copies added, another printing: one press leads back
   await page.locator("#content a[href^='/sets/']").first().click();
   await expect(page.getByRole("searchbox", { name: "Search this set" })).toBeVisible();
   const set = (await page.locator("#content h1").textContent())!;
+  const first = tiles(page).first().locator("a.tile-open");
+  const firstByCode = (await first.getAttribute("href"))!;
   await page.getByRole("button", { name: "Sort: Set code" }).click();
   await page.getByRole("menu").getByText("Name", { exact: true }).click();
   await expect(page).toHaveURL(/sort=name/);
+  await expect(first).not.toHaveAttribute("href", firstByCode); // the wall itself may follow later than the address
   await expect(tiles(page).nth(5)).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 700));
   await expect.poll(() => scrolled(page)).toBeGreaterThan(300);

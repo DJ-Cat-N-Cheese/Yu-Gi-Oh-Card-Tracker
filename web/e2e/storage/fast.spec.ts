@@ -23,6 +23,8 @@ async function goTo(page: Page, element: Locator): Promise<void> {
 /** Nothing is empty any more and the others have glided there, so the next card stands where the last one was. */
 async function closed(page: Page): Promise<void> {
   await expect(page.locator(".kept-place")).toHaveCount(0);
+  // As long as a card glides, a press means what was there before. A busy machine is late with that.
+  await page.waitForFunction(() => document.getAnimations().every((one) => one.playState !== "running" || one.effect?.getTiming().iterations === Infinity));
   await page.waitForTimeout(500);
 }
 /** Fast presses that a busy machine makes slowly mean something else: then a test about them says nothing. */

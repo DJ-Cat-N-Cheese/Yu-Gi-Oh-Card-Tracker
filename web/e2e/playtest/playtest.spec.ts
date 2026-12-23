@@ -207,16 +207,25 @@ test("shows a certain result before the answer, and draws once when the answer i
 });
 
 test("what the board refuses goes back, with the reason", async ({ page }) => {
+  const news = later();
+  let isHeld = false;
+  let underWay = 0;
+  await page.route("**/playtest/duels/*", async (route) => {
+    if (isHeld) {
+      await news.promise;
+      return route.fallback();
+    }
+    underWay += 1;
+    await route.fulfill({ response: await route.fetch() });
+    underWay -= 1;
+  });
   const duel = await openGame(page);
   const card = monsterIn(duel);
   await hand(page).getByRole("button", { name: card.name! }).first().click();
   await choose(page, "Normal summon");
-  // Another device was faster, and this page has not heard of it yet.
-  const news = later();
-  await page.route(`**/playtest/duels/${duel.id}`, async (route) => {
-    await news.promise;
-    await route.fallback();
-  });
+  // Another device was faster, and this page has not heard of it yet, not even by a question it asked just before.
+  isHeld = true;
+  await expect.poll(() => underWay).toBe(0);
   await change(page, "POST", `/playtest/duels/${duel.id}/actions`, { do: { action: "spawn_token", player: "p1", slot: 1 } });
   await page.getByRole("button", { name: "Put it in your monster zone 2" }).click();
   news.resolve();
