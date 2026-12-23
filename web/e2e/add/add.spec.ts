@@ -577,8 +577,30 @@ test("a copy that was taken out comes back once, also with two quick presses; a 
   const more = line.getByRole("button", { name: "One more" });
   await more.click();
   await expect(more).toBeDisabled(); // nothing is out any more
+  await expect(line.getByRole("textbox")).toHaveValue("0");
   await expect.poll(() => places(page, file), { timeout: 10_000 }).toEqual([expect.stringMatching(/x3$/)]);
   await page.waitForTimeout(1500);
+  expect(await places(page, file)).toEqual([expect.stringMatching(/x3$/)]);
+});
+
+test("while a copy is on its way back, its line counts it: a further press adds none too many", async ({ page }) => {
+  const [copy] = await demoCopies(page, 1);
+  const file = await stored(page, "On its way", []);
+  // Three from the page itself, so that a fourth press on the tile means the same kind.
+  await openSignedIn(page, `/add?q=${copy!.set_code}`);
+  const plus = tileOf(page, copy!.set_code).getByRole("button", { name: /^Add / });
+  for (let time = 0; time < 3; time++) await plus.click();
+  await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x3$/)]);
+  await page.goto("/add?owned=owned");
+  await tileOf(page, copy!.set_code).getByRole("button", { name: /^Remove one / }).click();
+  await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x2$/)]);
+  await slow(page, 2500);
+  await tileOf(page, copy!.set_code).getByRole("button", { name: /^Add / }).click();
+  const line = (await added(page)).getByRole("listitem").filter({ hasText: copy!.set_code });
+  await expect(line).toHaveCount(1);
+  const more = line.getByRole("button", { name: "One more" });
+  if (await more.isEnabled()) await more.click(); // as somebody does who sees that one is still out
+  await page.waitForTimeout(4000);
   expect(await places(page, file)).toEqual([expect.stringMatching(/x3$/)]);
 });
 
