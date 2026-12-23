@@ -1,14 +1,11 @@
-import type { ReactNode } from "react";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import { api, take } from "../../api/client";
 import { stacksOfPrinting } from "../../data/copies";
 import { entryOf, type Library } from "../../data/library";
+import { Away } from "../../ui/Away";
 import { Button } from "../../ui/Button";
-import { Icon } from "../../ui/Icon";
 import { fullCardQuery, variantOf } from "./queries";
-
-const NEW_TAB = "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6";
 
 /** Which product of Cardmarket this printing is, with the addresses. They are all made by the server. */
 const productLinkQuery = (item: string | undefined) =>
@@ -28,11 +25,6 @@ export function useProductLink(library: Library, card: number, printing: number)
   return { data: link.data, failed, retry: () => void (full.data ? link : full).refetch() };
 }
 export type ProductLinkOf = ReturnType<typeof useProductLink>;
-
-/** A button to a page of Cardmarket, in a new tab. A magnifier: not the page of this printing, only a search for it. */
-export function Away({ to, name, isSearch = false, children }: { to: string; name?: string; isSearch?: boolean; children: ReactNode }) {
-  return <a className="btn btn--small" href={to} target="_blank" rel="noopener noreferrer" aria-label={name}>{children}<Icon name={isSearch ? "search" : NEW_TAB} /></a>;
-}
 
 /** Stands with the price. Its place is there from the start, so nothing moves when it is known. */
 export function CardmarketLink({ link: { data, failed, retry }, onChoose }: { link: ProductLinkOf; onChoose: () => void }) {

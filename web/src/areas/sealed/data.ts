@@ -5,7 +5,6 @@ import { api, take } from "../../api/client";
 import { ApiError } from "../../api/errors";
 import type { components } from "../../api/schema";
 import { productPhoto } from "../../data/addresses";
-import type { PriceHistory } from "../../ui/chart/types";
 import type { Product } from "./words";
 
 type Schemas = components["schemas"];
@@ -27,22 +26,6 @@ export const figuresQuery = queryOptions({
 export const oldStoragesQuery = queryOptions({
   queryKey: ["sealed", "old"],
   queryFn: async ({ signal }) => (await take(api.GET("/api/v1/sealed/old-storages", { signal }))).storages,
-});
-
-/** `null`: no source has said anything about it yet. */
-export const historyQuery = (product: string) => queryOptions({
-  queryKey: ["sealed", "history", product],
-  staleTime: 600_000,
-  queryFn: async ({ signal }): Promise<PriceHistory | null> => {
-    try {
-      const history = await take(api.GET("/api/v1/prices/history", { params: { query: { item: `sealed:${product}` } }, signal }));
-      if (Array.isArray(history)) return null;
-      return { ...history, events: history.events.map((event) => ({ ...event, amount: event.amount === null ? null : Number(event.amount) })) };
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 404) return null;
-      throw error;
-    }
-  },
 });
 
 export const proposalQuery = (product: string) => queryOptions({

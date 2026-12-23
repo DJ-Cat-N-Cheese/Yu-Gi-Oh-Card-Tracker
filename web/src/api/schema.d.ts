@@ -5448,6 +5448,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/db/sets/{set_code}/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Set Products
+         * @description The sealed products of a set, with the price of today. Only those that surely belong to it: some are left out.
+         */
+        get: operations["set_products_api_v1_db_sets__set_code__products_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings": {
         parameters: {
             query?: never;
@@ -16231,6 +16251,19 @@ export interface components {
             /** At */
             at: string | null;
         };
+        /** OwnSetProduct */
+        OwnSetProduct: {
+            /**
+             * Id
+             * @description For `/sealed/products/{id}`
+             */
+            id: string;
+            /**
+             * Picture
+             * @description File of the own picture, `GET /sealed/products/{id}/image`
+             */
+            picture: string | null;
+        };
         /** OwnershipLineModel */
         OwnershipLineModel: {
             /** Card Id */
@@ -21345,6 +21378,63 @@ export interface components {
             is_new_card: boolean;
             /** Is Known */
             is_known: boolean;
+        };
+        /** SetProductOut */
+        SetProductOut: {
+            /**
+             * Id
+             * @description `sealed:<id>` is the item for `/prices/history`
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "booster_box" | "booster_pack" | "case" | "structure_deck" | "starter_deck" | "tin" | "special_edition" | "bundle" | "other";
+            price: components["schemas"]["SetProductPrice"];
+            /**
+             * Url
+             * @description Its page at Cardmarket
+             */
+            url: string;
+            /** @description The same product in the own list of sealed products */
+            own: components["schemas"]["OwnSetProduct"] | null;
+        };
+        /** SetProductPrice */
+        SetProductPrice: {
+            /**
+             * Amount
+             * @description Of one piece; null: no price is known, never 0. With `offer_only` the cheapest offer
+             */
+            amount: string | null;
+            /**
+             * Currency
+             * @default EUR
+             * @constant
+             */
+            currency: "EUR";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "normal" | "medium" | "low" | "none" | "offer_only" | "converted" | "card";
+            /**
+             * Date
+             * @description Day of the price
+             */
+            date: string | null;
+        };
+        /** SetProducts */
+        SetProducts: {
+            /**
+             * Ready
+             * @description False: the updates have not worked it out yet
+             */
+            ready: boolean;
+            /** Products */
+            products: components["schemas"]["SetProductOut"][];
         };
         /** SetView */
         SetView: {
@@ -37883,6 +37973,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FixedCardProposal"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_products_api_v1_db_sets__set_code__products_get: {
+        parameters: {
+            query?: {
+                /** @description Name of the set, if `set_code` is only the code: several sets can share one. A name that is not known has no products */
+                name?: string | null;
+            };
+            header?: never;
+            path: {
+                set_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetProducts"];
                 };
             };
             /** @description The request was refused */

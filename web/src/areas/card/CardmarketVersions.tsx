@@ -9,7 +9,7 @@ import { Dialog } from "../../ui/Dialog";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
-import { Away } from "./Cardmarket";
+import { Away } from "../../ui/Away";
 import { printingWords, type Schemas } from "./queries";
 
 type Stated = Schemas["StatedLink"] | null;

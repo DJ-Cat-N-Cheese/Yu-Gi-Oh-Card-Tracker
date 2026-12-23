@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { dayNumber } from "../../data/money";
-import { historyQuery } from "./data";
+import { historyQuery } from "../../data/products";
 
 const WIDTH = 184;
 const HEIGHT = 28;

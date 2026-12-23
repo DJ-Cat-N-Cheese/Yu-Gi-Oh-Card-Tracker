@@ -267,6 +267,7 @@ A `set_code` without letters that neither the catalog nor the collection has, bu
 - `GET /db/cards/{id}`
 - `GET /db/sets` (`?q=`, `released=yes|announced|unknown`, `kind=`; with the address of the `picture`)
 - `GET /db/sets/{code}`
+- `GET /db/sets/{code}/products` (its sealed products with the price of today; `{code}` can be the id of a set, or give `?name=` where several sets share a code. Only those that surely belong to it, see [Prices.md](Prices.md#sealed-products-of-a-set))
 - `POST /db/import/card|set` (**admin**)
 
 ### Catalog administration

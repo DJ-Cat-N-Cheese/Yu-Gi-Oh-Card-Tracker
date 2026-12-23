@@ -32,7 +32,7 @@ The tool name prefix says the area. Tools marked **destructive** say `DESTRUCTIV
 | Area | Tools | Scope |
 | --- | --- | --- |
 | Info | `info_whoami` (key name, scope, optional features of the server), `info_describe_route` (OpenAPI schema of a route) | read |
-| Catalog | `catalog_search_cards`, `catalog_get_card`, `catalog_list_sets`, `catalog_get_set` | read |
+| Catalog | `catalog_search_cards`, `catalog_get_card`, `catalog_list_sets`, `catalog_get_set` (its cards, or with `sealed` its sealed products and their prices) | read |
 | Catalog admin | `catalog_import_from_yugipedia`, `catalog_edit_card`, `catalog_create_custom_card`, `catalog_delete_card` (destructive), `catalog_add_variant`, `catalog_edit_variant`, `catalog_delete_variant` (destructive), `catalog_rename_set_prefix`, `catalog_add_set_rarity`, `catalog_delete_set` (destructive), `catalog_update_check`, `catalog_update_items`, `catalog_update_apply` (destructive; dry run by default), `catalog_local_edits_summary`, `catalog_migration_report`, `catalog_resolve_possible_deletions` (destructive for `apply`), `catalog_banlists` | admin (summary and banlists: read) |
 | Collections | `collection_list`, `collection_summary`, `collection_list_cards`, `collection_create`, `collection_add_card`, `collection_set_quantity` (destructive when lowering), `collection_remove_card` (destructive), `collection_edit_entry`, `collection_move_entry`, `collection_batch` (destructive) | read / write |
 | Collection details | `collection_change` (name, description, file name), `collection_kept_edits` (edits that could not be saved) | read / write |

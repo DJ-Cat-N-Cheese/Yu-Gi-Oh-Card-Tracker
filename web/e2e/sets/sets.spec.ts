@@ -374,3 +374,68 @@ for (const place of ["wall", "page"] as const) {
     await expect(cover.locator(".sets-cover > img")).toBeVisible();
   });
 }
+
+/** What the server says about the sealed products of a set. All invented. */
+const sealedOf = (more: number) => [
+  { id: "cm-901", name: "Demo Set Booster Box", type: "booster_box", price: { amount: "74.50", currency: "EUR", state: "normal", date: "2026-12-03" }, url: "https://example.test/901", own: { id: "sp-901", picture: null } },
+  { id: "cm-902", name: "Demo Set Booster Box (18 Booster, another edition with a long name)", type: "booster_box", price: { amount: null, currency: "EUR", state: "none", date: null }, url: "https://example.test/902", own: null },
+  { id: "cm-903", name: "Demo Set Booster", type: "booster_pack", price: { amount: "3.10", currency: "EUR", state: "offer_only", date: "2026-12-03" }, url: "https://example.test/903", own: null },
+  ...Array.from({ length: more }, (_, i) => ({ id: `cm-91${i}`, name: `Demo Set Tin ${i + 1}`, type: "tin", price: { amount: "20.00", currency: "EUR", state: "normal", date: "2026-12-03" }, url: `https://example.test/91${i}`, own: null })),
+];
+
+test("the sealed products of a set stand above its cards, and a press shows how a price went", async ({ page }) => {
+  const { code } = await start(page);
+  const asked: string[] = [];
+  let names: string | null = null;
+  await page.route(`**/api/v1/db/sets/${code}/products?**`, (route) => {
+    names = new URL(route.request().url()).searchParams.get("name");
+    return route.fulfill({ json: { ready: true, products: sealedOf(2) } });
+  });
+  await page.route("**/api/v1/prices/history?**", (route) => {
+    asked.push(new URL(route.request().url()).searchParams.get("item")!);
+    const points = [70, 72, 74.5].map((value, i) => ({ date: `2026-12-0${i + 1}`, value, low: null, high: null, confidence: "high" }));
+    return route.fulfill({ json: { series: [{ id: "combined", item_ref: "sealed:cm-902", source: "combined", currency: "EUR", kind: "combined", starts_on: null, link_confirmed: true, points }], events: [], revision: "1", rule_version: "1" } });
+  });
+  await page.goto(`/sets/${code}`);
+  const list = page.getByRole("list", { name: "Sealed products" });
+  const rows = list.locator(".row");
+  await expect(rows).toHaveCount(3);
+  expect(names).toBe(nameOf(code)); // several sets can share a code
+  await expect(rows.nth(0)).toContainText("€74.50");
+  await expect(rows.nth(1)).toContainText("No price");
+  await expect(rows.nth(1)).not.toContainText("€");
+  await page.getByRole("button", { name: "All 5 products" }).click();
+  await expect(rows).toHaveCount(5);
+  await expect(wall(page).first()).toBeVisible();
+  expect(asked).toEqual([]); // no price history before somebody wants to see it
+
+  const second = list.getByRole("button", { name: /another edition/ });
+  await second.focus();
+  await page.keyboard.press("Enter");
+  await expect(second).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("heading", { name: "Price history" })).toBeVisible();
+  expect(asked).toEqual(["sealed:cm-902"]);
+  await expect(list.getByRole("link", { name: "Cardmarket" })).toHaveAttribute("href", "https://example.test/902");
+  await expect(list.getByRole("link", { name: "Your copies" })).toHaveCount(0);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await list.getByRole("button", { name: /^Demo Set Booster Box/ }).first().click();
+  await expect(list.getByRole("link", { name: "Your copies" })).toHaveAttribute("href", "/sealed?product=sp-901");
+  await expect(second).toHaveAttribute("aria-expanded", "false");
+});
+
+test("a set without known sealed products says nothing, and a failed answer does not hide the cards", async ({ page }) => {
+  const { code } = await start(page);
+  await page.goto(`/sets/${code}`); // the server of the tests knows no products
+  await expect(wall(page).first()).toBeVisible();
+  await expect(page.getByRole("list", { name: "Sealed products" })).toHaveCount(0);
+  let fails = true;
+  await page.route(`**/api/v1/db/sets/${code}/products?**`, (route) => fails ? route.fulfill({ status: 500, json: { detail: "x", code: "internal_error" } }) : route.fulfill({ json: { ready: true, products: sealedOf(0) } }));
+  await page.reload();
+  await expect(wall(page).first()).toBeVisible();
+  const note = page.locator(".note").filter({ hasText: "The sealed products could not be loaded" });
+  fails = false;
+  await note.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("list", { name: "Sealed products" }).locator(".row")).toHaveCount(3);
+  await expect(note).toHaveCount(0);
+});

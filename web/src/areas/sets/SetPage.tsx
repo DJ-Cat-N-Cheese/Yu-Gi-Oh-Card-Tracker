@@ -11,6 +11,7 @@ import { type CardSet, idOfPrinting, type Library, printingName } from "../../da
 import { longDate, today } from "../../data/money";
 import { type OpenLibrary, useOwnedLibrary } from "../../data/openLibrary";
 import { usePreferences } from "../../data/preferences";
+import { productsOfSetQuery } from "../../data/products";
 import { evaluate, rowPrice, type Sort, SORT_LABELS, sortBy, type SortKey } from "../../data/query/evaluate";
 import type { Filter } from "../../data/query/filter";
 import { dayOfSet, setProgress } from "../../data/query/sets";
@@ -35,9 +36,11 @@ import { loadLater } from "../../ui/loadLater";
 import { reloadPage } from "../../ui/reloadPage";
 import type { SetTask } from "../../ui/SetWindows";
 import { CardSummaries } from "../../ui/summary/CardSummaries";
+import { useArrived } from "../../ui/useArrived";
 import { Cover } from "./Cover";
 import { isSoon, rarestOf } from "./list";
 import { Owned } from "./Owned";
+import { Sealed } from "./Sealed";
 
 const windows = loadLater(() => import("./windows"));
 const CHIPS: ListFilter[] = ["rarities"];
@@ -81,6 +84,7 @@ function SetView({ state: { open, isOld, pricesError, retry }, library, set, pos
   const overview = useQuery(overviewQuery).data;
   const [lost, lose] = useFailedPictures();
   const [task, setTask] = useState<SetTask>();
+  const arrived = useArrived(useQuery(productsOfSetQuery(set)).isLoading); // they stand above the cards
   const { module: more, failed } = windows.useWindows(task !== undefined);
   const counts = open.from === "all" || (open.from === "open" && open.file !== null);
   const fixed = useMemo<Partial<Filter>>(() => ({ sets: [set.id], owned: "all" }), [set.id]);
@@ -146,27 +150,31 @@ function SetView({ state: { open, isOld, pricesError, retry }, library, set, pos
       }}
     >
       {pricesError && <Note kind="warn" action={<Button small onClick={retry}>Try again</Button>}>The prices could not be loaded. {messageOf(pricesError)}</Note>}
-      <div className="sets-bar">
-        <Segmented label="Show" value={view} onChange={(next) => put({ by: next === "cards" ? "card" : undefined })} options={[{ value: "cards", label: "By card" }, { value: "printings", label: "By printing" }]} />
-        <SearchInput label="Search this set" value={typed} onChange={search} />
-        <Chips label="Filters">
-          {counts && OWNED.map((one) => (
-            <Chip key={one} on={one === owned} onChange={() => put({ show: one === "all" || one === owned ? undefined : one })}>{`${{ all: "All", owned: "Owned", missing: "Missing" }[one]} ${numberOf[one].toLocaleString("en-US")}`}</Chip>
-          ))}
-          {filters.chips}
-        </Chips>
-        <MenuButton
-          label={`Sort: ${SORT_LABELS[sortKey]}`}
-          entries={[
-            ...ORDERS.filter((one) => counts || one !== "copies").map((one) => ({ label: SORT_LABELS[one], checked: one === sortKey, onSelect: () => setSort(sortBy(one)) })),
-            "line",
-            { label: "Reversed", checked: descending !== sortBy(sortKey).descending, onSelect: () => setSort({ key: sortKey, descending: !descending }) },
-          ]}
-        >
-          <Icon name="sort" /><span className="sets-sort">{SORT_LABELS[sortKey]}</span>
-        </MenuButton>
-      </div>
-      {rows > 0 && (
+      {!arrived && <LoadingWall code label="Loading the set" />}
+      {arrived && <Sealed set={set} showPrices={showPrices} />}
+      {arrived && (
+        <div className="sets-bar">
+          <Segmented label="Show" value={view} onChange={(next) => put({ by: next === "cards" ? "card" : undefined })} options={[{ value: "cards", label: "By card" }, { value: "printings", label: "By printing" }]} />
+          <SearchInput label="Search this set" value={typed} onChange={search} />
+          <Chips label="Filters">
+            {counts && OWNED.map((one) => (
+              <Chip key={one} on={one === owned} onChange={() => put({ show: one === "all" || one === owned ? undefined : one })}>{`${{ all: "All", owned: "Owned", missing: "Missing" }[one]} ${numberOf[one].toLocaleString("en-US")}`}</Chip>
+            ))}
+            {filters.chips}
+          </Chips>
+          <MenuButton
+            label={`Sort: ${SORT_LABELS[sortKey]}`}
+            entries={[
+              ...ORDERS.filter((one) => counts || one !== "copies").map((one) => ({ label: SORT_LABELS[one], checked: one === sortKey, onSelect: () => setSort(sortBy(one)) })),
+              "line",
+              { label: "Reversed", checked: descending !== sortBy(sortKey).descending, onSelect: () => setSort({ key: sortKey, descending: !descending }) },
+            ]}
+          >
+            <Icon name="sort" /><span className="sets-sort">{SORT_LABELS[sortKey]}</span>
+          </MenuButton>
+        </div>
+      )}
+      {arrived && rows > 0 && (
         <CardSummaries library={library}>
           <VirtualWall
             id={`set-${set.id}-${view}`}
@@ -197,7 +205,7 @@ function SetView({ state: { open, isOld, pricesError, retry }, library, set, pos
           />
         </CardSummaries>
       )}
-      {rows === 0 && (progress.cards === 0
+      {arrived && rows === 0 && (progress.cards === 0
         ? <Empty icon="cards" title="No card of this set is known yet" />
         : (
           <Empty

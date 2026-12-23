@@ -2,6 +2,8 @@
 
 What a name or a list says is taken over: the kind, the set if its name is there word for word, the boxes of a case.
 Nothing else is filled in (contents are never guessed, see ``products``).
+
+:func:`of_set` goes the other way, from a set to its products, and is stricter: see :mod:`src.services.set_products`.
 """
 
 from __future__ import annotations
@@ -10,11 +12,13 @@ import os
 import re
 import threading
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from src.services import market_links
 from src.services.catalog_sets import name_key
-from src.services.sealed.products import type_from_text
+from src.services.sealed.products import SealedProduct, closed_quote, product_service, type_from_text
+from src.services.shown_price import Shown, ShownPrices
 from src.services.sources import SourceStore
 
 CATEGORIES = {"Yugioh Display": "booster_box", "Yugioh Booster": "booster_pack", "Yugioh Structure Deck": "structure_deck",
@@ -91,6 +95,40 @@ def search(products: Iterable[ShopProduct], text: str = "", set_code: Optional[s
     fits = [p for p in products if (kind is None or p.type == kind) and (set_code is None or (p.set_code or "").upper() == set_code.upper())
             and all(any(have.startswith(word) for have in p.found_by) for word in wanted)]
     return sorted(fits, key=lambda p: (p.foreign, -len(wanted & p.found_by), len(p.name), p.name, p.id))
+
+
+# What a set is mostly bought as comes first. A case holds what stands above it.
+ORDER = ("booster_box", "booster_pack", "structure_deck", "starter_deck", "tin", "special_edition", "bundle", "other", "case")
+
+
+@dataclass(frozen=True)
+class SetProduct:
+    id: str
+    name: str
+    type: str
+    price: Shown
+    url: str
+    own: Optional[SealedProduct] = None
+
+
+def of_set(shown: ShownPrices, set_id: str) -> Optional[List[SetProduct]]:
+    """The sealed products that surely belong to this set, with the price of today. None: not worked out yet."""
+    rows = shown.book.products_of_set(set_id) if shown.book else None
+    if rows is None:
+        return None
+    if not rows:
+        return []
+    mine = product_service.ledger.records("product", SealedProduct)
+    own = {one.external_ids.get("cardmarket"): one for one in mine.values()}
+    table, day, found = shown.table({}), date.today().isoformat(), []
+    for row in rows:
+        product, price = own.get(str(row["id"])), table.of_sealed(row["id"])
+        if price.cents is None and product:  # a price that was entered by hand, as on the page of the own products
+            said = closed_quote(mine, product.item(), day)
+            if said.amount is not None:
+                price = Shown(said.amount, {"high": "normal", "medium": "medium"}.get(said.confidence, "low"), date=said.price_date)
+        found.append(SetProduct(f"cm-{row['id']}", row["name"], _kind(row["name"], row["category"]), price, market_links.product_page(row["id"]), product))
+    return sorted(found, key=lambda one: (ORDER.index(one.type), len(one.name), one.name))
 
 
 class ShopProducts:

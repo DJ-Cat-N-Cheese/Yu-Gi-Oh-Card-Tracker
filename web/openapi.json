@@ -27092,6 +27092,83 @@
         }
       }
     },
+    "/api/v1/db/sets/{set_code}/products": {
+      "get": {
+        "tags": [
+          "sets"
+        ],
+        "summary": "Set Products",
+        "description": "The sealed products of a set, with the price of today. Only those that surely belong to it: some are left out.",
+        "operationId": "set_products_api_v1_db_sets__set_code__products_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Set Code"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Name of the set, if `set_code` is only the code: several sets can share one. A name that is not known has no products",
+              "title": "Name"
+            },
+            "description": "Name of the set, if `set_code` is only the code: several sets can share one. A name that is not known has no products"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetProducts"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings": {
       "get": {
         "tags": [
@@ -57166,6 +57243,33 @@
         ],
         "title": "OwnSet"
       },
+      "OwnSetProduct": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "For `/sealed/products/{id}`"
+          },
+          "picture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture",
+            "description": "File of the own picture, `GET /sealed/products/{id}/image`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "picture"
+        ],
+        "title": "OwnSetProduct"
+      },
       "OwnershipLineModel": {
         "properties": {
           "card_id": {
@@ -71237,6 +71341,139 @@
           "is_known"
         ],
         "title": "SetPreviewCard"
+      },
+      "SetProductOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "`sealed:<id>` is the item for `/prices/history`"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "booster_box",
+              "booster_pack",
+              "case",
+              "structure_deck",
+              "starter_deck",
+              "tin",
+              "special_edition",
+              "bundle",
+              "other"
+            ],
+            "title": "Type"
+          },
+          "price": {
+            "$ref": "#/components/schemas/SetProductPrice"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Its page at Cardmarket"
+          },
+          "own": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnSetProduct"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same product in the own list of sealed products"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "type",
+          "price",
+          "url",
+          "own"
+        ],
+        "title": "SetProductOut"
+      },
+      "SetProductPrice": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "Of one piece; null: no price is known, never 0. With `offer_only` the cheapest offer"
+          },
+          "currency": {
+            "type": "string",
+            "const": "EUR",
+            "title": "Currency",
+            "default": "EUR"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "medium",
+              "low",
+              "none",
+              "offer_only",
+              "converted",
+              "card"
+            ],
+            "title": "State"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "Day of the price"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "state",
+          "date"
+        ],
+        "title": "SetProductPrice"
+      },
+      "SetProducts": {
+        "properties": {
+          "ready": {
+            "type": "boolean",
+            "title": "Ready",
+            "description": "False: the updates have not worked it out yet"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/SetProductOut"
+            },
+            "type": "array",
+            "title": "Products"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ready",
+          "products"
+        ],
+        "title": "SetProducts"
       },
       "SetView": {
         "properties": {
