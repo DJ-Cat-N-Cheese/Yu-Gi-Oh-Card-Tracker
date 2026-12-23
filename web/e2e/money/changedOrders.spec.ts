@@ -214,6 +214,64 @@ for (const [where, isSaved] of [["another order", true], ["the same order", fals
   });
 }
 
+for (const place of ["Change order", "Create refund"] as const) {
+  test(`${place}: if the answer is lost, only the same request can be sent again, and it is done once`, async ({ page }) => {
+    const id = await record(page, { type: "buy", counterparty: ownName("Shop"), lines: [line(5, 3, "9.60")] });
+    const isOrder = place === "Change order";
+    if (!isOrder) {
+      const missing = { order: { id }, changes: [{ do: "remove", line: "1", quantity: 1, refund: null, date: "2026-12-01", note: "" }], answers: {} };
+      const { preview } = await send<{ preview: { token: string } }>(page, "POST", "/money/orders/change", missing);
+      await send(page, "POST", "/money/orders/change", { ...missing, token: preview.token });
+    }
+    await openSignedIn(page, `/money/purchases/${id}`);
+    await page.getByRole("button", { name: isOrder ? place : /^Create refund for/ }).click();
+    const window = dialog(page, place);
+    if (isOrder) {
+      await button(items(window), /^Emerald Dragon 5/).click();
+      const emerald = dialog(page, "Emerald Dragon 5");
+      await emerald.getByRole("radio", { name: "Missing", exact: true }).check();
+      await button(emerald, "One less").click();
+      await button(emerald, "One less").click();
+      await button(emerald, "Done").click();
+    }
+
+    const sent: (string | undefined)[] = [];
+    let previews = 0;
+    await page.route("**/api/v1/money/orders/change", async (route) => {
+      if (!(route.request().postDataJSON() as { token?: string }).token) {
+        await route.continue();
+        if (sent.length > 0) previews++;
+        return;
+      }
+      sent.push(route.request().headers()["idempotency-key"]);
+      const response = await route.fetch(); // it is saved
+      await (sent.length === 1 ? route.abort("connectionreset") : route.fulfill({ response }));
+    });
+    const save = button(window, isOrder ? /^Save \d/ : "Create");
+    await save.click();
+    await expect(window).toContainText("Trying again is safe");
+    expect((await entryOf(page, id)).refunded).toBe("3.20");
+    await expect.poll(() => previews).toBeGreaterThan(0); // now with the same change on top of the saved one
+    await page.waitForTimeout(500);
+    await expect(save).toBeDisabled();
+    if (isOrder) {
+      await button(window, "Tip or refund").click(); // something else in the window makes no new change of it either
+      const money = dialog(page, "Tip or refund");
+      await money.getByLabel("Amount").fill("1");
+      await button(money, "Add").click();
+      await expect(window).toContainText("Trying again is safe");
+      await page.waitForTimeout(500);
+      await expect(save).toBeDisabled();
+    }
+    await button(window, "Try again").click();
+    await expect(message(page).getByText("Order changed")).toBeVisible();
+    await expect(window).toHaveCount(0);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toBe(sent[1]);
+    expect((await entryOf(page, id)).refunded).toBe("3.20");
+  });
+}
+
 test("a copy that was sold is asked about, and nothing is guessed", async ({ page }) => {
   const shop = ownName("Shop");
   const id = await record(page, { type: "buy", counterparty: shop, lines: [line(5, 2, "6.40")] });

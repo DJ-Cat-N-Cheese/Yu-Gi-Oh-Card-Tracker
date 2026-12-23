@@ -83,7 +83,8 @@ function Window({ entry, onClose }: { entry: EntryDetail; onClose: () => void })
   // the server saves only what this preview showed.
   const questions = preview?.questions ?? [];
   const words = [...new Set(preview?.steps.flatMap((step) => step.words) ?? [])];
-  const token = error ? null : preview?.token;
+  // As long as nobody knows whether it was saved, only "Try again" is left: a new preview would put it on top of itself.
+  const token = error || save.problem?.saved === "unknown" ? null : preview?.token;
   return (
     <Dialog
       open onClose={onClose} title="Change order"
