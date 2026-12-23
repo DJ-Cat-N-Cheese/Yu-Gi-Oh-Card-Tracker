@@ -23,10 +23,12 @@ interface PriceProps {
   price: PriceValue | undefined;
   /** In a narrow tile: always the short sign `≈`, never `about`. */
   narrow?: boolean;
+  /** The day of an old price also where it is narrow: nothing else there says it. */
+  day?: boolean;
 }
 
 /** A price with the sign that says how sure it is. The reason is on the card's page. */
-export function Price({ price, narrow = false }: PriceProps) {
+export function Price({ price, narrow = false, day = !narrow }: PriceProps) {
   if (!price) return <span className="price price--loading"><span className="sr">Loading price</span><span className="bone" aria-hidden="true" /></span>;
   const { amount, currency, state, date } = price;
   if (amount === null || state === "none") return <span className="price price--none">No price</span>;
@@ -40,7 +42,7 @@ export function Price({ price, narrow = false }: PriceProps) {
         {before && <span className="price-sign">{before}</span>}
         <span className="price-amount">{money(amount, currency)}</span>
         {state === "converted" && <span className="price-us">US</span>}
-        {old && !narrow && <small>{shortDate(old)}</small>}
+        {old && day && <small>{shortDate(old)}</small>}
       </span>
       <span className="sr">{priceText(price) + (old ? `, last price ${longDate(old)}` : "")}</span>
     </span>

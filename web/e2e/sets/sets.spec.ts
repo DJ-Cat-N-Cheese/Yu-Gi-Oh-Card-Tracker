@@ -387,11 +387,12 @@ async function withSealed(page: Page, code: string, products: { id: string; name
 }
 
 /** What the server says about the sealed products of a set. All invented. */
+const TODAY = new Date().toISOString().slice(0, 10);
 const sealedOf = (more: number) => [
-  { id: "cm-901", name: "Demo Set Booster Box", type: "booster_box", price: { amount: "74.50", currency: "EUR", state: "normal", date: "2026-12-03" }, url: "https://example.test/901", own: { id: "sp-901", picture: null } },
-  { id: "cm-902", name: "Demo Set Booster Box (18 Booster, another edition with a long name)", type: "booster_box", price: { amount: null, currency: "EUR", state: "none", date: null }, url: "https://example.test/902", own: null },
-  { id: "cm-903", name: "Demo Set Booster", type: "booster_pack", price: { amount: "3.10", currency: "EUR", state: "offer_only", date: "2026-12-03" }, url: "https://example.test/903", own: null },
-  ...Array.from({ length: more }, (_, i) => ({ id: `cm-91${i}`, name: `Demo Set Tin ${i + 1}`, type: "tin", price: { amount: "20.00", currency: "EUR", state: "normal", date: "2026-12-03" }, url: `https://example.test/91${i}`, own: null })),
+  { id: "cm-901", name: "Demo Set Booster Box", type: "booster_box", price: { amount: "74.50", currency: "EUR", state: "normal", date: TODAY }, url: "https://example.test/901", own: [{ id: "sp-901", name: "My English box", copies: 2, picture: null }, { id: "sp-903", name: "My German box", copies: 1, picture: null }, { id: "sp-904", name: "Long gone", copies: 0, picture: null }] },
+  { id: "cm-902", name: "Demo Set Booster Box (18 Booster, another edition with a long name)", type: "booster_box", price: { amount: null, currency: "EUR", state: "none", date: null }, url: "https://example.test/902", own: [] },
+  { id: "cm-903", name: "Demo Set Booster", type: "booster_pack", price: { amount: "3.10", currency: "EUR", state: "offer_only", date: "2026-12-03" }, url: "https://example.test/903", own: [] },
+  ...Array.from({ length: more }, (_, i) => ({ id: `cm-91${i}`, name: `Demo Set Tin ${i + 1}`, type: "tin", price: { amount: "20.00", currency: "EUR", state: "normal", date: "2026-12-03" }, url: `https://example.test/91${i}`, own: [] })),
 ];
 
 test("the sealed products of a set stand above its cards, and a press shows how a price went", async ({ page }) => {
@@ -414,6 +415,8 @@ test("the sealed products of a set stand above its cards, and a press shows how 
   await expect(rows).toHaveCount(3);
   expect(names).toBe(nameOf(code)); // several sets can share a code
   await expect(rows.nth(0)).toContainText("€74.50");
+  await expect(rows.first().locator("small")).toHaveCount(0); // the price is of today
+  await expect(rows.nth(2).locator("small")).toHaveText(/\b3\b/); // 3 December: an old price says so
   await expect(rows.nth(1)).toContainText("No price");
   await expect(rows.nth(1)).not.toContainText("€");
   await page.getByRole("button", { name: "All 5 products" }).click();
@@ -432,7 +435,9 @@ test("the sealed products of a set stand above its cards, and a press shows how 
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await list.getByRole("button", { name: /^Demo Set Booster Box/ }).first().click();
-  await expect(list.getByRole("link", { name: "Your copies" })).toHaveAttribute("href", "/sealed?product=sp-901");
+  await expect(list.getByRole("link", { name: "My English box" })).toHaveAttribute("href", "/sealed?product=sp-901");
+  await expect(list.getByRole("link", { name: "My German box" })).toHaveAttribute("href", "/sealed?product=sp-903");
+  await expect(list.getByRole("link", { name: "Long gone" })).toHaveCount(0);
   await expect(second).toHaveAttribute("aria-expanded", "false");
 });
 

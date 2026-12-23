@@ -228,8 +228,12 @@ class PriceBook:
         check()
         singles = self._listed("cardmarket_singles")
         expansions = market_links.match_expansions(singles, sealed, sets)
-        of_sets = set_products.products_of_sets(sealed, singles, sets, expansions, registry)
-        for row in sealed_rows:
+        if registry:
+            of_sets: Optional[Dict[int, List[str]]] = set_products.products_of_sets(sealed, singles, sets, expansions, registry)
+        else:  # the list of sets could not be read: what was known stays, and "none" is never made of it
+            before = self._link_index()
+            of_sets = None if before["of_set"] is None else {i: row["sets"] for i, row in before["sealed"].items()}
+        for row in sealed_rows if of_sets is not None else ():
             row["sets"] = of_sets.get(row["id"], [])
         check()
         guide = self.series.table("cardmarket", day) if day else {}
@@ -383,7 +387,7 @@ class PriceBook:
                     for ref in row.get("sets") or ():
                         of_set.setdefault(ref, []).append(row)
                 self._links = (stamp, {"cards": cards, "sealed": {p["id"]: p for p in document["sealed"]},
-                                       "of_set": of_set if document.get("schema_version", 0) >= 2 else None})
+                                       "of_set": of_set if document["sealed"] and all("sets" in row for row in document["sealed"]) else None})
             return self._links[1]
 
     def products_of_set(self, ref: str) -> Optional[List[Dict[str, Any]]]:

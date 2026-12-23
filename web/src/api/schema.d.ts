@@ -16328,6 +16328,13 @@ export interface components {
              * @description For `/sealed/products/{id}`
              */
             id: string;
+            /** Name */
+            name: string;
+            /**
+             * Copies
+             * @description Closed ones that are here or ordered
+             */
+            copies: number;
             /**
              * Picture
              * @description File of the own picture, `GET /sealed/products/{id}/image`
@@ -21380,6 +21387,16 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SetOfCode */
+        SetOfCode: {
+            /**
+             * Id
+             * @description For `set_code`
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** SetPhase */
         SetPhase: {
             /**
@@ -21469,8 +21486,11 @@ export interface components {
              * @description Its page at Cardmarket
              */
             url: string;
-            /** @description The same product in the own list of sealed products */
-            own: components["schemas"]["OwnSetProduct"] | null;
+            /**
+             * Own
+             * @description The same product in the own list of sealed products, once per entry there, those with copies first
+             */
+            own: components["schemas"]["OwnSetProduct"][];
         };
         /** SetProductPrice */
         SetProductPrice: {
@@ -21498,6 +21518,13 @@ export interface components {
         };
         /** SetProducts */
         SetProducts: {
+            /** @description The set these products are of. Null: no set has the given name */
+            set: components["schemas"]["SetOfCode"] | null;
+            /**
+             * Same Code
+             * @description Other sets with the same code. Their products are not here: ask with their id
+             */
+            same_code: components["schemas"]["SetOfCode"][];
             /**
              * Ready
              * @description False: the updates have not worked it out yet

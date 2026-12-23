@@ -40,20 +40,23 @@ export function Sealed({ set, showPrices }: { set: CardSet; showPrices: boolean 
       <ul className="list" aria-label="Sealed products">
         {shown.map((one) => {
           const now = data?.find(({ id }) => id === one.id);
+          const own = now?.own ?? [];
+          const pictured = own.find(({ picture }) => picture);
+          const copies = own.filter((mine) => mine.copies > 0);
           const isOpen = open === one.id;
           return (
             <Fragment key={one.id}>
               <Row
-                before={<Thumb picture={now?.own?.picture ? productPhoto(now.own.id, now.own.picture) : undefined} icon={ICONS[one.type]} />}
+                before={<Thumb picture={pictured?.picture ? productPhoto(pictured.id, pictured.picture) : undefined} icon={ICONS[one.type]} />}
                 title={one.name} expanded={isOpen} onOpen={() => setOpen(isOpen ? undefined : one.id)}
-                figure={showPrices && (!data && error ? <span className="price price--none">Not loaded</span> : <Price price={now ? priceOf(now) : data && NO_PRICE} narrow />)}
+                figure={showPrices && (!data && error ? <span className="price price--none">Not loaded</span> : <Price price={now ? priceOf(now) : data && NO_PRICE} narrow day />)}
               />
               {isOpen && (
                 <li className="sets-product">
                   {!data && error && <Note kind="warn" action={<Button small onClick={() => void refetch()}>Try again</Button>}>Its price of today could not be loaded. {messageOf(error)}</Note>}
-                  <ProductChart id={now?.own?.id ?? one.id} name={one.name} label={one.name} />
+                  <ProductChart id={own[0]?.id ?? one.id} name={one.name} label={one.name} />
                   <div className="sets-actions">
-                    {now?.own && <ButtonLink small to={`/sealed?${new URLSearchParams({ product: now.own.id })}`}>Your copies</ButtonLink>}
+                    {copies.map(({ id, name }) => <ButtonLink key={id} small to={`/sealed?${new URLSearchParams({ product: id })}`}>{copies.length === 1 ? "Your copies" : name}</ButtonLink>)}
                     {now && <Away to={now.url}>Cardmarket</Away>}
                   </div>
                 </li>

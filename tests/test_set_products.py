@@ -9,7 +9,9 @@ import pytest
 from src.services import market_links
 from src.services.catalog_sets import SetMatcher
 from src.services.sealed import shop_products
-from src.services.sealed.products import SealedProduct
+from src.services.ledger.model import Valuation
+from src.services.sealed import products as sealed_products
+from src.services.sealed.products import SealedProduct, Stock
 from src.services.set_products import products_of_sets
 from src.services.shown_price import ShownPrices
 from src.services.sources import write_json
@@ -97,7 +99,17 @@ def test_asian_opened_and_mixed_products_are_left_out(name):
     assert matched([("LNTR~lantern-dawn", "Lantern Dawn")], {("Lantern Dawn", "LNTR"): LANTERN}, {1: (name, 1)}, {1: LANTERN}) == {}
 
 
+def test_a_set_that_could_be_several_expansions_gets_none_by_its_cards():
+    sets, cards = [("LNTR~lantern-dawn", "Lantern Dawn")], {("Lantern Dawn", "LNTR"): LANTERN}
+    assert matched(sets, cards, {1: ("Quite Another Box", 1)}, {1: LANTERN}) == {1: ["LNTR~lantern-dawn"]}
+    assert matched(sets, cards, {1: ("Quite Another Box", 1), 2: ("One More Box", 2)}, {1: LANTERN, 2: LANTERN}) == {}
+
+
 PLAIN = "PLN~plain-set"
+
+
+def mine(ref, number, copies=0, **more):
+    return Stock(SealedProduct(id=ref, name=f"Mine {ref}", type="booster_box", external_ids={"cardmarket": number}, **more), sealed=copies)
 
 
 @pytest.fixture
@@ -115,28 +127,31 @@ def shop(world, monkeypatch):  # noqa: F811
 
     service = world.job.catalog()
     service.get_all_sets_info, service.get_set_info, service.set_matcher = all_sets, info, lambda: SetMatcher(sets)
-    own = {}
+    own = []
     monkeypatch.setattr(routes_sets, "ygo_service", service)
     monkeypatch.setattr(updates, "shown_prices", ShownPrices(None, world.book))
-    monkeypatch.setattr(shop_products, "product_service", SimpleNamespace(ledger=SimpleNamespace(records=lambda *_: own)))
+    monkeypatch.setattr(shop_products, "product_service", SimpleNamespace(stock=lambda with_prices: own))
     world.own = own
     world.get = lambda ref, **params: world.api.get(f"/api/v1/db/sets/{ref}/products", params=params)
     return world
 
 
 def test_the_products_of_a_set_over_http(shop):
-    assert shop.get(PLAIN).json() == {"ready": False, "products": []}  # the updates have not run yet
+    before = shop.get(PLAIN).json()
+    assert (before["ready"], before["products"]) == (False, [])  # the updates have not run yet
     run(shop)
-    shop.own["sp-1"] = SealedProduct(id="sp-1", name="My box", type="booster_box", external_ids={"cardmarket": "9001"}, picture="sp-1.jpg")
+    shop.own += [mine("sp-0", "9001"), mine("sp-1", "9001", copies=2, picture="sp-1.jpg"), mine("sp-2", "9001", copies=1)]
     answer = shop.get(PLAIN).json()
     box, case = answer["products"]
     assert answer["ready"] and (box["id"], box["name"], box["type"]) == ("cm-9001", "Plain Set Booster Box", "booster_box")
     assert box["price"] == {"amount": "60.00", "currency": "EUR", "state": box["price"]["state"], "date": "2026-12-30"}
-    assert box["own"] == {"id": "sp-1", "picture": "sp-1.jpg"} and box["url"].endswith("9001")
-    assert (case["type"], case["own"]) == ("case", None)
+    # Every one of them, for example a German and an English box. Those with copies first.
+    assert [(one["id"], one["copies"], one["picture"]) for one in box["own"]] == [("sp-1", 2, "sp-1.jpg"), ("sp-2", 1, None), ("sp-0", 0, None)]
+    assert box["url"].endswith("9001")
+    assert (case["type"], case["own"]) == ("case", [])
     [booster] = shop.get("MIX").json()["products"]  # only somebody's offer
     assert (booster["price"]["amount"], booster["price"]["state"]) == ("5.00", "offer_only")
-    assert shop.get("NONE").json() == {"ready": True, "products": []}
+    assert shop.get("NONE").json() == {"set": {"id": "NONE~nothing", "name": "Nothing"}, "same_code": [], "ready": True, "products": []}
     assert shop.get("XXXX").status_code == 404
 
 
@@ -144,7 +159,13 @@ def test_the_name_tells_the_sets_of_a_code_apart(shop):
     run(shop)
     assert len(shop.get("PLN", name="Plain Set").json()["products"]) == 2
     for code, name in (("PLN", "Plain Set Two"), ("PLN", "Plain"), ("XXXX", "Plain Set")):
-        assert shop.get(code, name=name).json() == {"ready": True, "products": []}
+        answer = shop.get(code, name=name).json()
+        assert answer["ready"] and answer["products"] == []
+        assert answer["set"] == ({"id": "PLN~plain-set-two", "name": name} if name == "Plain Set Two" else None)
+    # Only the code: the answer says which set it is, and which others there are.
+    for asked, taken, others in (("PLN", PLAIN, ["PLN~plain-set-two"]), ("PLN~plain-set-two", "PLN~plain-set-two", [PLAIN]), ("MIX", "MIX~mixed-set", [])):
+        answer = shop.get(asked).json()
+        assert (answer["set"]["id"], [one["id"] for one in answer["same_code"]]) == (taken, others)
 
 
 def test_without_a_price_there_is_none_and_never_zero(shop):
@@ -153,6 +174,44 @@ def test_without_a_price_there_is_none_and_never_zero(shop):
     run(shop)
     [booster] = shop.get(PLAIN).json()["products"]
     assert booster["type"] == "booster_pack" and booster["price"] == {"amount": None, "currency": "EUR", "state": "none", "date": None}
+
+
+def test_a_price_of_the_owner_is_more_than_an_offer_and_less_than_the_market(shop, monkeypatch):
+    """The same product has one price, here and on the page of the own products."""
+    run(shop)
+    asked = []
+
+    def quote(item, day):
+        asked.append(item.key)
+        return Valuation(amount=7770 if item.key == "sp-9" else None, as_of=day, price_date="2026-12-01", confidence="medium")
+
+    monkeypatch.setattr(sealed_products.prices, "price_adapter", SimpleNamespace(quote=quote))
+    shop.own += [mine("sp-1", "9001", copies=1), mine("sp-8", "9003", copies=1), mine("sp-9", "9003")]
+    [booster] = shop.get("MIX").json()["products"]
+    assert booster["price"] == {"amount": "77.70", "currency": "EUR", "state": "medium", "date": "2026-12-01"}
+    assert shop.get(PLAIN).json()["products"][0]["price"]["amount"] == "60.00" and asked == ["sp-8", "sp-9"]
+    shop.own.pop()
+    assert shop.get("MIX").json()["products"][0]["price"]["state"] == "offer_only"  # nothing better is known
+
+
+@pytest.mark.parametrize("broken", ["raises", "is empty"])
+def test_a_list_of_sets_that_cannot_be_read_is_not_a_set_without_products(shop, broken):
+    service = shop.job.catalog()
+    good = service.get_all_sets_info
+
+    async def bad():
+        if broken == "raises":
+            raise OSError("unreadable")
+        return []
+
+    def run_with(sets, day):
+        service.get_all_sets_info, shop.job.signature = sets, lambda: day
+        run(shop)
+        return shop.book.products_of_set(PLAIN)
+
+    assert run_with(bad, "first") is None  # not known yet
+    known = run_with(good, "second")
+    assert len(known) == 2 and run_with(bad, "third") == known
 
 
 def test_another_list_of_sets_is_a_reason_to_work_it_out_again(shop):

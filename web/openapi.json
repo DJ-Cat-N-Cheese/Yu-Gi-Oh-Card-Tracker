@@ -57432,6 +57432,15 @@
             "title": "Id",
             "description": "For `/sealed/products/{id}`"
           },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies",
+            "description": "Closed ones that are here or ordered"
+          },
           "picture": {
             "anyOf": [
               {
@@ -57448,6 +57457,8 @@
         "type": "object",
         "required": [
           "id",
+          "name",
+          "copies",
           "picture"
         ],
         "title": "OwnSetProduct"
@@ -71356,6 +71367,25 @@
         ],
         "title": "SetListEntry"
       },
+      "SetOfCode": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "For `set_code`"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "SetOfCode"
+      },
       "SetPhase": {
         "properties": {
           "action": {
@@ -71559,15 +71589,12 @@
             "description": "Its page at Cardmarket"
           },
           "own": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/OwnSetProduct"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The same product in the own list of sealed products"
+            "items": {
+              "$ref": "#/components/schemas/OwnSetProduct"
+            },
+            "type": "array",
+            "title": "Own",
+            "description": "The same product in the own list of sealed products, once per entry there, those with copies first"
           }
         },
         "type": "object",
@@ -71637,6 +71664,25 @@
       },
       "SetProducts": {
         "properties": {
+          "set": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetOfCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The set these products are of. Null: no set has the given name"
+          },
+          "same_code": {
+            "items": {
+              "$ref": "#/components/schemas/SetOfCode"
+            },
+            "type": "array",
+            "title": "Same Code",
+            "description": "Other sets with the same code. Their products are not here: ask with their id"
+          },
           "ready": {
             "type": "boolean",
             "title": "Ready",
@@ -71652,6 +71698,8 @@
         },
         "type": "object",
         "required": [
+          "set",
+          "same_code",
           "ready",
           "products"
         ],

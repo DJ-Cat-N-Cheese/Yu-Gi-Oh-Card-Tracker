@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 from src.services import market_links
 from src.services.catalog_sets import name_key
 from src.services.market_values import PriceBook
-from src.services.sealed.products import SealedProduct, closed_quote, product_service, type_from_text
+from src.services.sealed.products import Stock, closed_quote, product_service, type_from_text
 from src.services.shown_price import Shown, ShownPrices
 from src.services.sources import SourceStore
 
@@ -121,7 +121,7 @@ class SetProduct:
     type: str
     price: Shown
     url: str
-    own: Optional[SealedProduct] = None
+    own: Tuple[Stock, ...] = ()  # the same product can be there in several languages; those with copies come first
 
 
 def of_set(shown: ShownPrices, set_id: str) -> Optional[List[SetProduct]]:
@@ -131,16 +131,19 @@ def of_set(shown: ShownPrices, set_id: str) -> Optional[List[SetProduct]]:
         return None
     if not rows:
         return []
-    mine = product_service.ledger.records("product", SealedProduct)
-    own = {one.external_ids.get("cardmarket"): one for one in mine.values()}
+    stock = product_service.stock(with_prices=False)
+    mine = {one.product.id: one.product for one in stock}
+    own: Dict[Optional[str], List[Stock]] = {}
+    for one in sorted(stock, key=lambda one: one.sealed + one.expected == 0):
+        own.setdefault(one.product.external_ids.get("cardmarket"), []).append(one)
     table, day, found = shown.table({}), date.today().isoformat(), []
     for row, kind in _in_order(rows):
-        product, price = own.get(str(row["id"])), table.of_sealed(row["id"])
-        if price.cents is None and product:  # a price that was entered by hand, as on the page of the own products
-            said = closed_quote(mine, product.item(), day)
-            if said.amount is not None:
+        same, price = tuple(own.get(str(row["id"]), ())), table.of_sealed(row["id"])
+        if price.cents is None or price.state == "offer_only":  # as on the page of the own products: a price entered by hand is more than an offer
+            said = next((said for said in (closed_quote(mine, one.product.item(), day) for one in same) if said.amount is not None), None)
+            if said:
                 price = Shown(said.amount, {"high": "normal", "medium": "medium"}.get(said.confidence, "low"), date=said.price_date)
-        found.append(SetProduct(f"cm-{row['id']}", row["name"], kind, price, market_links.product_page(row["id"]), product))
+        found.append(SetProduct(f"cm-{row['id']}", row["name"], kind, price, market_links.product_page(row["id"]), same))
     return found
 
 

@@ -289,6 +289,18 @@ class _StubSyncJob:
         return False
 
 
+class _StubDownload:
+    """Loads nothing."""
+
+    async def size(self):
+        return {"pictures": 0, "bytes": 0, "seconds": 0, "free_bytes": 0, "needed_bytes": 0}
+
+    async def start(self):
+        from src.services import offline_pictures
+
+        raise offline_pictures.NotNow("Not in a test")
+
+
 @pytest.fixture
 def keyed(tmp_path, monkeypatch, images, settings_files):
     import main
@@ -300,8 +312,9 @@ def keyed(tmp_path, monkeypatch, images, settings_files):
 
     _seed(env)
     # #621: the image sync routes run against a stub job (no catalog scan, no network).
-    from src.services import image_sync
+    from src.services import image_sync, offline_pictures
 
+    monkeypatch.setattr(offline_pictures, "download", _StubDownload())
     monkeypatch.setattr(image_sync, "sync_job", _StubSyncJob())
     monkeypatch.setattr(image_sync, "IMAGES_DIR", str(tmp_path / "card_images"))
     keys = {scope: service.create_key(f"{scope}-key", scope).key for scope in ("read", "write", "admin")}
@@ -331,6 +344,7 @@ SCAN = "0" * 32
 ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/home", "read"),
     ("GET", "/api/v1/catalog/products", "read"),
+    ("GET", "/api/v1/db/sets/{set_code}/products", "read"),
     ("GET", "/api/v1/collections/main.json/added", "read"),
     ("GET", "/api/v1/add/decks", "read"),
     ("GET", "/api/v1/add/decks/cards", "read"),
@@ -440,6 +454,8 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/images/sync", "admin"),
     ("POST", "/api/v1/images/sync", "admin"),
     ("POST", "/api/v1/images/sync/cancel", "admin"),
+    ("GET", "/api/v1/images/offline", "admin"),
+    ("POST", "/api/v1/images/offline", "admin"),  # stopped with /jobs/{job_id}/cancel
     ("GET", "/api/v1/app/manifest", "read"),
     ("GET", "/api/v1/live/poll?after=0&server_id=another&topics=jobs", "read"),
     ("GET", "/api/v1/app/catalog/V/cards", "read"),

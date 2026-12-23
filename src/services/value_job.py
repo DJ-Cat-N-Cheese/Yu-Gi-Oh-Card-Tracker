@@ -76,7 +76,7 @@ class ValueJob:
     async def _sets(self) -> List[Dict[str, Any]]:
         try:
             return await self.catalog().get_all_sets_info()
-        except Exception as exc:  # the values do not need them; once they are there, all is calculated again
+        except Exception as exc:  # the values do not need them, and what is known of the products stays
             logger.warning("The list of sets cannot be read: %s", exc)
             return []
 
