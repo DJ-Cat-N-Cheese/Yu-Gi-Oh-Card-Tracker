@@ -7,7 +7,7 @@ import pytest
 
 cv2 = pytest.importorskip("cv2")
 
-from src.services.scanner.core.follow import GUIDE, Patch, PlacementFollower, SharpestPicture, printed, sharpness
+from src.services.scanner.core.follow import GUIDE, Patch, PlacementFollower, SharpestPicture, even, printed, sharpness
 
 
 def drawn(seed):
@@ -54,7 +54,7 @@ def test_each_card_starts_one_placement_with_a_shaking_camera(strength):
     assert starts == [1] * 5 and follower.placement == 5
 
 
-def test_a_card_held_for_long_in_changing_light_is_one_placement():
+def test_a_card_held_for_long_while_the_exposure_changes_is_one_placement():
     follower, big = PlacementFollower(), drawn(7)
     for number, (dx, dy, angle, size) in enumerate(tremor(3, 90)):
         follower.add(seen(big, dx + number * .05, dy, angle, 1 + size, gain=1 - .3 * np.sin(number / 9)))
@@ -77,15 +77,15 @@ def test_an_empty_table_starts_nothing():
 
 def test_the_content_is_found_after_shift_turn_and_size():
     big = drawn(9)
-    patch = Patch(seen(big), GUIDE)
-    found, _ = patch.find(seen(big, 6, -4, 5, 1.05))
+    patch = Patch(even(seen(big)), GUIDE)
+    found, _ = patch.find(even(seen(big, 6, -4, 5, 1.05)))
     centre = np.array([67.5, 93.])
     turn = np.deg2rad(-5)
     expected = ((GUIDE - centre) @ np.array([[np.cos(turn), np.sin(turn)], [-np.sin(turn), np.cos(turn)]]) * 1.05
                 + centre + [6, -4])
     assert found.match > .95 and found.hidden < .1
     assert np.abs(found.outline - expected).max() < 1.5
-    assert patch.find(seen(drawn(10)))[0].match < PlacementFollower.GONE
+    assert patch.find(even(seen(drawn(10))))[0].match < PlacementFollower.GONE
 
 
 def test_a_hand_resting_on_the_card_starts_a_placement_too():
@@ -170,21 +170,28 @@ def test_the_picture_sharpest_at_the_code_is_sent_first():
     assert chooser.take(5.) is soft_rest and chooser.take(9.) is soft_code and chooser.take(20.) is None
 
 
-def laid_over(card, dx=0, dy=0, hand=0, light=0, x2=None, y2=0, squeeze=1.):
-    """The picture of ``follow.test.ts``: a striped card, a hand from below, and maybe the same card over it, tilted."""
+def laid_over(card, dx=0, dy=0, hand=0, light=0, x2=None, y2=0, squeeze=1., gain=1., spot=None, shadow=None, other=None):
+    """The picture of ``follow.test.ts``: a striped card, a hand from below, and maybe the same card over it, tilted, or
+    an ``other`` one. ``spot``: where a lamp mirrors, ``shadow``: how far one reaches from the left."""
     y, x = np.mgrid[0:240, 0:135].astype(float)
 
-    def put(cells, left, top, wide):
+    def put(cells, left, top, wide, card=card):
         u, v = (x - 67.5 - left) / wide, y - 93 - top
+        print_there = np.sin(np.floor((u + 200) / 2) * 12.9898 + np.floor((v + 200) / 2) * 78.233 + card * 37.7) * 43758.5453
         face = (120 + 45 * np.sin(u * (.11 + .05 * card) + card) * np.cos(v * (.07 + .03 * card))
-                + 25 * np.sin((u + v) / (4 + card)) + 14 * ((np.floor((u + 200) / 2) + np.floor((v + 200) / 2)) % 2))
+                + 25 * np.sin((u + v) / (4 + card)) + 40 * (print_there - np.floor(print_there)))
         return np.where((np.abs(u) < 51) & (np.abs(v) < 75), face, cells)
     cells = put(90 + 8 * np.sin(x / 9) + 6 * np.cos(y / 7), dx, dy, 1.)
     if x2 is not None:
-        cells = put(cells, x2, y2, squeeze)
+        cells = put(cells, x2, y2, squeeze, other or card)
     if hand:
         cells = np.where(y > 168 - hand, 200 + 3 * np.sin(x / 5), cells)
-    return np.floor(cells + light + .5)
+    cells = cells * gain + light
+    if shadow is not None:
+        cells = np.where(x < shadow, cells * .4, cells)
+    if spot is not None:
+        cells = cells + 230 * np.exp(-((x - spot) ** 2 + (y - 93) ** 2) / 800)
+    return np.floor(np.clip(cells, 0, 255) + .5)
 
 
 MOVES = json.loads((Path(__file__).parent.parent / "web/src/areas/scan/follow.cases.json").read_text())["moves"]

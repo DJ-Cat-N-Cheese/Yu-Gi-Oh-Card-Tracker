@@ -32,22 +32,29 @@ test("sees the same as the reference of the scanner core", () => {
   });
 });
 
-/** The same with fine print, and maybe the same card once more over it, tilted: `x2`, `y2`, `squeeze`. */
-function laidOver([kind = 1, dx = 0, dy = 0, hand = 0, light = 0, x2, y2 = 0, squeeze = 1]: number[]): Float64Array {
+/**
+ * The same with fine print, and maybe the same card once more over it, tilted (`x2`, `y2`, `squeeze`), or an `other` one.
+ * `spot`: where a lamp mirrors, `shadow`: how far one reaches from the left.
+ */
+function laidOver([kind, dx, dy, hand, light, x2, y2, squeeze, gain, spot, shadow, other]: (number | null)[]): Float64Array {
   return Float64Array.from({ length: WIDTH * HEIGHT }, (_, at) => {
     const x = at % WIDTH;
     const y = Math.floor(at / WIDTH);
-    const put = (below: number, left: number, top: number, wide: number) => {
+    const put = (below: number, left: number, top: number, wide: number, card: number) => {
       const u = (x - 67.5 - left) / wide;
       const v = y - 93 - top;
       if (Math.abs(u) >= 51 || Math.abs(v) >= 75) return below;
-      return 120 + 45 * Math.sin(u * (0.11 + 0.05 * kind) + kind) * Math.cos(v * (0.07 + 0.03 * kind)) + 25 * Math.sin((u + v) / (4 + kind))
-        + 14 * ((Math.floor((u + 200) / 2) + Math.floor((v + 200) / 2)) % 2);
+      const print = Math.sin(Math.floor((u + 200) / 2) * 12.9898 + Math.floor((v + 200) / 2) * 78.233 + card * 37.7) * 43758.5453;
+      return 120 + 45 * Math.sin(u * (0.11 + 0.05 * card) + card) * Math.cos(v * (0.07 + 0.03 * card)) + 25 * Math.sin((u + v) / (4 + card))
+        + 40 * (print - Math.floor(print));
     };
-    let value = put(90 + 8 * Math.sin(x / 9) + 6 * Math.cos(y / 7), dx, dy, 1);
-    if (x2 !== undefined) value = put(value, x2, y2, squeeze);
+    let value = put(90 + 8 * Math.sin(x / 9) + 6 * Math.cos(y / 7), dx ?? 0, dy ?? 0, 1, kind!);
+    if (typeof x2 === "number") value = put(value, x2, y2 ?? 0, squeeze ?? 1, other ?? kind!);
     if (hand && y > 168 - hand) value = 200 + 3 * Math.sin(x / 5);
-    return Math.floor(value + light + 0.5);
+    value = value * (gain ?? 1) + (light ?? 0);
+    if (typeof shadow === "number" && x < shadow) value *= 0.4;
+    if (typeof spot === "number") value += 230 * Math.exp(-((x - spot) ** 2 + (y - 93) ** 2) / 800);
+    return Math.floor(Math.min(255, Math.max(0, value)) + 0.5);
   });
 }
 

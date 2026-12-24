@@ -4,6 +4,9 @@
  *
  * The page remembers what the card area looked like and finds that content again in every picture. It is still there
  * (same card, wherever the camera points), part of it is hidden (a hand), or it is gone (another card).
+ *
+ * A lamp in the hand, its reflection, a shadow or the exposure of the camera change how bright a place is, not what is
+ * printed there. So content is compared after every place was set against its own surroundings (`even`).
  */
 export const WIDTH = 135;
 export const HEIGHT = 240;
@@ -28,7 +31,7 @@ function median(values: Float64Array): number {
   return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
 }
 
-/** 3 x 3 mean: a slightly blurred picture still matches a sharp one. */
+/** 3 x 3 mean. */
 function soften(gray: ArrayLike<number>): Float64Array {
   const soft = new Float64Array(WIDTH * HEIGHT);
   for (let y = 0; y < HEIGHT; y++) {
@@ -42,6 +45,39 @@ function soften(gray: ArrayLike<number>): Float64Array {
     }
   }
   return soft;
+}
+
+const AROUND = 10; // cells to each side
+/** The mean of the cells around each one. Beyond the edge the last cell goes on. */
+function around(cells: Float64Array): Float64Array {
+  const rows = new Float64Array(cells.length);
+  const means = new Float64Array(cells.length);
+  const run = (from: Float64Array, to: Float64Array, start: number, count: number, apart: number) => {
+    const at = (place: number) => from[start + clip(place, 0, count - 1) * apart]!;
+    let sum = 0;
+    for (let i = -AROUND; i <= AROUND; i++) sum += at(i);
+    for (let i = 0; i < count; i++) {
+      to[start + i * apart] = sum / (2 * AROUND + 1);
+      sum += at(i + AROUND + 1) - at(i - AROUND);
+    }
+  };
+  for (let y = 0; y < HEIGHT; y++) run(cells, rows, y * WIDTH, WIDTH, 1);
+  for (let x = 0; x < WIDTH; x++) run(rows, means, x, HEIGHT, WIDTH);
+  return means;
+}
+
+/**
+ * What light does not change: each cell against its surroundings, in units of what varies there. A little blurred
+ * before, so that a blurred picture still matches a sharp one, and one that was turned is found.
+ */
+export function even(gray: ArrayLike<number>): Float64Array {
+  const soft = soften(soften(gray));
+  const middle = around(soft);
+  const squares = around(soft.map((value) => value * value));
+  return soft.map((value, at) => {
+    const mid = middle[at]!;
+    return (40 * (value - mid)) / (Math.sqrt(Math.max(0, squares[at]! - mid * mid)) + 3 + 0.05 * mid); // noise of an even place stays small
+  });
 }
 
 function sample(soft: Float64Array, atX: number, atY: number): number {
@@ -103,7 +139,7 @@ interface Found {
   pose: Pose;
 }
 
-/** The content of one outline, found again after shift, turn and change of size. */
+/** The content of one outline, found again after shift, turn and change of size. All pictures as `even` gives them. */
 class Patch {
   readonly contrast: number;
   readonly outline: Outline;
@@ -116,13 +152,12 @@ class Patch {
   /** Every third cell, for the coarse search. */
   private readonly fewValues: Float64Array;
 
-  constructor(gray: ArrayLike<number>, outline: Outline) {
+  constructor(picture: Float64Array, outline: Outline) {
     this.outline = outline;
     const [a, b, c, d] = outline;
     const cx = (a[0] + b[0] + c[0] + d[0]) / 4;
     const cy = (a[1] + b[1] + c[1] + d[1]) / 4;
     this.centre = [cx, cy];
-    const soft = soften(gray);
     this.slope = Array.from({ length: 6 }, () => new Float64Array(CELLS));
     for (let row = 0, cell = 0; row < GRID_H; row++) {
       // A little inside the border, so that a loose outline does not remember the table.
@@ -131,11 +166,11 @@ class Patch {
         const u = 0.06 + (0.88 * column) / (GRID_W - 1);
         const x = (a[0] + u * (b[0] - a[0])) * (1 - v) + (d[0] + u * (c[0] - d[0])) * v - cx;
         const y = (a[1] + u * (b[1] - a[1])) * (1 - v) + (d[1] + u * (c[1] - d[1])) * v - cy;
-        const gx = (sample(soft, x + cx + 1, y + cy) - sample(soft, x + cx - 1, y + cy)) / 2;
-        const gy = (sample(soft, x + cx, y + cy + 1) - sample(soft, x + cx, y + cy - 1)) / 2;
+        const gx = (sample(picture, x + cx + 1, y + cy) - sample(picture, x + cx - 1, y + cy)) / 2;
+        const gy = (sample(picture, x + cx, y + cy + 1) - sample(picture, x + cx, y + cy - 1)) / 2;
         this.x[cell] = x;
         this.y[cell] = y;
-        this.values[cell] = sample(soft, x + cx, y + cy);
+        this.values[cell] = sample(picture, x + cx, y + cy);
         [gx, gy, gx * x + gy * y, gy * x - gx * y, 1].forEach((value, kind) => (this.slope[kind]![cell] = value));
       }
     }
@@ -145,22 +180,21 @@ class Patch {
     this.fewValues = this.values.filter((_, cell) => cell % 3 === 0);
   }
 
-  find(gray: ArrayLike<number>, start: Pose = START, reach = 12): Found {
-    const soft = soften(gray);
+  find(picture: Float64Array, start: Pose = START, reach = 12): Found {
     let best = -2;
     let pose = start;
     const few = new Float64Array(this.fewValues.length);
     for (let sx = -reach; sx <= reach; sx += 3) {
       for (let sy = -reach; sy <= reach; sy += 3) {
         const tried: Pose = [start[0] + sx, start[1] + sy, start[2], start[3]];
-        for (let i = 0; i < few.length; i++) few[i] = this.read(soft, tried, i * 3);
+        for (let i = 0; i < few.length; i++) few[i] = this.read(picture, tried, i * 3);
         const match = alike(few, this.fewValues);
         if (match > best) [best, pose] = [match, tried];
       }
     }
     const there = new Float64Array(CELLS);
     const look = (at: Pose) => {
-      for (let cell = 0; cell < CELLS; cell++) there[cell] = this.read(soft, at, cell);
+      for (let cell = 0; cell < CELLS; cell++) there[cell] = this.read(picture, at, cell);
     };
     // Least squares; cells that fit badly (hand, reflection) lose their say.
     for (let round = 0; round < 8; round++) {
@@ -185,10 +219,10 @@ class Patch {
   }
 
   /** From its last place; after a jerk of the hand further around. */
-  follow(gray: ArrayLike<number>, last: Pose): Found {
-    const found = this.find(gray, last);
+  follow(picture: Float64Array, last: Pose): Found {
+    const found = this.find(picture, last);
     if (found.match >= GONE) return found;
-    const again = this.find(gray, START, 24);
+    const again = this.find(picture, START, 24);
     return again.match > found.match ? again : found;
   }
 
@@ -216,10 +250,10 @@ class Patch {
     return [corner(a), corner(b), corner(c), corner(d)];
   }
 
-  private read(soft: Float64Array, [dx, dy, size, turn]: Pose, cell: number): number {
+  private read(picture: Float64Array, [dx, dy, size, turn]: Pose, cell: number): number {
     const x = this.x[cell]!;
     const y = this.y[cell]!;
-    return sample(soft, this.centre[0] + dx + size * x - turn * y, this.centre[1] + dy + size * y + turn * x);
+    return sample(picture, this.centre[0] + dx + size * x - turn * y, this.centre[1] + dy + size * y + turn * x);
   }
 
   /** Brightness and contrast of the part that fits: from the better half of the cells. */
@@ -300,10 +334,11 @@ export function printed(gray: ArrayLike<number>): number {
   return full / tiles;
 }
 
-/** Share of the guide that is printed and shows nothing of the pictures `known`, not even a little beside it. */
-export function foreign(gray: ArrayLike<number>, ...known: ArrayLike<number>[]): number {
-  const here = soften(gray);
-  const others = known.map(soften);
+/**
+ * Share of the guide that is printed and shows nothing of the pictures `known`, not even a little beside it. `picture`
+ * is `even(gray)`, and the known ones are given like that.
+ */
+export function foreign(gray: ArrayLike<number>, picture: Float64Array, ...known: Float64Array[]): number {
   const beside = [-2, 0, 2];
   let tiles = 0;
   let full = 0;
@@ -311,8 +346,8 @@ export function foreign(gray: ArrayLike<number>, ...known: ArrayLike<number>[]):
     for (let x = LEFT; x + TILE <= RIGHT; x += TILE) {
       tiles++;
       if (!hasPrint(gray, x + 1, y + 1)) continue;
-      const tile = tileOf(here, x, y);
-      if (!others.some((other) => beside.some((dy) => beside.some((dx) => alike(tile, tileOf(other, x + dx, y + dy)) >= ALIKE)))) full++;
+      const tile = tileOf(picture, x, y);
+      if (!known.some((other) => beside.some((dy) => beside.some((dx) => alike(tile, tileOf(other, x + dx, y + dy)) >= ALIKE)))) full++;
     }
   }
   return full / tiles;
@@ -330,68 +365,82 @@ const A_HAND = 0.1; // strange print: with less, nobody laid a card down
 // alike, so with one few pictures show neither. Fitted on five recordings; a sixth, not used for it, was the only
 // independent check.
 const A_CARD = { none: 0.5, one: 0.25, more: 0.2 };
+const STAYED = 2; // cells: not moved before it was out of sight
+const SMOOTH = 0.15; // printed share of the guide: with less, a hand covers everything
 const LONGEST = 45; // pictures
 
 /**
  * What happened between two pictures at rest: was the card only moved, or one more laid on it, also if it is the same?
  *
  * The card before is followed forwards and the one that lies there now backwards. A hand that pushes a card leaves most
- * of it in view, so at every moment one of the two is seen. A card that is laid down hides the one below, and is itself
- * still tilted, blurred and far away then: for some pictures neither is seen, but print that lies in no picture at rest.
- * Without such print a hand covered everything, and what it did there nobody knows.
+ * of it in view, so at every moment one of the two is seen. A card that is laid down hides the one below, which does not
+ * move, and is itself still tilted, blurred and far away then: for some pictures neither is seen, but print that lies in
+ * no picture at rest. If a hand covered everything for a moment, nobody knows what it did there. A card that was lifted
+ * or pushed away before it was out of sight may be the one that lies there now, and so may one that lies exactly where it lay.
  */
 class Movement {
   readonly card: Patch;
-  private readonly rest: ArrayLike<number>;
+  private readonly rest: Float64Array;
   private pose = START;
-  private pictures: { gray: ArrayLike<number>; match: number }[] = [];
+  private pictures: { gray: ArrayLike<number>; picture: Float64Array; match: number }[] = [];
   /** A picture in which it was not seen is gone from the memory. */
   private lost = false;
+  /** Out of sight once; and before that no longer where it lay. */
+  private gone = false;
+  private moved = false;
 
-  constructor(card: Patch, rest: ArrayLike<number>) {
+  constructor(card: Patch, rest: Float64Array) {
     this.card = card;
     this.rest = rest;
   }
 
-  /** `match`: of the card, if it was looked for already. */
-  add(gray: ArrayLike<number>, match?: number): void {
-    let now = match;
-    if (now === undefined) {
-      const found = this.card.follow(gray, this.pose);
-      if (found.match >= GONE) this.pose = found.pose;
-      now = found.match;
-    }
-    this.pictures.push({ gray, match: now });
+  /** `known`: the card in this picture, if it was looked for already. */
+  add(gray: ArrayLike<number>, picture: Float64Array, known?: Found): void {
+    const found = known ?? this.card.follow(picture, this.pose);
+    if (!known && found.match >= GONE) this.pose = found.pose;
+    this.gone ||= found.match < GONE;
+    this.moved ||= !this.gone && found.match >= SEEN && this.shift(found) > STAYED;
+    this.pictures.push({ gray, picture, match: found.match });
     if (this.pictures.length > LONGEST) this.lost ||= this.pictures.shift()!.match < SEEN;
   }
 
+  private shift({ outline }: Found): number {
+    return Math.max(...outline.map(([x, y], at) => Math.max(Math.abs(x - this.card.outline[at]![0]), Math.abs(y - this.card.outline[at]![1]))));
+  }
+
   was(now: Patch): Step["began"] {
-    const last = this.pictures.at(-1)!.gray;
+    const last = this.pictures.at(-1)!.picture;
     const first = this.pictures.findIndex(({ match }) => match < CLEAR);
     let pose = START;
     let unseen = 0;
     let over = 0;
     let strange = 0;
+    let smooth = false;
     let together = first < 0; // one picture in which both are seen
-    for (const { gray, match } of first < 0 ? [] : this.pictures.slice(first).toReversed()) {
-      const found = now.follow(gray, pose);
+    for (const { gray, picture, match } of first < 0 ? [] : this.pictures.slice(first).toReversed()) {
+      const found = now.follow(picture, pose);
       if (found.match >= GONE) pose = found.pose;
       const best = Math.max(match, found.match);
       together ||= Math.min(match, found.match) >= GONE;
       if (best >= CLEAR) continue;
-      const print = foreign(gray, this.rest, last);
+      const print = foreign(gray, picture, this.rest, last);
       strange = Math.max(strange, print);
       if (best >= SEEN) continue;
       unseen++;
       over = Math.max(over, print);
+      smooth ||= printed(gray) < SMOOTH;
     }
-    if (strange >= (unseen > 0 ? A_CARD.one : A_CARD.none) || (unseen > 1 && over >= A_CARD.more)) return this.lost ? undefined : "laid";
-    if (this.lost || strange >= A_HAND) return undefined; // nobody knows: the person is asked
+    const found = this.card.find(last, START, 24);
+    const shift = this.shift(found);
+    if (strange >= (unseen > 0 ? A_CARD.one : A_CARD.none) || (unseen > 1 && over >= A_CARD.more)) {
+      const isInPlace = found.match >= CLEAR && shift <= NEAR.shift;
+      return this.lost || this.moved || smooth || isInPlace ? undefined : "laid";
+    }
+    if (!this.gone) return "moved"; // followed all the way
+    if (this.lost || strange >= A_HAND) return undefined; // nobody knows
     // No picture shows how one became the other: then it may be another card.
     if (unseen === 0) return together || now.find(this.rest, START, 24).match >= GONE ? "moved" : undefined;
-    const { outline, match } = this.card.find(last, START, 24);
-    const shift = Math.max(...outline.map(([x, y], at) => Math.max(Math.abs(x - this.card.outline[at]![0]), Math.abs(y - this.card.outline[at]![1]))));
-    return match >= NEAR.match && shift <= NEAR.shift ? "moved" : undefined;
+    return found.match >= NEAR.match && shift <= NEAR.shift ? "moved" : undefined;
   }
 }
 const AT_REST = 8; // pictures in which nothing moved
@@ -409,20 +458,21 @@ export class PlacementFollower {
   private movement: Movement | undefined;
 
   add(gray: ArrayLike<number>): Step {
+    const picture = even(gray);
     let steady = false;
     if (this.before) {
       const { outline: old } = this.before;
-      const { outline: now, match, hidden } = this.before.find(gray, START, 9);
+      const { outline: now, match, hidden } = this.before.find(picture, START, 9);
       const height = Math.hypot(now[3][0] - now[0][0], now[3][1] - now[0][1]);
       const shift = Math.max(...now.map((corner, i) => Math.hypot(corner[0] - old[i]![0], corner[1] - old[i]![1]))) / Math.max(1, height);
       steady = match >= SAME && hidden < 0.12 && shift < CALM;
     }
     this.calm = steady ? this.calm + 1 : 0;
-    this.before = new Patch(gray, GUIDE);
+    this.before = new Patch(picture, GUIDE);
 
     let outline = GUIDE;
     if (this.card) {
-      const found = this.card.follow(gray, this.pose);
+      const found = this.card.follow(picture, this.pose);
       if (found.match >= GONE) {
         this.pose = found.pose;
         outline = found.outline;
@@ -431,16 +481,16 @@ export class PlacementFollower {
         this.covered = 1;
       }
       this.changed ||= this.covered >= COVERED;
-      this.movement?.add(gray, this.movement.card === this.card ? found.match : undefined);
+      this.movement?.add(gray, picture, this.movement.card === this.card ? found : undefined);
     }
     const isNew = this.changed && this.calm >= 2 && this.before.contrast >= CONTRAST;
     const { covered } = this;
     let began: Step["began"];
     if (isNew && printed(gray) >= CARD_FROM) { // a hand that lies still is no card
       began = this.movement?.was(this.before);
-      this.movement = new Movement(this.before, gray);
+      this.movement = new Movement(this.before, picture);
     } else if (this.movement && !this.changed && this.calm >= AT_REST) {
-      this.movement = new Movement(this.before, gray); // better than the first picture, where the hand was still there
+      this.movement = new Movement(this.before, picture); // better than the first picture, where the hand was still there
     }
     if (isNew) {
       this.placement++;
