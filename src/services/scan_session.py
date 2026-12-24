@@ -1190,7 +1190,7 @@ class ScanSession:
             before_write()
             named = SessionState.model_validate(document)
             draft.touched = True
-            for name in ("settings", "undo", "captures", "results", "last_seen", "new_printings"):
+            for name in ("settings", "undo", "captures", "results", "hidden", "last_seen", "new_printings"):
                 setattr(draft.state, name, getattr(named, name))
             for item in list(draft.state.items.values()):
                 now = named.items[item.id]

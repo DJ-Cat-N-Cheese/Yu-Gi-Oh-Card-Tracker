@@ -962,6 +962,24 @@ def test_scanned_cards_that_wait_follow_a_corrected_printing(shop, monkeypatch, 
     assert (scanner.items()[0].condition, scanner.items()[0].variant_id) == ("Near Mint", OLD)
 
 
+@pytest.mark.parametrize("session", ["open", "only its file"])
+def test_a_card_that_was_seen_again_stays_one_line_when_its_printing_is_corrected(shop, monkeypatch, session):
+    """What was read the second time follows too, or the two would seem to be two cards."""
+    scanner = Scanner(shop.data)
+    monkeypatch.setattr(persistence, "locks_before_moving", [lambda: scanner.session.lock])
+    read = dict(state="ready", card_id=1, name="First Dragon", set_code=WRONG[0], rarity=WRONG[1], variant_id=OLD, certain=("printing", "rarity"))
+    with scanner.session.change("Scanned") as draft:
+        again = draft.add("again", **read)
+        draft.see_again(draft.add("one", **read), again)
+    if session != "open":
+        scanner.start()
+    for step, names in ((fix, (*REAL, generate_variant_id(1, *REAL, 1))), (undo, (*WRONG, OLD))):
+        step(shop)
+        (line,), hidden = scanner.items(), scanner.session.state.hidden["again"]
+        assert (line.id, line.state, line.seen_again) == ("one", "ready", ("again",))
+        assert {(one.set_code, one.rarity, one.variant_id) for one in (line, hidden)} == {names}
+
+
 @pytest.mark.parametrize("step", ["correct", "undo"])
 def test_a_rename_during_a_catalog_repair(shop, monkeypatch, step):
     """The repair holds the collection when the waiting scans follow it, so it has to have the scan session before."""
