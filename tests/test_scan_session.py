@@ -252,7 +252,7 @@ def test_the_catalog_is_known_right_after_a_start_and_while_it_is_updated(monkey
 def test_a_card_goes_where_the_page_said_when_its_picture_was_taken(scanner):
     """Also if it is read, or arrives, after the next place was chosen (G2-S-01)."""
     scanner.session.update_settings({"defaults": {"storage": "Old", "condition": "Good"}, "auto_slot": {"enabled": True}})
-    scanner.engine.answers += [shows(seen("a")), shows(seen("b")), shows(seen("c")), shows(seen("d"))]
+    scanner.engine.answers += [shows(seen("a")), shows(seen("b", card_id=2)), shows(seen("c")), shows(seen("d", card_id=2))]
     scanner.send(placement="1")
     scanner.session.update_settings({"defaults": {"storage": "New", "condition": "Mint"}})
     scanner.send(placement="2", place={"condition": "Good", "storage": "Old"})  # sent late
@@ -339,10 +339,11 @@ def test_without_new_pictures_an_unclear_card_becomes_a_question(scanner, monkey
     assert scanner.items()[0].state == "needs_review"
 
 
-def test_a_possible_repeat_is_asked_about(scanner):
+def test_a_possible_repeat_is_asked_about_if_it_was_seen_being_laid_down(scanner):
     scanner.scan(shows(seen("a")))
-    scanner.scan(shows(seen("b", reason="same_card", repeats="a")))
-    second = scanner.items()[1]
+    scanner.scan(shows(seen("c", card_id=2)))
+    scanner.scan(shows(seen("b", reason="same_card", repeats="a")), began="laid")
+    second = scanner.items()[2]
     assert (second.state, second.question, second.copy_of, second.open_parts) == ("needs_review", "possible_copy", "a", [])
 
 
@@ -384,7 +385,7 @@ def test_a_failed_picture_is_read_again_later_and_then_waits_for_a_person(scanne
     (unread,) = scanner.session.state.captures.values()
     assert (unread.state, unread.problem, scanner.session.counts()["unread_pictures"]) == ("unread", "timeout", 1)
     scanner.start()
-    scanner.engine.answers = [shows(seen("c"))]
+    scanner.engine.answers = [shows(seen("c", card_id=2))]
     scanner.session.try_again(unread.id)
     scanner.work()
     assert [i.id for i in scanner.items()] == ["b", "c"]
@@ -712,7 +713,7 @@ def test_each_device_is_offered_what_it_did_itself(scanner):
     scanner.scan(shows(seen("a")))
     acting_device.set("desk")
     session.edit(["a"], {"condition": "Good"})
-    scanner.scan(shows(seen("b")))
+    scanner.scan(shows(seen("b", card_id=2)))
     assert [s["summary"].split()[0] for s in session.undo_list(device="desk")] == ["Changed"]
     assert [(s["summary"].split()[0], s["possible"]) for s in session.undo_list(device="phone")] == [("Scanned", True), ("Scanned", False)]
     assert session.undo_list(device="tablet") == [] and len(session.undo_list()) == 3
@@ -723,7 +724,7 @@ def test_what_was_only_said_for_all_can_be_told_from_what_was_read(scanner):
     session = scanner.session
     scanner.scan(shows(seen("a", card_id=2, **UNREAD)))
     session.update_settings({"same_for_all": {"first_edition": False}})
-    scanner.scan(shows(seen("b", card_id=2, **UNREAD)))
+    scanner.scan(shows(seen("b", card_id=1, **UNREAD)))
     scanner.scan(shows(seen("c", card_id=2, first_edition=value(False))))
     assert [item.for_all for item in scanner.items()] == [("edition",), ("edition",), ()]
     session.edit(["a"], {"first_edition": True})
@@ -757,8 +758,8 @@ def test_clearing_can_be_undone_however_many_cards_follow(scanner, monkeypatch):
 def test_a_forgotten_step_leaves_none_behind_that_can_never_be_undone(scanner, monkeypatch):
     monkeypatch.setattr(module, "KEPT_UNDO", 3)
     session = scanner.session
-    for name in "ab":
-        scanner.scan(shows(seen(name)))
+    for number, name in enumerate("ab", 1):
+        scanner.scan(shows(seen(name, card_id=number)))
     for item, condition in (("a", "Good"), ("b", "Good"), ("b", "Poor"), ("b", "Played")):
         session.edit([item], {"condition": condition})
     # "Changed a" is forgotten; "Scanned a" could only be undone after it. The first change of b is still there.

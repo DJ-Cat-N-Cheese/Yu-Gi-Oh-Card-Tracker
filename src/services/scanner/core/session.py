@@ -1080,7 +1080,8 @@ class ScanSession:
             return (table if tapped else self._start(meta, forced=self._capture(meta))), None
         if table is None:
             late = self._find(meta)             # a picture from before the card was to be taken again
-            return late if late is not None and late.away else self._start(meta), None
+            other = late is not None and None is not card is not late.card is not None and self._is_clear(seen.where, seen)
+            return late if late is not None and late.away and not other else self._start(meta), None
         # Another name and its artwork in the picture weigh more than what the device saw of the movement.
         another = card is not None and card is not table.card is not None and seen.where is not None
         if meta.began == "moved" and not another and not self._same_placement(table, meta) and self._find(meta) is None:
@@ -1112,8 +1113,11 @@ class ScanSession:
     def _are_two(self, table, seen) -> bool:
         """Both artworks were clearly seen in the frame. Whatever the device says, for example because it used the name of a
         placement twice, no misread name explains that."""
-        return all(where is not None and where.inliers >= self.MANY_POINTS and where.in_front(seen.gray.shape) >= self.IN_FRONT
-                   for where in (table.where, seen.where))
+        known_before = table.closed and table.where is None     # from before a restart
+        return self._is_clear(seen.where, seen) and (known_before or self._is_clear(table.where, seen))
+
+    def _is_clear(self, where, seen) -> bool:
+        return where is not None and where.inliers >= self.MANY_POINTS and where.in_front(seen.gray.shape) >= self.IN_FRONT
 
     def _put_down(self, seen, meta) -> _Placed:
         """The device saw something change. Is it still the card on the table, or a new one?"""

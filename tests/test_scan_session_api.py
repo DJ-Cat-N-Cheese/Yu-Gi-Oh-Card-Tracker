@@ -144,7 +144,7 @@ def test_the_text_reader_is_chosen_only_where_the_scanner_offers_it(app):
 
     engine.set_reader = gone
     app.client.patch(f"{API}/scan/session", json={"reader": "accurate"})
-    app.scanner.scan(shows(seen("still-read")))
+    app.scanner.scan(shows(seen("still-read", card_id=2)))
     assert chosen[-2:] == ["accurate", None] and app.scanner.session.item("still-read")
     assert app.client.patch(f"{API}/scan/session", json={"reader": "other"}).status_code == 422
 

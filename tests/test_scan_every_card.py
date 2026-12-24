@@ -103,8 +103,8 @@ def test_a_name_that_comes_later_is_a_suggestion_in_its_own_line_and_never_again
 
 @pytest.mark.parametrize("by", ["person", "scanner"])
 @pytest.mark.parametrize("named", ["before", "after"])
-def test_of_two_lines_of_one_card_the_one_read_well_counts_and_the_other_asks(scanner, named, by):
-    """As recorded: the first picture is unreadable, the second look names it, and half a second later the same card is read well."""
+def test_of_two_lines_of_one_card_the_one_read_well_counts(scanner, named, by):
+    """As recorded: the first picture is unreadable, the second look names it, and then the same card is read well."""
     scanner.scan(nothing(), placement="1", card=True, began="laid", at=30.48)
     first = in_order(scanner)[0].id
 
@@ -113,7 +113,7 @@ def test_of_two_lines_of_one_card_the_one_read_well_counts_and_the_other_asks(sc
         scanner.work()
     if named == "before":
         name()
-    scanner.scan(reads(1), placement="2", card=True, began=None, at=30.95)
+    scanner.scan(reads(1), placement="2", card=True, began=None, at=32.95)
     if named == "after":
         name()
     assert lines(scanner) == [("Test Dragon", "needs_review"), ("Test Dragon", "ready")]
@@ -123,6 +123,9 @@ def test_of_two_lines_of_one_card_the_one_read_well_counts_and_the_other_asks(sc
     else:
         scanner.session.core.on_item(scan_core._card(seen(first, card_id=1, name="Test Dragon")))
         scanner.work()
+        (line,) = in_order(scanner)
+        assert (line.state, line.seen_again) == ("ready", (first,))
+        return
     asks, counts = in_order(scanner)
     assert (asks.state, asks.question, asks.copy_of) == ("needs_review", "possible_copy", counts.id) and counts.state == "ready"
 
@@ -173,8 +176,9 @@ def test_the_edge_of_the_next_card_makes_no_second_copy_of_the_one_below(scanner
     scanner.scan(reads(2), placement="3", card=True, at=20.6)
     assert lines(scanner) == [("Test Dragon", "ready"), ("Test Trap", "ready")]
     scanner.scan(reads(2, "same_card", repeats=in_order(scanner)[-1].id), placement="4", card=True, at=30.0)
-    scanner.scan(reads(3), placement="5", card=True, at=33.0)  # time enough to lay down a second one: asked
-    assert lines(scanner)[2:] == [("Test Trap", "needs_review"), ("Test Twins", "ready")]
+    scanner.scan(reads(3), placement="5", card=True, at=33.0)  # time enough to lay down a second one: its line says so
+    assert lines(scanner) == [("Test Dragon", "ready"), ("Test Trap", "ready"), ("Test Twins", "ready")]
+    assert [len(item.seen_again) for item in in_order(scanner)] == [0, 1, 0]
 
 
 @pytest.mark.parametrize("table", ["stack", "one by one", "mixed"])
@@ -186,7 +190,7 @@ def test_as_many_lines_as_cards_laid_down(scanner, table):
         if table == "one by one" or table == "mixed" and number % 3 == 0:
             scanner.scan(nothing("no_card"), placement=f"empty{number}")  # the page sees no card, so it announces none
         before = entries[-1] if entries and laid[number - 1] == card_id else None
-        scanner.scan(reads(card_id, "same_card" if before else None, repeats=before), placement=f"{number}", card=True, at=number * 5.0)
+        scanner.scan(reads(card_id, "same_card" if before else None, repeats=before), placement=f"{number}", card=True, at=number * 5.0, began="laid")
         entries.append(in_order(scanner)[-1].id)
     assert entries == [item.id for item in in_order(scanner)] and len(entries) == len(laid)
     assert [number for number, item_id in enumerate(entries) if scanner.session.item(item_id).question == "possible_copy"] == [2, 5]

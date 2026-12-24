@@ -256,7 +256,7 @@ class CaptureMeta(Strict):
     covered: Optional[float] = Field(None, ge=0, le=1, description="Largest share of the card area hidden since the last placement")
     began: Optional[Literal["moved", "laid"]] = Field(None, description="How this placement began, if the page is sure. moved: a hand only pushed or "
                                                                         "covered the card. laid: one more card was put on it, also if it is the same. "
-                                                                        "Left out: if it is the same card again, that is asked")
+                                                                        "Left out: if it is the same card again, its entry only says so (`seen_again`)")
     watched: bool = Field(False, description="The page saw the card without a gap since it was put down, and it did not change: whatever is read, it is one card")
     at: Optional[float] = Field(None, ge=0, description="The device's running clock in seconds")
     rotation: Optional[Literal[0, 90, 180, 270]] = Field(None, description="Default: that of the session")
@@ -343,6 +343,8 @@ class ScanItemOut(BaseModel):
     evidence: List[str] = Field(..., description="What agreed: name, artwork, set_code")
     new_printing: bool = Field(..., description="A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan")
     copy_of: Optional[str]
+    seen_again: bool = Field(..., description="The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no "
+                                             "entry and no question; `POST /scan/items/{id}/copy` counts one more")
     skipped: bool = Field(..., description="Outdated, always false")
     frame_url: Optional[str] = Field(..., description="The camera picture; private, not to be stored by the browser")
     card_url: Optional[str] = Field(..., description="The straightened card, if there is one")
