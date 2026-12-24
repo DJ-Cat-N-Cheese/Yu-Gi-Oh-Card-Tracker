@@ -42,7 +42,7 @@ from src.services.sources import SourceStore, iso, now, read_original, write_ato
 
 logger = logging.getLogger(__name__)
 
-LINKS_VERSION = 2
+LINKS_VERSION = 3
 CURRENT_VERSION = 2
 LISTED = ("products", "idProduct", "name", "idExpansion", "categoryName")
 PRICE_AGE = 7  # a collected price is used for this many days when a later day is missing
@@ -217,6 +217,7 @@ class PriceBook:
         check()
         theirs = self.sources.read("tcgplayer_products") or {"products": [], "sets": {}}
         tcg = market_links.tcgplayer_links(sets, theirs["products"], theirs["sets"])
+        american = market_links.tcgplayer_rarities(theirs["products"])
         only = {p: ids[0] for p, ids in tcg.items() if len(ids) == 1}
         check()
         sealed = self._listed("cardmarket_sealed")
@@ -238,13 +239,24 @@ class PriceBook:
         check()
         guide = self.series.table("cardmarket", day) if day else {}
         europe = {i: g["avg30"] or g["trend"] or 0.0 for i, g in guide.items()}
-        links = market_links.cardmarket_links(sets, singles, expansions, europe, us_price)
-        del singles, europe, sets
+        typed = [getattr(p, "cardmarket_url", None) for card in cards for p in card.card_sets or []]
+        links = market_links.cardmarket_links(sets, singles, expansions, europe, us_price, self._stated_by_people(cards),
+                                              market_links.typed_versions(typed), american)
+        pages = market_links.page_paths(sets, singles, sealed, expansions, links, typed)
+        del singles, sealed, europe, sets, american, typed
         check()
         nothing = Link((), OPEN)
-        rows = [[*p, links.get(p, nothing).products, links.get(p, nothing).method, only.get(p)] for p in sorted({*links, *only})]
-        document = {"schema_version": LINKS_VERSION, "made_at": iso(now()), "printings": rows, "sealed": sealed_rows}
+        rows = [[*p, found.products, found.method, only.get(p), int(found.guess)] for p in sorted({*links, *only})
+                for found in (links.get(p, nothing),)]
+        document = {"schema_version": LINKS_VERSION, "made_at": iso(now()), "printings": rows, "sealed": sealed_rows, "pages": pages}
         write_atomic(self.links_path, gzip.compress(json.dumps(document, separators=(",", ":")).encode(), 6, mtime=0))
+
+    def _stated_by_people(self, cards: Iterable[Any]) -> Dict[Printing, int]:
+        """The products that people, not assistants, recorded. They also show the order of the versions in their set."""
+        recorded = {key: link["cardmarket"] for key, link in self._recorded_links().items()
+                    if link.get("cardmarket") and not _agent(link.get("source") or "")}
+        return {ref.printing: product for ref in (references(cards) if recorded else ())
+                if (product := recorded.get(ref.key) or recorded.get(CardRef(*ref.printing).key))}
 
     def _listed(self, name: str) -> List[Dict[str, Any]]:
         """Cardmarket's product list, only with the fields that are used; the same words are kept once."""
@@ -379,16 +391,20 @@ class PriceBook:
             if self._links is None or self._links[0] != stamp:
                 document = self._load(self.links_path) or {"printings": [], "sealed": []}
                 cards: Dict[int, List[Tuple[str, str, Products]]] = {}
-                for card_id, code, rarity, products, method, tcg in document["printings"]:
+                for card_id, code, rarity, products, method, tcg, *guess in document["printings"]:  # version 2 had no guess
                     cards.setdefault(card_id, []).append(
-                        (code, sys.intern(rarity), Products(Link(tuple(products), sys.intern(method)), tcg)))
+                        (code, sys.intern(rarity), Products(Link(tuple(products), sys.intern(method), guess == [1]), tcg)))
                 of_set: Dict[str, List[Dict[str, Any]]] = {}
                 for row in document["sealed"]:
                     for ref in row.get("sets") or ():
                         of_set.setdefault(ref, []).append(row)
-                self._links = (stamp, {"cards": cards, "sealed": {p["id"]: p for p in document["sealed"]},
+                self._links = (stamp, {"cards": cards, "sealed": {p["id"]: p for p in document["sealed"]}, "pages": document.get("pages") or {},
                                        "of_set": of_set if document["sealed"] and all("sets" in row for row in document["sealed"]) else None})
             return self._links[1]
+
+    def page(self, product: int) -> str:
+        """The address of a product at Cardmarket, for people to open."""
+        return market_links.product_page(product, self._link_index()["pages"].get(str(product)))
 
     def products_of_set(self, ref: str) -> Optional[List[Dict[str, Any]]]:
         """The sealed products that surely belong to a set (its id): number, name, category. None: not worked out yet."""

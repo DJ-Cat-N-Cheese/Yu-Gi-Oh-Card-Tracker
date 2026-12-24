@@ -17368,8 +17368,16 @@ export interface components {
             confirmed: boolean;
             /** Tcgplayer Product */
             tcgplayer_product: number | null;
-            /** Candidates */
+            /**
+             * Candidates
+             * @description Not certain: those that are possible
+             */
             candidates: components["schemas"]["LinkCandidate"][];
+            /**
+             * Likeliest
+             * @description Not certain, but the first candidate is the likeliest
+             */
+            likeliest: boolean;
             /**
              * Cardmarket Url
              * @description Page of exactly this item: typed in by hand, or of its one certain product. null: not certain which, see candidates
@@ -17377,7 +17385,7 @@ export interface components {
             cardmarket_url: string | null;
             /**
              * Cardmarket Search
-             * @description Search at Cardmarket for the name and the code
+             * @description Search at Cardmarket for the name of the card
              */
             cardmarket_search: string | null;
             /** @description What somebody stated: products, source, url, time */

@@ -60,7 +60,7 @@ export function CardmarketVersions({ open, onClose, ...rest }: VersionsProps) {
 function Versions({ library, printing, link, onClose }: Omit<VersionsProps, "open">) {
   const keep = useKeepVersion(onClose);
   if (!link) return null;
-  const { item, candidates } = link;
+  const { item, candidates, likeliest } = link;
   const before = link.recorded ?? null;
   const words = printingWords(library, printing);
   if (before?.cardmarket) {
@@ -79,11 +79,11 @@ function Versions({ library, printing, link, onClose }: Omit<VersionsProps, "ope
     <>
       <p>It is not certain which of these is {words}. Look at them on Cardmarket, then keep the right one.</p>
       <List label="Versions">
-        {candidates.map(({ cardmarket_product: product, amount, currency, url }) => (
+        {candidates.map(({ cardmarket_product: product, amount, currency, url }, place) => (
           <Row
             key={product}
             title={amount === null ? "No price" : money(Number(amount), currency)}
-            detail={`Product ${product}`}
+            detail={likeliest && place === 0 ? `Likeliest · Product ${product}` : `Product ${product}`}
             actions={(
               <>
                 <Away to={url} name={`Look at product ${product}`}>Look</Away>

@@ -33,7 +33,7 @@ Mark = Literal["unconfirmed", "proven_by_price", "other_language", "link_by_hand
 LinkMethod = Literal["exact", "price order", "recorded", "unconfirmed"]
 MARK_HELP = "Why this is less than the European price of exactly this printing; empty: it is that price"
 NOTES = {
-    "proven_by_price": "Which version this is was concluded from the prices, not from the names",
+    "proven_by_price": "Which version this is was concluded from the prices and the order of the versions in the set",
     "other_language": "Price of the printing with the same number in another language",
     "link_by_hand": "The product was stated by hand", "link_by_agent": "The product was stated by an assistant",
     "price_by_hand": "Recorded by hand", "price_by_agent": "Recorded by an assistant, not checked",
@@ -130,10 +130,11 @@ class ProductLink(BaseModel):
     method: Optional[str] = Field(description="exact, price order, recorded or unconfirmed; null: no product known")
     confirmed: bool
     tcgplayer_product: Optional[int]
-    candidates: List[LinkCandidate]
+    candidates: List[LinkCandidate] = Field(description="Not certain: those that are possible")
+    likeliest: bool = Field(description="Not certain, but the first candidate is the likeliest")
     cardmarket_url: Optional[str] = Field(description="Page of exactly this item: typed in by hand, or of its one certain product. "
                                                       "null: not certain which, see candidates")
-    cardmarket_search: Optional[str] = Field(description="Search at Cardmarket for the name and the code")
+    cardmarket_search: Optional[str] = Field(description="Search at Cardmarket for the name of the card")
     recorded: Optional[StatedLink] = Field(description="What somebody stated: products, source, url, time")
 
 
@@ -353,18 +354,19 @@ def _link(book: PriceBook, item: str, found: Any) -> ProductLink:
     ids = list(products.link.products) if products else []
     prices = book.product_values(ids, sealed=not isinstance(found, CardRef))
     sure, search = bool(ids) and products.link.confirmed and not products.other_print, None
-    product = market_links.product_page(ids[0]) if sure and len(ids) == 1 else None
+    product = book.page(ids[0]) if sure and len(ids) == 1 else None
     if isinstance(found, CardRef):
         name, own, other = _in_catalog(found)
         # What is only known from the printing with the same number yields to the page that somebody typed in for that one.
         page = own or (other or product if products is None or products.other_language else product or other)
-        search = market_links.search_page(name, found.set_code)
+        search = market_links.search_page(name or found.set_code)  # the name only: Cardmarket's product list has no set codes
     else:
         page = product
     return ProductLink(item=item, method=products.link.method if ids else None, confirmed=sure, cardmarket_url=page, cardmarket_search=search,
                        tcgplayer_product=products.tcgplayer if products else None, recorded=book.recorded().get(key),
                        candidates=[LinkCandidate(cardmarket_product=i, amount=_euro(prices[i].value),
-                                                 url=market_links.product_page(i)) for i in ids])
+                                                 url=book.page(i)) for i in ids],
+                       likeliest=bool(ids) and products.link.guess)
 
 
 @router.get("/prices/links", response_model=ProductLink)

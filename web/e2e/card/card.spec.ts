@@ -744,7 +744,7 @@ test("nothing beside the picture is wider than its column, on a narrow phone and
     "Cardmarket, 3 versions": { candidates: versions, cardmarket_url: null },
   };
   let answer: object = {};
-  await page.route("**/api/v1/prices/links*", (route) => route.fulfill({ json: { item: "card:1/x", method: null, confirmed: false, tcgplayer_product: null, recorded: null, cardmarket_search: `${shop}/Search?searchString=x`, ...answer } }));
+  await page.route("**/api/v1/prices/links*", (route) => route.fulfill({ json: { item: "card:1/x", method: null, confirmed: false, tcgplayer_product: null, recorded: null, likeliest: false, cardmarket_search: `${shop}/Search?searchString=x`, ...answer } }));
   // One word that does not break, as the picture source of most cards has it.
   await page.route(`**/api/v1/card-pictures/${CARD}`, async (route) => {
     const response = await route.fetch();
@@ -787,7 +787,8 @@ test("the page leads to the printing at Cardmarket, and says so if it is not cer
   // Nothing is known here yet: a search. For a German copy it is that of the printing in the catalog.
   for (const { set_code: code, rarity } of [first, german]) {
     await page.goto(at({ set_code: code, rarity }));
-    await expect(link("Search on Cardmarket")).toHaveAttribute("href", new RegExp(`Products/Search\\?searchString=.+${first.set_code}$`));
+    await expect(link("Search on Cardmarket")).toHaveAttribute("href", /Products\/Search\?searchString=[^&]+$/);
+    await expect(link("Search on Cardmarket")).not.toHaveAttribute("href", new RegExp(first.set_code)); // the name alone
   }
   await expect(link("Search on Cardmarket")).toHaveAttribute("rel", "noopener noreferrer");
   await expect(link("Search on Cardmarket")).toHaveAttribute("target", "_blank");
@@ -801,7 +802,7 @@ test("the page leads to the printing at Cardmarket, and says so if it is not cer
     if (request.method() === "PUT") stated = { cardmarket: 3003 };
     if (request.method() === "DELETE") stated = null;
     const candidates = stated ? versions.slice(1, 2) : versions;
-    await route.fulfill({ json: { item: "card:1/x", method: stated ? "recorded" : "unconfirmed", confirmed: stated !== null, tcgplayer_product: null, recorded: stated, candidates, cardmarket_url: stated ? candidates[0]!.url : null, cardmarket_search: `${shop}/Search?searchString=x` } });
+    await route.fulfill({ json: { item: "card:1/x", method: stated ? "recorded" : "unconfirmed", confirmed: stated !== null, tcgplayer_product: null, recorded: stated, candidates, likeliest: !stated, cardmarket_url: stated ? candidates[0]!.url : null, cardmarket_search: `${shop}/Search?searchString=x` } });
   });
   await page.goto(at(second));
   const several = page.getByRole("button", { name: "Cardmarket, 3 versions" });
@@ -809,6 +810,7 @@ test("the page leads to the printing at Cardmarket, and says so if it is not cer
   const window = page.getByRole("dialog", { name: "Versions on Cardmarket" });
   await expect(window).toContainText(second.set_code);
   await expect(window.getByRole("listitem")).toContainText(["€2.00", "€50.00", "No price"]);
+  await expect(window.getByRole("listitem").filter({ hasText: "Likeliest" })).toContainText(["Product 2003"]);
   await expect(window.getByRole("link", { name: "Look at product 2003" })).toHaveAttribute("href", `${shop}?idProduct=2003`);
   await expectAccessible(page, "[role=dialog]");
   await window.getByRole("button", { name: "Keep product 3003" }).click();

@@ -57,9 +57,102 @@ def test_the_order_of_a_set_is_learned_from_its_prices():
     assert all(link.products == (100 * n + order.index(r),) for (n, _, r), link in links.items())
 
 
-def test_versions_with_the_same_price_everywhere_may_be_swapped_without_harm():
-    links, _ = world(us={r: 2.0 for r in ORDER}, europe={r: 2.0 for r in ORDER})
-    assert all(link.method == ml.ORDERED for link in links.values())
+def test_only_the_versions_with_the_same_price_stay_open():
+    prices = {"Super Rare": 2.0, "Ultra Rare": 2.0, "Secret Rare": 30.0}
+    links, _ = world(us=prices, europe=prices)
+    assert links[4, "INV-EN004", "Secret Rare"] == ml.Link((402,), ml.ORDERED)
+    assert links[4, "INV-EN004", "Super Rare"] == links[4, "INV-EN004", "Ultra Rare"] == ml.Link((400, 401), ml.OPEN)
+
+
+def in_blocks(rarities=ORDER, cards=12, late=None, prices=None):
+    """A set that was entered rarity by rarity. ``late``: a card whose middle version was added after all others."""
+    catalog = [card(n, f"Test Card {chr(65 + n)}", *(("Invented Set", f"INV-EN{n:03}", r) for r in rarities)) for n in range(cards)]
+    number = lambda n, i: 700_000 + 100 * i + n if (n, i) != (late, 1) else 700_999  # noqa: E731
+    products = [{"idProduct": number(n, i), "idExpansion": 5, "name": f"Test Card {chr(65 + n)}"} for i in range(len(rarities)) for n in range(cards)]
+    prices = prices or {r: 2.0 * 5 ** i for i, r in enumerate(rarities)}
+    europe = {number(n, i): prices[r] for i, r in enumerate(rarities) for n in range(cards)}
+    us = {(n, f"INV-EN{n:03}", r): prices[r] for n in range(cards) for r in rarities}
+    return ml.sets_of(catalog), products, europe, us
+
+
+def links_of(sets, products, europe, us, **more):
+    return ml.cardmarket_links(sets, products, ml.match_expansions(products, [], sets), europe, us, **more)
+
+
+def test_a_card_without_prices_takes_the_order_of_the_set():
+    sets, products, europe, us = in_blocks()
+    us = {p: v for p, v in us.items() if p[0] != 5}
+    assert links_of(sets, products, europe, us)[5, "INV-EN005", "Ultra Rare"] == ml.Link((700_105,), ml.ORDERED)
+    # But not if one of its versions was added later: then the place in the list says nothing.
+    sets, products, europe, us = in_blocks(late=5)
+    us = {p: v for p, v in us.items() if p[0] != 5}
+    links = links_of(sets, products, europe, us)
+    assert not links[5, "INV-EN005", "Ultra Rare"].confirmed and links[6, "INV-EN006", "Ultra Rare"].confirmed
+    # Nor if TCGplayer knows other rarities for its number.
+    sets, products, europe, us = in_blocks()
+    us = {p: v for p, v in us.items() if p[0] != 5}
+    links = links_of(sets, products, europe, us, american={"INV-EN005": {"Rare", "Secret Rare"}, "INV-EN006": set(ORDER)})
+    assert not links[5, "INV-EN005", "Ultra Rare"].confirmed and links[6, "INV-EN006", "Ultra Rare"].confirmed
+
+
+def test_many_small_differences_decide_as_well_as_a_few_large_ones():
+    sets, products, europe, us = in_blocks(cards=20, prices={"Super Rare": 2.0, "Ultra Rare": 2.6, "Secret Rare": 30.0})
+    assert all(link.confirmed for link in links_of(sets, products, europe, us).values())
+
+
+def test_one_card_against_the_others_neither_turns_the_set_nor_stops_it():
+    sets, products, europe, us = in_blocks(cards=20)
+    europe[700_103], europe[700_203] = europe[700_203], europe[700_103]
+    links = links_of(sets, products, europe, us)
+    assert {p[0] for p, link in links.items() if not link.confirmed} == {3}
+    assert links[4, "INV-EN004", "Ultra Rare"] == ml.Link((700_104,), ml.ORDERED)
+
+
+def test_a_stated_version_decides_what_prices_leave_open():
+    sets, products, europe, us = in_blocks(prices={"Super Rare": 2.0, "Ultra Rare": 2.0, "Secret Rare": 30.0})
+    page = "https://www.cardmarket.com/en/YuGiOh/Products/Singles/Invented-Set/Test-Card-C-V{}-{}"
+    links = links_of(sets, products, europe, us)
+    assert links[7, "INV-EN007", "Ultra Rare"] == ml.Link((700_107, 700_007), ml.OPEN, True)  # a newer set: the usual order is likeliest
+    typed = ml.typed_versions([page.format(2, "Ultra-Rare"), page.format(1, "Unknown"), None, "https://shop.example/x"])
+    assert typed == {("invented-set", "testcardc", 2, "Ultra Rare")}
+    assert links_of(sets, products, europe, us, versions=typed)[7, "INV-EN007", "Super Rare"] == ml.Link((700_007,), ml.ORDERED)
+    kept = {(2, "INV-EN002", "Ultra Rare"): 700_002}  # somebody found the other order
+    links = links_of(sets, products, europe, us, recorded=kept)
+    assert links[7, "INV-EN007", "Super Rare"] == ml.Link((700_107,), ml.ORDERED) and links[7, "INV-EN007", "Secret Rare"].confirmed
+    # One against the other, or against the prices, decides nothing, and takes nothing from the rest of the set.
+    links = links_of(sets, products, europe, us, versions=typed, recorded={(3, "INV-EN003", "Ultra Rare"): 700_003})
+    assert not links[7, "INV-EN007", "Super Rare"].confirmed and links[7, "INV-EN007", "Secret Rare"].confirmed
+    links = links_of(sets, products, europe, us, recorded={(2, "INV-EN002", "Secret Rare"): 700_002})
+    assert links[7, "INV-EN007", "Secret Rare"] == ml.Link((700_207,), ml.ORDERED)
+
+
+def test_tcgplayers_own_names_for_rarities():
+    names = ["Collector's Rare", "Ultimate Rare"]
+    sets = ml.sets_of([card(1, "Card A", *(("Invented Set", "INV-EN001", r) for r in names))])
+    products = [[11, 7, "Card A (PCR)", "INV-EN001", "Prismatic Collector's Rare"], [12, 7, "Card A (PUR)", "INV-EN001", "Prismatic Ultimate Rare"]]
+    assert ml.tcgplayer_links(sets, products, {"7": "Invented Set"}) == {(1, "INV-EN001", r): (11 + i,) for i, r in enumerate(names)}
+    assert ml.tcgplayer_rarities(products) == {"INV-EN001": set(names)}
+
+
+def test_page_addresses_are_only_made_where_the_form_is_known():
+    sets, products, europe, us = in_blocks(["Super Rare", "Ultra Rare", "Ghost Rare"])
+    found, links = ml.match_expansions(products, [], sets), links_of(sets, products, europe, us)
+    box = [{"idExpansion": 5, "name": "Invented Set Booster Box"}]
+    paths = ml.page_paths(sets, products, box, found, links)
+    assert paths[700_103] == "Invented-Set/Test-Card-D-V2-Ultra-Rare" and 700_203 not in paths  # no such rarity was seen in an address
+    assert ml.page_paths(sets, products, [], found, links) == {}  # Cardmarket's name of the set is not known
+    typed = ["https://www.cardmarket.com/en/YuGiOh/Products/Singles/INVENTED-Set/Other"]
+    assert ml.page_paths(sets, products, [], found, links, typed)[700_003] == "INVENTED-Set/Test-Card-D-V1-Super-Rare"
+    old = [{**p, "idProduct": p["idProduct"] - 600_000} for p in products]
+    links = {k: ml.Link((v.products[0] - 600_000,), v.method) for k, v in links.items()}
+    assert ml.page_paths(sets, old, box, found, links) == {}  # old sets write versions differently
+
+
+def test_names_in_addresses():
+    for name, expected in (("A:B Example, Go!!!", "AB-Example-Go"), ("X/Y Queen's \"\"Z\"\"", "XY-Queens-Z"), ("Number 7: Red-Green - Blue", "Number-7-Red-Green-Blue"),
+                           ("The One & The Other (All-Foil)", "The-One-The-Other-All-Foil")):
+        assert ml.slug(name) == expected and ml.WRITTEN.fullmatch(name)
+    assert not ml.WRITTEN.fullmatch("Ürk") and not ml.WRITTEN.fullmatch("One @ Two")
 
 
 def test_another_number_of_products_stays_open():
@@ -117,7 +210,8 @@ def test_a_card_whose_prices_contradict_the_order_is_never_linked():  # C1-12
     links = ml.cardmarket_links(sets, products, ml.match_expansions(products, [], sets), europe, prices)
     assert links[7, "INV-EN007", "Super Rare"] == ml.Link((700,), ml.ORDERED)  # this one is clear
     for rarity in ("Ultra Rare", "Secret Rare"):
-        assert links[7, "INV-EN007", rarity] == ml.Link((700, 701, 702), ml.OPEN)
+        assert set(links[7, "INV-EN007", rarity].products) == {701, 702} and links[7, "INV-EN007", rarity].method == ml.OPEN
+        assert not links[7, "INV-EN007", rarity].guess
     assert links[6, "INV-EN006", "Secret Rare"].confirmed
     # Two artworks under one code and rarity are two products for one printing: the range, not the first one.
     twice = [card(1, "Twin", ("Art Set", "ART-EN001", "Rare"), ("Art Set", "ART-EN001", "Rare"))]
