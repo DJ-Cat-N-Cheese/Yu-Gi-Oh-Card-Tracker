@@ -982,6 +982,20 @@ def test_a_picture_that_is_read_while_all_is_deleted_brings_nothing_back(scanner
     assert len(lines(scanner)) == 1
 
 
+@pytest.mark.parametrize("how", ["delete_all", "take_again"])
+def test_after_a_restart_the_scanner_does_not_ask_about_a_line_that_was_deleted(scanner, how):
+    session = scanner.session
+    for name, number in (("a", 1), ("b", 2)):
+        scanner.scan(lambda meta, number=number: shows(seen(meta.item, card_id=number)), placement=name, card=True)
+    undo_id = session.delete_all()[1] if how == "delete_all" else session.remove(list(lines(scanner)), again=True) and session.undo_list()[0]["id"]
+    scanner.start()
+    assert scanner.session.known_cards() == []
+    scanner.scan(lambda meta: shows(seen(meta.item, card_id=2)), placement="b", card=True)  # a late picture brings nothing back
+    assert lines(scanner) == {} and [told[2:] for told in scanner.engine.told if told[0] == "forget"] == [(True,)]
+    scanner.session.undo(undo_id)
+    assert [known.card_id for known in scanner.session.known_cards()] == [1, 2]
+
+
 def test_delete_all_leaves_what_is_being_saved_and_counts_what_another_device_scanned(scanner):
     scanner.scan(shows(seen("a")))
     scanner.scan(shows(seen("b", card_id=2)))

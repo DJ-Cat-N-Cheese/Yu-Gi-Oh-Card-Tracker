@@ -160,7 +160,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         race: Optional[str] = None,
         limit: Annotated[int, Field(ge=1, le=200)] = 20,
     ) -> Dict[str, Any]:
-        """Search all known cards. Brief matches; catalog_get_card has the printings."""
+        """Search all known cards. Brief matches; catalog_get_card has set codes, rarities, variant ids."""
         if not any((name, archetype, type, attribute, race)):
             raise ToolError("Give at least one filter (name, archetype, type, attribute or race)")
         cards = (await call("GET", "/db/cards", params={"name": name, "archetype": archetype, "type": type,
@@ -344,7 +344,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(read_only=True, needs=("GET", "/db/overlay/summary", CATALOG))
     async def catalog_local_edits_summary() -> Dict[str, Any]:
-        """Counts of local catalog edits, and the one-time migration status per language."""
+        """Counts of local catalog edits, and migration status per language."""
         return (await call("GET", "/db/overlay/summary")).data
 
     @tool(read_only=True, needs=("GET", "/db/overlay/migration/report", CATALOG))
@@ -942,7 +942,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         collection: Annotated[Optional[str], Field(description="File the cards go into; default: the one chosen when the order was imported")] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Confirm that ordered copies arrived. The cards of an imported order go into its collection in the same step;
+        """Confirm that ordered copies arrived. The cards of an imported order go into its collection in the same step, which can be undone;
         `collection` in the answer says which; without it only the order changed."""
         order = (await call("GET", f"/ledger/transactions/{seg(transaction_id)}")).data
         chosen = (line["link"].get("into") for line in order["lines"] if lines is None or lines.get(line["id"]))
@@ -1180,7 +1180,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         limit: Annotated[int, Field(ge=1, le=500)] = 100,
         offset: Annotated[int, Field(ge=0)] = 0,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE except list: the scan list of the app, cards with state and open question. delete_all takes open
+        """DESTRUCTIVE except list: the app's scan list with state and open question. delete_all takes open
         questions and waiting pictures too. Saved cards stay in the collection. Ask the user first."""
         if action == "list":
             data = (await call("GET", "/scan/items", params={"filed": True, "limit": limit, "offset": offset})).data

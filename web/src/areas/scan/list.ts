@@ -278,6 +278,6 @@ export function leaving(items: readonly Item[]): { count: number; text: string }
     count += quantity;
     if (state === "needs_review") open += quantity;
   }
-  const questions = open === 0 ? "" : count === 1 ? ", an open question" : open === count ? ", all of them open questions" : `, ${open.toLocaleString("en-US")} of them open questions`;
+  const questions = open === 0 ? "" : count === 1 ? ", an open question" : open === count ? ", all of them open questions" : open === 1 ? ", 1 of them an open question" : `, ${open.toLocaleString("en-US")} of them open questions`;
   return { count, text: `${cardsOf(count)} ${count === 1 ? "leaves" : "leave"} the list${questions}.` };
 }

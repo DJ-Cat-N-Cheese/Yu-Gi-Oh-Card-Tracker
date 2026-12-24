@@ -166,6 +166,7 @@ class ScanItem(BaseModel):
     collection: Optional[str] = None  # where it was saved
     new_printing: bool = False  # a person chose it, the catalog does not have it
     pictures_due: bool = False  # saved, and its pictures still have to be stored
+    taken_again: bool = False  # removed, and laid down once more it is a new card, also after a restart
     leaving: bool = False  # cleared before its pictures were stored: goes as soon as they are
     picture_problem: Optional[str] = None  # the card is saved, its picture is not
     picture_note: Optional[str] = None  # its picture is kept, but not as expected
@@ -1504,6 +1505,9 @@ class ScanSession:
                 if reading.item_id:
                     self._note_seen(draft, capture, reading)
             self._unstored = None
+            late = self.state.items.get(reading.item_id or "")
+            if late and late.taken_again and late.state == "removed":  # after a restart the scanner takes it for a card that counts
+                self.done_with([late.id], again=True)
         if not again:
             card = reading.cards[-1] if reading.cards else None
             self.was_read(capture.id, card, "not_read" if left else None if reading.accepted else reading.reason or "not_accepted")
@@ -1545,14 +1549,16 @@ class ScanSession:
 
     def known_cards(self) -> List[Known]:
         """For the scanner after a restart: without it, a card that still lies there would be counted again. Saved, removed
-        and cleared cards count as well."""
+        and cleared cards count as well, but not those that are to be new cards."""
         with self.lock:
             last = self.state.last_seen
+            if last and last.item_id in self.state.items and self.state.items[last.item_id].taken_again:
+                last = None
             laid: Dict[str, List[Laid]] = {}
             for one in self.state.laid.values():
                 laid.setdefault(one.item_id, []).append(one)
             cards = [known for item in sorted(self.state.items.values(), key=lambda item: item.order)
-                     if item.card_id and item.source == "camera" and not (last and item.id == last.item_id)
+                     if item.card_id and item.source == "camera" and not item.taken_again and not (last and item.id == last.item_id)
                      for known in [Known(item.id, item.card_id, one.device, one.placement) for one in laid.get(item.id, ())] or [Known(item.id, item.card_id)]]
             if last and last.card_id:  # the last one, and of its placements the last
                 cards = [*cards, *(Known(last.item_id, last.card_id, one.device, one.placement) for one in laid.get(last.item_id, ()) if one.placement != last.placement),
@@ -1847,7 +1853,7 @@ class ScanSession:
             items = self.open_items(item_ids, seen, late=len(item_ids) == 1)
             with self.change(summary_of("Discarded" if scope == "review" else "Removed", items), undo=scope) as draft:
                 for item in items:
-                    draft.change(item, state="removed", edited=True)
+                    draft.change(item, state="removed", edited=True, taken_again=again)
             self.done_with((item.id for item in items), again)
             return len(items)
 
@@ -1911,7 +1917,7 @@ class ScanSession:
                     draft.set_aside(capture, Reading(accepted=False, reason="discarded"))
                 for item in items:
                     if item.state != "saved":
-                        draft.change(item, state="removed", edited=True)
+                        draft.change(item, state="removed", edited=True, taken_again=True)
                         continue
                     if item.filed:
                         draft.cleared.add(item.id)

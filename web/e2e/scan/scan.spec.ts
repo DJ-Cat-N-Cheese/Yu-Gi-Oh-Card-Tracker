@@ -1194,3 +1194,23 @@ for (const address of ["/scan", "/scan/session"]) {
     await expect(page.getByRole("button", { name: "Delete all" })).toBeVisible();
   });
 }
+
+test("delete all by keyboard keeps the place on the page, and Undo pressed twice undoes once", async ({ page }) => {
+  await emptySession(page, "Scan keys");
+  await scanned(page, { number: 41 }, { number: 42 });
+  for (const address of ["/scan", "/scan/session"]) {
+    await page.goto(address);
+    await page.getByRole("button", { name: "Delete all" }).focus();
+    await page.keyboard.press("Enter");
+    const yes = page.getByRole("dialog").getByRole("button", { name: "Delete 2 cards" });
+    await expect(yes).toBeVisible();
+    await yes.press("Enter");
+    await expect(page.getByText(address === "/scan" ? "Scanned cards wait here until you save them." : "No scanned cards")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest("#content") !== null && document.activeElement !== document.body)).toBe(true);
+    await messages(page).getByRole("button", { name: "Undo" }).evaluate((button: HTMLElement) => { button.click(); button.click(); });
+    await expect.poll(async () => (await items(page)).length).toBe(2);
+    await expect(messages(page).getByText("Undone")).toBeVisible();
+    await page.waitForTimeout(500);
+    await expect(page.getByText("Cannot be undone")).toHaveCount(0);
+  }
+});

@@ -154,6 +154,7 @@ test("yes names everything it settles, also what nobody has read for certain", (
 test("before everything is deleted it is said how much goes", () => {
   const [ready, asked] = [card({ quantity: 1 }), card({ state: "needs_review", quantity: 1 })];
   expect(leaving([ready, asked, asked])).toEqual({ count: 3, text: "3 cards leave the list, 2 of them open questions." });
+  expect(leaving([ready, asked]).text).toBe("2 cards leave the list, 1 of them an open question.");
   expect(leaving([asked, asked]).text).toBe("2 cards leave the list, all of them open questions.");
   expect(leaving([asked]).text).toBe("1 card leaves the list, an open question.");
   expect(leaving([ready, { ...ready, quantity: 3 }])).toEqual({ count: 4, text: "4 cards leave the list." });
