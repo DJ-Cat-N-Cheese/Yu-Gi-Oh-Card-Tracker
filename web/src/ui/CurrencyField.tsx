@@ -42,6 +42,7 @@ export function RateField({ currency, amount, was, known, onUse, error, hint, ..
   // comes when somebody is already in the field, or just as they go into it.
   const control = useRef<HTMLInputElement>(null);
   const typed = useRef<string>(undefined);
+  const isNew = useRef(false); // somebody just came into the field
   const selectKnown = () => {
     const field = control.current;
     if (field && field.value !== typed.current && field === document.activeElement) field.select();
@@ -63,8 +64,14 @@ export function RateField({ currency, amount, was, known, onUse, error, hint, ..
             type="text" inputMode="decimal" autoComplete="off" {...input} {...props} ref={control}
             onFocus={(event) => {
               input.onFocus?.(event);
+              isNew.current = true;
               selectKnown();
-              requestAnimationFrame(selectKnown); // a press puts the cursor somewhere only after this
+              requestAnimationFrame(selectKnown); // Safari puts the cursor somewhere after this
+            }}
+            onClick={(event) => {
+              input.onClick?.(event);
+              if (isNew.current) selectKnown(); // the press put the cursor somewhere; the next one may
+              isNew.current = false;
             }}
             onInput={(event) => {
               typed.current = event.currentTarget.value; // not in onChange: a 4 typed over a 4 is no change
