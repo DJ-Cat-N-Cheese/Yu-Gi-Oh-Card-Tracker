@@ -154,13 +154,23 @@ fills by the app are not. If the history cannot be read, nothing is corrected. T
 
 * two or more real printings are possible (codes, rarities), or only one source says that yours is wrong;
 * a change would lose something: two stacks that differ, a card that cannot be corrected without changing something else;
-* set code and language of a copy do not match (`GAM-EN050`, German), and the set has a code for that language. Only the card in the box can tell, so
-  you choose the code or the language. Old sets with one code for all languages are not asked. A copy that a purchase or another file names is asked only for what those can follow;
-* more than 25 corrections of owned cards in one run (`many`): printings, moves to another card, and changed names, texts and values of owned cards
-  count one each, whatever the size of the collection. All of them wait for one answer. A wrong list is more likely than so many faults. The rest of the repair goes on.
+* set code and language of a copy do not match (`GAM-EN050`, German), and the set has a code for that language. Nothing is changed without your press. Copies with the same
+  pattern are one question with a suggestion, one press for all, and single cards can be taken out:
+  * a German copy with an English code, or one without letters: the German code, if the lists have exactly one German version of the card (`G` or `DE`);
+  * an English copy with a German code: it is German, and the code stays. New copies start as English, so this counts only if nobody chose the language.
+
+  Where the evidence is not clear (two German versions, or a language that somebody chose) the card is a question of its own without a suggestion.
+  Old sets with one code for all languages are not asked. A copy that a purchase or another file names is asked only for what those can follow;
+* more than 25 corrections of owned cards in one run (`many`): printings, moves to another card, and changed names count one each, whatever the size of the collection.
+  What all three sources back, and other texts and values of owned cards, count apart, with a limit of 100. What is over its limit waits for one answer.
+  A wrong list is more likely than so many faults. The rest of the repair goes on.
 
 "Keep mine" answers it for good. A printing that nobody uses is never a question. A code of another region, of the old form or of a
 possible later printing, for which no list is there, stays as it is without a question.
+
+**Versions of old sets.** Old sets were reprinted, so a card can have several real codes in one language: `PSV-G087` and `PSV-DE087`, or `PSV-087`, `PSV-E087` and
+`PSV-EN087`. None of them is ever corrected to another, joined with it, or given its rarity. If the list lacks one of them, the copy stays as it is. `G` becomes `DE` only in a set
+in which no list has any code with a single letter.
 
 **One card never stops the others.** Everything is tried before anything is written. A card that cannot be corrected without
 losing or changing something else stays as it is in every file and becomes a question; the rest is corrected. With more than

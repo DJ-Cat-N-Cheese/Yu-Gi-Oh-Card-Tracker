@@ -347,3 +347,39 @@ test("choosing artworks does not move the buttons under the finger", async ({ pa
   await expectAccessible(page);
   await shot(page, "questions-artworks");
 });
+
+test("one press answers a whole pattern, and single cards can be taken out of it", async ({ page }) => {
+  await signIn(page);
+  const names = ["Lantern Oracle", "Iron Golem", "Paper Dragon"];
+  const entries = names.map((name, at) => {
+    const now = { set_code: `DS12-00${at + 1}`, rarity: "Rare", language: "DE" };
+    return { id: `p${at}`, card_id: 1002 + at, name, copies: 1, reason: "German cards have a code of their own in these sets", language: null, field: null, current: now, proposed: null, suggested: true,
+      options: [{ ...now, set_code: `DS12-DE00${at + 1}` }, { ...now, language: "EN" }] };
+  });
+  let left = entries;
+  const sent: { ids: string[]; choice?: number }[][] = [];
+  await page.route("**/api/v1/updates/catalog/questions?*", (route) => route.fulfill({ json: { total: 0, kinds: {}, items: [] } }));
+  await page.route("**/api/v1/updates/catalog/repair", (route) => route.fulfill({ json: { last: null, groups: left.length ? [{ topic: "other_code:DE", title: "German copies with an English code", copies: left.length, entries: left }] : [] } }));
+  await page.route("**/api/v1/updates/catalog/repair/answers", (route) => {
+    const { answers } = route.request().postDataJSON();
+    sent.push(answers);
+    const ids = answers.flatMap((one: { ids: string[] }) => one.ids);
+    left = left.filter(({ id }) => !ids.includes(id));
+    return route.fulfill({ json: { answered: ids.length, corrected: ids.length, waiting: false, soon: false, skipped: [], undo_id: null } });
+  });
+  await openSignedIn(page, "/updates/questions");
+  await expect(page.getByRole("button", { name: "Use the German code for all" })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "Iron Golem" })).toBeHidden();
+  await shot(page, "questions-pattern");
+  await page.getByText("Show the 3 cards").click();
+  await page.getByRole("checkbox", { name: /^Select Iron Golem/ }).uncheck();
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "questions-pattern-open");
+  await page.getByRole("button", { name: "Use the German code for 2" }).click();
+  await expect(page.getByText("Corrected 2", { exact: true })).toBeVisible();
+  expect(sent).toEqual([[0, 2].map((at) => ({ topic: "other_code:DE", decision: "fix", ids: [`p${at}`], choice: 0 }))]);
+  await row(page, "Iron Golem").getByRole("button", { name: "Copy is English" }).click();
+  await expect(page.getByText("No open questions")).toBeVisible();
+  expect(sent[1]).toEqual([{ topic: "other_code:DE", decision: "fix", ids: ["p1"], choice: 1 }]);
+});

@@ -400,13 +400,14 @@ def test_code_and_language_that_do_not_match_are_asked(world):  # noqa: F811
               _stack("GAM-054", "Super Rare", 6), _stack("GAM-055", "Super Rare", 7, language="EN"))
     world.go()
     before = world.owned()
-    (group,) = world.repair.status()["groups"]
-    asked = {q["current"]["set_code"]: q for q in group["entries"]}
-    assert group["topic"] == "language" and {code: (q["current"]["language"], q["copies"]) for code, q in asked.items()} == {
+    groups = {group["topic"]: group for group in world.repair.status()["groups"]}
+    assert {topic: (group["title"], len(group["entries"])) for topic, group in groups.items()} == {
+        "other_code:DE": ("German copies with an English code", 2), "other_language:DE": ("English copies with a German code", 1)}
+    asked = {q["current"]["set_code"]: q for group in groups.values() for q in group["entries"]}
+    assert all(q["suggested"] for q in asked.values()) and {code: (q["current"]["language"], q["copies"]) for code, q in asked.items()} == {
         "GAM-EN050": ("DE", 1), "GAM-EN051": ("DE", 2), "GAM-DE052": ("EN", 4)}  # the only code of a set is for all languages
     assert [(o["set_code"], o["language"]) for o in asked["GAM-EN050"]["options"]] == [("GAM-DE050", "DE"), ("GAM-EN050", "EN")]
-    answers = [("GAM-EN050", 0), ("GAM-EN051", 0), ("GAM-DE052", 1)]
-    done = run(world.updates.answers.about_repair([{"topic": "language", "decision": "fix", "ids": [asked[code]["id"]], "choice": choice} for code, choice in answers]))
+    done = run(world.updates.answers.about_repair([{"topic": topic, "decision": "fix"} for topic in groups]))
     assert world.topics() == {}
     found = {(v.set_code, e.language, e.quantity) for c in world.persistence.load_collection("Main.json").cards for v in c.variants for e in v.entries}
     assert found >= {("GAM-DE050", "DE", 1), ("GAM-DE051", "DE", 2), ("GAM-EN051", "EN", 3), ("GAM-DE052", "DE", 4)} and len(found) == 7
@@ -421,7 +422,7 @@ def test_a_language_that_shall_stay_is_not_asked_again(world):  # noqa: F811
     _lists(world, *_regions((50,)))
     world.own(_stack("GAM-EN050", "Super Rare", 1))
     world.go()
-    run(world.repair.answer([{"topic": "language", "decision": "keep"}]))
+    run(world.repair.answer([{"topic": "other_code:DE", "decision": "keep"}]))
     world.go()
     assert world.topics() == {} and world.owned() == {("GAM-EN050", "Super Rare", 1)}
 
@@ -453,3 +454,118 @@ def test_what_names_a_copy_goes_to_the_right_card_with_it(swapped, monkeypatch, 
     assert named() == ((f"2/{new}", 3), ("2", new), (2, new)) and list(swapped.cards()) == [(2, swapped.names[1], "GAM-DE060", 2, True)]
     if undone:
         assert run(shop.repair.undo(shop.repair.repairs()[0]["id"]))["kept"] == [] and named() == before
+
+
+def test_one_is_taken_out_and_gets_the_other_answer(world):  # noqa: F811
+    _lists(world, *_regions((50, 51)))
+    world.own(_stack("GAM-EN050", "Super Rare", 1), _stack("GAM-EN051", "Super Rare", 2))
+    world.go()
+    (group,) = world.repair.status()["groups"]
+    one, other = sorted(group["entries"], key=lambda q: q["current"]["set_code"])
+    run(world.repair.answer([{"topic": group["topic"], "decision": "fix", "ids": [one["id"]], "choice": 1}]))
+    run(world.repair.answer([{"topic": group["topic"], "decision": "fix", "ids": [other["id"]]}]))
+    found = {(v.set_code, e.language) for c in world.persistence.load_collection("Main.json").cards for v in c.variants for e in v.entries}
+    assert found == {("GAM-EN050", "EN"), ("GAM-DE051", "DE")} and world.topics() == {}
+
+
+@pytest.mark.parametrize("how", ["in the collection", "in the collection, before", "in the old scan page", "in the scan page", "two German codes"])
+def test_without_clear_evidence_nothing_is_suggested(world, how):  # noqa: F811
+    log, copy = world.operations.changelog, {**_data(("GAM-DE050", "Super Rare")), "language": "DE"}
+    english = {**copy, "language": "EN"}
+    if how == "in the collection":
+        log.log_batch_change("Main.json", "Changed", [{"action": action, "quantity": 1, "card_data": data} for action, data in (("REMOVE", copy), ("ADD", english))])
+    elif how == "in the collection, before":
+        log.log_batch_change("Main.json", "Bulk Updated 1 stacks", [{"action": "UPDATE", "quantity": 1, "card_data": english, "old_data": copy}])
+    elif how == "in the old scan page":
+        log.log_change("scan_temp", "ADD", english, 1)
+        log.log_change("scan_temp", "REMOVE", copy, 1)
+    elif how == "in the scan page":
+        with audit.batch("change scan"):
+            audit.record("scan_session", "s", "change", before={"1": copy}, after={"1": english})
+    if how == "two German codes":
+        _lists(world, *_regions((50,)), ("GAM-G050", "DE", ["Super Rare"]))
+        world.own(_stack("GAM-EN050", "Super Rare", 1))
+    else:
+        _lists(world, *_regions((50,)))
+        world.own(_stack("GAM-DE050", "Super Rare", 1, language="EN"))
+    world.go()
+    (group,) = world.repair.status()["groups"]
+    assert group["topic"] == "language" and not group["entries"][0]["suggested"]
+
+
+@pytest.mark.parametrize("limit, is_held", [("OWNED_AT_MOST", False), ("BACKED_AT_MOST", True)])
+def test_what_three_sources_back_and_texts_have_a_limit_of_their_own(world, monkeypatch, limit, is_held):  # noqa: F811
+    assert (catalog_repair.OWNED_AT_MOST, catalog_repair.BACKED_AT_MOST) == (25, 100)
+    _sources(world)
+    _entered(world, "added")
+    monkeypatch.setitem(world.web.cards["en"][0], "race", "Dragon")
+    _yugipedia(monkeypatch, c1={"race": "Dragon"})
+    _old_values(world, c1={"race": "Fiend"})
+    monkeypatch.setattr(catalog_repair, limit, 0)
+    world.go()
+    assert list(world.topics()) == (["many"] if is_held else [])
+    assert world.owned() == {(*(WRONG if is_held else RIGHT), 2)} and _view(world)[1].race == ("Fiend" if is_held else "Dragon")
+    if is_held:
+        assert "2 corrections" == world.repair.status()["groups"][0]["entries"][0]["name"]
+        run(world.repair.answer([{"topic": "many", "decision": "fix"}]))
+        assert world.owned() == {(*RIGHT, 2)} and _view(world)[1].race == "Dragon"
+
+
+# several versions of one card in one language ------------------------------------------------
+
+BOTH = [(f"GAM-{form}{number:03}", region, [rarity]) for number in (50, 51) for form, region, rarity in (
+    ("", "NA", "Super Rare"), ("E", "EU", "Super Rare"), ("EN", "EN", "Rare"), ("G", "DE", "Super Rare"), ("DE", "DE", "Rare"))]
+
+
+def _codes_owned(world):  # noqa: F811
+    return {(v.set_code, v.rarity, e.language) for c in world.persistence.load_collection("Main.json").cards for v in c.variants for e in v.entries}
+
+
+def test_the_versions_of_an_old_set_stay_apart(world):  # noqa: F811
+    """G is a German code like DE, and E, EN and no letters are English ones. None becomes another, nor takes its rarity."""
+    _lists(world, *BOTH)
+    mine = [("GAM-G050", "DE"), ("GAM-DE050", "DE"), ("GAM-050", "EN"), ("GAM-E050", "EN"), ("GAM-EN050", "EN")]
+    world.own(*[_stack(code, "Rare" if code[4:6] in ("DE", "EN") else "Super Rare", 1, language=language) for code, language in mine])
+    before = _codes_owned(world)
+    world.go()
+    assert _codes_owned(world) == before and len(before) == 5 and world.topics() == {}
+
+
+@pytest.mark.parametrize("code, language", [("GAM-G052", "DE"), ("GAM-DE053", "DE"), ("GAM-052", "EN"), ("GAM-E052", "EN"), ("GAM-EN053", "EN")])
+def test_a_version_that_the_list_lacks_becomes_no_other_and_is_no_question(world, code, language):  # noqa: F811
+    here = [("GAM-DE052", "DE"), ("GAM-EN052", "EN"), ("GAM-G053", "DE"), ("GAM-E053", "EU"), ("GAM-053", "NA")]
+    _lists(world, *BOTH, *[(one, region, ["Super Rare"]) for one, region in here])
+    world.own(_stack(code, "Super Rare", 1, language=language))
+    world.go()
+    assert _codes_owned(world) == {(code, "Super Rare", language)} and world.topics() == {}
+
+
+def test_an_old_set_without_g_on_its_list_keeps_a_g(world):  # noqa: F811
+    _lists(world, *_regions((50,)), ("GAM-E050", "EU", ["Super Rare"]))
+    world.own(_stack("GAM-G050", "Super Rare", 1))
+    world.go()
+    assert _codes_owned(world) == {("GAM-G050", "Super Rare", "DE")} and world.topics() == {}
+
+
+@pytest.mark.parametrize("form", ["G", "DE"])
+def test_the_one_german_code_is_suggested_whichever_it_is(world, form):  # noqa: F811
+    _lists(world, ("GAM-050", "NA", ["Super Rare"]), (f"GAM-{form}050", "DE", ["Super Rare"]))
+    world.own(_stack("GAM-050", "Super Rare", 1))
+    world.go()
+    (group,) = world.repair.status()["groups"]
+    assert group["topic"] == "other_code:DE" and _codes_owned(world) == {("GAM-050", "Super Rare", "DE")}  # not without a press
+    run(world.repair.answer([{"topic": group["topic"], "decision": "fix"}]))
+    assert _codes_owned(world) == {(f"GAM-{form}050", "Super Rare", "DE")}
+
+
+def test_of_two_german_codes_none_is_suggested_and_a_g_code_only_gets_its_language(world):  # noqa: F811
+    _lists(world, *BOTH)
+    world.own(_stack("GAM-050", "Super Rare", 1), _stack("GAM-G051", "Super Rare", 1, language="EN"))
+    world.go()
+    groups = {group["topic"]: group["entries"] for group in world.repair.status()["groups"]}
+    (open_one,), (german,) = groups["language"], groups["other_language:DE"]
+    assert [o["set_code"] for o in open_one["options"]] == ["GAM-DE050", "GAM-G050", "GAM-050"] and not open_one["suggested"]
+    assert german["options"][0] == {"set_code": "GAM-G051", "rarity": "Super Rare", "language": "DE"}
+    done = run(world.repair.answer([{"topic": topic, "decision": "fix"} for topic in groups]))
+    assert done["answered"] == 1 and [one["id"] for one in done["skipped"]] == [open_one["id"]]
+    assert _codes_owned(world) == {("GAM-050", "Super Rare", "DE"), ("GAM-G051", "Super Rare", "DE")}

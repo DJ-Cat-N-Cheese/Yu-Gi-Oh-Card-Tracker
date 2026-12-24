@@ -375,7 +375,7 @@ class RepairResult(BaseModel):
 class PrintingChoice(BaseModel):
     set_code: str
     rarity: str
-    language: Optional[str] = Field(None, description="Of the copies; only for topic 'language'")
+    language: Optional[str] = Field(None, description="Of the copies; only where set code and language do not match")
 
 
 class RepairEntry(BaseModel):
@@ -389,6 +389,7 @@ class RepairEntry(BaseModel):
     current: Union[PrintingChoice, FieldValue] = Field(description="For a printing {set_code, rarity, language}")
     proposed: FieldValue = Field(description="What both sources say about the value")
     options: List[PrintingChoice] = Field(description="Possible corrections of a printing")
+    suggested: bool = Field(False, description="The evidence is for the first option; it is taken if an answer names no choice")
     wanted: Optional[PrintingChoice] = Field(None, description="Topic 'left': what the correction would have made of the printing")
 
 

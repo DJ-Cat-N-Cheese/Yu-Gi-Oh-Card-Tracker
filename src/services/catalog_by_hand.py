@@ -49,6 +49,7 @@ class ByHand:
     def __init__(self) -> None:
         self.printings: Dict[Printing, float] = {}  # with the last time that somebody entered it, 0 if it is not known
         self.fields: Set[Tuple[str, int, str]] = set()  # language, card, name of the value
+        self.languages: Set[Tuple[int, str, str]] = set()  # card, set code, language that somebody chose instead of another
 
     def read(self, changelog: Any, collections: Iterable[str], operations: Iterable[Mapping[str, Any]]) -> "ByHand":
         self._history()
@@ -62,6 +63,12 @@ class ByHand:
         for one in printings:
             if one:
                 self.printings[one] = max(at, self.printings.get(one, 0.0))
+
+    def _spoke(self, old: Any, new: Any) -> None:
+        """Both are data of a copy. What a new copy starts with was not chosen, a change was."""
+        if isinstance(old, dict) and isinstance(new, dict) and old.get("language") and new.get("language") not in (None, old["language"]) \
+                and str(new.get("card_id") or "").isdigit() and new.get("set_code"):
+            self.languages.add((int(new["card_id"]), str(new["set_code"]).strip().upper(), new["language"]))
 
     def insists(self, one: Optional[Printing], at: Optional[str]) -> bool:
         """Whether somebody entered it again after it was corrected at that time."""
@@ -77,6 +84,8 @@ class ByHand:
             when = parse_iso(entry.get("timestamp"))
             at = when.timestamp() if when else 0.0
             if entry.get("entity_type") == "scan_session" and entry.get("action") == "change":
+                for scan, item in after.items():
+                    self._spoke(before.get(scan), item)
                 self.entered((_of(item) for scan, item in after.items() if before.get(scan) and _of(before[scan]) != _of(item)), at)
             elif entry.get("entity_type") == "card" and str(entry.get("entity_id")).isdigit():
                 self._card(int(entry["entity_id"]), (entry.get("metadata") or {}).get("language") or "en", before, after, at)
@@ -97,7 +106,15 @@ class ByHand:
             if operations.get(operation) in OPERATIONS or not operation and str(entry.get("description") or "").startswith(OLD_BATCHES):
                 continue
             more: Dict[Printing, int] = Counter()  # a move takes away as many as it adds
-            for change in entry.get("changes") or [entry]:
+            gone: Dict[Optional[Printing], Any] = {}
+            changes = entry.get("changes") or [entry]
+            for change in changes:
+                self._spoke(change.get("old_data"), change.get("card_data"))
+                if change.get("action") == "REMOVE":
+                    gone[_of(change.get("card_data"))] = change["card_data"]
+            for change in changes:
+                if change.get("action") == "ADD" and _of(change.get("card_data")):
+                    self._spoke(gone.get(_of(change["card_data"])), change["card_data"])
                 which, sign = _of(change.get("card_data")), {"ADD": 1, "REMOVE": -1}.get(change.get("action"))
                 if which and sign:
                     more[which] += sign * int(change.get("quantity") or 0)
@@ -106,10 +123,17 @@ class ByHand:
     def _old_scans(self, entries: Iterable[Mapping[str, Any]]) -> None:
         """One printing of a card was taken out and another one put in, or the other way round: that was a person."""
         last: Dict[int, List[Tuple[float, str, Printing]]] = {}
+        copies: Dict[Printing, Tuple[float, str, Any]] = {}
         for entry in entries:
+            for change in entry.get("changes") or [entry]:
+                self._spoke(change.get("old_data"), change.get("card_data"))
             which, action, at = _of(entry.get("card_data")), entry.get("action"), float(entry.get("timestamp") or 0)
             if which is None or action not in ("ADD", "REMOVE"):
                 continue
+            before = copies.get(which)
+            if before and before[1] != action and at - before[0] <= MOMENT:
+                self._spoke(*((before[2], entry["card_data"]) if action == "ADD" else (entry["card_data"], before[2])))
+            copies[which] = at, action, entry["card_data"]
             recent = [one for one in last.get(which[0], ()) if at - one[0] <= MOMENT]
             self.entered((which if action == "ADD" else there for _, other, there in recent if other != action and there != which), at)
             last[which[0]] = [*recent, (at, action, which)]

@@ -7,7 +7,7 @@ import { doneText, groupQuestions, idsOf, scanOf, someText, withImages, withPict
 import { withoutNotSaved } from "./words";
 
 const ask = (id: string, more: Partial<CatalogQuestion>): CatalogQuestion => ({ id, kind: "printing", card_id: 1, name: "Oracle", languages: ["en"], reason: "one source", seen: "2026-12-22", ...more }) as CatalogQuestion;
-const entry = (id: string, more: object) => ({ id, card_id: 2, name: "Golem", copies: 3, reason: "other rarity", language: null, field: null, current: { set_code: "A-E1", rarity: "New" }, proposed: null, options: [], ...more });
+const entry = (id: string, more: object) => ({ id, card_id: 2, name: "Golem", copies: 3, reason: "other rarity", language: null, field: null, current: { set_code: "A-E1", rarity: "New" }, proposed: null, options: [], suggested: false, ...more });
 
 test("one answer for a whole group names every question, and says a shared reason once", () => {
   const [group] = groupQuestions([ask("a", { set_code: "A-1", rarity: "Rare" }), ask("b", { set_code: "A-2" })], []);
@@ -58,6 +58,20 @@ test("a copy whose code and language do not match: every answer says which of th
   const question = group!.questions[0]!;
   expect(question.yes.map(({ label }) => label)).toEqual(["A-DE1", "Copy is English"]);
   expect(question.outcomes.map(({ changes }) => changes.map(({ name, from, to }) => [name, from, to]))).toEqual([[["Set code", "A-EN1", "A-DE1"]], [["Language", "German", "English"]]]);
+});
+
+test("with a suggestion one press answers all, and says what it does", () => {
+  const now = { set_code: "A-1", rarity: "Rare", language: "DE" };
+  const one = (id: string, code: string) => entry(id, { suggested: true, copies: 1, current: { ...now, set_code: code }, options: [{ ...now, set_code: "A-DE1" }, { ...now, set_code: code, language: "EN" }] });
+  const [group, german] = groupQuestions([], [
+    { topic: "other_code:DE", title: "German copies with an English code", copies: 2, entries: [one("x", "A-1"), one("y", "A-2")] },
+    { topic: "other_language:DE", title: "English copies with a German code", copies: 1, entries: [one("z", "A-3")] }] as RepairQuestion[]);
+  expect([group!.suggested, group!.all!.label, german!.all!.label]).toEqual([true, "Use the German code for all", "All are German"]);
+  expect(group!.all!.send.answers).toEqual(["x", "y"].map((id) => ({ topic: "other_code:DE", decision: "fix", ids: [id], choice: 0 })));
+  expect(group!.questions[0]!.yes.map(({ label }) => label)).toEqual(["A-DE1", "Copy is English"]);
+  expect(group!.questions[0]!.outcomes).toHaveLength(1);
+  expect(group!.questions[0]!.owned).toBeUndefined();
+  expect(["Use the German code for all", "All are German"].map((label) => someText(label, 3))).toEqual(["Use the German code for 3", "3 are German"]);
 });
 
 test("a repair that is refused does not speak of saving", () => {

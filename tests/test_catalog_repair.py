@@ -130,7 +130,7 @@ def _set(numbers, regions=("EN", "DE"), rarities=("Rare",)):
     ("GAM-G002", [], {"DE"}, FIX),
     ("GAM-G002", [], {"EN"}, FIX),  # the copy is English: its list has the card too, but not under the German code
     ("GAM-G002", [], {"DE", "EN"}, ASK),
-    ("GAM-G002", [("GAM-G003", "DE", ("Rare",), 3)], {"DE"}, ASK),  # an early set that really printed G
+    ("GAM-G002", [("GAM-G003", "DE", ("Rare",), 3)], {"DE"}, UNKNOWN),  # an early set that really printed G: both can be real
     ("GAM-G002", [("GAM-DEG2", "DE", ("Rare",), 2)], {"DE"}, ASK),  # a lost E as well as a lost DE leads to G
     ("GAM-G002", [("GAM-EN004", "EN", ("Rare",), 4)], {"DE"}, ASK),  # the German list lacks a card
     ("GAM-DE012", [("GAM-G012", "DE", ("Rare",), 1)], {"DE"}, UNKNOWN),

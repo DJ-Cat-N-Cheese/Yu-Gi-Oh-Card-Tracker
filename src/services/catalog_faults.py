@@ -27,6 +27,8 @@ Target = Tuple[str, str]  # set code, rarity
 REGIONS = {"EN": ("EN", "NA", "EU", "AU"), "DE": ("DE",), "FR": ("FR", "FC"), "IT": ("IT",), "ES": ("SP",), "PT": ("PT",)}
 # Asian and European English, Asian and other prints: real codes that the lists here do not have.
 OTHER_LETTERS = {"A", "C", "E", "J", "K", "AE", "AU", "EU", "NA", "FC", "ES", "ZH", "SE"} | OTHER_REGIONS - {"DE", "FR", "IT", "SP", "PT"}
+# Old sets were reprinted, so one card can have several real codes in a language: PSV-G087 and PSV-DE087, PSV-087, -E087 and -EN087.
+VERSIONS = {"": "EN", "E": "EN", "EN": "EN", "G": "DE", "DE": "DE", "F": "FR", "FR": "FR", "I": "IT", "IT": "IT", "S": "ES", "SP": "ES", "P": "PT", "PT": "PT"}
 CODE = re.compile(r"[A-Z0-9]+-([A-Z]*)(\d+)([A-Z]*)")
 VOICES = {"yugipedia": "Yugipedia", "ygoprodeck": "YGOPRODeck", SHOP: "TCGplayer"}
 TOPICS = {
@@ -39,12 +41,23 @@ TOPICS = {
     "left": "Could not be corrected automatically",
     "by_hand": "Entered by hand, but the lists have something else",
     "language": "Set code and language do not match",
+    "other_code": "{} copies with an English code",
+    "other_language": "English copies with a {} code",
     "used": "Two codes share one inner id that purchases or other files use",
     "name": "Card names",
     "text": "Card texts",
     "values": "Type, attribute and other values",
     "many": "Many corrections at once",
 }
+
+
+LANGUAGES = {"EN": "English", "DE": "German", "FR": "French", "IT": "Italian", "ES": "Spanish", "PT": "Portuguese"}
+
+
+def title_of(topic: str) -> str:
+    """``other_code:DE``: some topics are apart for each language."""
+    kind, _, language = topic.partition(":")
+    return TOPICS[kind].format(LANGUAGES.get(language, ""))
 
 
 @dataclass(frozen=True)
@@ -159,7 +172,7 @@ def all_against(lists: Lists, card_id: int, set_code: str, rarity: str, target: 
 
 def language_mismatch(lists: Lists, card_id: int, set_code: str, rarity: str, language: str) -> Optional[Tuple[str, List[Target]]]:
     """For a copy in a language that its set code is not for: the language of the code, and the printings of this card in
-    the language of the copy. None if nothing contradicts: also if the set has no code for that language, since many old
+    the language of the copy, of every version (``MRD-G045`` and ``MRD-DE045``). None if nothing contradicts: also if the set has no code for that language, since many old
     sets had one code for all."""
     code = (set_code or "").strip().upper()
     item = lists.item(card_id, code)
@@ -167,7 +180,8 @@ def language_mismatch(lists: Lists, card_id: int, set_code: str, rarity: str, la
         return None
     said = next((spoken for spoken, regions in REGIONS.items() if item["region"] in regions), None)
     number = (_letters(code) or ("", -1, ""))[1]
-    codes = {c: other for c, other in lists.of(prefix_of(code)).items() if other["card_id"] == card_id and other["region"] in REGIONS[language] and _on_list(other)}
+    codes = {c: other for c, other in lists.of(prefix_of(code)).items() if other["card_id"] == card_id and other["region"] in REGIONS[language]
+             and any(not found.get("gone") for found in other["rarities"].values())}
     same = {c for c in codes if (_letters(c) or ("", -1, ""))[1] == number}
     if said is None or not same and not letters(code):
         return None
@@ -243,6 +257,9 @@ def _judge_code(lists: Lists, card_id: int, code: str, rarity: str, languages: S
     same = sorted(c for c, item in codes.items() if item["card_id"] == card_id and item["region"] in regions
                   and _on_list(item) and (_letters(c) or ("", -1, ""))[1] == number)
     found = rarities.find(rarity)
+    if letters in VERSIONS and any(form == letters or form in VERSIONS and len(form) == 1 for form in {(_letters(c) or ("?",))[0] for c in codes}):
+        # Another version of the same card is no correction, even if the list lacks this one.
+        same = [c for c in same if VERSIONS.get(_letters(c)[0]) != VERSIONS[letters]]
     # One number can have several forms with a rarity each, such as DE, DEG and DES: the rarity tells which it is.
     targets: List[Target] = [(c, found.name) for c in same if found and found.name in lists.rarities(card_id, c)[0]]
     if not targets:

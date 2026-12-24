@@ -17175,7 +17175,7 @@ export interface components {
             rarity: string;
             /**
              * Language
-             * @description Of the copies; only for topic 'language'
+             * @description Of the copies; only where set code and language do not match
              */
             language?: string | null;
         };
@@ -18368,6 +18368,12 @@ export interface components {
              * @description Possible corrections of a printing
              */
             options: components["schemas"]["PrintingChoice-Output"][];
+            /**
+             * Suggested
+             * @description The evidence is for the first option; it is taken if an answer names no choice
+             * @default false
+             */
+            suggested: boolean;
             /** @description Topic 'left': what the correction would have made of the printing */
             wanted?: components["schemas"]["PrintingChoice-Output"] | null;
         };

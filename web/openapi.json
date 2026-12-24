@@ -59734,7 +59734,7 @@
               }
             ],
             "title": "Language",
-            "description": "Of the copies; only for topic 'language'"
+            "description": "Of the copies; only where set code and language do not match"
           }
         },
         "type": "object",
@@ -63011,6 +63011,12 @@
             "type": "array",
             "title": "Options",
             "description": "Possible corrections of a printing"
+          },
+          "suggested": {
+            "type": "boolean",
+            "title": "Suggested",
+            "description": "The evidence is for the first option; it is taken if an answer names no choice",
+            "default": false
           },
           "wanted": {
             "anyOf": [

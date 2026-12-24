@@ -60,7 +60,8 @@ logger = logging.getLogger(__name__)
 RULES = 3  # raise it when the rules change, so that everything is looked at again
 KEEP_REPAIRS = 10  # with copies of the files; the first one stays for good
 ASK_AT_MOST = 500  # cards per run that Yugipedia is asked about, ten per request
-OWNED_AT_MOST = 25  # corrections of owned printings, names and other values in one run; with more the owner is asked once
+OWNED_AT_MOST = 25  # corrections of owned printings and of names of owned cards in one run; with more the owner is asked once
+BACKED_AT_MOST = 100  # the same for what all three sources back, and for texts and types
 WRONG_AT_MOST = 200  # printings of a card database that go as wrong in one run; with more the lists are wrong
 LEFT_AT_MOST = 50  # cards that are left alone; with more of them something is wrong with the repair itself
 NAME = "Catalog repair"
@@ -68,7 +69,6 @@ STORE = "catalog_repair"
 RawCard = Dict[str, Any]
 Key = Tuple[int, str, str]  # card, set code, rarity as they are written now
 READ = {"G", "F", "I", "S", "P", "E"}  # letters that the older scanner put into codes; any other form was typed or misread
-LANGUAGES = {"EN": "English", "DE": "German", "FR": "French", "IT": "Italian", "ES": "Spanish", "PT": "Portuguese"}
 CORRECTED = "corrected"  # decision: an entry by hand that was corrected without a question; entered again, it stays
 # Folders of the data folder that are read or rebuilt by the catalog itself, or are only a record of the past.
 NOT_REFERENCES = {"db", "catalog", "catalog_update", "sources", "collections", "changelogs", "audit", "decks", "images",
@@ -606,6 +606,19 @@ class LanguageRepair:
         return None
 
 
+def _pattern(key: Key, language: str, mismatch: Tuple[str, List[Target]], options: List[Dict[str, Any]], is_chosen: bool) -> Tuple[str, str]:
+    """The topic of a copy whose code and language do not match, and the reason. If the evidence points one way, that answer
+    comes first and many can be given at once: a new copy starts as English, so English says little, unless somebody
+    chose it (``is_chosen``); another language was read or chosen, and says more than a code that many sets had for all."""
+    said, words = mismatch[0], catalog_faults.LANGUAGES
+    if language == "EN" and catalog_faults.letters(key[1]) and not is_chosen and options[-1]["language"] == said:
+        options.insert(0, options.pop())
+        return f"other_language:{said}", f"The code says {words[said]}. English is only what a new copy starts with"
+    if language != "EN" and said == "EN" and [one["language"] for one in options].count(language) == 1:
+        return f"other_code:{language}", f"{words[language]} cards have a code of their own in these sets"
+    return "language", f"{key[1]} is a code for {words[said]}, but the copy is {words[language]}. Look at the card"
+
+
 def new_values(language: str, card_id: int, entry: Mapping[str, Any], upstream: Optional[Mapping[str, Any]],
                record: Optional[Mapping[str, Any]], found: Findings) -> Iterator[Tuple[str, Any, Any, str, str]]:
     """Local values of a card that are certainly wrong: name of the value, the present and the right one, why, and the id
@@ -1015,10 +1028,11 @@ class CatalogRepair:
             options: List[Dict[str, Any]] = [{"set_code": code, "rarity": rarity, "language": language} for code, rarity in mismatch[1] if is_all or not is_named]
             options += [{"set_code": key[1], "rarity": key[2], "language": mismatch[0]}] if not is_named else []
             if options:
+                topic, reason = _pattern(key, language, mismatch, options, (key[0], key[1].upper(), language) in found.by_hand.languages)
                 questions.append({
-                    "id": change, "topic": "language", "card_id": key[0], "name": uses[key].name, "language": None, "field": None,
+                    "id": change, "topic": topic, "suggested": topic != "language", "card_id": key[0], "name": uses[key].name, "language": None, "field": None,
                     "current": {"set_code": key[1], "rarity": key[2], "language": language}, "proposed": None, "copies": count, "options": options,
-                    "reason": f"{key[1]} is a code for {LANGUAGES[mismatch[0]]}, but the copy is {LANGUAGES[language]}. Look at the card"})
+                    "reason": reason})
         return questions
 
     def _named_by_number(self) -> Set[int]:
@@ -1042,13 +1056,24 @@ class CatalogRepair:
     def _too_many(self, found: Findings, uses: Mapping[Key, Use], values: Mapping[Tuple[int, str], Tuple[Any, Any]]) -> List[Dict[str, Any]]:
         """More corrections of what is owned than a normal run has wait for one answer: something may be wrong with a source.
         ``values``: names and other values of owned cards. Other spellings of the same rarity do not count, and neither
-        does what the owner chose."""
-        chosen = sorted(key for key, use in uses.items() if use.copies and key not in found.always and (
+        does what the owner chose. What all three sources back, and texts or types of a card, are no sign of one damaged
+        source; they have a limit of their own."""
+        all_chosen = sorted(key for key, use in uses.items() if use.copies and key not in found.always and (
             key in found.homes or key in found.corrections and found.verdicts[key].topic != "spelling"))
         gone = {number for number, *_ in found.homes} - {key[0] for key, use in uses.items() if use.copies and key not in found.homes}
-        waiting = sorted(place for place in values if place[0] not in found.waits | gone)  # of cards that keep copies
-        if len(chosen) + len(waiting) <= OWNED_AT_MOST:
-            return []
+        all_waiting = sorted(place for place in values if place[0] not in found.waits | gone)  # of cards that keep copies
+        questions: List[Dict[str, Any]] = []
+        for is_backed, at_most in ((False, OWNED_AT_MOST), (True, BACKED_AT_MOST)):
+            chosen = [key for key in all_chosen if (key not in found.homes and printing_id(*key) in found.slips) == is_backed]
+            waiting = [place for place in all_waiting if (place[1] != "name") == is_backed]
+            if len(chosen) + len(waiting) > at_most:
+                questions += self._hold(found, uses, values, chosen, waiting)
+        return questions
+
+    @staticmethod
+    def _hold(found: Findings, uses: Mapping[Key, Use], values: Mapping[Tuple[int, str], Tuple[Any, Any]], chosen: List[Key],
+              waiting: List[Tuple[int, str]]) -> List[Dict[str, Any]]:
+        """These wait for one answer, unless it is given."""
         change_id = entry_id("many", *(printing_id(*key) for key in chosen), *(f"{number}/{name}/{values[number, name]}" for number, name in waiting))
         decision = (found.decided.get(change_id) or {}).get("decision")
         if decision == "applied":
@@ -1558,7 +1583,7 @@ class CatalogRepair:
         found: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         for question in state.get("questions") or ():
             found[question["topic"]].append(question)
-        return sorted(({"topic": topic, "title": catalog_faults.TOPICS[topic], "copies": sum(q["copies"] for q in entries),
+        return sorted(({"topic": topic, "title": catalog_faults.title_of(topic), "copies": sum(q["copies"] for q in entries),
                         "entries": sorted(entries, key=lambda q: (-q["copies"], q["name"], q["id"]))} for topic, entries in found.items()),
                       key=lambda g: (-g["copies"], g["topic"]))
 
@@ -1574,7 +1599,7 @@ class CatalogRepair:
     def chosen(self, answers: Iterable[Mapping[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
         """What the answers decide, what they cannot, and the questions that are decided. ``fix`` or ``keep`` a whole
         topic or single entries; an entry with several options needs a ``choice``."""
-        questions = [q for group in self.open_groups(self.state()) for q in group["entries"]]
+        questions = [q for group in self.open_groups(self.state()) for q in group["entries"]]  # with a suggestion the first option needs no choice
         decisions: Dict[str, Dict[str, Any]] = {}
         skipped = []
         for answer in answers:
@@ -1587,7 +1612,7 @@ class CatalogRepair:
                     decisions[question["id"]] = {"decision": "dismissed"}
                 elif question["field"] or question["topic"] == "many":
                     decisions[question["id"]] = {"decision": "applied"}
-                elif choice is None and len(options) == 1 or choice is not None and 0 <= choice < len(options):
+                elif choice is None and (len(options) == 1 or question.get("suggested")) or choice is not None and 0 <= choice < len(options):
                     chosen = options[choice or 0]
                     decisions[question["id"]] = {"decision": "applied", "to": [chosen["set_code"], chosen["rarity"]],
                                                  **({"language": chosen["language"]} if chosen.get("language") else {})}
