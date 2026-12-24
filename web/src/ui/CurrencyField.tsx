@@ -38,13 +38,18 @@ export function RateField({ currency, amount, was, known, onUse, error, hint, ..
 } & Omit<InputProps, "label" | "value">) {
   const reading = readRate(input.value, currency, amount, known, was);
   const place = useRef<HTMLDivElement>(null);
-  // The known rate can come when somebody is already in the field: then what is typed next takes its place, and does not
-  // stand behind it (12 and 12.5 were 1212.5).
+  // What is typed takes the place of the known rate, and does not stand behind it (12 and 12.5 were 1212.5): also if that
+  // comes when somebody is already in the field, or just as they go into it.
   const control = useRef<HTMLInputElement>(null);
-  const typed = useRef(input.value);
+  const typed = useRef<string>(undefined);
+  const selectKnown = () => {
+    const field = control.current;
+    if (field && field.value !== typed.current && field === document.activeElement) field.select();
+  };
   useLayoutEffect(() => {
-    if (input.value !== typed.current && control.current === document.activeElement) control.current?.select();
-    typed.current = input.value;
+    if (input.value === typed.current) return;
+    typed.current = undefined;
+    if (control.current === document.activeElement) control.current?.select();
   }, [input.value]);
   useInSight(place, reading?.doubt, { only: ".dialog" }); // not under the bar of the window while somebody types
   return (
@@ -56,6 +61,11 @@ export function RateField({ currency, amount, was, known, onUse, error, hint, ..
         {(props) => (
           <input
             type="text" inputMode="decimal" autoComplete="off" {...input} {...props} ref={control}
+            onFocus={(event) => {
+              input.onFocus?.(event);
+              selectKnown();
+              requestAnimationFrame(selectKnown); // a press puts the cursor somewhere only after this
+            }}
             onChange={(event) => {
               typed.current = event.target.value;
               input.onChange?.(event);

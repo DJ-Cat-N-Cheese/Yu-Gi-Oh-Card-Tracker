@@ -128,6 +128,25 @@ test("a rate typed just when the known one comes is the typed one", async ({ pag
   await expect(field).toHaveValue(typed);
 });
 
+test("what is typed takes the place of the known rate, however somebody gets into the field", async ({ page }) => {
+  const [currency, listed] = own();
+  await openRates(page);
+  await page.getByRole("button", { name: "Enter a rate" }).click();
+  await dialog(page).getByLabel("Currency").selectOption(currency);
+  const field = dialog(page).getByLabel(`${currency} for 1 €`);
+  const typed = `${Number(listed) + 0.25}`;
+  for (const [day, enterField] of [["4.11.2026", () => field.evaluate((input) => input.focus())], ["5.11.2026", () => field.click()]] as const) {
+    await dialog(page).getByLabel("Currency").selectOption("GBP"); // and back: nothing is typed any more
+    await dialog(page).getByLabel("Currency").selectOption(currency);
+    await dialog(page).getByLabel("Day").fill(day);
+    await expect(field).toHaveValue(listed);
+    await enterField();
+    await expect.poll(() => field.evaluate((input: HTMLInputElement) => input.selectionEnd! - input.selectionStart!)).toBe(listed.length);
+    await page.keyboard.type(typed);
+    await expect(field).toHaveValue(typed);
+  }
+});
+
 test("a currency the bank does not have, and what is no rate", async ({ page }) => {
   await openRates(page);
   await page.getByRole("button", { name: "Enter a rate" }).click();
