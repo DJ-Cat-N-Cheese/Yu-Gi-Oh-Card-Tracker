@@ -32,6 +32,14 @@ def _stay_at_home() -> None:
     socket.getaddrinfo = only_here
 
 
+def _without_waiting_for_the_disk() -> None:
+    """The data is thrown away, and no test cuts the power. Every save waits until the disk has it, one after the other;
+    the shared machines on GitHub sometimes took seconds for that, and an Undo came after the test had given up."""
+    from src.core import audit
+
+    os.fsync = audit._durable_sync = lambda _file: None
+
+
 def _picture_from_yugipedia(data: Path, card: int, file: str) -> None:
     """As after the search for pictures: the file name of the source says which printing the picture shows."""
     import json
@@ -115,6 +123,7 @@ def main() -> None:
     os.environ["OPENYUGI_AUTO_UPDATES"] = "off"  # nothing is fetched from the internet
     _stay_at_home()
     sys.path.insert(0, str(WEB.parent))
+    _without_waiting_for_the_disk()
     with tempfile.TemporaryDirectory(prefix="openyugi-e2e-") as folder:
         os.chdir(folder)  # data/ and config.json are relative to the working directory
         from demo import write_demo_data

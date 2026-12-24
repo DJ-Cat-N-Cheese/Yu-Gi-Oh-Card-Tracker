@@ -171,7 +171,7 @@ test("small changes to a deck are one row with its cover cards", async ({ page }
 
 test("a deleted deck comes back", async ({ page }) => {
   await ownCollection(page, "Deck");
-  const name = `Tide ${test.info().project.name}`;
+  const name = `Tide ${test.info().project.name} ${Date.now() % 100_000}`; // it stays, so a second run needs another
   await change(page, "POST", "/decks", { name, main: [1001, 1002], extra: [], side: [] });
   await page.request.delete(`/api/v1/decks/${encodeURIComponent(name)}.ydk`, { headers: { "X-OpenYuGi-Client": "web" } });
   await openSignedIn(page, "/history?show=decks");
