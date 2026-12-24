@@ -20,6 +20,7 @@ import { routes as settings } from "../areas/settings";
 import { routes as storage } from "../areas/storage";
 import { routes as updates } from "../areas/updates";
 import { setAhead } from "../ui/ahead";
+import { styled } from "../ui/styled";
 import { ErrorPage, NotFound } from "./ErrorPage";
 import { MORE } from "./nav";
 import { Shell } from "./Shell";
@@ -27,6 +28,11 @@ import { Shell } from "./Shell";
 const AREAS = [
   home, cards, card, storage, sealed, sets, add, scan, lab, review, imports, decks, playtest, money, history, updates, catalog, settings,
 ].flat();
+
+const withStyles = (route: RouteObject): RouteObject => {
+  const { lazy } = route;
+  return typeof lazy === "function" ? { ...route, lazy: () => styled(lazy()) } : route;
+};
 
 const DEV_PAGES: RouteObject[] = __DEV_PAGES__ ? [{ path: "/dev/components", lazy: () => import("./DevComponents") }] : [];
 
@@ -43,7 +49,7 @@ export const ROUTES: RouteObject[] = [
           { path: MORE, lazy: () => import("./MorePage") },
           ...DEV_PAGES,
           { path: "*", element: <NotFound /> },
-        ],
+        ].map(withStyles),
       },
     ],
   },
