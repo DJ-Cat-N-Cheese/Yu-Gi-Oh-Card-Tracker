@@ -10,7 +10,7 @@ import type { PriceValue } from "../../data/money";
 import { savingNow } from "../../data/lastUndo";
 import { collectionName } from "../../data/openCollection";
 import { cardsOf, DEVICE, type Item, mine, sayAnswered, sayStep, sessionQuery, useStep } from "../../data/scan";
-import { chosen, noLongerWaiting, type Settings, type SettingsChange, withoutRefused, withWaiting } from "../../data/scanSettings";
+import { asking, chosen, noLongerWaiting, type Settings, type SettingsChange, withoutRefused, withWaiting } from "../../data/scanSettings";
 import { withoutRegion } from "../../data/setCodes";
 import { sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
@@ -50,16 +50,16 @@ export function saveSettings(client: QueryClient, change: SettingsChange): void 
   const { queryKey } = sessionQuery;
   void client.cancelQueries({ queryKey });
   client.setQueryData(queryKey, (shown) => chosen(shown, change));
-  const answer = savingNow(saving.then(() => take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: change, headers: mine() }))));
+  let asked = 0;
+  const answer = savingNow(saving.then(() => {
+    asked = asking();
+    return take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: change, headers: mine() }));
+  }));
   saving = (async () => {
     try {
       const session = await answer;
       noLongerWaiting(change);
-      // What is being loaded may have been read before this was saved.
-      const isLoading = client.isFetching({ queryKey }) > 0;
-      if (isLoading) void client.cancelQueries({ queryKey });
-      client.setQueryData(queryKey, withWaiting(session));
-      if (isLoading) void client.invalidateQueries({ queryKey });
+      client.setQueryData(queryKey, withWaiting(session, asked));
       sayAnswered(client, session);
     } catch (error) {
       noLongerWaiting(change);

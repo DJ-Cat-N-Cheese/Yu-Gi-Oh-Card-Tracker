@@ -8,7 +8,13 @@ export type SettingsChange = Schemas["ScanSessionChange"];
 /** Choices the server has not answered yet, the oldest first. They stay on top of everything that comes from it meanwhile. */
 let waiting: readonly SettingsChange[] = [];
 /** What the server had last, for when it refuses a choice and cannot be asked. */
-let confirmed: Pick<Session, "settings" | "target"> | undefined;
+let confirmed: Session | undefined;
+/** The highest `revision` that counts, and after how many answers it came. */
+let newest = { revision: 0, at: 0 };
+let answers = 0;
+
+/** Right before the server is asked for the session: `withWaiting` wants it with the answer. */
+export const asking = (): number => answers;
 
 /** A choice was made: what the page shows now. `shown` is what it showed before. */
 export function chosen(shown: Session | undefined, change: SettingsChange): Session | undefined {
@@ -22,14 +28,23 @@ export function noLongerWaiting(change: SettingsChange): void {
   waiting = waiting.filter((one) => one !== change);
 }
 
-/** What the server says, with the choices on top that it does not know yet. */
-export function withWaiting(session: Session): Session {
-  confirmed = session;
-  return waiting.reduce(withChange, session);
+/**
+ * What the server says, with the choices on top that it does not know yet. An answer that a newer one has overtaken does
+ * not count. But if the server was asked after that one and still says a smaller revision, its session is another one now,
+ * for example from a backup.
+ */
+export function withWaiting(session: Session, asked: number): Session {
+  const isOvertaken = confirmed !== undefined && session.revision < newest.revision && newest.at > asked;
+  if (!isOvertaken) {
+    confirmed = session;
+    newest = { revision: session.revision, at: ++answers };
+  }
+  return onTop(isOvertaken ? confirmed! : session);
 }
+const onTop = (session: Session): Session => waiting.reduce(withChange, session);
 
 /** After a refusal: what the server had last, with the choices on top that still wait. */
-export const withoutRefused = (shown: Session): Session => (confirmed ? withWaiting({ ...shown, settings: confirmed.settings, target: confirmed.target }) : shown);
+export const withoutRefused = (shown: Session): Session => (confirmed ? onTop({ ...shown, settings: confirmed.settings, target: confirmed.target }) : shown);
 
 function withChange(session: Session, change: SettingsChange): Session {
   const { collection } = change;

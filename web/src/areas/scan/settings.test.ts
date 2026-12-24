@@ -13,12 +13,13 @@ const START = {
 
 /** What the server has, and its answers to changes that were not given yet, the oldest first. */
 let settings = START;
-let answers: { yes: () => void; no: () => void }[] = [];
+let revision = 1;
+let answers: { yes: () => void; no: () => void; save: () => void }[] = [];
 let holdReading: Promise<void> | undefined;
 let client = new QueryClient();
 let leave = () => undefined as void;
 
-const session = () => ({ settings, target: { collection: settings.collection, gone: null }, undo: [], undo_id: null });
+const session = () => ({ revision, settings, target: { collection: settings.collection, gone: null }, undo: [], undo_id: null });
 const shown = () => client.getQueryData(sessionQuery.queryKey)!;
 const answered = async (which: "yes" | "no") => {
   await vi.waitFor(() => expect(answers).toHaveLength(1));
@@ -29,6 +30,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 beforeEach(async () => {
   settings = START;
+  revision = 1;
   answers = [];
   holdReading = undefined;
   vi.stubGlobal("location", { origin: "http://local.test" });
@@ -39,10 +41,18 @@ beforeEach(async () => {
       return Response.json(now);
     }
     const change = (await request.json()) as SettingsChange;
+    let saved: ReturnType<typeof session> | undefined;
+    const save = () => {
+      if (saved) return;
+      settings = changed(settings, change);
+      revision++;
+      saved = session();
+    };
     return new Promise<Response>((resolve) => answers.push({
+      save,
       yes: () => {
-        settings = changed(settings, change);
-        resolve(Response.json(session()));
+        save();
+        resolve(Response.json(saved));
       },
       no: () => resolve(Response.json({ error: { code: "invalid", message: "Not possible" } }, { status: 422 })),
     }));
@@ -113,4 +123,29 @@ test("a picture after a refused choice waits for those made after it too", async
   await answered("no");
   await answered("no");
   expect(await place).toEqual({ condition: "Near Mint", storage: null });
+});
+
+test("a slow answer does not take back what another device chose since", async () => {
+  saveSettings(client, { defaults: { condition: "Played" } });
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  answers[0]!.save(); // its answer is on the way
+  settings = changed(settings, { defaults: { storage: "Red" }, auto_slot: { enabled: true, slot: 7 } });
+  revision++;
+  await client.invalidateQueries({ queryKey: sessionQuery.queryKey });
+  await answered("yes");
+  await settled();
+  expect(shown().settings).toMatchObject({ defaults: { condition: "Played", storage: "Red" }, auto_slot: { enabled: true, slot: 7 } });
+});
+
+test("a session that starts anew with a smaller revision is shown", async () => {
+  revision = 50;
+  await client.invalidateQueries({ queryKey: sessionQuery.queryKey });
+  revision = 2; // from a backup
+  settings = changed(START, { defaults: { storage: "Blue" } });
+  await client.invalidateQueries({ queryKey: sessionQuery.queryKey });
+  expect(shown().settings.defaults.storage).toBe("Blue");
+  saveSettings(client, { defaults: { condition: "Played" } });
+  await answered("yes");
+  await settled();
+  expect(shown()).toMatchObject({ revision: 3, settings: { defaults: { storage: "Blue", condition: "Played" } } });
 });
