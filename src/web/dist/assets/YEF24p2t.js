@@ -1,1 +1,0 @@
-import{Ot as e,Vt as t,kt as n}from"./D6PJLVeV.js";var r=`/updates/questions`,i=t({queryKey:[`updates`,`repair`],queryFn:({signal:t})=>n(e.GET(`/api/v1/updates/catalog/repair`,{signal:t}))}),a=(e,t)=>e.reduce((e,n)=>e+(!!n.quiet===t?n.entries.length:0),0);export{a as n,i as r,r as t};

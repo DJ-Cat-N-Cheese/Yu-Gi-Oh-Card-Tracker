@@ -1,1 +1,0 @@
-import{dn as e,mn as t}from"./D6PJLVeV.js";var n=t(e(),1);function r(e,t){(0,n.useEffect)(()=>(t(e),()=>t(!1)),[e,t])}export{r as t};

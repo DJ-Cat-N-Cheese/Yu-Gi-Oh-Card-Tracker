@@ -1,1 +1,0 @@
-import{dn as e,mn as t}from"./D6PJLVeV.js";var n=t(e(),1),r=4e3;function i(...e){let[t,i]=(0,n.useState)(!1),a=e.every(e=>!e);a&&!t&&i(!0);let o=!a&&!t;return(0,n.useEffect)(()=>{if(!o)return;let e=setTimeout(()=>i(!0),r);return()=>clearTimeout(e)},[o]),a||t}export{i as t};
