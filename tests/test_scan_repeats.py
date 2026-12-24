@@ -123,18 +123,16 @@ def test_a_second_copy_that_was_clearly_laid_down_counts(desk):
     assert [line[:2] for line in desk.lines()] == names(HERON, LANTERN_CARD, LANTERN_CARD)
 
 
-def test_a_pile_that_is_leafed_through_leaves_no_unknown_line_and_a_card_that_rests_gets_one(desk_in_order):
+def test_every_card_that_lay_still_keeps_its_line_though_nobody_can_read_it(desk_in_order):
+    """The page sends a picture only of what lay still, so nobody can tell a pile that is leafed through from quick laying."""
     desk = desk_in_order
     desk.lay(0., "1", HERON)
     desk.take(5., "2", SMEARED, covered=1.)
-    desk.take(5.4, "3", SMEARED, covered=1.)
-    desk.lay(6.1, "4", LANTERN_CARD, covered=1.)
-    desk.take(12., "5", SMEARED, covered=1.)                    # it lies there for three seconds, and nobody can read it
-    desk.lay(15., "6", MILL, covered=1.)
-    desk.take(20., "7", SMEARED, covered=1.)                    # the next one was clearly put on it at once
-    desk.lay(20.7, "8", HERON, covered=1., began="laid")
-    lines = desk.lines()
-    assert [name for name, *_ in lines] == [HERON[1], LANTERN_CARD[1], None, MILL[1], None, HERON[1]]
+    desk.take(5.4, "2b", SMEARED, covered=1.)
+    desk.lay(7., "3", LANTERN_CARD, covered=1.)
+    desk.take(12., "4", SMEARED, covered=1.)
+    desk.lay(15., "5", MILL, covered=1.)
+    assert [name for name, *_ in desk.lines()] == [HERON[1], None, None, LANTERN_CARD[1], None, MILL[1]]
 
 
 @pytest.mark.parametrize("began_again", ["after other cards", "at once"])

@@ -1808,9 +1808,6 @@ class ScanSession:
         names = [capture.meta.get("item") or "" for capture in draft.state.captures.values() if capture.state == "waiting"]
         more = {*still_reading, *(draft.state.laid[name].item_id if name in draft.state.laid else name for name in names)}
         for item in list(draft.state.items.values()):
-            if item.unseen and not item.edited and item.state in ("reading", "needs_review") and item.id not in more and (following := self._came_at_once(draft, item)):
-                draft.join(item, following)
-        for item in list(draft.state.items.values()):
             if item.state == "reading" and item.id not in more:
                 item = draft.follow_scanner(item, state="needs_review" if item.question else "ready", **self._slot_of(draft, item))
             if item.state == "needs_review" and not item.asked:
@@ -1821,14 +1818,6 @@ class ScanSession:
             if item is not old and item.source == "camera" and item.state in ("ready", "needs_review") and (old is None or old.state == "reading"):
                 entry = self._undo_entry("scan", f"Scanned {summary_name(item)}", [item.id], self.state, draft.state, draft.now)
                 draft.state.undo.append(entry.model_copy(update={"before": {item.id: None}, "by_scanner": True, "device": item.device}))
-
-    @staticmethod
-    def _came_at_once(draft: _Draft, item: ScanItem) -> Optional[str]:
-        """What lay there within a second after this one, of which nothing could be read: somebody leafed through the pile. A card
-        that was clearly laid on it says that it lay there."""
-        after = min((one for one in draft.state.laid.values() if item.laid_at is not None and one.device == item.device
-                     and one.at is not None and one.at > item.laid_at), key=lambda one: one.at or 0.0, default=None)
-        return after.item_id if after and after.began != "laid" and (after.at or 0.0) - (item.laid_at or 0.0) < ARRIVING else None
 
     # ------------------------------------------------------------------ what people do
     def item(self, item_id: str) -> ScanItem:

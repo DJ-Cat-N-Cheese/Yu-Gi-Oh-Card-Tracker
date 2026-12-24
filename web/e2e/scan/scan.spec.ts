@@ -468,7 +468,6 @@ test("a card that could not be read has a line all the same, also when the next 
   await startScanning(page);
   await lay(page, 60, "blurry");
   await expect(line(page)).toHaveText("Hold still");
-  await page.waitForTimeout(1000); // it rests there: a pile that is leafed through goes by faster
   await lay(page, 61);
   await expect(recent(page)).toHaveCount(2);
   await expect(recent(page).nth(0)).toContainText("EN061");
@@ -818,7 +817,7 @@ test("a card swapped from one picture to the next is not counted twice, and the 
   await startScanning(page);
   for (const [first, next] of [[66, 67], [68, 69], [70, 71]] as const) {
     await lay(page, first, "unreadable");
-    await page.waitForTimeout(1100 + first); // in the middle of its further pictures
+    await page.waitForTimeout(700 + first); // in the middle of its further pictures
     await lay(page, next);
     await expect.poll(async () => (await items(page)).some(({ state, name }) => state === "ready" && String(name).endsWith(` ${next}`))).toBe(true);
     await lay(page, null);
