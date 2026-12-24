@@ -13,7 +13,7 @@ import { useNow } from "./useNow";
 
 const picturesOf = (count: number): string => `${count} ${count === 1 ? "picture" : "pictures"}`;
 
-const PROBLEMS: Record<string, string> = { no_card: "no card found", blurry: "blurry", not_named: "card not recognized", reader_preparing: "waits for the exact reader" };
+const PROBLEMS: Record<string, string> = { no_card: "no card found", blurry: "blurry", not_named: "card not recognized", reader_preparing: "the exact reader was not ready" };
 
 /** What the session has to say about its pictures and its file. Nothing while all is well. */
 export function Pictures({ session: { pictures, counts, notice, asks_about_older: older } }: { session: ScanSession }) {

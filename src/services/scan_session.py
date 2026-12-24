@@ -62,6 +62,7 @@ UNAVAILABLE_SECONDS = 30.0  # then look again whether the scanner works
 CAMERA_SECONDS = 60.0  # a device that sent nothing for so long no longer holds the camera
 KEPT_UNDO, KEPT_RESULTS, KEPT_GONE, KEPT_FINISHED_CARDS, KEPT_LAID = 50, 500, 5000, 300, 100
 KEPT_SHOWN = 300
+MAX_KEPT = 20  # of those that wait for the accurate reader; more are listed as not read at once
 BETTER_SECONDS, BETTER_AGAIN = 600.0, 5.0  # so long a chosen picture waits for the accurate reader, and so often that one is asked for
 BLURRED_TRIES = 3  # pictures of one card that are read before those of the next, as long as nothing can be seen on them
 FRAME_SIDE, ROW_SIDE = 1920, 240
@@ -728,7 +729,7 @@ class _Draft:
         """Condition and place of a new card: what stood on the page when its picture was taken. It may be read much later,
         when the next cards already go somewhere else; then it gets no slot of theirs."""
         place = {**_place_now(self.state.settings), **capture.meta.get("place", {})}
-        return {"condition": place["condition"], "storage": place["storage"], "position": self.position(place["storage"]) if place["slot"] else None}
+        return {"created_at": capture.received_at, "condition": place["condition"], "storage": place["storage"], "position": self.position(place["storage"]) if place["slot"] else None}
 
     def position(self, storage: Optional[str]) -> Optional[str]:
         return self.next_position() if storage == self.state.settings.defaults.storage else None
@@ -827,7 +828,8 @@ class ScanSession:
         self._unstored: Optional[_Result] = None
         self._errands: Deque[Callable[[], None]] = deque()
         self._blocked_until = 0.0
-        self._for_better: Dict[str, Tuple[float, float]] = {}  # pictures that wait for the accurate reader: until when at most, and when it is asked for again
+        self._for_better: Dict[str, float] = {}  # pictures that wait for the accurate reader, and until when at most
+        self._ask_better_at = 0.0
         self._looked_at: "OrderedDict[Tuple[Any, Any], None]" = OrderedDict()  # cards that were put down and read once, newest last
         self._shown: "OrderedDict[Tuple[str, int], ScanItem]" = OrderedDict()  # what a page may still show of a card, see ``as_seen``
         self._blurred: Dict[Tuple[Any, Any], int] = {}  # cards of which no picture was of use yet, and how many were read
@@ -1262,7 +1264,7 @@ class ScanSession:
                 return self._answer(False, "paused")
             if self.core.status()["status"] == "unavailable" and (not self.core.can_start() or time.monotonic() < self._blocked_until):
                 return self._answer(False, "scanner_unavailable")
-            if self.counts()["waiting_pictures"] >= MAX_WAITING:
+            if self.counts()["waiting_pictures"] - len(self._for_better) >= MAX_WAITING:
                 return self._answer(False, "queue_full")
             capture = Capture(id=capture_id, order=state.order + 1, digest=digest, received_at=_iso(),
                               meta={"rotation": state.settings.rotation, **meta, "capture_id": capture_id, "device": device_id,
@@ -1419,7 +1421,8 @@ class ScanSession:
         if time.monotonic() < self._blocked_until or self.state.settings.reading_paused:
             return None
         now = time.monotonic()
-        waiting = [capture for capture in self.state.captures.values() if capture.state == "waiting" and self._for_better.get(capture.id, (0.0, 0.0))[1] <= now]
+        self._look_for_better(now)
+        waiting = [capture for capture in self.state.captures.values() if capture.state == "waiting" and self._for_better.get(capture.id, 0.0) <= now]
         # Each card once, in the order they were put down; only then more pictures, of the card that lies there now before
         # those that are gone. Read by arrival, a slow computer falls further behind with every card. A picture that failed
         # is read again when nothing newer waits. The core knows by ``placement`` where each belongs.
@@ -1435,11 +1438,22 @@ class ScanSession:
     def _waits_for_better(self, capture: Capture, soon: bool) -> bool:
         """No card came of a chosen picture. Whether it is kept, because the accurate reader is still being prepared."""
         now = time.monotonic()
-        until = self._for_better.get(capture.id, (now + BETTER_SECONDS, now))[0]
-        if not soon or now >= until:
+        if not self._for_better:
+            self._ask_better_at = now + BETTER_AGAIN
+        if not soon or capture.id not in self._for_better and len(self._for_better) >= MAX_KEPT:
             return False
-        self._for_better[capture.id] = (until, now + BETTER_AGAIN)
-        return True
+        return now < self._for_better.setdefault(capture.id, now + BETTER_SECONDS)
+
+    def _look_for_better(self, now: float) -> None:
+        """Once the accurate reader is ready, the pictures that waited for it are read. The simple one would see the same once more."""
+        if not self._for_better or now < self._ask_better_at:
+            return
+        self._ask_better_at = now + BETTER_AGAIN
+        self._for_better = {name: until for name, until in self._for_better.items() if name in self.state.captures}
+        if self.core.better_soon():
+            self.core.ask_for_better()
+        else:
+            self._for_better = dict.fromkeys(self._for_better, now)
 
     @staticmethod
     def _stands_alone(capture: Capture) -> bool:
@@ -1448,8 +1462,6 @@ class ScanSession:
 
     def _read(self, capture: Capture) -> None:
         soon = self.core.better_soon()  # also if it gets ready during this very picture
-        if capture.id in self._for_better and self._waits_for_better(capture, soon):
-            return self.core.ask_for_better()  # the simple reader would only see the same once more
         try:
             with open(self._capture_path(capture), "rb") as file:
                 picture = file.read()
@@ -1898,7 +1910,8 @@ class ScanSession:
                 pass
 
     def clear(self) -> Tuple[int, Optional[str]]:
-        """Empty the list of ready and saved cards. Returns the number of unsaved cards and the undo step. Open questions stay in Review, and pictures that were not read stay too."""
+        """Empty the list of ready and saved cards. Returns the number of unsaved cards and the undo step. Open questions stay in Review, and pictures that were not read stay too:
+        those that waited for the accurate reader are listed as not read, so that their cards do not turn up in the next list."""
         with self.lock:
             self.settle()
             self._mine.step_id = None
@@ -1910,6 +1923,9 @@ class ScanSession:
                         draft.change(item, leaving=True)
                     else:
                         draft.drop(item.id)
+                for kept in [one for one in draft.state.captures.values() if one.id in self._for_better and one.id != self._reading]:
+                    draft.put_capture(kept.model_copy(update={"state": "unread"}))
+                self._for_better.clear()
                 slot = draft.state.settings.auto_slot.model_copy(update={"page": 1, "slot": 1})
                 draft.set_settings(draft.state.settings.model_copy(update={"auto_slot": slot, "same_for_all": SameForAll(), "not_from": []}))
             self._errand(self.core.clear)

@@ -1,11 +1,13 @@
 """Scanned cards go to the product that is being opened: each once, in its pack, or asked about."""
 
+import time
+
 import pytest
 
 from src.api import common
 from src.core.models import Collection, StorageDefinition
 from src.core import persistence
-from src.services import scanning
+from src.services import scan_session, scanning
 from src.services.preferences import where_cards_go
 from src.services.collection_editor import CollectionEditor
 from src.services.collection_merges import CollectionMerges
@@ -20,7 +22,7 @@ from src.services.scan_session import PARTS, SessionError
 from src.services.sealed.openings import Assignment
 from src.services.sealed.products import FixedCard, ProductInput
 from tests.ledger_helpers import card as tde_card, world  # noqa: F401
-from tests.scan_helpers import Scanner, card, catalog, seen, shows, value
+from tests.scan_helpers import Scanner, card, catalog, frame, seen, shows, value
 from tests.web_helpers import WEB, server  # noqa: F401
 
 
@@ -104,6 +106,26 @@ def test_a_box_opened_later_does_not_take_cards_that_lay_in_the_list(box, monkey
     monkeypatch.setattr(type(box.filer), "_running", lambda self: {opening: tx.model_copy(update={"created_at": "2999-01-01T00:00:00Z"})})
     box.desk.work()
     assert states(box) == {"before": ("ready", None)} and packs(box, opening) == {}
+
+
+def test_a_picture_that_waited_for_the_accurate_reader_does_not_go_into_a_box_opened_meanwhile(box, monkeypatch):
+    scanner, now = box.desk, [1000.0]
+    monkeypatch.setattr(scan_session.time, "monotonic", lambda: now[0])
+    scanner.session.core._start()
+    scanner.engine.details = lambda: {"status": "ready", "message": None, "reader": "test", "simple": True, "accurate": "preparing"}
+    scanner.scan(lambda meta: [frame(meta.item or "somewhere", more=True)], file=True, placement="file.1")
+    time.sleep(0.01)
+    opening = box.running_box()
+    tx = box.view(opening).transaction.model_copy(update={"created_at": scan_session._iso()})
+    monkeypatch.setattr(type(box.filer), "_running", lambda self: {opening: tx})
+    scanner.engine.details = lambda: {"status": "ready", "message": None, "reader": "test", "simple": False, "accurate": "ready"}
+    time.sleep(0.01)
+    scanner.engine.answers = [tde("a")]
+    now[0] += scan_session.BETTER_AGAIN
+    scanner.work()
+    assert states(box) == {"a": ("ready", None)} and packs(box, opening) == {} and copies(box) == 0
+    scanner.scan(tde("later", 2))  # and the next card does
+    assert packs(box, opening) == {"later": 1}
 
 
 def test_two_boxes_that_fit_are_asked_about_and_nothing_is_saved_before(box):

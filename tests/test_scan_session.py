@@ -1105,6 +1105,39 @@ def test_it_waits_also_over_a_restart_but_not_for_ever(clock, scanner):
     assert (unread.state, unread.problem) == ("unread", "not_named")
 
 
+def test_only_some_wait_and_they_do_not_stop_the_camera(clock, scanner, monkeypatch):
+    monkeypatch.setattr(module, "MAX_KEPT", 3)
+    monkeypatch.setattr(module, "MAX_WAITING", 3)
+    reader(scanner, "preparing")
+    for number in range(4):
+        scanner.scan(no_name, file=True, placement=f"file.{number}")
+    assert [(one.state, one.problem) for one in scanner.session.state.captures.values()] == [("waiting", "reader_preparing")] * 3 + [("unread", "not_named")]
+    scanner.scan(shows(seen("b", card_id=2)), placement="1")  # the queue is free
+    clock[0] += module.BETTER_AGAIN
+    scanner.work()
+    assert scanner.engine.told.count(("prepare",)) == 1  # not once for each picture
+    kept = [one.id for one in scanner.session.state.captures.values() if one.state == "waiting"]
+    scanner.session.discard_capture(kept[0])
+    clock[0] += module.BETTER_AGAIN
+    scanner.work()
+    assert list(scanner.session._for_better) == kept[1:]
+
+
+def test_the_card_of_a_kept_picture_does_not_turn_up_in_the_next_list(clock, scanner):
+    reader(scanner, "preparing")
+    scanner.scan(no_name, file=True, placement="file.1")
+    scanner.session.clear()
+    reader(scanner, "ready", simple=False)
+    clock[0] += module.BETTER_AGAIN
+    scanner.work()
+    (unread,) = scanner.session.state.captures.values()
+    assert (unread.state, unread.problem, scanner.items()) == ("unread", "reader_preparing", [])
+    scanner.session.try_again(unread.id)
+    scanner.engine.answers = [shows(seen())]
+    scanner.work()
+    assert one(scanner).state == "ready" and not scanner.session.state.captures
+
+
 @pytest.mark.parametrize("accurate, nothing, problem", [("ready", NO_CARD, "no_card"), ("space", no_name, "not_named"), (None, no_name, "not_named")])
 @pytest.mark.parametrize("meta", [{"file": True, "placement": "file.1"}, {"card": True}])
 def test_a_picture_that_stands_alone_never_ends_in_silence(scanner, accurate, nothing, problem, meta):
