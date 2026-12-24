@@ -198,6 +198,15 @@ def test_kept_versions_do_not_spread_where_no_price_shows_an_order(world):
     assert {world.book.products(CardRef(n, f"MIX-EN{n:03}", "Secret Rare")).link.method for n in (1, 2, 5, 6, 7, 8)} == {"unconfirmed"}
 
 
+def test_a_product_that_came_from_another_rarity_never_overrides_a_proven_one(world):
+    run(world)
+    for ref, method, value in ((PLAIN, "exact", 30.0), (OPEN, "recorded", 50.0)):
+        world.book.record_link(ref.key, {"cardmarket": 3003, "moved": True}, "Followed a correction")
+        assert world.book.products(ref).link.method == method and world.book.values([ref])[0].price.value == value
+    world.book.record_link(PLAIN.key, {"cardmarket": 3003}, "Stated")
+    assert world.book.products(PLAIN).link.method == "recorded"
+
+
 def test_links_of_the_version_before_are_read(world):
     run(world)
     document = json.loads(gzip.open(world.book.links_path).read())

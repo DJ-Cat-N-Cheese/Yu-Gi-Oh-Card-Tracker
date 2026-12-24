@@ -253,9 +253,10 @@ class PriceBook:
         write_atomic(self.links_path, gzip.compress(json.dumps(document, separators=(",", ":")).encode(), 6, mtime=0))
 
     def _stated_by_people(self, cards: Iterable[Any]) -> Dict[Printing, int]:
-        """The products that people, not assistants, recorded. They also show the order of the versions in their set."""
+        """The products that people, not assistants, recorded. They also show the order of the versions in their set. One that
+        came from another rarity with a correction shows nothing about the others."""
         recorded = {key: link["cardmarket"] for key, link in self._recorded_links().items()
-                    if link.get("cardmarket") and not _agent(link.get("source") or "")}
+                    if link.get("cardmarket") and not link.get("moved") and not _agent(link.get("source") or "")}
         return {ref.printing: product for ref in (references(cards) if recorded else ())
                 if (product := recorded.get(ref.key) or recorded.get(CardRef(*ref.printing).key))}
 
@@ -431,7 +432,8 @@ class PriceBook:
         stated = recorded.get(ref.key) or recorded.get(CardRef(*ref.printing).key)
         if stated:
             old = found or Products(Link((), OPEN))
-            if stated.get("cardmarket"):
+            is_proven = old.link.confirmed and not old.other_print
+            if stated.get("cardmarket") and not (stated.get("moved") and is_proven):  # nobody said it about this rarity
                 old = replace(old, link=Link((stated["cardmarket"],), RECORDED, disputed=old.link.disputed), other_language=False, other_print=False, stated_by=stated.get("source") or "")
             return replace(old, tcgplayer=stated.get("tcgplayer") or old.tcgplayer)
         return found

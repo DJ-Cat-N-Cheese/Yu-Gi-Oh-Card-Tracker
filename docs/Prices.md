@@ -56,7 +56,9 @@ out which is which. It does so from product numbers and prices; Cardmarket does 
    something only about rarities that its own card has. One card alone counts for itself. Two rarities are settled for
    the whole set when two different cards show the same order, the second one by a statement or by clear prices, and no
    card shows another one. If statements contradict each other, the window with the versions says so. An assistant's
-   choice counts only for its own printing.
+   choice counts only for its own printing, and so does a product that came from another rarity or card with a correction
+   of the card database (`moved` in `recorded_links.json`). That one also yields to a proven link. Keeping it again makes
+   it a statement like any other.
 3. **No order, no conclusion.** If very clear prices show another order for more than one card in twenty, only the prices
    of a card itself, or what was stated for it, count in that set. V numbers in typed-in addresses are not used there.
 4. **Exceptions stay out.** Known ones are versions that were added later, a second artwork, and products that are no

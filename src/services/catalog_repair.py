@@ -123,6 +123,7 @@ class Findings:
     collections: Dict[str, List[Dict[str, Any]]]  # per file what changes
     decided: Mapping[str, Any]
     missing: Dict[int, List[RawCard]]  # owned, on a list
+    moved: Set[Key] = field(default_factory=set)  # printings whose copies are corrected; their files follow with the collection
     movers: Dict[Tuple[int, str], Set[str]] = field(default_factory=lambda: defaultdict(set))  # old id: the collections with it
     right: Dict[Tuple[int, str, str, str], Key] = field(default_factory=dict)  # see :func:`correct_collection`
     stacks: Dict[Tuple[int, str], Set[Target]] = field(default_factory=lambda: defaultdict(set))  # id: what stacks with it are called
@@ -357,6 +358,7 @@ class LanguageRepair:
         self.old_overlay = overlay or {}
         self.overlay = {**self.old_overlay, "cards": dict(self.old_overlay.get("cards") or {})}
         self.changes: List[Dict[str, Any]] = []
+        self.pages: List[Dict[str, Any]] = []  # typed Cardmarket pages that yield to the one of the right printing
         self.fields: Dict[int, Dict[str, Any]] = {}  # values that take the place of a removed local edit
         self.new_base = Packed()
         self.names: Dict[Tuple[int, str, str], str] = {}
@@ -452,9 +454,16 @@ class LanguageRepair:
 
     def _added(self, card: RawCard, ops: Mapping[str, Mapping[str, Any]]) -> Dict[str, Any]:
         cid, first = card["id"], _first_image(card)
-        there = {(s.get("set_code") or "", s.get("set_rarity"), s.get("card_image_id") or first)
-                 for s in card.get("card_sets") or [] if s.get("variant_id") not in ops}
+
+        def at(data: Mapping[str, Any]) -> Tuple[Any, ...]:
+            return data.get("set_code") or "", data.get("set_rarity"), data.get("card_image_id") or first
+
+        # Listed ones, and added ones that stay as they are, also if they come later.
+        there = {at(s) for s in card.get("card_sets") or [] if (ops.get(s.get("variant_id")) or {}).get("op") != "add"} | {
+            at(op["data"]) for op in ops.values() if op["op"] == "add" and op.get("data")
+            and (cid, op["data"].get("set_code"), op["data"].get("set_rarity")) not in self.found.corrections}
         out: Dict[str, Any] = {}
+        pages: List[Tuple[Tuple[Any, ...], Key, str]] = []
         for vid, op in ops.items():
             data = op.get("data") or {}
             if op["op"] != "add" or not data.get("set_code"):
@@ -484,9 +493,9 @@ class LanguageRepair:
                     and self.change("wrong", entry_id("wrong", *key, vid), card, list(key[1:]), None, "the code belongs to the card whose name this one had"):
                 continue
             place = (data["set_code"], data["set_rarity"], image)
-            if target and vid not in self.found.used and (place in there or place in {(o["data"].get("set_code"), o["data"].get("set_rarity"),
-                                                        o["data"].get("card_image_id") or first)
-                                                       for o in out.values() if o["op"] == "add"}):
+            if target and vid not in self.found.used and (place in there or place in {at(o["data"]) for o in out.values() if o["op"] == "add"}):
+                if data.get("cardmarket_url"):
+                    pages.append((place, key, data["cardmarket_url"]))
                 continue  # the catalog has the right one already
             mine = self._owned_id(cid, *place, first)
             taken = {s.get("variant_id") for s in card.get("card_sets") or []} | set(ops) | set(out)
@@ -494,7 +503,30 @@ class LanguageRepair:
                 if new_id != vid or self._align(card, vid, mine, place):
                     new_id = mine
             out[new_id if new_id not in out else vid] = op
+        for place, key, page in pages:
+            self._give_page(card, out, place, key, page, at)
         return self._without_doubles(card, out, first)
+
+    def _give_page(self, card: RawCard, out: Dict[str, Any], place: Tuple[Any, ...], wrong: Key, page: str,
+                   at: Callable[[Mapping[str, Any]], Tuple[Any, ...]]) -> None:
+        """The page somebody typed in for a wrong printing goes to the right one, which is there already. If that has
+        another page, it keeps it, and the history names the one that is not used."""
+        added = next((op for op in out.values() if op["op"] == "add" and at(op["data"]) == place), None)
+        listed = next((s for s in card.get("card_sets") or [] if at(s) == place and (out.get(s.get("variant_id")) or {}).get("op") != "add"), {})
+        has = (added["data"] if added else listed).get("cardmarket_url")
+        if has or not (added or listed):
+            if has != page:
+                self.pages.append({"card_id": card["id"], "from": list(wrong[1:]), "to": list(place[:2]), "kept": has, "not_used": page})
+        elif added:
+            added["data"] = {**added["data"], "cardmarket_url": page}
+        elif listed["variant_id"] in out:
+            op = out[listed["variant_id"]]
+            out[listed["variant_id"]] = {**op, "data": {**(op.get("data") or {}), "cardmarket_url": page}}
+        else:
+            vid, mine = listed["variant_id"], self._owned_id(card["id"], *place, _first_image(card))
+            if mine and mine not in out and vid not in self.found.owned_ids | self.found.used:
+                vid = mine  # as in :meth:`_own_ids`, which leaves edited ones alone
+            out[vid] = {"op": "edit", "match": {k: listed.get(k) for k in ("set_code", "set_rarity", "card_image_id")}, "data": {"cardmarket_url": page}}
 
     def _without_doubles(self, card: RawCard, ops: Dict[str, Any], first: Optional[int]) -> Dict[str, Any]:
         """Printings that somebody or an older version added and that the card has a second time, mostly because a source has
@@ -962,6 +994,7 @@ class CatalogRepair:
         found.refused = self._refused_owned(loaded, after, moves, found)
         for filename, move in moves:
             found.movers[move.card_id, move.old_id].add(filename)
+            found.moved.add((move.card_id, move.old_code, move.old_rarity))
         found.used = used - {m.old_id for _, m in moves} | {m.new_id for _, m in moves if m.old_id in used}  # they follow
         for collection in after.values():
             for card in collection.cards:
@@ -1087,7 +1120,7 @@ class CatalogRepair:
             if seen == now_ and uses[key].languages == {language} and said.language == language:  # purchases and scans follow
                 found.corrections[key], found.answered[key] = said.target, said
                 found.always.add(key)
-            elif not uses[key].ids & used:
+            elif not {stack[1] for (where, _), here in stacks.items() if where == key for stack in here} & used:  # as :meth:`_about_copies` asks
                 found.spoken.setdefault((key, language), []).append(said)
 
     @staticmethod
@@ -1287,7 +1320,7 @@ class CatalogRepair:
         found = await self._prepare(languages, upstream, records, frozenset(without), known)
         waits = bool(without) or known is not None and bool(self._later(known, await io_bound(lambda: self.store.review()["decided"])))
         record = {"id": str(uuid.uuid4()), "at": iso(now()), "order": time.time_ns(), "state": "started", "files": {}, "changes": [],
-                  "languages": [], "slips": sorted(found.slips), "answers": sorted(found.heeded)}
+                  "languages": [], "slips": sorted(found.slips), "answers": sorted(found.heeded), "moved": sorted(found.moved, key=str)}
         problems: List[str] = []
         if begun:
             await io_bound(begun, record["id"])
@@ -1350,6 +1383,8 @@ class CatalogRepair:
                             problems.append(f"{filename}: {exc}")
         if problems:
             await io_bound(self._settle, record)
+        else:
+            await to_the_end(self._links_follow, record)
         await to_the_end(self._finish, record, found.questions, state, stamp if all_asked and not problems else None,
                         {**({} if problems else {i: (d, {**d, "done": True}) for i, d in found.heeded.items()}), **found.notes})
 
@@ -1379,6 +1414,7 @@ class CatalogRepair:
             try:
                 for language in record["languages"]:
                     self._complete(record, language)
+                self._links_follow(record)
                 record["state"] = "done"
             except (OSError, catalog_overlay.OverlayError) as exc:  # the disk is full, for example; tried again before anything else is corrected
                 logger.error("A correction that was interrupted could not be finished yet: %s", exc)
@@ -1387,6 +1423,17 @@ class CatalogRepair:
             self._save(record)
         elif os.path.isdir(folder):
             shutil.rmtree(folder)
+
+    def _links_path(self, record: Mapping[str, Any]) -> str:
+        return os.path.join(os.path.dirname(self._record_path(record["id"])), "moved-links.json")
+
+    def _links_follow(self, record: Mapping[str, Any]) -> None:
+        """A product that somebody stated also follows a corrected printing without copies. Those with copies follow with
+        their collection (:meth:`_follow`), or not at all if that one could not be corrected."""
+        with_copies = {tuple(key) for key in record.get("moved") or ()}
+        moves = {Move(c["card_id"], "", "", *c["to"], *c["from"]) for c in record["changes"] if c.get("language")
+                 and c["kind"] in ("edit", "spelling") and (c["card_id"], *c["from"]) not in with_copies}
+        files_follow(self.data_dir, Moves(moves), self._links_path(record), links_only=True)
 
     def _language_done(self, record: Mapping[str, Any], language: str) -> bool:
         try:
@@ -1642,6 +1689,9 @@ class CatalogRepair:
                 record["files"][path]["after"] = _digest(path)
             service.overlay.unsaved.pop(language, None)
             service._audit_catalog(language, before, after)
+            for page in plan.pages:
+                audit.record("catalog", "repair", "update", metadata={**page, "language": language},
+                             summary=f"{' '.join(page['to'])} keeps its Cardmarket page; the one typed in for {' '.join(page['from'])} is not used: {page['not_used']}")
             self._save(record)
 
     def _collection(self, filename: str, found: Findings, record: Dict[str, Any]) -> None:
@@ -1863,6 +1913,7 @@ class CatalogRepair:
         if record["state"] == "undone":
             raise RepairRefused("This repair is already undone")
         kept: List[Dict[str, Any]] = []
+        stayed: Set[str] = set()
         with audit.batch(f"Undo {NAME.lower()}", reason=f"Repair of {record['at']}"):
             record["going_back"] = True  # after a crash the next run finishes the collections
             await io_bound(self._save, record)
@@ -1870,9 +1921,11 @@ class CatalogRepair:
             del record["going_back"]
             for language in record["languages"]:
                 async with self.service._catalog_write(language):
-                    kept += await to_the_end(self._undo_language, language, record)
+                    more, cards = await to_the_end(self._undo_language, language, record)
+                    kept, stayed = kept + more, stayed | cards
                     if language in self.service._cards_cache:
                         await io_bound(lambda: self.service._publish_view(language, self._view(language)))
+            await to_the_end(files_back, self.data_dir, self._links_path(record), stayed)
         record["state"], record["kept"] = "done" if kept else "undone", kept  # what stayed can be tried again
         await io_bound(self._save, record)
         state = await io_bound(self.state)
@@ -1941,7 +1994,8 @@ class CatalogRepair:
                             os.remove(f"{path}.check")
         return kept
 
-    def _undo_language(self, language: str, record: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    def _undo_language(self, language: str, record: Mapping[str, Any]) -> Tuple[List[Dict[str, Any]], Set[str]]:
+        """What stays and why, and the numbers of these cards."""
         from src.services.ygo_api import _serialize_cards
 
         service, path, overlay_path = self.service, self.service._get_db_file(language), self.service.overlay.path
@@ -1978,7 +2032,7 @@ class CatalogRepair:
                 service._save_json_file(path, result)
             service.overlay.unsaved.pop(language, None)
             service._audit_catalog(language, before, _serialize_cards(self._view(language)))
-        return kept
+        return kept, {*edits, *cards} - back
 
     def _still_needed(self, view: Iterable[ApiCard]) -> Dict[int, Set[Any]]:
         """Of the shown printings and pictures those that a collection uses, per card."""

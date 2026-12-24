@@ -407,6 +407,16 @@ def _edit_links(data_dir: str, edit: Callable[[Dict[str, Any]], bool]) -> None:
             write_json(path, document)
 
 
+def _carried(link: Mapping[str, Any], key: str, new_key: str, item: Optional[str]) -> Dict[str, Any]:
+    """The link under its new name. If that is another rarity or card, nobody said it about this one: marked ``moved``, it
+    counts for this printing alone (:mod:`market_values`)."""
+    def what(name: str) -> Tuple[Any, ...]:
+        card_id, _, rarity, _ = name.split("|")
+        return card_id, rarities.find(rarity) or rarity
+
+    return {**link, "item": item, **({"moved": True} if what(key) != what(new_key) else {})}
+
+
 def _links_follow(links: Dict[str, Any], moves: Moves, remember: Callable[[Dict[str, Any]], None]) -> bool:
     """A link that somebody stated for the new name counts; the one of the old name is then only kept for the undo."""
     stated, kept = set(links), {}
@@ -420,7 +430,7 @@ def _links_follow(links: Dict[str, Any], moves: Moves, remember: Callable[[Dict[
         if not there:
             card_id, _, variant_id = str(link.get("item") or "").removeprefix("card:").partition("/")
             move = moves.by_id(card_id, variant_id)
-            links[new_key] = {**link, "item": f"card:{move.home}/{move.new_id}"} if move else link
+            links[new_key] = _carried(link, key, new_key, f"card:{move.home}/{move.new_id}" if move else link.get("item"))
     if kept:
         remember(kept)
     return bool(kept)
@@ -432,18 +442,20 @@ def _links_back(links: Dict[str, Any], kept: Mapping[str, Any]) -> bool:
     for key, old in kept.items():
         if key in links or (old["to"] and old["to"] not in links):
             continue
-        now_there = links.pop(old["to"]) if old["to"] else old["link"]
-        links[key] = {**now_there, "item": old["link"].get("item")}
+        link = links.pop(old["to"]) if old["to"] else old["link"]
+        is_same = all(link.get(name) == old["link"].get(name) for name in {*link, *old["link"]} - {"item", "moved"})
+        links[key] = old["link"] if is_same else _carried(link, old["to"], key, old["link"].get("item"))
         changed = True
     return changed
 
 
-def files_follow(data_dir: str, moves: Moves, kept_at: str) -> None:
-    """Safe to repeat. What each file said is saved in ``kept_at`` before the file is written."""
+def files_follow(data_dir: str, moves: Moves, kept_at: str, links_only: bool = False) -> None:
+    """Safe to repeat. What each file said is saved in ``kept_at`` before the file is written. ``links_only``: for
+    printings without copies; the other files find them by their inner id, which stays."""
     if not moves:
         return
     kept: Dict[str, Any] = {"files": {}, "prices": {}, "links": {}, **(read_json(kept_at) or {})}
-    for path in _files(data_dir):
+    for path in _files(data_dir) if not links_only else ():
         name = os.path.relpath(path, data_dir)
         places: List[Place] = []
         known = kept["files"].get(name, [])
@@ -454,7 +466,7 @@ def files_follow(data_dir: str, moves: Moves, kept_at: str) -> None:
 
         _edit(data_dir, path, lambda document, places=places: moves.apply(document, places), save)
     store = _prices(data_dir)
-    if _has_prices(store):
+    if not links_only and _has_prices(store):
         def remember(series: Dict[str, Any]) -> None:
             kept["prices"].update(series)
             write_json(kept_at, kept, compact=True)
@@ -471,8 +483,8 @@ def files_follow(data_dir: str, moves: Moves, kept_at: str) -> None:
                      metadata={"files": sorted(kept["files"]), "price_series": len(kept["prices"]), "product_links": kept["links"]})
 
 
-def files_back(data_dir: str, kept_at: str) -> None:
-    """Safe to repeat. What was changed since stays."""
+def files_back(data_dir: str, kept_at: str, without: Container[str] = ()) -> None:
+    """Safe to repeat. What was changed since stays. ``without``: cards whose product links keep their new names."""
     kept = read_json(kept_at)
     if not kept:
         return
@@ -480,7 +492,9 @@ def files_back(data_dir: str, kept_at: str) -> None:
         _edit(data_dir, os.path.join(data_dir, name), lambda document, places=places: put_back(document, places))
     if kept["prices"]:
         _prices(data_dir).printings_back(kept["prices"])
-    links = kept.get("links") or {}
+    links = {key: link for key, link in (kept.get("links") or {}).items() if key.removeprefix("card:").partition("|")[0] not in without}
+    if not (links or kept["files"] or kept["prices"]):
+        return
     if links:
         _edit_links(data_dir, lambda stated: _links_back(stated, links))
     audit.record("catalog", "repair", "undo", summary="Imports, scans and prices have the names from before the repair",
