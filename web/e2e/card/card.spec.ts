@@ -797,20 +797,29 @@ test("nothing beside the picture is wider than its column, on a narrow phone and
   }
 });
 
-test("the longest rarity stays in its column, however wide the letters of a computer are", async ({ page }) => {
+test("a long rarity stays in its column and is seen whole, however wide the letters of a computer are", async ({ page }) => {
   test.skip(!isPhone(page), "a phone");
   const { first } = await start(page);
+  await page.setViewportSize({ width: 360, height: 844 });
   for (const tab of ["copies", "printings"]) {
     await page.goto(`${at(first)}&tab=${tab}`);
     for (const place of [".card-gallery-price", ".row .txt"]) {
       const column = page.locator(place).filter({ has: page.locator(".stamp") }).first();
-      await column.locator(".stamp > [aria-hidden]").first().evaluate((words: HTMLElement) => {
-        words.textContent = "Duel Terminal Normal Rare";
-        words.parentElement!.style.letterSpacing = "3px";
-      });
-      expect(await column.evaluate((box) => box.querySelector(".stamp")!.getBoundingClientRect().right - box.getBoundingClientRect().right), `${tab}, ${place}`).toBeLessThanOrEqual(1);
+      await expect(column).toBeVisible();
+      for (const rarity of ["Platinum Secret", "Duel Terminal Normal Rare"]) {
+        for (const spacing of [0, 1, 2, 3]) {
+          const out = await column.evaluate((box, [words, wider]) => {
+            const stamp = box.querySelector<HTMLElement>(".stamp")!;
+            stamp.querySelector("[aria-hidden]")!.textContent = words;
+            const title = stamp.closest("b") ?? box;
+            for (const one of [title as HTMLElement, stamp]) one.style.letterSpacing = `${wider}px`; // the code breaks at its hyphen, too
+            const [inner, outer, around] = [stamp, box, title].map((one) => one.getBoundingClientRect()) as [DOMRect, DOMRect, DOMRect];
+            return { right: Math.max(0, Math.round(inner.right - outer.right)), below: Math.max(0, Math.round(inner.bottom - around.bottom)) };
+          }, [rarity, spacing] as const);
+          expect(out, `${tab}, ${place}, ${rarity}, ${spacing}`).toEqual({ right: 0, below: 0 });
+        }
+      }
     }
-    if (process.env["SHOTS"]) await page.screenshot({ path: `${process.env["SHOTS"]}/rarity-${tab}.png` });
   }
 });
 
