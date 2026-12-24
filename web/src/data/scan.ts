@@ -12,6 +12,7 @@ import { rememberDone } from "./undo";
 import { type Library, type Rarity, rarityNamed } from "./library";
 import { useLive } from "./live";
 import { refresh, reload } from "./refresh";
+import { withWaiting } from "./scanSettings";
 import { failedText, newKey } from "./tries";
 
 /* What the pages for scanning and for the open questions both need. */
@@ -42,7 +43,7 @@ export const mine = (once?: Once) => ({ ...once, "X-Device-Id": DEVICE });
 
 export const sessionQuery = queryOptions({
   queryKey: ["scan", "session"],
-  queryFn: ({ signal }) => take(api.GET("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, signal })),
+  queryFn: async ({ signal }) => withWaiting(await take(api.GET("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, signal }))),
 });
 
 /** Everything that is not saved yet, in the order of scanning, and what was saved by itself because a product is being opened. */

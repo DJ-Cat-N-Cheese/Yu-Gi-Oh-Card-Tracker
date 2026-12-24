@@ -9,15 +9,15 @@ import { groupOf, type Library, printingPrice } from "../../data/library";
 import type { PriceValue } from "../../data/money";
 import { savingNow } from "../../data/lastUndo";
 import { collectionName } from "../../data/openCollection";
-import { cardsOf, DEVICE, type Item, mine, type ScanSession, sayAnswered, sayStep, sessionQuery, useStep } from "../../data/scan";
+import { cardsOf, DEVICE, type Item, mine, sayAnswered, sayStep, sessionQuery, useStep } from "../../data/scan";
+import { chosen, noLongerWaiting, type Settings, type SettingsChange, withoutRefused, withWaiting } from "../../data/scanSettings";
 import { withoutRegion } from "../../data/setCodes";
 import { sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
 import { editionWord } from "./list";
 
 type Schemas = components["schemas"];
-export type Settings = ScanSession["settings"];
-export type SettingsChange = Schemas["ScanSessionChange"];
+export type { Settings, SettingsChange };
 
 export const printingsQuery = (card: number) => queryOptions({
   queryKey: ["scan", "printings", card],
@@ -27,61 +27,48 @@ export const printingsQuery = (card: number) => queryOptions({
 /** Settings on their way to the server, from everywhere on the page. One after the other, so that the last choice wins. */
 let saving: Promise<unknown> = Promise.resolve();
 let refused = 0;
-let lastSave: object | undefined;
-/** What the server had last, for when it refuses a change and cannot be asked. */
-let confirmed: Settings | undefined;
 export type NewPlace = Pick<Settings["defaults"], "condition" | "storage">;
 /**
  * Where a card goes that is scanned at this moment: what the page shows. A picture waits for this before it is sent, so
  * that no card goes to the old place while the new one is being saved, or to one that the server refuses.
  */
 export async function placeOfNewCard(client: QueryClient): Promise<NewPlace | undefined> {
-  const shown = () => client.getQueryData(sessionQuery.queryKey)?.settings.defaults;
-  const [wanted, before] = [shown(), refused];
+  const defaults = client.getQueryData(sessionQuery.queryKey)?.settings.defaults;
+  const before = refused;
   await saving;
-  const defaults = refused === before ? wanted : shown();
+  if (refused !== before) return placeOfNewCard(client); // what is shown now may still be on its way
   return defaults && { condition: defaults.condition, storage: defaults.storage };
 }
 
 /** Saves settings at once and shows them before the answer. If the server refuses, the page shows the true ones again. */
 export function useSettings(): (change: SettingsChange) => void {
   const client = useQueryClient();
-  return (change) => {
-    const key = sessionQuery.queryKey;
-    void client.cancelQueries({ queryKey: key });
-    const save = {};
-    if (!lastSave) confirmed = client.getQueryData(key)?.settings;
-    lastSave = save;
-    client.setQueryData(key, (old) => old && { ...old, settings: changed(old.settings, change) });
-    const answer = savingNow(saving.then(() => take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: change, headers: mine() }))));
-    saving = (async () => {
-      try {
-        const session = await answer;
-        client.setQueryData(key, session);
-        confirmed = session.settings;
-        sayAnswered(client, session);
-      } catch (error) {
-        say(`Not saved. ${messageOf(error)}`, { bad: true });
-        const settings = confirmed;
-        if (settings) client.setQueryData(key, (old) => old && { ...old, settings });
-        refused++;
-        void client.invalidateQueries({ queryKey: key });
-      } finally {
-        if (lastSave === save) lastSave = undefined;
-      }
-    })();
-  };
+  return (change) => saveSettings(client, change);
 }
 
-export function changed(settings: Settings, { defaults, same_for_all, auto_slot, ...plain }: SettingsChange): Settings {
-  const given = Object.fromEntries(Object.entries(plain).filter(([name, value]) => value !== undefined && (value !== null || name === "collection")));
-  return {
-    ...settings,
-    ...given,
-    defaults: { ...settings.defaults, ...(defaults as Partial<Settings["defaults"]>) },
-    same_for_all: { ...settings.same_for_all, ...(same_for_all as Partial<Settings["same_for_all"]>) },
-    auto_slot: { ...settings.auto_slot, ...(auto_slot as Partial<Settings["auto_slot"]>) },
-  };
+export function saveSettings(client: QueryClient, change: SettingsChange): void {
+  const { queryKey } = sessionQuery;
+  void client.cancelQueries({ queryKey });
+  client.setQueryData(queryKey, (shown) => chosen(shown, change));
+  const answer = savingNow(saving.then(() => take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: change, headers: mine() }))));
+  saving = (async () => {
+    try {
+      const session = await answer;
+      noLongerWaiting(change);
+      // What is being loaded may have been read before this was saved.
+      const isLoading = client.isFetching({ queryKey }) > 0;
+      if (isLoading) void client.cancelQueries({ queryKey });
+      client.setQueryData(queryKey, withWaiting(session));
+      if (isLoading) void client.invalidateQueries({ queryKey });
+      sayAnswered(client, session);
+    } catch (error) {
+      noLongerWaiting(change);
+      say(`Not saved. ${messageOf(error)}`, { bad: true });
+      client.setQueryData(queryKey, (shown) => shown && withoutRefused(shown));
+      refused++;
+      void client.invalidateQueries({ queryKey });
+    }
+  })();
 }
 
 const REFRESHES = ["scan", "review"] as const;
