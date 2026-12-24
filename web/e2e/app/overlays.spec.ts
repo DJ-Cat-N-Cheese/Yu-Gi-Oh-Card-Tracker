@@ -336,9 +336,11 @@ for (const end of ["comes", "is lost"]) test(`a window never shows without its s
   await open(page);
   await press(page, "Move cards");
   await hasCome;
-  await page.waitForTimeout(500); // the other one is still on its way
+  await expect(page.getByRole("dialog", { name: "Move 3 cards" })).toBeVisible(); // and it does not wait for the other one
+  await page.waitForTimeout(500);
+  expect(waiting).toHaveLength(1);
   for (const go of waiting) go();
-  await expect(page.getByRole("dialog", { name: "Move 3 cards" })).toBeVisible();
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => [...(window as unknown as { seenPlaces: Set<string> }).seenPlaces])).toEqual([expect.stringMatching(isPhone(page) ? /^relative, 0 / : /^fixed, /)]);
+  await expect.poll(() => page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0); // the copy is gone
 });
