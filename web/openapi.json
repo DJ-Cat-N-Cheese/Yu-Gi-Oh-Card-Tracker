@@ -24531,7 +24531,7 @@
           "scan"
         ],
         "summary": "Copy Item",
-        "description": "One more copy: a card of its own with its own id.",
+        "description": "One more copy: a card of its own with its own id. If the card says `seen_again`, that was this copy, and it says so no longer.",
         "operationId": "copy_item_api_v1_scan_items__item_id__copy_post",
         "security": [
           {
@@ -64905,6 +64905,11 @@
             ],
             "title": "Copy Of"
           },
+          "seen_again": {
+            "type": "boolean",
+            "title": "Seen Again",
+            "description": "The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no entry and no question; `POST /scan/items/{id}/copy` counts one more"
+          },
           "skipped": {
             "type": "boolean",
             "title": "Skipped",
@@ -65136,6 +65141,7 @@
           "evidence",
           "new_printing",
           "copy_of",
+          "seen_again",
           "skipped",
           "frame_url",
           "card_url",
@@ -65552,6 +65558,11 @@
             ],
             "title": "Copy Of"
           },
+          "seen_again": {
+            "type": "boolean",
+            "title": "Seen Again",
+            "description": "The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no entry and no question; `POST /scan/items/{id}/copy` counts one more"
+          },
           "skipped": {
             "type": "boolean",
             "title": "Skipped",
@@ -65754,6 +65765,7 @@
           "evidence",
           "new_printing",
           "copy_of",
+          "seen_again",
           "skipped",
           "frame_url",
           "card_url",
@@ -68915,6 +68927,11 @@
             ],
             "title": "Copy Of"
           },
+          "seen_again": {
+            "type": "boolean",
+            "title": "Seen Again",
+            "description": "The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no entry and no question; `POST /scan/items/{id}/copy` counts one more"
+          },
           "skipped": {
             "type": "boolean",
             "title": "Skipped",
@@ -69061,6 +69078,7 @@
           "evidence",
           "new_printing",
           "copy_of",
+          "seen_again",
           "skipped",
           "frame_url",
           "card_url",

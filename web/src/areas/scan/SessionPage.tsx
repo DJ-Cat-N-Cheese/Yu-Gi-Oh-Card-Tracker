@@ -34,7 +34,7 @@ import { priceOf, seen, useClear, useSave, useItemsChange, useOneMore, useTakeOu
 import { exportSession } from "./export";
 import { FromDialog } from "./FromDialog";
 import { ChangeDialog } from "./ItemDialog";
-import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords } from "./ItemRow";
+import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords, SeenAgain } from "./ItemRow";
 import { byPack, canSayFrom, doubtOf, type Facet, type FacetOption, FACETS, type Group, isUncertain, type ListQuestion, listed, type Order, orderIn, ORDERS, optionsOf, type RangeName, RANGES, rangesIn, rangeText, rangeWords, rememberOrder, valueOf } from "./list";
 import { Packs } from "./Packs";
 import { rightClick } from "./rightClick";
@@ -178,7 +178,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
         key={group.key} before={<ItemThumb item={item} />} tip={itemWords(item)} mouse={rightClick(remove1(group))}
         title={<>{name}{count > 1 && <span className="scan-times"> ×{count}</span>}</>}
         onOpen={() => setChanging([item])}
-        detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place={!item.filed} /> <ItemProduct item={item} inPack={inPack} onChange={() => setAsking(group.items)} /></>}
+        detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place={!item.filed} /> <ItemProduct item={item} inPack={inPack} onChange={() => setAsking(group.items)} /> {group.items.filter(({ seen_again: isSeenAgain }) => isSeenAgain).slice(0, 1).map((one) => <SeenAgain key={one.id} item={one} onOneMore={() => copy.run(one)} />)}</>}
         select={{ name, checked: group.items.every(({ id }) => ticked.has(id)), onChange: (on) => tick(group, on) }}
         figure={doubtOf(item) ? <ItemDoubt item={item} /> : <Price price={priceOf(library, item)} narrow />}
         actions={<MenuButton label={`More for ${name}`} entries={entriesOf(group)} />}

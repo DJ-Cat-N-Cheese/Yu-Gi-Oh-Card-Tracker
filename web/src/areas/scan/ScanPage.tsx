@@ -117,7 +117,7 @@ function Scan({ session, items }: { session: ScanSession; items: Item[] }) {
             <Pictures session={session} />
           </div>
         </div>
-        <SessionPanel session={session} items={items} target={target} onSettings={changeSettings} joined={scanner.joined} onAgain={scanner.again} />
+        <SessionPanel session={session} items={items} target={target} onSettings={changeSettings} joined={scanner.joined} onAgain={scanner.again} onOneMore={copy.run} />
       </div>
       <Dialog open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Scan settings" actions={<Button look="main" onClick={() => setSettingsOpen(false)}>Done</Button>}>
         <ScanSettings session={session} scanner={scanner} onChange={changeSettings} />
@@ -134,9 +134,10 @@ interface PanelProps {
   joined: Scanner["joined"];
   /** The card is taken once more; its line is gone. */
   onAgain: (item: Item) => void;
+  onOneMore: (item: Item) => void;
 }
 
-function SessionPanel({ session, items, target, onSettings, joined, onAgain }: PanelProps) {
+function SessionPanel({ session, items, target, onSettings, joined, onAgain, onOneMore }: PanelProps) {
   const [changing, setChanging] = useState<readonly Item[]>();
   const save = useSave();
   const clear = useClear();
@@ -182,7 +183,7 @@ function SessionPanel({ session, items, target, onSettings, joined, onAgain }: P
         <SessionList
           items={items} library={library} joined={joined} onChange={(item) => setChanging([item])} onRemove={removeOne}
           onAgain={again.run}
-          onFrom={(item) => setAsking([item])} onAgree={agree.run}
+          onFrom={(item) => setAsking([item])} onAgree={agree.run} onOneMore={onOneMore}
         />
       )}
       <SaveCards save={save} session={session} ready={ready} target={target} />

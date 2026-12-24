@@ -56,6 +56,16 @@ export function ItemProduct({ item: { name, product, state }, inPack = false, on
   );
 }
 
+/** The camera saw this card once more, and nobody knows whether one more copy was laid down. Nothing has to be done; one press counts it. */
+export function SeenAgain({ item: { name, seen_again: isSeenAgain, state }, onOneMore }: { item: Item; onOneMore: () => void }) {
+  if (!isSeenAgain || state === "reading") return null;
+  return (
+    <button type="button" className="scan-from" aria-label={`Seen again: one more ${name ?? "card"}`} data-tip="Press if you laid down one more copy" onClick={onOneMore}>
+      <Icon name="copies" />Seen again: one more?
+    </button>
+  );
+}
+
 /** The catalog's picture; as long as nobody knows the card, what the camera saw. */
 export const pictureOfItem = ({ image_id: image, frame_url: frame }: Pick<Item, "image_id" | "frame_url">): string | undefined => (image !== null ? cardPicture(image) : frame ? `${frame}?view=row` : undefined);
 export const ItemThumb = ({ item }: { item: Item }) => <Thumb picture={pictureOfItem(item)} />;

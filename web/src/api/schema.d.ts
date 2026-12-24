@@ -4925,7 +4925,7 @@ export interface paths {
         put?: never;
         /**
          * Copy Item
-         * @description One more copy: a card of its own with its own id.
+         * @description One more copy: a card of its own with its own id. If the card says `seen_again`, that was this copy, and it says so no longer.
          */
         post: operations["copy_item_api_v1_scan_items__item_id__copy_post"];
         delete?: never;
@@ -19089,6 +19089,11 @@ export interface components {
             /** Copy Of */
             copy_of: string | null;
             /**
+             * Seen Again
+             * @description The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no entry and no question; `POST /scan/items/{id}/copy` counts one more
+             */
+            seen_again: boolean;
+            /**
              * Skipped
              * @description Outdated, always false
              */
@@ -19317,6 +19322,11 @@ export interface components {
             new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
+            /**
+             * Seen Again
+             * @description The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no entry and no question; `POST /scan/items/{id}/copy` counts one more
+             */
+            seen_again: boolean;
             /**
              * Skipped
              * @description Outdated, always false
@@ -20476,6 +20486,11 @@ export interface components {
             new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
+            /**
+             * Seen Again
+             * @description The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no entry and no question; `POST /scan/items/{id}/copy` counts one more
+             */
+            seen_again: boolean;
             /**
              * Skipped
              * @description Outdated, always false

@@ -5,7 +5,7 @@ import type { Item } from "../../data/scan";
 import { Button } from "../../ui/Button";
 import { MenuButton } from "../../ui/Menu";
 import { Row, Thumb } from "../../ui/Row";
-import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords } from "./ItemRow";
+import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords, SeenAgain } from "./ItemRow";
 import { laying, type Laying, useLaying } from "./laying";
 import { ago, agreed, canAgree, canSayFrom, doubtOf, nameOrState, packName, type Run, type SessionLine, sessionLines } from "./list";
 import { rightClick } from "./rightClick";
@@ -19,6 +19,7 @@ export interface RowActions {
   onAgain: (item: Item) => void;
   onFrom: (item: Item) => void;
   onAgree: (item: Item) => void;
+  onOneMore: (item: Item) => void;
 }
 type Entry = SessionLine<Laying> | { head: Run<Laying> };
 interface SessionListProps extends RowActions {
@@ -99,7 +100,7 @@ interface LineProps {
 }
 const READING = { state: "reading", question: null } as const;
 const Line = memo(function Line({ item, waiting, number, library, inPack, lit, actions }: LineProps) {
-  const { onChange, onRemove, onAgain, onFrom, onAgree } = actions;
+  const { onChange, onRemove, onAgain, onFrom, onAgree, onOneMore } = actions;
   if (!item) return <Row before={<><Number value={number} /><Thumb picture={waiting?.picture} /></>} title="Being read" detail="Picture on its way" figure={<ItemDoubt item={READING} />} actions={<span className="scan-no-menu" />} />;
   const name = nameOrState(item);
   const fits = item.set_code === null ? item.fits : null;
@@ -112,7 +113,8 @@ const Line = memo(function Line({ item, waiting, number, library, inPack, lit, a
         <>
           {!fits && <ItemPrinting item={item} library={library} />}{" "}
           {item.fits && <span className="scan-fits">{agreed(item, library?.vocabulary.languages)}?</span>}{" "}
-          <ItemMarks item={item} library={library} place={item.position !== null} /> <ItemProduct item={item} inPack={inPack} onChange={() => onFrom(item)} />
+          <ItemMarks item={item} library={library} place={item.position !== null} /> <ItemProduct item={item} inPack={inPack} onChange={() => onFrom(item)} />{" "}
+          <SeenAgain item={item} onOneMore={() => onOneMore(item)} />
         </>
       )}
       figure={canAgree(item) ? <Agree item={item} library={library} onAgree={() => onAgree(item)} /> : doubtOf(item) ? <ItemDoubt item={item} /> : <Ago at={item.created_at} />}
@@ -149,7 +151,7 @@ function useSteady(actions: RowActions): RowActions {
   });
   const call = (name: keyof RowActions) => (item: Item) => latest.current[name](item);
   // oxlint-disable-next-line react/hook-use-state -- made once, never set
-  const [steady] = useState((): RowActions => ({ onChange: call("onChange"), onRemove: call("onRemove"), onAgain: call("onAgain"), onFrom: call("onFrom"), onAgree: call("onAgree") }));
+  const [steady] = useState((): RowActions => ({ onChange: call("onChange"), onRemove: call("onRemove"), onAgain: call("onAgain"), onFrom: call("onFrom"), onAgree: call("onAgree"), onOneMore: call("onOneMore") }));
   return steady;
 }
 
