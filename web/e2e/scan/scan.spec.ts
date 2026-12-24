@@ -90,14 +90,20 @@ test("One more whose answer was lost can be tried again and adds one copy", asyn
   expect(await items(page)).toHaveLength(2);
 });
 
-test("the same card scanned again is asked about, not counted", async ({ page }) => {
+test("the same card scanned again is no line and no question; one press counts it", async ({ page }) => {
   const file = await emptySession(page, "Again");
   await scanned(page, { number: 31 });
   await startScanning(page);
   await lay(page, 31, "sameCard");
-  await expect(line(page)).toContainText("Same card again, or one more?");
-  await expect(page.getByRole("button", { name: "Save 1 of 2 cards" })).toBeVisible();
-  await page.getByRole("button", { name: "Yes, one more" }).click();
+  const again = page.getByRole("button", { name: /^Seen again: one more/ });
+  await expect(again).toBeVisible();
+  await expect(recent(page)).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Save 1 card" })).toBeEnabled();
+  expect(await items(page)).toMatchObject([{ state: "ready", seen_again: true }]);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await again.click();
+  await expect(again).toHaveCount(0);
   await page.getByRole("button", { name: "Save 2 cards" }).click();
   await expect(page.getByText(/2 cards saved to/).first()).toBeVisible();
   expect(await copiesIn(page, file)).toBe(2);
@@ -462,6 +468,7 @@ test("a card that could not be read has a line all the same, also when the next 
   await startScanning(page);
   await lay(page, 60, "blurry");
   await expect(line(page)).toHaveText("Hold still");
+  await page.waitForTimeout(1000); // it rests there: a pile that is leafed through goes by faster
   await lay(page, 61);
   await expect(recent(page)).toHaveCount(2);
   await expect(recent(page).nth(0)).toContainText("EN061");
@@ -811,7 +818,7 @@ test("a card swapped from one picture to the next is not counted twice, and the 
   await startScanning(page);
   for (const [first, next] of [[66, 67], [68, 69], [70, 71]] as const) {
     await lay(page, first, "unreadable");
-    await page.waitForTimeout(700 + first); // in the middle of its further pictures
+    await page.waitForTimeout(1100 + first); // in the middle of its further pictures
     await lay(page, next);
     await expect.poll(async () => (await items(page)).some(({ state, name }) => state === "ready" && String(name).endsWith(` ${next}`))).toBe(true);
     await lay(page, null);
@@ -822,7 +829,7 @@ test("a card swapped from one picture to the next is not counted twice, and the 
   await expect.poll(() => copiesIn(page, file)).toBe(3);
 });
 
-test("a second line of the same card is asked about, and only a yes saves it", async ({ page }) => {
+test("the card that still lies there after the page was loaded again is the same card", async ({ page }) => {
   const file = await emptySession(page, "Same again");
   await startScanning(page);
   await lay(page, 60);
@@ -831,9 +838,9 @@ test("a second line of the same card is asked about, and only a yes saves it", a
   await expect.poll(async () => (await items(page)).map(({ state }) => state)).toEqual(["ready"]);
   await startScanningAgain(page); // loaded again, and the card still lies there
   await lay(page, 60);
-  await expect(recent(page)).toHaveCount(2);
-  await expect(recent(page).first()).toContainText("Again?");
-  await page.getByRole("button", { name: "Save 1 of 2 cards" }).click();
+  await expect(page.getByRole("button", { name: /^Seen again: one more/ })).toBeVisible();
+  await expect(recent(page)).toHaveCount(1);
+  await page.getByRole("button", { name: "Save 1 card" }).click();
   await expect.poll(() => copiesIn(page, file)).toBe(1);
 });
 

@@ -196,7 +196,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
         key={group.key} name={name} count={group.items.length} first={index < 14} showPrice={!doubt} price={priceOf(library, item)}
         to={item.card_id === null ? `/review?card=${item.id}` : cardAddress(item.card_id)}
         picture={item.image_id === null ? (item.card_url ?? undefined) : cardPicture(item.image_id)}
-        {...(rarity && { rarity })} {...(code && { code })}
+        {...(rarity && { rarity })} {...(code && { code })} {...(group.items.some(({ seen_again: isSeenAgain }) => isSeenAgain) && { facts: "Seen again" })}
         press={{ label: `Look at ${name}${doubt ? `, ${doubt[0]}` : ""}`, run: () => setChanging([item]) }}
         select={selecting ? { checked: group.items.every(({ id }) => ticked.has(id)), onChange: (on) => tick(group, on) } : undefined}
         onHold={() => tick(group, true)} drag={rightClick(remove1(group))}
