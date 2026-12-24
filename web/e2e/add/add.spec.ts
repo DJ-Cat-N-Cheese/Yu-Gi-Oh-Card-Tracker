@@ -301,7 +301,7 @@ test("a card without a known printing is one tap from being added with its code"
 
 const wizard = (page: Page) => page.locator(".wall:not(.wall--measure) .tile").filter({ hasText: "DS18-EN024" }).getByRole("button", { name: /^Add / });
 /** A slow line: every answer waits. */
-const slow = (page: Page, delay: number) => page.route("**/batch?*", async (route) => {
+const slow = (page: Page, delay: number, address = "**/batch?*") => page.route(address, async (route) => {
   await new Promise((done) => setTimeout(done, delay));
   await route.continue();
 });
@@ -636,7 +636,7 @@ test("while a copy is on its way back, its line counts it: a further press adds 
   await page.goto("/add?owned=owned");
   await tileOf(page, copy!.set_code).getByRole("button", { name: /^Remove one / }).click();
   await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x2$/)]);
-  await slow(page, 2500);
+  await slow(page, 2500, "**/api/v1/undo"); // the tap brings back the copy that went
   await tileOf(page, copy!.set_code).getByRole("button", { name: /^Add / }).click();
   const line = (await added(page)).getByRole("listitem").filter({ hasText: copy!.set_code });
   await expect(line).toHaveCount(1);
@@ -680,6 +680,51 @@ test("a card that was taken out and is put back has its scan again", async ({ pa
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x2$/)]);
   expect(await isGone()).toBe(false);
+});
+
+test("a copy that is taken out and tapped in again is the same one, with its price and scan", async ({ page }) => {
+  const [first] = await demoCopies(page, 1);
+  const file = await stored(page, "Same copy", []);
+  const path = `/collections/${encodeURIComponent(file)}`;
+  await change(page, "POST", `${path}/batch`, { operations: [{ op: "add", not_in_catalog: true, ...first!, quantity: 2, purchase_price: 3.5, purchase_date: "2026-01-02" }] });
+  const state = async () => {
+    const { entries } = (await (await page.request.get(`/api/v1${path}/compact`)).json()) as { entries: { variant_id: string[]; quantity: number[]; paid_cents: (number | null)[]; bought: (string | null)[] } };
+    return entries;
+  };
+  await openSignedIn(page, `/add?q=${first!.set_code}`);
+  const scan = await addScan(page, { ...first!, colour: "#a33" });
+  await change(page, "PUT", `/card-scans/${scan}/link`, { file, key: `${first!.card_id}|${(await state()).variant_id[0]}|Near Mint|EN|unl||` });
+  const link = async () => {
+    const { items } = (await (await page.request.get(`/api/v1/card-scans?card_id=${first!.card_id}`)).json()) as { items: { scan_id: string; link: { gone_at: string | null } | null }[] };
+    return items.find((one) => one.scan_id === scan)!.link;
+  };
+  const tile = tileOf(page, first!.set_code);
+  const minus = tile.getByRole("button", { name: /^Remove one / });
+  const plus = tile.getByRole("button", { name: /^Add / });
+  const same = { quantity: [2], paid_cents: [350], bought: ["2026-01-02"] };
+  // One of two: right after the minus, while that is still being saved.
+  await slow(page, 700);
+  await minus.click();
+  await plus.click();
+  await expect(toast(page, "1 copy put back")).toBeVisible();
+  await expect.poll(state).toMatchObject(same);
+  await expect(tile.locator(".count")).toContainText("2");
+  await page.unroute("**/batch?*");
+  // Both, one by one, and back.
+  for (const left of [1, 0]) {
+    await minus.click();
+    await expect.poll(async () => (await state()).quantity).toEqual(left > 0 ? [left] : []);
+  }
+  await expect.poll(async () => (await link())?.gone_at ?? null).not.toBeNull();
+  for (const back of [1, 2]) {
+    await plus.click();
+    await expect.poll(async () => (await state()).quantity).toEqual([back]);
+  }
+  await expect.poll(state).toMatchObject(same);
+  expect(await link()).toMatchObject({ gone_at: null });
+  // Everything is back, so the next one is new.
+  await plus.click();
+  await expect.poll(async () => (await state()).quantity).toEqual([3]);
 });
 
 test("a copy whose removal was undone, and that went another way since, is put back all the same", async ({ page }) => {

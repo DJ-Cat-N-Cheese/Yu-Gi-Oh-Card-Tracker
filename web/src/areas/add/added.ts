@@ -43,13 +43,13 @@ export function noteOut(file: string, key: string, out: Out): void {
   if (out.to < out.from) outs.set(nameOf(file, key), [...(outs.get(nameOf(file, key)) ?? []), out]);
 }
 
-/** Of a stack that is gone: the last changes, the oldest first, if together they took out exactly so many copies. They are to be undone now. */
-export function takeOuts(file: string, key: string, copies: number): Out[] | undefined {
+/** The last changes that led to the `now` copies of a stack, the oldest first, if together they took out exactly so many. They are to be undone now. */
+export function takeOuts(file: string, key: string, copies: number, now = 0): Out[] | undefined {
   const known = outs.get(nameOf(file, key)) ?? [];
   let at = known.length;
-  let left = 0;
-  while (left < copies && known[at - 1]?.to === left) left = known[--at]!.from;
-  if (left !== copies) return undefined;
+  let left = now;
+  while (left < now + copies && known[at - 1]?.to === left) left = known[--at]!.from;
+  if (copies === 0 || left !== now + copies) return undefined;
   outs.set(nameOf(file, key), known.slice(0, at));
   return known.slice(at);
 }

@@ -1,13 +1,14 @@
 import { expect, test } from "vitest";
 
 import type { components } from "../../api/schema";
+import { keyOf } from "../../data/collectionChange";
 import { idOfPrinting } from "../../data/library";
 import { EMPTY_FILTER } from "../../data/query/filter";
 import { type TestStack, testLibrary } from "../../data/testLibrary";
 import { addedOf, forgetAdded, noteOut, rememberAdded, takeOuts } from "./added";
 import { addOperation, onePerPrinting } from "./copies";
 import { type Coming, kindOfStack, onItsWay, passes, printingOfKind, sourcesOf, sourceToTake } from "./stacks";
-import { addStep, joined, stepWords, takeStep } from "./useAddCopies";
+import { addStep, comingBack, joined, stepWords, takeStep } from "./useAddCopies";
 
 const CARDS = [{ id: 1, name: "Azure", images: [1], printings: [{ code: "AB-EN001", rarity: "Common" }, { code: "AB-EN001", rarity: "Rare" }] }];
 const NEW = { language: "EN", condition: "Near Mint", firstEdition: false, storage: null };
@@ -104,4 +105,23 @@ test("putting copies back undoes the changes that took out just those", () => {
   expect(takeOuts("b.json", "s", 1)).toBeUndefined();
   expect(takeOuts("a.json", "s", 3)?.map(({ id }) => id)).toEqual(["b", "c"]);
   expect(takeOuts("a.json", "s", 3)).toBeUndefined(); // only once
+});
+
+test("a tap brings back what was just taken out, as far as nothing else happened to the stack", () => {
+  const now = testLibrary(CARDS, [stack({ quantity: 1 })]);
+  const key = keyOf(now.collection!, 0);
+  const more = addStep("a.json", "a", addOperation(now, 0, NEW, 1));
+  const less = takeStep(now, "a.json", "a", more.kind, 0);
+  const goOut = (from: number, to: number, id: string) => rememberAdded("a.json", { changed: [{ ...answer(to), key }], removed: [], undo_id: id }, Array.from({ length: from - to }, () => less));
+  goOut(2, 1, "one");
+  expect(comingBack([more, less], now.collection!)).toBeUndefined(); // nothing comes in the end
+  expect(comingBack([more], testLibrary(CARDS, [stack({ quantity: 5 })]).collection!)).toBeUndefined(); // others were added since
+  const other = addStep("a.json", "b", addOperation(now, 1, NEW, 1));
+  expect(comingBack([other, more, more], now.collection!)).toMatchObject([
+    { copies: 1, operation: { op: "undo", stack: key, had: 1, outs: [{ id: "one" }] } }, { copies: 1, operation: { op: "add", quantity: 1 } }, { key: "b" },
+  ]);
+  expect(comingBack([more], now.collection!)).toBeUndefined(); // only once
+  goOut(3, 1, "two");
+  expect(comingBack([more], now.collection!)).toBeUndefined(); // one press took out two: which of them is not known
+  forgetAdded("a.json");
 });

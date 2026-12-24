@@ -12,7 +12,7 @@ import { reload } from "../../data/refresh";
 import { sayDone, takeBackNow } from "../../data/undo";
 import { counted } from "../../ui/Figures";
 import { say } from "../../ui/say";
-import { type Out, rememberAdded } from "./added";
+import { addedOf, type Out, rememberAdded, takeOuts } from "./added";
 import type { AddOperation } from "./copies";
 import type { Touched } from "./added";
 import { type Coming, isSame, type Kind, kindOf } from "./stacks";
@@ -30,8 +30,8 @@ export interface Step extends Coming {
   file: string;
   /** Of the printing: under it the page counts what is on its way. */
   key: string;
-  /** "undo" takes back the changes that took the copies out. `add`: for those that were taken back before and went another way since; `stack`: the key of the one they come back to. */
-  operation: Add | { op: "remove"; entry: Schemas["EntryRefModel"] } | { op: "undo"; stack: string; outs: readonly Out[]; add: Add };
+  /** "undo" takes back the changes that took the copies out. `add`: for those that were taken back before and went another way since; `stack`: the key of the one they come back to, and `had`: how many it has without them. */
+  operation: Add | { op: "remove"; entry: Schemas["EntryRefModel"] } | { op: "undo"; stack: string; had: number; outs: readonly Out[]; add: Add };
   /** The stack that a copy is taken from, as it was. */
   from?: readonly [key: string, was: Touched] | undefined;
 }
@@ -84,6 +84,33 @@ export function joined(some: readonly Step[]): Operation[] {
     else removes.push({ kind, copies: left, operation });
   }
   return [...adds.values(), ...removes].filter(({ copies }) => copies > 0).map(({ operation, copies }) => ({ ...operation, quantity: copies }) as Operation);
+}
+
+type Collection = Schemas["CompactCollection"];
+const copiesIn = (collection: Collection, stack: string): number => collection.entries.quantity.reduce((sum, copies, one) => (keyOf(collection, one) === stack ? sum + copies : sum), 0);
+
+/**
+ * Copies that are to be added, but were taken out here just before: they come back by an Undo, with their price and scan. Only
+ * if nothing else happened to their stack since, and at most as many as the last changes took out. The others stay as they are.
+ */
+export function comingBack(some: readonly Step[], collection: Collection): Step[] | undefined {
+  for (const { file, key, kind, operation } of some) {
+    if (operation.op !== "add") continue;
+    const same = some.filter((one) => isSame(one.kind, kind));
+    const copies = same.reduce((sum, one) => sum + one.copies, 0);
+    for (const [stack, was] of addedOf(file)) {
+      if (!isSame(was.kind, kind)) continue;
+      const had = copiesIn(collection, stack);
+      for (let back = copies; back > 0; back--) {
+        const outs = takeOuts(file, stack, back, had);
+        if (!outs) continue;
+        const first: Step = { file, key, kind, copies: back, operation: { op: "undo", stack, had, outs, add: { ...operation, quantity: back } } };
+        const rest: Step[] = copies > back ? [{ file, key, kind, copies: copies - back, operation: { ...operation, quantity: copies - back } }] : [];
+        return [first, ...rest, ...some.filter((one) => !same.includes(one))];
+      }
+    }
+  }
+  return undefined;
 }
 
 interface Presses {
@@ -151,9 +178,21 @@ export function useAddCopies(file: string) {
     free.current = true;
     setTimeout(next); // the change is only finished after this
   }
+  const loaded = (of: string) => client.getQueryData<Collection>(collectionKey(of));
+  /** Only now it is known what became of the copies that went before. */
+  function bringBack(): void {
+    const at = queue.current[0]!.file;
+    const ofFile = queue.current.filter((one) => one.file === at);
+    const collection = loaded(at);
+    const steps = collection && !ofFile.some(({ operation }) => operation.op === "undo") ? comingBack(ofFile, collection) : undefined;
+    if (!steps) return;
+    queue.current = [...steps, ...queue.current.filter((one) => !ofFile.includes(one))];
+    put([...steps, ...pressed.current.filter((one) => !ofFile.includes(one))]);
+  }
   function next(): void {
-    const [first] = queue.current;
-    if (!free.current || !first) return;
+    if (!free.current || !queue.current[0]) return;
+    bringBack();
+    const first = queue.current[0];
     const { operation } = first;
     const ofFile = queue.current.filter((one) => one.file === first.file);
     const undoAt = ofFile.findIndex((one) => one.operation.op === "undo");
@@ -166,12 +205,12 @@ export function useAddCopies(file: string) {
     if (operation.op === "undo") {
       free.current = false;
       let missing = 0;
-      const { outs, stack, add } = operation;
+      const { outs, stack, had, add } = operation;
       const noteStale = (id: string) => { missing += outs.filter((one) => one.id === id).reduce((sum, { from, to }) => sum + from - to, 0); };
       void holdingNews(takeBackNow(client, outs.map(({ id }) => id), noteStale)).then((isBack) => {
         // Ctrl+Z may have brought them back a moment before.
-        const now = client.getQueryData<Schemas["CompactCollection"]>(collectionKey(first.file));
-        if (now && missing > 0) missing = Math.max(0, first.copies - now.entries.quantity.reduce((sum, copies, one) => (keyOf(now, one) === stack ? sum + copies : sum), 0));
+        const now = loaded(first.file);
+        if (now && missing > 0) missing = Math.max(0, had + first.copies - copiesIn(now, stack));
         const rest: Step[] = isBack && missing > 0 ? [{ ...first, copies: missing, operation: { ...add, quantity: missing } }] : [];
         queue.current.unshift(...rest);
         put([...rest, ...pressed.current.filter((one) => one !== first)]);
@@ -199,10 +238,15 @@ export function useAddCopies(file: string) {
     return () => window.removeEventListener("beforeunload", ask);
   }, [isOpen]);
 
+  /** What an Undo brought back is loaded a moment before the Undo is over, and must not count twice. */
+  const onItsWay = (steps: readonly Step[]): Step[] => steps.map((one) => {
+    const collection = one.operation.op === "undo" ? loaded(one.file) : undefined;
+    return one.operation.op === "undo" && collection ? { ...one, copies: Math.min(one.copies, Math.max(0, one.operation.had + one.copies - copiesIn(collection, one.operation.stack))) } : one;
+  });
   const coming = new Map<string, Step[]>();
-  for (const one of open) if (one.file === file) coming.set(one.key, [...(coming.get(one.key) ?? []), one]);
+  for (const one of onItsWay(open)) if (one.file === file) coming.set(one.key, [...(coming.get(one.key) ?? []), one]);
   /** The same up to the last press, also when nothing has been drawn since. */
-  const latest = (key: string): readonly Step[] => pressed.current.filter((one) => one.file === file && one.key === key);
+  const latest = (key: string): readonly Step[] => onItsWay(pressed.current).filter((one) => one.file === file && one.key === key);
   const push = (additions: readonly Step[]) => {
     put([...pressed.current, ...additions]);
     queue.current.push(...additions);
