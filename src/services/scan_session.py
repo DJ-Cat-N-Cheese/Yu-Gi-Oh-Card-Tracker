@@ -33,6 +33,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any, Callable, Container, Deque, Dict, Iterable, Iterator, List, Literal, Mapping, Optional, Sequence, Set, Tuple
 
 from pydantic import BaseModel, Field, field_validator
@@ -41,6 +42,7 @@ from src.core import live, work_done
 from src.core.audit import audit
 from src.core.persistence import persistence
 from src.core.utils import language_of_code
+from src.services.printing_moves import told_apart
 from src.services.scan_core import CardSeen, CoreUnavailable, Known, PictureFailed, Reading, ScanCore
 from src.services.scan_printings import code_of
 from src.services.scanner.finish_evidence import concrete_rarity
@@ -180,6 +182,7 @@ class ScanItem(BaseModel):
     product_order: Optional[str] = None  # it is the copy that was ordered: the lot of that purchase
     product_note: Optional[str] = None  # why it is asked from which product it is
     filed: bool = False  # saved by itself, because a product is being opened (scan_filing.py)
+    corrected: Dict[str, str] = Field(default_factory=dict)  # by the catalog repair: what each changed here (printing_moves.scans_follow)
     scan_of: Optional[str] = None  # the first save that kept a scan of it; saved again after an undo, it is the same scan
 
     @field_validator("skipped", mode="before")
@@ -931,6 +934,8 @@ class ScanSession:
         self.notice: Optional[str] = None  # for the page: something about the stored session
         self.camera: Optional[Camera] = None
         self._unstored: Optional[_Result] = None
+        self._corrections: List[Callable[[Any], bool]] = []  # of printings, since the start; for what was read before them
+        self._read_since = 0  # how many there were when ``_reading`` began
         self._errands: Deque[Callable[[], None]] = deque()
         self._blocked_until = 0.0
         self._for_better: Dict[str, float] = {}  # pictures that wait for the accurate reader, and until when at most
@@ -1061,8 +1066,9 @@ class ScanSession:
             return SessionSettings()
 
     @contextmanager
-    def change(self, summary: str = "", *, undo: Optional[Scope] = None, by_person: bool = True) -> Iterator[_Draft]:
-        """One change of the session, stored completely or not at all, then told to the open pages."""
+    def change(self, summary: str = "", *, undo: Optional[Scope] = None, by_person: bool = True, only_names: bool = False) -> Iterator[_Draft]:
+        """One change of the session, stored completely or not at all, then told to the open pages. ``only_names``: something
+        is called differently now. That says nothing new about the cards, so no line is joined, set apart or asked about."""
         with self.lock:
             old = self.state
             files = self._files(old)
@@ -1070,8 +1076,9 @@ class ScanSession:
             yield draft
             if not draft.touched:
                 return
-            draft.set_apart(old)
-            self._ask_doubled(old, draft, by_person)
+            if not only_names:
+                draft.set_apart(old)
+                self._ask_doubled(old, draft, by_person)
             new = draft.state
             ids = [i for i in {**old.items, **new.items} if old.items.get(i) is not new.items.get(i)]
             draft.move_slot_on()
@@ -1123,6 +1130,8 @@ class ScanSession:
                     or before and before.state == "ready" and _printing(before) == _printing(item)):
                 continue
             twin = _twin(cards, item)
+            if twin and told_apart(twin.corrected, twin.id, item.corrected, item.id):
+                continue
             if twin and twin.state == "ready" and not by_person and not item.edited and not _contradict(twin, item):
                 draft.see_again(twin, item)
                 cards = [now.get(one.id, one) for one in cards if one.id != item.id]
@@ -1160,8 +1169,24 @@ class ScanSession:
         only the file has to change."""
         if self._state is None:
             return False
-        self._rename(edit, before_write, ("card_id", "set_code", "rarity", "image_id", "variant_id"))
+        self._corrections.append(edit)
+        self._rename(edit, before_write)
         return True
+
+    def _corrected(self, card: CardSeen, since: int) -> CardSeen:
+        """What the scanner said with the catalog of before, in the names of now. ``since``: how many corrections there were
+        when it began."""
+        likely = [{name: getattr(one, name) for name in LikelyPrinting.model_fields} for one in card.likely]
+        proposal = card.proposal and {name: getattr(card.proposal, name) for name in ("card_id", "set_code", "rarity", "image_id", "variant_id")}
+        line = {"id": card.id, "card_id": card.card_id, "set_code": card.set_code.value, "rarity": card.rarity.value, "image_id": card.image_id,
+                "variant_id": card.variant_id, "codes": list(card.set_code.options), "rarities": list(card.rarity.options), "likely": likely, "proposal": proposal}
+        if not any([edit({"items": {card.id: line}}) for edit in self._corrections[since:]]):
+            return card
+        return replace(card, card_id=line["card_id"], image_id=line["image_id"], variant_id=line["variant_id"],
+                       set_code=replace(card.set_code, value=line["set_code"], options=tuple(line["codes"])),
+                       rarity=replace(card.rarity, value=line["rarity"], options=tuple(line["rarities"])),
+                       likely=tuple(LikelyPrinting(**one) for one in line["likely"]),
+                       proposal=proposal and SimpleNamespace(**{**vars(card.proposal), **line["proposal"]}))
 
     def rename_storages(self, file: str, renamed: Mapping[str, str], is_target: bool, only: Optional[Mapping[str, Sequence[str]]] = None) -> None:
         """Cards that lie in a storage of this collection, or are to go there, follow its new name; also what Undo brings
@@ -1173,7 +1198,7 @@ class ScanSession:
                 part["storage"] = renamed[part["storage"]]
             return bool(found)
 
-        self._rename(edit, lambda: None, ("storage",))
+        self._rename(edit, lambda: None)
 
     def in_storage(self, file: str, name: str, moved_to: str, is_target: bool) -> Dict[str, List[str]]:
         """``scans``: what :meth:`rename_storages` would change. ``steps``: how cards were before a step that can be undone, if
@@ -1182,20 +1207,22 @@ class ScanSession:
         return {"scans": [path for path, _ in _in_storages(document, (name,), file, is_target)],
                 "steps": [path for path, _ in _in_storages({"undo": document["undo"]}, (name, moved_to), file, is_target)]}
 
-    def _rename(self, edit: Callable[[Any], bool], before_write: Callable[[], None], fields: Sequence[str]) -> None:
-        with self.change(by_person=False) as draft:
+    def _rename(self, edit: Callable[[Any], bool], before_write: Callable[[], None]) -> None:
+        with self.change(by_person=False, only_names=True) as draft:
             document = draft.state.model_dump(mode="json")
-            if not edit(document):
+            is_renamed = edit(document)
+            if is_renamed or self._reading:  # what is being read may follow too, and then has to go back with the correction
+                before_write()
+            if not is_renamed:
                 return
-            before_write()
             named = SessionState.model_validate(document)
             draft.touched = True
-            for name in ("settings", "undo", "captures", "results", "hidden", "last_seen", "new_printings"):
+            for name in SessionState.model_fields.keys() - {"items", "revision"}:
                 setattr(draft.state, name, getattr(named, name))
             for item in list(draft.state.items.values()):
                 now = named.items[item.id]
                 if now != item:
-                    changed = draft.change(item, **{name: getattr(now, name) for name in fields})
+                    changed = draft.change(item, **{name: getattr(now, name) for name in ScanItem.model_fields if getattr(now, name) != getattr(item, name)})
                     draft.state.undo = [_expects(entry, item.id, item.revision, changed.revision) for entry in draft.state.undo]
 
     @staticmethod
@@ -1532,6 +1559,7 @@ class ScanSession:
             errand = self._errands.popleft() if self._errands else None
             capture = None if errand else self._next()
             self._reading = capture.id if capture else None
+            self._read_since = len(self._corrections) if capture else self._read_since
         if errand:
             errand()
         elif capture:
@@ -1627,7 +1655,7 @@ class ScanSession:
                     self._looked_at.popitem(last=False)
             busy = set(self.being_saved())
             with self.change(by_person=False) as draft:
-                named = {card.id: self._under_own_name(draft, card) for card in reading.cards}
+                named = {card.id: self._under_own_name(draft, self._corrected(card, self._read_since)) for card in reading.cards}
                 reading = replace(reading, cards=tuple(named.values()), item_id=named[reading.item_id].id if reading.item_id in named else reading.item_id)
                 shown = [card.id for card in reading.cards if self._put_card(draft, card, reading.more, busy, capture)]
                 if line := self._seen_on(draft, reading.item_id):
@@ -1950,7 +1978,8 @@ class ScanSession:
         """The scanner worked a card out anew, without a picture: a person had said that it is one more copy. Comes from any
         thread, so it only waits for the worker here."""
         with self.lock:
-            self._errand(lambda: self._take_in(card))
+            since = len(self._corrections)
+            self._errand(lambda: self._take_in(self._corrected(card, since)))
 
     def _take_in(self, card: CardSeen) -> None:
         with self.lock:

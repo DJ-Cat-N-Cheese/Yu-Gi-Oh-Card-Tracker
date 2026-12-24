@@ -31,6 +31,7 @@ from src.services.sources import Unreadable, read_json, read_original, write_ato
 logger = logging.getLogger(__name__)
 
 _DRAFT = re.compile(r"^imp-[0-9a-f]{12}$")
+_SESSION = os.path.join("scans", "session.json")
 _held = threading.local()
 Place = Dict[str, Any]  # {"at": the way to the object, "old": values, "new": values}
 
@@ -76,7 +77,7 @@ class Moves:
         self._ids = {(m.card_id, m.old_id): m for m in self.all}
         self._codes: Dict[Tuple[int, str], List[Move]] = {}
         for move in self.all:
-            if move.old_code != move.set_code or move.to_card:
+            if (move.old_code, move.old_rarity) != (move.set_code, move.rarity) or move.to_card:
                 self._codes.setdefault((move.card_id, move.old_code.upper()), []).append(move)
 
     def __bool__(self) -> bool:
@@ -101,7 +102,7 @@ class Moves:
         except (TypeError, ValueError):
             return None
         found = [m for m in found if not rarity or m.old_rarity.lower() == rarity.lower()]
-        return found[0] if len({(m.set_code, m.home) for m in found}) == 1 else None
+        return found[0] if len({(m.set_code, m.home, rarity and m.rarity) for m in found}) == 1 else None
 
     def by_link(self, key: str) -> Optional[str]:
         """The new key of a product link (``CardRef.key``). It names card, code, rarity and perhaps picture, no inner id."""
@@ -129,7 +130,7 @@ class Moves:
     def _values(self, node: Mapping[str, Any], card_id: Any) -> Dict[str, Any]:
         """The fields of one object that are different now."""
         move, new = _of(self.by_id(card_id, node.get("variant_id")), node), {}
-        if move is None and "card_id" in node and not node.get("variant_id") and "key" not in node and node.get("set_code"):
+        if move is None and ("card_id" in node or "read" in node) and not node.get("variant_id") and "key" not in node and node.get("set_code"):
             move = self.by_code(card_id, str(node["set_code"]), node.get("rarity"))  # a scan nobody has decided yet
         if move is not None:
             new = {"variant_id": move.new_id if node.get("variant_id") else node.get("variant_id"),
@@ -263,6 +264,88 @@ def put_back(document: Any, places: Iterable[Place]) -> bool:
             node.update(place["old"])
             changed = True
     return changed
+
+
+# the scans that wait ------------------------------------------------------------------------
+
+NAMES = ("card_id", "set_code", "rarity", "image_id", "variant_id")  # of a line: they go back together or not at all
+
+
+def scan_lines(session: Mapping[str, Any]) -> Iterator[Tuple[Tuple[Any, ...], Dict[str, Any]]]:
+    """Every line in the stored scan session with the way to it, also those that only Undo brings back."""
+    for name in ("items", "hidden"):
+        yield from (((name, i), line) for i, line in (session.get(name) or {}).items())
+    for step in session.get("undo") or ():
+        for name in ("before", "saved_from"):
+            yield from ((("undo", {"id": step["id"]}, name, i), line) for i, line in (step.get(name) or {}).items() if line)
+
+
+def _printing_of(line: Mapping[str, Any]) -> Optional[Tuple[Any, ...]]:
+    """None if it is not certain which one it is."""
+    if line.get("state") in ("ready", "saved", "removed") or {"printing", "rarity"} <= set(line.get("certain") or ()):
+        return line.get("card_id"), str(line.get("set_code")).casefold(), str(line.get("rarity")).casefold()
+    return None
+
+
+def _read_follows(line: Dict[str, Any], old: Mapping[str, Any], moves: Moves) -> None:
+    """What the scanner thought possible, codes and rarities each in a list of their own; a suggestion is not there twice."""
+    codes = [code for code in (old.get("set_code"), *(old.get("codes") or ())) if code]
+    for name in ("codes", "likely"):
+        if line.get(name):
+            values = [move.set_code if name == "codes" and (move := moves.by_code(old.get("card_id"), value, None)) else value for value in line[name]]
+            line[name] = [value for at, value in enumerate(values) if value not in values[:at]]
+    if line.get("rarities"):
+        found = [next((move.rarity for code in codes if (move := moves.by_code(old.get("card_id"), code, rarity))), rarity) for rarity in line["rarities"]]
+        line["rarities"] = list(dict.fromkeys(found))
+
+
+def scans_follow(session: Dict[str, Any], moves: Moves, by: str, places: List[Place]) -> bool:
+    """Every line remembers what ``by`` changed on it (``corrected``) and takes that along wherever it goes: into a step
+    that Undo takes back, and out of it. So the correction can be undone wherever the line is then. ``apart``: lines that
+    had another printing until now. They were two cards, and stay two."""
+    lines = [(way, line, copy.deepcopy(line)) for way, line in scan_lines(session)]
+    found: List[Place] = []
+    changed = moves.apply(session, found)
+    ways = [list(way) for way, *_ in lines]
+    places += [{**place, "line": True} if any(place["at"][:len(way)] == way for way in ways) else place for place in found]
+    was: Dict[str, set] = {}
+    now: Dict[str, set] = {}
+    for _, line, old in lines:
+        _read_follows(line, old, moves)
+        for one, printings_ in ((old, was), (line, now)):
+            if printing := _printing_of(one):
+                printings_.setdefault(line["id"], set()).add(printing)
+    for _, line, old in lines:
+        new = {name: value for name, value in line.items() if value != old.get(name)}
+        if not new:
+            continue
+        mine, marks = line["id"], line.get("corrected") or {}
+        apart = [other for other, there in now.items() if other != mine and there & now.get(mine, set()) and not was[other] & was.get(mine, set())]
+        known = json.loads(marks.get(by) or "{}")  # begun before a crash
+        mark = {"old": {**{name: old.get(name) for name in new}, **known.get("old", {})}, "new": {**known.get("new", {}), **new},
+                "apart": sorted({*apart, *known.get("apart", ())})}
+        line["corrected"] = {**marks, by: json.dumps(mark, ensure_ascii=False)}  # as text: a later correction must not change it
+        changed = True
+    return changed
+
+
+def scans_back(session: Dict[str, Any], places: Iterable[Place], by: str) -> bool:
+    """Only where it still says what the correction wrote."""
+    changed = False
+    for _, line in scan_lines(session):
+        if by not in (line.get("corrected") or {}):
+            continue
+        mark = json.loads(line["corrected"].pop(by))
+        old, new, changed = mark["old"], mark["new"], True
+        for group in (set(NAMES) & set(new), *({name} for name in new if name not in NAMES)):
+            if all(line.get(name) == new[name] for name in group):
+                line.update({name: old[name] for name in group})
+    return put_back(session, [place for place in places if not place.get("line")]) or changed
+
+
+def told_apart(one: Mapping[str, str], one_id: str, other: Mapping[str, str], other_id: str) -> bool:
+    """Two lines, by their ``corrected`` and ids, that have the same printing only since a correction."""
+    return any(there in json.loads(mark)["apart"] for marks, there in ((one, other_id), (other, one_id)) for mark in marks.values())
 
 
 # the ledger --------------------------------------------------------------------------------
@@ -464,7 +547,10 @@ def files_follow(data_dir: str, moves: Moves, kept_at: str, links_only: bool = F
             kept["files"][name] = known + [place for place in places if place not in known]
             write_json(kept_at, kept, compact=True)
 
-        _edit(data_dir, path, lambda document, places=places: moves.apply(document, places), save)
+        if name == _SESSION:
+            _edit(data_dir, path, lambda document, places=places: scans_follow(document, moves, os.path.basename(kept_at), places), save)
+        else:
+            _edit(data_dir, path, lambda document, places=places: moves.apply(document, places), save)
     store = _prices(data_dir)
     if not links_only and _has_prices(store):
         def remember(series: Dict[str, Any]) -> None:
@@ -489,7 +575,8 @@ def files_back(data_dir: str, kept_at: str, without: Container[str] = ()) -> Non
     if not kept:
         return
     for name, places in kept["files"].items():
-        _edit(data_dir, os.path.join(data_dir, name), lambda document, places=places: put_back(document, places))
+        _edit(data_dir, os.path.join(data_dir, name), lambda document, name=name, places=places: (
+            scans_back(document, places, os.path.basename(kept_at)) if name == _SESSION else put_back(document, places)))
     if kept["prices"]:
         _prices(data_dir).printings_back(kept["prices"])
     links = {key: link for key, link in (kept.get("links") or {}).items() if key.removeprefix("card:").partition("|")[0] not in without}
@@ -501,4 +588,4 @@ def files_back(data_dir: str, kept_at: str, without: Container[str] = ()) -> Non
                  metadata={"files": sorted(kept["files"]), "price_series": len(kept["prices"]), "product_links": sorted(links)})
 
 
-__all__ = ["Move", "Moves", "drafts_lock", "files_back", "files_follow", "holds_drafts", "ledger_changes", "ledger_entry", "names_before", "printings", "put_back"]
+__all__ = ["Move", "Moves", "drafts_lock", "files_back", "files_follow", "holds_drafts", "ledger_changes", "ledger_entry", "names_before", "printings", "put_back", "scan_lines", "scans_back", "scans_follow", "told_apart"]
