@@ -23,7 +23,7 @@ import threading
 from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
 from types import MappingProxyType
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
@@ -173,8 +173,9 @@ class PriceBook:
             document = read_original(self.recorded_path) or {}
             if link is None:
                 return self._store_link(document, key, None, summary)
+            at = now().astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")  # tells two choices in one second apart
             has_come = not is_chosen and any(one.get("moved") and one.get("cardmarket") == link.get("cardmarket") for one in self._known(document, key))
-            return self._store_link(document, key, {**link, "recorded_at": iso(now()), **({"moved": True} if has_come else {})}, summary)
+            return self._store_link(document, key, {**link, "recorded_at": at, **({"moved": True} if has_come else {})}, summary)
 
     @staticmethod
     def _known(document: Mapping[str, Any], key: str) -> List[Dict[str, Any]]:
