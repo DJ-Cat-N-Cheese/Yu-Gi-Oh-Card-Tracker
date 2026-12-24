@@ -327,19 +327,18 @@ test("type, race and level: a column of the list, on tiles only by choice, and r
 });
 
 test("a rarity is said in words where they fit, on a phone's small picture in the form of Yugipedia", async ({ page }) => {
-  await start(page, "Rarities", [{ ...WIZARD, card_id: 1005, set_code: "DS15-EN005", rarity: "Starlight Rare" }, WIZARD]);
+  await start(page, "Rarities", [{ ...WIZARD, card_id: 1005, set_code: "DS15-EN005", rarity: "Prismatic Collector's Rare" }, WIZARD]);
   const rare = tiles(page).filter({ hasText: "DS15-EN005" });
-  await expect(rare.locator(".meta")).toContainText("€");
-  // Which of the two is to be seen: the words lie on the short form, or fell out of the line.
-  const seen = () => rare.locator(".stamp-fits").evaluate((box) => {
-    const { left, top } = box.getBoundingClientRect();
-    return document.elementFromPoint(left + 8, top + 8)?.textContent;
-  });
-  await expect.poll(seen).toBe(isPhone(page) ? "StR" : "Starlight");
-  await expect(rare.locator(".stamp-fits")).toHaveAttribute("data-tip", "Starlight Rare");
-  await expect(rare.locator(".stamp-fits .sr")).toHaveText("Starlight Rare");
+  await expect(rare.locator(".meta")).toContainText("No price");
+  // The words lie on the short form. Without room for them they fall out of the line, which is cut off there.
+  const wordsAreSeen = () => rare.locator(".stamp-fits").evaluate((box) => box.querySelector(".stamp-words > .stamp")!.getBoundingClientRect().top < box.getBoundingClientRect().bottom - 1);
+  await expect.poll(wordsAreSeen).toBe(!isPhone(page));
+  await expect(rare.locator(".stamp-fits")).toContainText("PCR");
+  await expect(rare.locator(".stamp-words")).toContainText("Prismatic Collector's");
+  await expect(rare.locator(".stamp-fits")).toHaveAttribute("data-tip", "Prismatic Collector's Rare");
+  await expect(rare.locator(".stamp-fits .sr")).toHaveText("Prismatic Collector's Rare");
   await expect(tiles(page).filter({ hasText: "DS18-EN024" }).locator(".stamp > [aria-hidden]")).toHaveText("C");
   await choose(page, "What is shown", "List");
-  await expect(lines(page).locator(".stamp > [aria-hidden]").filter({ hasText: "Starlight" })).toBeVisible();
+  await expect(lines(page).locator(".stamp > [aria-hidden]").filter({ hasText: "Prismatic Collector's" })).toBeVisible();
   await expectNoSidewaysScroll(page);
 });
