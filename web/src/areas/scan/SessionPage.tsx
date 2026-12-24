@@ -180,7 +180,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
         key={group.key} before={<ItemThumb item={item} />} tip={itemWords(item)} mouse={rightClick(remove1(group))}
         title={<>{name}{count > 1 && <span className="scan-times"> ×{count}</span>}</>}
         onOpen={() => setChanging([item])}
-        detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place={!item.filed} /> <ItemProduct item={item} inPack={inPack} onChange={() => setAsking(group.items)} /> {group.items.filter(({ seen_again: isSeenAgain }) => isSeenAgain).slice(0, 1).map((one) => <SeenAgain key={one.id} item={one} onOneMore={() => copy.run(one)} />)}</>}
+        detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place={!item.filed} /> <ItemProduct item={item} inPack={inPack} onChange={() => setAsking(group.items)} /> {group.items.filter(({ seen_again: again }) => again !== null).slice(0, 1).map((one) => <SeenAgain key={one.id} item={one} onOneMore={() => copy.run({ ...one, again: one.seen_again })} />)}</>}
         select={{ name, checked: group.items.every(({ id }) => ticked.has(id)), onChange: (on) => tick(group, on) }}
         figure={doubtOf(item) ? <ItemDoubt item={item} /> : <Price price={priceOf(library, item)} narrow />}
         actions={<MenuButton label={`More for ${name}`} entries={entriesOf(group)} />}
@@ -198,7 +198,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
         key={group.key} name={name} count={group.items.length} first={index < 14} showPrice={!doubt} price={priceOf(library, item)}
         to={item.card_id === null ? `/review?card=${item.id}` : cardAddress(item.card_id)}
         picture={item.image_id === null ? (item.card_url ?? undefined) : cardPicture(item.image_id)}
-        {...(rarity && { rarity })} {...(code && { code })} {...(group.items.some(({ seen_again: isSeenAgain }) => isSeenAgain) && { facts: "Seen again" })}
+        {...(rarity && { rarity })} {...(code && { code })} {...(group.items.some(({ seen_again: again }) => again !== null) && { facts: "Seen again" })}
         press={{ label: `Look at ${name}${doubt ? `, ${doubt[0]}` : ""}`, run: () => setChanging([item]) }}
         select={selecting ? { checked: group.items.every(({ id }) => ticked.has(id)), onChange: (on) => tick(group, on) } : undefined}
         onHold={() => tick(group, true)} drag={rightClick(remove1(group))}

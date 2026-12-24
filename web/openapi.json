@@ -24543,7 +24543,7 @@
           "scan"
         ],
         "summary": "Copy Item",
-        "description": "One more copy: a card of its own with its own id. If the card says `seen_again`, that was this copy, and it says so no longer.",
+        "description": "One more copy: a card of its own with its own id.",
         "operationId": "copy_item_api_v1_scan_items__item_id__copy_post",
         "security": [
           {
@@ -24560,6 +24560,25 @@
               "maxLength": 120,
               "title": "Item Id"
             }
+          },
+          {
+            "name": "seen_again",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `seen_again` of the card, if that was this copy. It is counted once: said again, nothing changes and the answer is the card itself",
+              "title": "Seen Again"
+            },
+            "description": "The `seen_again` of the card, if that was this copy. It is counted once: said again, nothing changes and the answer is the card itself"
           },
           {
             "name": "x-device-id",
@@ -64918,9 +64937,16 @@
             "title": "Copy Of"
           },
           "seen_again": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Seen Again",
-            "description": "The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no entry and no question; `POST /scan/items/{id}/copy` counts one more"
+            "description": "The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no line and no question, and nothing is counted by itself. Names the first of these times: said with `POST /scan/items/{item_id}/copy`, it was one more copy. Null: not seen again"
           },
           "skipped": {
             "type": "boolean",
@@ -65571,9 +65597,16 @@
             "title": "Copy Of"
           },
           "seen_again": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Seen Again",
-            "description": "The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no entry and no question; `POST /scan/items/{id}/copy` counts one more"
+            "description": "The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no line and no question, and nothing is counted by itself. Names the first of these times: said with `POST /scan/items/{item_id}/copy`, it was one more copy. Null: not seen again"
           },
           "skipped": {
             "type": "boolean",
@@ -68940,9 +68973,16 @@
             "title": "Copy Of"
           },
           "seen_again": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Seen Again",
-            "description": "The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no entry and no question; `POST /scan/items/{id}/copy` counts one more"
+            "description": "The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no line and no question, and nothing is counted by itself. Names the first of these times: said with `POST /scan/items/{item_id}/copy`, it was one more copy. Null: not seen again"
           },
           "skipped": {
             "type": "boolean",

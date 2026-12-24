@@ -99,7 +99,7 @@ test("the same card scanned again is no line and no question; one press counts i
   await expect(again).toBeVisible();
   await expect(recent(page)).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Save 1 card" })).toBeEnabled();
-  expect(await items(page)).toMatchObject([{ state: "ready", seen_again: true }]);
+  expect(await items(page)).toMatchObject([{ state: "ready", seen_again: expect.any(String) }]);
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await again.click();
@@ -107,6 +107,27 @@ test("the same card scanned again is no line and no question; one press counts i
   await page.getByRole("button", { name: "Save 2 cards" }).click();
   await expect(page.getByText(/2 cards saved to/).first()).toBeVisible();
   expect(await copiesIn(page, file)).toBe(2);
+});
+
+test("pressing on a slow line counts the card that was seen again once", async ({ page }) => {
+  await emptySession(page, "Slow line");
+  await scanned(page, { number: 32 }, { number: 32, shows: "sameCard", laid: false });
+  for (const path of ["**/api/v1/scan/items/*/copy**", "**/api/v1/scan/items?**", "**/api/v1/scan/items"]) {
+    await page.route(path, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await route.continue();
+    });
+  }
+  await page.goto("/scan");
+  const again = page.getByRole("button", { name: /^Seen again: one more/ });
+  await expect(again).toBeVisible();
+  for (let press = 0; press < 12; press++) {
+    await again.click({ timeout: 500 }).catch(() => undefined);
+    await page.waitForTimeout(80);
+  }
+  await expect(again).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save 2 cards" })).toBeVisible();
+  expect(await items(page)).toHaveLength(2);
 });
 
 test("only one device scans; the other one can take over", async ({ page }) => {

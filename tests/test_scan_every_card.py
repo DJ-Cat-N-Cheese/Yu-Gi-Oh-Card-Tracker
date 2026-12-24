@@ -178,7 +178,7 @@ def test_the_edge_of_the_next_card_makes_no_second_copy_of_the_one_below(scanner
     scanner.scan(reads(2, "same_card", repeats=in_order(scanner)[-1].id), placement="4", card=True, at=30.0)
     scanner.scan(reads(3), placement="5", card=True, at=33.0)  # time enough to lay down a second one: its line says so
     assert lines(scanner) == [("Test Dragon", "ready"), ("Test Trap", "ready"), ("Test Twins", "ready")]
-    assert [len(item.seen_again) for item in in_order(scanner)] == [0, 1, 0]
+    assert [len(item.seen_again) for item in in_order(scanner)] == [1, 1, 0]  # and nothing goes without a word
 
 
 @pytest.mark.parametrize("table", ["stack", "one by one", "mixed"])

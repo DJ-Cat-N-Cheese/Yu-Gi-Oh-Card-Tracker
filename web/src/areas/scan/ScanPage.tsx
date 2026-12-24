@@ -136,7 +136,7 @@ interface PanelProps {
   joined: Scanner["joined"];
   /** The card is taken once more; its line is gone. */
   onAgain: (item: Item) => void;
-  onOneMore: (item: Item) => void;
+  onOneMore: (item: Item & { again?: string | null }) => void;
 }
 
 function SessionPanel({ session, items, target, onSettings, joined, onAgain, onOneMore }: PanelProps) {

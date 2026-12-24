@@ -19,7 +19,8 @@ export interface RowActions {
   onAgain: (item: Item) => void;
   onFrom: (item: Item) => void;
   onAgree: (item: Item) => void;
-  onOneMore: (item: Item) => void;
+  /** `again`: the time it was seen again that was this copy. */
+  onOneMore: (item: Item & { again?: string | null }) => void;
   onTick: (item: Item) => void;
 }
 type Entry = SessionLine<Laying> | { head: Run<Laying> };
@@ -119,7 +120,7 @@ const Line = memo(function Line({ item, waiting, number, library, inPack, lit, t
           {!fits && <ItemPrinting item={item} library={library} />}{" "}
           {item.fits && <span className="scan-fits">{agreed(item, library?.vocabulary.languages)}?</span>}{" "}
           <ItemMarks item={item} library={library} place={item.position !== null} /> <ItemProduct item={item} inPack={inPack} onChange={() => onFrom(item)} />{" "}
-          <SeenAgain item={item} onOneMore={() => onOneMore(item)} />
+          <SeenAgain item={item} onOneMore={() => onOneMore({ ...item, again: item.seen_again })} />
         </>
       )}
       figure={canAgree(item) ? <Agree item={item} library={library} onAgree={() => onAgree(item)} /> : doubtOf(item) ? <ItemDoubt item={item} /> : <Ago at={item.created_at} />}

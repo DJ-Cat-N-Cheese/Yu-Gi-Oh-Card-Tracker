@@ -343,8 +343,9 @@ class ScanItemOut(BaseModel):
     evidence: List[str] = Field(..., description="What agreed: name, artwork, set_code")
     new_printing: bool = Field(..., description="A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan")
     copy_of: Optional[str]
-    seen_again: bool = Field(..., description="The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no "
-                                             "entry and no question; `POST /scan/items/{id}/copy` counts one more")
+    seen_again: Optional[str] = Field(..., description="The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no "
+                                                        "line and no question, and nothing is counted by itself. Names the first of these times: said with "
+                                                        "`POST /scan/items/{item_id}/copy`, it was one more copy. Null: not seen again")
     skipped: bool = Field(..., description="Outdated, always false")
     frame_url: Optional[str] = Field(..., description="The camera picture; private, not to be stored by the browser")
     card_url: Optional[str] = Field(..., description="The straightened card, if there is one")

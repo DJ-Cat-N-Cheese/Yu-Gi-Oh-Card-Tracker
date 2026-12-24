@@ -40,8 +40,10 @@ def test_a_card_that_nobody_saw_being_laid_down_again_makes_no_line_and_its_line
 def test_one_press_counts_one_more_and_the_line_says_nothing_any_more(scanner):  # noqa: F811
     lay(scanner, reads(1), 1)
     lay(scanner, reads(1), 2)
-    copy = scanner.session.add_copy(in_order(scanner)[0].id)
+    line = in_order(scanner)[0]
+    copy = scanner.session.add_copy(line.id, line.seen_again[0])
     assert states(scanner) == [YES, YES] and marks(scanner) == [0, 0]
+    assert scanner.session.add_copy(line.id, line.seen_again[0]).id == line.id and states(scanner) == [YES, YES]  # pressed twice
     lay(scanner, reads(1), 2)                                   # what still comes of that placement changes nothing
     assert states(scanner) == [YES, YES] and marks(scanner) == [0, 0]
     scanner.session.undo()
@@ -175,9 +177,8 @@ def test_a_saved_neighbour_counts_and_a_removed_one_does_not(scanner):  # noqa: 
     first = in_order(scanner)[0].id
     scanner.session.mark_saved([first], "op", "main.json")
     lay(scanner, reads(1), 2)
-    assert states(scanner) == [("saved", None)] and marks(scanner) == [1]
-    copy = scanner.session.add_copy(first)
-    assert (copy.state, copy.seen_again) == ("ready", ()) and marks(scanner)[0] == 0
+    assert states(scanner) == [("saved", None), AGAIN] and marks(scanner) == [0, 0]
+    scanner.session.remove([in_order(scanner)[1].id])
     lay(scanner, reads(2), 3)
     third = in_order(scanner)[-1].id
     scanner.session.remove([third])
@@ -204,11 +205,7 @@ def test_an_opened_product_does_not_get_it_twice(box):  # noqa: F811
     box.desk.scan(tde("a", 1))
     box.desk.scan(tde("b", 1))
     assert packs(box, opening) == {"a": 1} and copies(box) == 1
-    assert box.session.item("a").seen_again == ("b",)
-    box.session.add_copy("a")
-    while box.session.step():
-        pass
-    assert copies(box) == 2 and box.session.item("a").seen_again == ()
+    assert box.session.item("b").question == "possible_copy" and box.session.item("a").seen_again == ()
 
 
 def test_over_the_api_only_a_yes_brings_it_into_the_collection(app):  # noqa: F811
@@ -251,3 +248,60 @@ def test_after_an_answer_the_question_says_which_card_it_is_like(app):  # noqa: 
     answered = app.client.post(f"{API}/review/items/{line.id}/resolve", json={**said, "revision": line.revision}).json()
     assert answered["items"][0]["state"] == "needs_review"
     assert app.client.get(f"{API}/review/items/{line.id}").json()["asks"]["text"] == "The card after it is the same. One more copy?"
+
+
+def test_one_press_clears_only_its_own_mark(scanner):  # noqa: F811
+    for place in (1, 2, 3):
+        lay(scanner, reads(1), place)
+    line = in_order(scanner)[0]
+    scanner.session.add_copy(line.id, line.seen_again[0])
+    assert states(scanner) == [YES, YES] and in_order(scanner)[0].seen_again == line.seen_again[1:]
+    scanner.session.add_copy(line.id)                           # one more, whatever was seen
+    assert states(scanner) == [YES, YES, YES] and marks(scanner)[0] == 1
+
+
+OTHER = {"set code": {"set_code": value("BBB-EN007")}, "rarity": {"rarity": value("Rare")}, "language": {"language": value("DE")},
+         "edition": {"first_edition": value(True)}, "artwork": {"image_id": 9}, "code that is in no catalog": {"read_code": "AAA-EN009", "set_code": value(None), "reason": "code_not_in_catalog", "rarity": value(None)}}
+
+
+@pytest.mark.parametrize("order", ["first", "last"])
+@pytest.mark.parametrize("known", [False, True])
+@pytest.mark.parametrize("what", OTHER)
+def test_whatever_was_read_that_contradicts_the_line_makes_a_line_of_its_own(scanner, what, known, order):  # noqa: F811
+    """``known``: the scanner itself says that it may be the card before."""
+    one, other = {}, dict(OTHER[what])
+    if order == "last":
+        one, other = other, one
+    reason = other.pop("reason", None)
+    lay(scanner, reads(1, one.pop("reason", None), evidence=("name", "artwork"), **one), 1)
+    first = in_order(scanner)[0].id
+    lay(scanner, reads(1, reason or ("same_card" if known else None), repeats=first if known or reason else None, evidence=("name", "artwork"), **other), 2)
+    assert len(states(scanner)) == 2 and marks(scanner) == [0, 0]
+
+
+def test_what_is_read_later_on_the_line_sets_the_other_card_apart(scanner):  # noqa: F811
+    lay(scanner, reads(1, "set_code", more=True, set_code=value(None), rarity=value(None)), 1)
+    first = in_order(scanner)[0].id
+    lay(scanner, reads(1, "set_code", set_code=value(None), rarity=value("Rare"), repeats=first), 2)
+    assert marks(scanner) == [1]
+    lay(scanner, reads(1), 1)
+    assert states(scanner) == [YES, AGAIN] and marks(scanner) == [0, 0] and in_order(scanner)[1].rarity == "Rare"
+
+
+@pytest.mark.parametrize("how", ["clear", "delete_all", "remove", "take_again"])
+@pytest.mark.parametrize("restart", [False, True])
+def test_late_pictures_of_a_card_that_was_seen_again_bring_nothing_back(scanner, how, restart):  # noqa: F811
+    lay(scanner, reads(1), 1)
+    lay(scanner, reads(1), 2)
+    lay(scanner, reads(1), 3, began="moved")
+    session = scanner.session
+    if how in ("clear", "delete_all"):
+        getattr(session, how)()
+    else:
+        session.remove([in_order(scanner)[0].id], again=how == "take_again")
+    if restart:
+        scanner.work()
+        scanner.start()
+    for place in (1, 2, 3):
+        lay(scanner, reads(1), place)
+        assert [item for item in in_order(scanner) if item.state != "removed"] == []

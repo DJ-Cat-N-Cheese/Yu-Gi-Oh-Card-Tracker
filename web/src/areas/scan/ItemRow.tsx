@@ -57,8 +57,8 @@ export function ItemProduct({ item: { name, product, state }, inPack = false, on
 }
 
 /** The camera saw this card once more, and nobody knows whether one more copy was laid down. Nothing has to be done; one press counts it. */
-export function SeenAgain({ item: { name, seen_again: isSeenAgain, state }, onOneMore }: { item: Item; onOneMore: () => void }) {
-  if (!isSeenAgain || state === "reading") return null;
+export function SeenAgain({ item: { name, seen_again: again, state }, onOneMore }: { item: Item; onOneMore: () => void }) {
+  if (again === null || state === "reading") return null;
   return (
     <button type="button" className="scan-from" aria-label={`Seen again: one more ${name ?? "card"}`} data-tip="Press if you laid down one more copy" onClick={onOneMore}>
       <Icon name="copies" />Seen again: one more?

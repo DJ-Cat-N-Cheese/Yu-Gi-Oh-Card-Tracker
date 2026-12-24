@@ -387,6 +387,16 @@ def test_a_card_still_arriving_and_the_same_card_at_rest_are_one_item(table, pau
     assert len({item.id for item in items(first + second)}) == count
 
 
+def test_a_card_that_nobody_could_read_is_not_taken_for_the_one_right_after_it(table):
+    """The page saw both at rest, and gave each a line."""
+    session, reader, cards = table
+    reader.show("Illegible", "smeared")
+    first = session.add_frame(np.full((1920, 1080), 140, np.uint8), FrameMeta("a", device="p", placement="1", at=10., item="laid-1"))[0]
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    second = session.add_frame(photo(cards[10000001]), FrameMeta("b", device="p", placement="2", at=10.5, covered=.9, item="laid-2"))[0]
+    assert (first.item_id, second.item_id) == ("laid-1", "laid-2")
+
+
 def test_a_card_that_cannot_be_read_right_after_another_is_not_taken_for_that_one(table):
     session, reader, cards = table
     reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
@@ -2911,22 +2921,19 @@ def test_the_card_that_is_scanned_stays_the_one_while_nothing_is_laid_down(table
     assert len(session._known) == 1
 
 
-def test_a_name_with_a_letter_missing_is_no_card_of_its_own(tmp_path):
-    """Nothing but the title was read, and it is nearly that of the card that lay there."""
-    long, short = "Meadow Rabbits", "Meadow Rabbit"
-    for card_id in (1, 2):
-        picture_of(card_id, tmp_path)
+def test_a_card_with_nearly_the_same_name_is_another_card(tmp_path):
+    """Nothing but the title was read, and there is a card for each."""
+    long, short = "Right Wing of the Meadow", "Light Wing of the Meadow"
+    picture_of(1, tmp_path)
     reader = ScriptedReader()
     session = ScanSession(CoreCatalog({"en": [record(1, long, LANTERN, [("TSTA-EN001", "Common")]), record(2, short, CLOCK, [("TSTA-EN002", "Common")])]}),
                           reader, str(tmp_path), new_id=iter("abcdef").__next__)
     reader.show(long, LANTERN, "TSTA-EN001")
     for name in "12":
-        first = session.add_frame(photo(picture_of(1, tmp_path)), FrameMeta(name, device="p", placement="1"))[0].item_id
+        session.add_frame(photo(picture_of(1, tmp_path)), FrameMeta(name, device="p", placement="1"))
     reader.show(short, CLOCK)
-    wrong = items(session.add_frame(np.full((1920, 1080), 140, np.uint8), FrameMeta("3", device="p", placement="2", covered=.9)))[-1]
-    assert (wrong.name, wrong.repeats) == (short, first)
-    right = items(session.add_frame(photo(picture_of(2, tmp_path)), FrameMeta("4", device="p", placement="2")))[-1]    # it was one after all
-    assert (right.name, right.repeats) == (short, None)
+    other = items(session.add_frame(np.full((1920, 1080), 140, np.uint8), FrameMeta("3", device="p", placement="2", covered=.9)))[-1]
+    assert (other.name, other.repeats) == (short, None)
 
 
 def test_another_card_under_a_name_that_was_used_before_is_not_swallowed(table):

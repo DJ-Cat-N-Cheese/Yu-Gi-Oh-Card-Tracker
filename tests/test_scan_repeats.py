@@ -200,3 +200,40 @@ def test_after_delete_all_and_a_restart_nothing_is_asked_about_the_saved_cards(t
     table.lay(40., "b.1", HERON, covered=.9)
     table.lay(50., "b.2", LANTERN_CARD, covered=.9, began="laid")
     assert table.lines() == [(card[1], "ready", False) for card in (HERON, LANTERN_CARD)]
+
+
+def smear(number):
+    """Another card each time, and nothing can be read on it."""
+    return np.random.default_rng(number).integers(60, 200, (24, 14), np.uint8).repeat(80, 0).repeat(78, 1)[:1920, :1080]
+
+
+@pytest.mark.parametrize("began", [None, "laid"])
+@pytest.mark.parametrize("pace", [.5, 1., 2.])
+def test_as_many_lines_as_cards_however_fast_they_are_laid_down(desk_in_order, pace, began):
+    """Cards that can be read and cards that cannot, in every order, some of them pushed once more right after."""
+    desk, pile = desk_in_order, [HERON, SMEARED, LANTERN_CARD, SMEARED, SMEARED, MILL, HERON, SMEARED, LANTERN_CARD]
+    if began is None:                                           # then nobody can know whether a card that comes again is another copy
+        pile = pile[:6]
+    for number, card in enumerate(pile):
+        meta = {"covered": .9, "began": began} if began else {"covered": .9}
+        picture = smear(number) if card is SMEARED else None
+        desk.take(number * pace, f"{number}", card, picture=picture, **meta)
+        if number % 2:
+            desk.take((number + .4) * pace, f"{number}, pushed", card, picture=picture, covered=.9, began="moved")
+    assert [name for name, *_ in desk.lines()] == [None if card is SMEARED else card[1] for card in pile]
+
+
+def test_a_card_put_back_on_another_one_is_asked_about_whichever_is_read_first(desk):
+    desk.lay(0., "1", HERON)
+    desk.lay(10., "2", LANTERN_CARD, covered=.9, began="laid")
+    desk.lay(20., "3", HERON, covered=.9, began="laid")
+    desk.lay(25., "4", HERON, covered=.9)
+    assert [line[:2] for line in desk.lines()] == [(HERON[1], "ready"), (LANTERN_CARD[1], "ready"), (HERON[1], "needs_review")]
+
+
+def test_a_copy_of_a_saved_card_has_a_line(table):
+    table.lay(0., "1", HERON)
+    table.lines()
+    table.session.mark_saved(list(table.session.state.items), "op", "main.json")
+    table.lay(10., "2", HERON, covered=.9)
+    assert table.lines() == [(HERON[1], "saved", False), (HERON[1], "needs_review", False)]

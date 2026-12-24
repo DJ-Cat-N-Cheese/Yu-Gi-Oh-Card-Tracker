@@ -21,8 +21,6 @@ from typing import Any, Callable, Collection, Dict, List, Optional, Sequence, Tu
 import cv2
 import numpy as np
 
-from rapidfuzz import fuzz
-
 from src.core.utils import normalize_card_name
 
 from .align import Picture, Placement, place_by_name, place_by_text
@@ -251,7 +249,6 @@ class ScanSession:
     MANY_POINTS = 60        # of an artwork: enough for an uncertain name without a look at the others
     CLEARLY = 2.            # so many times the matching points of the next artwork
     IN_FRONT = .5           # share of an artwork that is seen: no other card lies on it
-    NEARLY = 85             # likeness of two names, of 100, of which one may be the other one misread
     NUDGED = .35
     SAME_VIEW = .8
     ARRIVING = 1.                       # seconds
@@ -1132,8 +1129,8 @@ class ScanSession:
             # Hardly covered: a nudge or a shadow. Covered or unknown: a hand moved the card or put a second
             # copy on it, perhaps exactly on top. A picture cannot tell, so that is a card of its own at first.
             still = meta.covered is not None and meta.covered < self.NUDGED
-        # The page gave this card an entry of its own, and nothing can be read on it: it may be the next one after all.
-        arriving = arriving and meta.began != "laid" and (card is not None or meta.item is None or meta.began == "moved")
+        # The page saw a card at rest each time. If nothing can be read on one of them, nobody knows that it is the same card.
+        arriving = arriving and meta.began != "laid" and (None not in (card, table.card) or meta.item is None or meta.began == "moved")
         if same and (arriving or still and meta.began != "laid"):
             self._rename(table, meta)
             self._nudges += 1
@@ -1184,11 +1181,6 @@ class ScanSession:
         below = self._known.get(placed.below)
         return placed.laid and below is not None and (below.card is None or below.card is placed.card)
 
-    def _nearly(self, placed, one) -> bool:
-        """Only a name was read, and nearly that of the card before: with a letter too few it is another card's."""
-        return (not placed.certain and one.id == placed.below and one.card is not None
-                and any(fuzz.ratio(mine, theirs) >= self.NEARLY for mine in placed.card.names for theirs in one.card.names))
-
     def _earlier_copy(self, placed) -> Optional[str]:
         """The same card seen before in this session: lying there still, uncovered again, or one more copy.
 
@@ -1208,7 +1200,7 @@ class ScanSession:
         for one in reversed(everything[:here] + after):
             if one.away or self._leads_to(one, placed):
                 continue
-            if one.card is not placed.card and not self._nearly(placed, one):
+            if one.card is not placed.card:
                 if one.unnamed and order[-2:] == [one.id, placed.id]:
                     return one.id               # it lay there before the restart, and nobody knows what it was
                 continue

@@ -4925,7 +4925,7 @@ export interface paths {
         put?: never;
         /**
          * Copy Item
-         * @description One more copy: a card of its own with its own id. If the card says `seen_again`, that was this copy, and it says so no longer.
+         * @description One more copy: a card of its own with its own id.
          */
         post: operations["copy_item_api_v1_scan_items__item_id__copy_post"];
         delete?: never;
@@ -19090,9 +19090,9 @@ export interface components {
             copy_of: string | null;
             /**
              * Seen Again
-             * @description The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no entry and no question; `POST /scan/items/{id}/copy` counts one more
+             * @description The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no line and no question, and nothing is counted by itself. Names the first of these times: said with `POST /scan/items/{item_id}/copy`, it was one more copy. Null: not seen again
              */
-            seen_again: boolean;
+            seen_again: string | null;
             /**
              * Skipped
              * @description Outdated, always false
@@ -19324,9 +19324,9 @@ export interface components {
             copy_of: string | null;
             /**
              * Seen Again
-             * @description The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no entry and no question; `POST /scan/items/{id}/copy` counts one more
+             * @description The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no line and no question, and nothing is counted by itself. Names the first of these times: said with `POST /scan/items/{item_id}/copy`, it was one more copy. Null: not seen again
              */
-            seen_again: boolean;
+            seen_again: string | null;
             /**
              * Skipped
              * @description Outdated, always false
@@ -20488,9 +20488,9 @@ export interface components {
             copy_of: string | null;
             /**
              * Seen Again
-             * @description The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no entry and no question; `POST /scan/items/{id}/copy` counts one more
+             * @description The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no line and no question, and nothing is counted by itself. Names the first of these times: said with `POST /scan/items/{item_id}/copy`, it was one more copy. Null: not seen again
              */
-            seen_again: boolean;
+            seen_again: string | null;
             /**
              * Skipped
              * @description Outdated, always false
@@ -36694,7 +36694,10 @@ export interface operations {
     };
     copy_item_api_v1_scan_items__item_id__copy_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `seen_again` of the card, if that was this copy. It is counted once: said again, nothing changes and the answer is the card itself */
+                seen_again?: string | null;
+            };
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
