@@ -797,6 +797,23 @@ test("nothing beside the picture is wider than its column, on a narrow phone and
   }
 });
 
+test("the longest rarity stays in its column, however wide the letters of a computer are", async ({ page }) => {
+  test.skip(!isPhone(page), "a phone");
+  const { first } = await start(page);
+  for (const tab of ["copies", "printings"]) {
+    await page.goto(`${at(first)}&tab=${tab}`);
+    for (const place of [".card-gallery-price", ".row .txt"]) {
+      const column = page.locator(place).filter({ has: page.locator(".stamp") }).first();
+      await column.locator(".stamp > [aria-hidden]").first().evaluate((words: HTMLElement) => {
+        words.textContent = "Duel Terminal Normal Rare";
+        words.parentElement!.style.letterSpacing = "3px";
+      });
+      expect(await column.evaluate((box) => box.querySelector(".stamp")!.getBoundingClientRect().right - box.getBoundingClientRect().right), `${tab}, ${place}`).toBeLessThanOrEqual(1);
+    }
+    if (process.env["SHOTS"]) await page.screenshot({ path: `${process.env["SHOTS"]}/rarity-${tab}.png` });
+  }
+});
+
 const url = (number: number) => `https://www.cardmarket.com/en/YuGiOh/Products?idProduct=${number}`;
 
 test("a product that came with a correction says whether it counts", async ({ page }) => {
