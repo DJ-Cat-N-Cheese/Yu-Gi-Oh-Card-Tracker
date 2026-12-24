@@ -4,6 +4,7 @@ import { allChanges, linesOfRepair } from "./changes";
 import type { CatalogQuestion, LeftOut, RepairQuestion } from "./data";
 import { leftOutWhat, leftOutWhy } from "./leftOut";
 import { doneText, groupQuestions, idsOf, scanOf, someText, withImages, withPictures } from "./questions";
+import { withoutNotSaved } from "./words";
 
 const ask = (id: string, more: Partial<CatalogQuestion>): CatalogQuestion => ({ id, kind: "printing", card_id: 1, name: "Oracle", languages: ["en"], reason: "one source", seen: "2026-12-22", ...more }) as CatalogQuestion;
 const entry = (id: string, more: object) => ({ id, card_id: 2, name: "Golem", copies: 3, reason: "other rarity", language: null, field: null, current: { set_code: "A-E1", rarity: "New" }, proposed: null, options: [], ...more });
@@ -57,6 +58,11 @@ test("a copy whose code and language do not match: every answer says which of th
   const question = group!.questions[0]!;
   expect(question.yes.map(({ label }) => label)).toEqual(["A-DE1", "Copy is English"]);
   expect(question.outcomes.map(({ changes }) => changes.map(({ name, from, to }) => [name, from, to]))).toEqual([[["Set code", "A-EN1", "A-DE1"]], [["Language", "German", "English"]]]);
+});
+
+test("a repair that is refused does not speak of saving", () => {
+  expect(withoutNotSaved("Not saved. the catalog is being checked at the moment")).toBe("The catalog is being checked at the moment");
+  expect(withoutNotSaved("The server cannot be reached")).toBe("The server cannot be reached");
 });
 
 test("very many corrections are one question, with one answer for all of them", () => {

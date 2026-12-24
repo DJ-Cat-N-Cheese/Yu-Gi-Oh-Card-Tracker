@@ -23,7 +23,7 @@ import { missingPictures, sourceLines } from "./pictures";
 import { PriceFiles } from "./PriceFiles";
 import { importsQuery, linkedPagesQuery, PAGES } from "./priceImports";
 import { SetPictures } from "./SetPictures";
-import { whenShort } from "./words";
+import { whenShort, withoutNotSaved } from "./words";
 
 const LANGUAGES = new Intl.DisplayNames("en", { type: "language" });
 
@@ -95,7 +95,7 @@ function Repair() {
   return (
     <section aria-labelledby="by-hand-repair">
       <h3 id="by-hand-repair">Wrong rarities and codes</h3>
-      <NotSavedNote change={repair} />
+      <NotSavedNote change={{ ...repair, problem: repair.problem && { ...repair.problem, text: withoutNotSaved(repair.problem.text) } }} />
       <div className="updates-by-hand-line">
         <Button small busy={repair.busy} onClick={() => repair.run({})}><Icon name="check" />Repair now</Button>
         <span className="small" role="status">{repair.busy ? "Repairing. This can take a minute." : last && !last.undone && `${counted(last.corrected, "entry")} corrected, ${whenShort(last.at)}`}</span>
