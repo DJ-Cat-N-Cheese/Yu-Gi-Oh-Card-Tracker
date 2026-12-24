@@ -87,6 +87,30 @@ test("after a rename the copy still comes back with its price", async ({ page })
   await comesTo(page, `${kept}.json`, 1);
 });
 
+for (const hears of [true, false]) {
+  test(`renamed while the tap is on its way, and another one gets the name${hears ? "" : ", which the page hears late"}: the copy never lands there`, async ({ page }) => {
+    if (!hears) await silent(page);
+    const { file, copy } = await start(page, `Renamed late ${hears}`, 2);
+    await takeOne(page, file, copy, 1);
+    const kept = `${nameOf(file)} kept`;
+    await page.route("**/api/v1/undo", async (route) => {
+      await change(page, "POST", `${pathOf(file)}/rename`, { new_name: kept });
+      await change(page, "POST", "/collections", { name: nameOf(file) });
+      if (hears) await expect(page.locator(".chooser-name")).toHaveText(kept);
+      await route.continue();
+    }, { times: 1 });
+    const answered = page.waitForResponse("**/api/v1/undo");
+    await plus(page, copy);
+    await answered;
+    if (hears) await expect.poll(async () => (await state(page, `${kept}.json`)).reduce((sum, [copies]) => sum + copies!, 0)).toBe(2);
+    else {
+      await expect(page.getByText(/^Not saved/).first()).toBeVisible();
+      expect(await state(page, `${kept}.json`)).toEqual([[1, 350]]);
+    }
+    expect(await state(page, file)).toEqual([]);
+  });
+}
+
 for (const when of ["during the tap", "without news"] as const) {
   test(`another device adds one ${when}: both count`, async ({ page }) => {
     if (when === "without news") await silent(page);

@@ -9,7 +9,7 @@ import { savingEnded, savingStarted } from "../../data/lastUndo";
 import { entryOf, type Library } from "../../data/library";
 import { usePreferences, useRememberChoice, withStorage } from "../../data/preferences";
 import { reload } from "../../data/refresh";
-import { fileNow } from "../../data/renames";
+import { fileNow, renamesFromNow } from "../../data/renames";
 import { sayDone, sayWithUndo, takeBackNow } from "../../data/undo";
 import { counted } from "../../ui/Figures";
 import { closeMessage, say } from "../../ui/say";
@@ -35,7 +35,16 @@ export interface Step extends Coming {
   operation: Add | { op: "remove"; entry: Schemas["EntryRefModel"] } | { op: "undo"; stack: string; had: number; outs: readonly Out[]; add: Add; isTap?: boolean };
   /** The stack that a copy is taken from, as it was. */
   from?: readonly [key: string, was: Touched] | undefined;
+  /** Instead of an Undo that was refused: only into the collection that has this change, whatever it is called since then. */
+  instead?: { ofChange: string; nameNow: (file: string) => string };
 }
+
+/** With the name that the collection got while an Undo was on its way. */
+const renamedSince = (some: readonly Step[]): readonly Step[] => {
+  const at = some.find(({ instead }) => instead);
+  const [was, now] = [at?.file, at?.instead?.nameNow(at.file)];
+  return !now || now === was ? some : some.map((one) => (one.file === was ? { ...one, file: now } : one));
+};
 
 /** "2 copies added, 1 removed" */
 export function stepWords(added: number, removed: number): string {
@@ -138,7 +147,7 @@ export function useAddCopies(file: string) {
     send: ({ file: filename, additions, text }, once) =>
       takeChange(take(api.POST("/api/v1/collections/{filename}/batch", {
         params: { path: { filename }, query: { response: "summary" } },
-        body: { operations: joined(additions), description: text },
+        body: { operations: joined(additions), description: text, of_change: additions.find(({ instead }) => instead)?.instead?.ofChange ?? null },
         headers: once,
       }))),
     onSaved: (saved: CollectionChange | undefined, { file: filename, additions, text }) => {
@@ -218,13 +227,15 @@ export function useAddCopies(file: string) {
       let isRefused = false;
       const refuse = () => { isRefused = true; };
       savingStarted();
+      const instead = { ofChange: outs.at(-1)!.id, nameNow: renamesFromNow() };
       void holdingNews(takeBackNow(client, outs.map(({ id }) => id), refuse, refuse)).then((isBack) => {
         // Refused, or taken back before: nothing came of it. After a lost answer nobody knows that, and "Try again" goes on with the Undo.
-        const rest: Step[] = isRefused ? [{ ...first, operation: add }] : [];
+        const rest: Step[] = isRefused ? [{ ...first, operation: add, instead }] : [];
         if (isRefused) forgetOuts(first.file, stack);
         else if (isBack) sayBack(first);
-        queue.current.unshift(...rest);
-        put([...rest, ...pressed.current.filter((one) => one !== first)]);
+        const others = pressed.current.filter((one) => one !== first && !queue.current.includes(one));
+        queue.current = [...renamedSince([...rest, ...queue.current])]; // what was pressed meanwhile is for the same collection
+        put([...queue.current, ...others]);
         goOn();
         setTimeout(() => savingEnded(isRefused || isBack)); // after the next one has begun
       });
@@ -286,7 +297,7 @@ export function useAddCopies(file: string) {
   };
   return {
     ...change,
-    again: () => (change.problem?.saved === "unknown" ? change.again() : push(refused.current.splice(0))),
+    again: () => (change.problem?.saved === "unknown" ? change.again() : push(renamedSince(refused.current.splice(0)))),
     /** Somebody has read the note and put it away: what waited goes on. */
     dismiss: () => {
       change.dismiss();

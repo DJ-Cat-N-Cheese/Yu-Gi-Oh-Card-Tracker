@@ -34441,6 +34441,19 @@
             "title": "Description",
             "description": "Shown in the undo log"
           },
+          "of_change": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Of Change",
+            "description": "An earlier `undo_id` of this collection. Refused with 409 if the collection does not have that change: it was renamed, and another one has its name"
+          },
           "new_storage": {
             "anyOf": [
               {

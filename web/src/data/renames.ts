@@ -3,7 +3,9 @@ const followers = new Set<(from: string, to: string) => void>();
 export const followRenames = (follow: (from: string, to: string) => void): void => void followers.add(follow);
 /** What was renamed since the page was loaded. The name of a change begins with its file. */
 const renamed = new Map<string, string>();
+const all: (readonly [from: string, to: string])[] = [];
 export function fileRenamed(from: string, to: string): void {
+  all.push([from, to]);
   renamed.set(from, to);
   renamed.delete(to); // that name is the present one again
   followers.forEach((follow) => follow(from, to));
@@ -18,6 +20,12 @@ export function fileNow(file: string): string {
     now = renamed.get(now)!;
   }
   return now;
+}
+
+/** What a file is called later that has its name now. Unlike `fileNow` it is right for one that got the name of a renamed one. */
+export function renamesFromNow(): (file: string) => string {
+  const start = all.length;
+  return (file) => all.slice(start).reduce((now, [from, to]) => (now === from ? to : now), file);
 }
 
 /** `file#number`, with the name that the file has now. */

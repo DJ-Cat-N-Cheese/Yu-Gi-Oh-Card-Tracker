@@ -7620,6 +7620,11 @@ export interface components {
              * @description Shown in the undo log
              */
             description?: string | null;
+            /**
+             * Of Change
+             * @description An earlier `undo_id` of this collection. Refused with 409 if the collection does not have that change: it was renamed, and another one has its name
+             */
+            of_change?: string | null;
             /** @description Made before the operations. One undo takes back all of it; the storage only if it is empty then */
             new_storage?: components["schemas"]["StorageCreateRequest"] | null;
         };
