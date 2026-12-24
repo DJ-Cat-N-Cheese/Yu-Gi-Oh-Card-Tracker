@@ -52787,6 +52787,12 @@
             "type": "string",
             "title": "Url",
             "description": "Its page at Cardmarket"
+          },
+          "settles": {
+            "type": "integer",
+            "title": "Settles",
+            "description": "About how many other cards of the set get fewer possible versions if a person keeps this one",
+            "default": 0
           }
         },
         "type": "object",
@@ -60355,7 +60361,19 @@
               "$ref": "#/components/schemas/LinkCandidate"
             },
             "type": "array",
-            "title": "Candidates"
+            "title": "Candidates",
+            "description": "Not certain: those that are possible, by product number unless one is likeliest"
+          },
+          "likeliest": {
+            "type": "boolean",
+            "title": "Likeliest",
+            "description": "Not certain, but there is evidence that the first candidate is the likeliest"
+          },
+          "disputed": {
+            "type": "boolean",
+            "title": "Disputed",
+            "description": "Versions that people stated contradict each other, or the prices of the set",
+            "default": false
           },
           "cardmarket_url": {
             "anyOf": [
@@ -60379,7 +60397,7 @@
               }
             ],
             "title": "Cardmarket Search",
-            "description": "Search at Cardmarket for the name and the code"
+            "description": "Search at Cardmarket for the name of the card"
           },
           "recorded": {
             "anyOf": [
@@ -60400,6 +60418,7 @@
           "confirmed",
           "tcgplayer_product",
           "candidates",
+          "likeliest",
           "cardmarket_url",
           "cardmarket_search",
           "recorded"

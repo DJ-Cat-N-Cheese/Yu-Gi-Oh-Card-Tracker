@@ -1,6 +1,7 @@
 """Values of printings, sealed products and collections. All sets, products and prices are invented."""
 
 import asyncio
+import gzip
 import json
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -166,6 +167,46 @@ def test_a_stated_link_wins_is_audited_and_can_be_taken_back(world):
     assert [a[2] for a, _ in entries] == ["create", "delete"] and entries[1][1]["before"]["cardmarket"] == 3003
 
 
+def test_the_window_gets_what_is_known_of_the_whole_set(world, monkeypatch):
+    real, ask = market_values.market_links.cardmarket_links, lambda n: world.api.get("/api/v1/prices/links", params={"item": f"card:{n}/secret{n}"}).json()
+    stated = []
+
+    def links(*args):
+        stated.append(args[5])
+        found = real(*args)
+        found[3, "MIX-EN003", "Secret Rare"] = market_values.Link((3003, 2003), "unconfirmed", True, (6, 0), False)
+        found[4, "MIX-EN004", "Secret Rare"] = market_values.Link((2004, 3004), "unconfirmed", False, (0, 0), True)
+        return found
+
+    monkeypatch.setattr(market_values.market_links, "cardmarket_links", links)
+    run(world)
+    one, other = ask(3), ask(4)
+    assert [(c["cardmarket_product"], c["settles"]) for c in one["candidates"]] == [(3003, 6), (2003, 0)] and (one["likeliest"], one["disputed"]) == (True, False)
+    assert [c["settles"] for c in other["candidates"]] == [0, 0] and (other["likeliest"], other["disputed"]) == (False, True)
+    # What a person keeps is evidence for the set, what an assistant keeps is not. The contradiction stays visible.
+    for card, source in ((4, "manual"), (5, "agent:tester")):
+        world.api.put("/api/v1/prices/links", json={"item": f"card:{card}/secret{card}", "cardmarket_product": 3000 + card, "source": source})
+    run(world)
+    assert stated[-1] == {(4, "MIX-EN004", "Secret Rare"): 3004}
+    assert (ask(4)["method"], ask(4)["disputed"]) == ("recorded", True)
+
+
+def test_kept_versions_do_not_spread_where_no_price_shows_an_order(world):
+    for card in (3, 4):
+        world.api.put("/api/v1/prices/links", json={"item": f"card:{card}/secret{card}", "cardmarket_product": 3000 + card, "source": "manual"})
+    run(world)
+    assert {world.book.products(CardRef(n, f"MIX-EN{n:03}", "Secret Rare")).link.method for n in (1, 2, 5, 6, 7, 8)} == {"unconfirmed"}
+
+
+def test_links_of_the_version_before_are_read(world):
+    run(world)
+    document = json.loads(gzip.open(world.book.links_path).read())
+    document["printings"] = [row[:6] for row in document["printings"]]
+    del document["pages"]
+    market_values.write_atomic(world.book.links_path, gzip.compress(json.dumps(document).encode()))
+    assert world.book.products(PLAIN).link.products == (1003,) and world.book.page(1003).endswith("?idProduct=1003")
+
+
 def test_the_link_to_cardmarket_is_exact_or_says_what_is_possible(world):
     run(world)
 
@@ -173,17 +214,18 @@ def test_the_link_to_cardmarket_is_exact_or_says_what_is_possible(world):
         return world.api.get("/api/v1/prices/links", params={"item": item}).json()
 
     page = "https://www.cardmarket.com/en/YuGiOh/Products"
-    assert link("card:3/plain3")["cardmarket_url"] == f"{page}?idProduct=1003"
+    normal = f"{page}/Singles/Plain-Set/Test-Card-D"
+    assert link("card:3/plain3")["cardmarket_url"] == normal
     several = link("card:3/secret3")
     assert several["cardmarket_url"] is None and [c["url"] for c in several["candidates"]] == [f"{page}?idProduct=2003", f"{page}?idProduct=3003"]
-    assert several["cardmarket_search"] == f"{page}/Search?searchString=Test+Card+D+MIX-EN003"
+    assert several["cardmarket_search"] == f"{page}/Search?searchString=Test+Card+D" and not several["likeliest"]
     sealed = link("sealed:cm-9001")
     assert (sealed["cardmarket_url"], sealed["cardmarket_search"]) == (f"{page}?idProduct=9001", None)
     # A German copy that only the collection knows; and a page typed in by hand comes first, but only one of Cardmarket.
     world.files.save_collection(collection((3, "MIX-DE003", "Secret Rare", 1), (4, "NEW-DE004", "Common", 1)), "mine.json")
     assert len(link("card:3/own3")["candidates"]) == 2
     unknown = link("card:4/own4")
-    assert (unknown["cardmarket_url"], unknown["candidates"]) == (None, []) and "NEW-DE004" in unknown["cardmarket_search"]
+    assert (unknown["cardmarket_url"], unknown["candidates"]) == (None, []) and unknown["cardmarket_search"].endswith("=Test+Card+E")
     secret = common.ygo_service.get_card(3).card_sets[2]
     for typed in ("javascript:alert(1)", "https://www.cardmarket.com.shop.example/x", "https://www.cardmarket.com@shop.example/x",
                   "http://www.cardmarket.com/x", "https://www.cardmarket.com:x/", "https://[", ""):
@@ -206,7 +248,7 @@ def test_the_link_to_cardmarket_is_exact_or_says_what_is_possible(world):
     # The product of the plain printing is certain, but a German copy only takes it over, as it does a page typed in there.
     plain = common.ygo_service.get_card(3).card_sets[0]
     world.files.save_collection(collection((3, "PLN-DE003", "ultra rare", 1)), "mine.json")
-    assert link("card:3/own3")["cardmarket_url"] == f"{page}?idProduct=1003"
+    assert link("card:3/own3")["cardmarket_url"] == normal
     plain.cardmarket_url = by_hand
     assert link("card:3/own3")["cardmarket_url"] == by_hand
     world.files.save_collection(collection((3, "MIX-DE003", "Secret Rare", 1)), "mine.json")
@@ -225,7 +267,7 @@ def test_the_link_to_cardmarket_is_exact_or_says_what_is_possible(world):
     ("PLN-003", "PLN-003", True), ("PLN-AE003", "PLN-AE003", True)])
 def test_only_another_language_of_the_same_print_leads_to_its_page(world, known, code, sure):
     """The price may still be taken over; the page of another print is only offered to look at."""
-    page = "https://www.cardmarket.com/en/YuGiOh/Products?idProduct=1003"
+    page = "https://www.cardmarket.com/en/YuGiOh/Products/Singles/Plain-Set/Test-Card-D"
     plain = common.ygo_service.get_card(3).card_sets[0]
     plain.set_code = known
     run(world)
@@ -235,7 +277,7 @@ def test_only_another_language_of_the_same_print_leads_to_its_page(world, known,
     assert [one["url"] for one in link["candidates"]] == [page]
     assert world.book.values([CardRef(3, code, "Ultra Rare")])[0].price.value == 30.0
     # The same for a page that somebody typed in for the other one; a product of its own comes before that.
-    plain.cardmarket_url = typed = "https://www.cardmarket.com/en/YuGiOh/Products/Singles/Plain-Set/Test-Card-D"
+    plain.cardmarket_url = typed = "https://www.cardmarket.com/en/YuGiOh/Products/Singles/Plain-Set/By-Hand"
     assert world.api.get("/api/v1/prices/links", params={"item": "card:3/own3"}).json()["cardmarket_url"] == (page if code == known else typed if sure else None)
 
 
