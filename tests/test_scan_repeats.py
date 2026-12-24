@@ -197,6 +197,6 @@ def test_after_delete_all_and_a_restart_nothing_is_asked_about_the_saved_cards(t
     table.session.delete_all()
     table.lines()
     table.restart()
-    for at, card in enumerate((HERON, LANTERN_CARD)):
-        table.lay(40. + 10. * at, f"b.{at}", card, covered=.9, began="laid")
+    table.lay(40., "b.1", HERON, covered=.9)
+    table.lay(50., "b.2", LANTERN_CARD, covered=.9, began="laid")
     assert table.lines() == [(card[1], "ready", False) for card in (HERON, LANTERN_CARD)]
