@@ -62,6 +62,7 @@ UNAVAILABLE_SECONDS = 30.0  # then look again whether the scanner works
 CAMERA_SECONDS = 60.0  # a device that sent nothing for so long no longer holds the camera
 KEPT_UNDO, KEPT_RESULTS, KEPT_GONE, KEPT_FINISHED_CARDS, KEPT_LAID = 50, 500, 5000, 300, 100
 KEPT_SHOWN = 300
+BETTER_SECONDS, BETTER_AGAIN = 600.0, 5.0  # so long a chosen picture waits for the accurate reader, and so often that one is asked for
 BLURRED_TRIES = 3  # pictures of one card that are read before those of the next, as long as nothing can be seen on them
 FRAME_SIDE, ROW_SIDE = 1920, 240
 
@@ -394,6 +395,7 @@ class _Result:
     reading: Reading
     view: bytes  # the picture for looking at
     straight: Dict[str, bytes]  # the straightened cards
+    better_soon: bool = False  # a simpler text reader read it while the accurate one is being prepared
 
 
 @dataclass
@@ -825,6 +827,7 @@ class ScanSession:
         self._unstored: Optional[_Result] = None
         self._errands: Deque[Callable[[], None]] = deque()
         self._blocked_until = 0.0
+        self._for_better: Dict[str, Tuple[float, float]] = {}  # pictures that wait for the accurate reader: until when at most, and when it is asked for again
         self._looked_at: "OrderedDict[Tuple[Any, Any], None]" = OrderedDict()  # cards that were put down and read once, newest last
         self._shown: "OrderedDict[Tuple[str, int], ScanItem]" = OrderedDict()  # what a page may still show of a card, see ``as_seen``
         self._blurred: Dict[Tuple[Any, Any], int] = {}  # cards of which no picture was of use yet, and how many were read
@@ -1415,7 +1418,8 @@ class ScanSession:
     def _next(self) -> Optional[Capture]:
         if time.monotonic() < self._blocked_until or self.state.settings.reading_paused:
             return None
-        waiting = [capture for capture in self.state.captures.values() if capture.state == "waiting"]
+        now = time.monotonic()
+        waiting = [capture for capture in self.state.captures.values() if capture.state == "waiting" and self._for_better.get(capture.id, (0.0, 0.0))[1] <= now]
         # Each card once, in the order they were put down; only then more pictures, of the card that lies there now before
         # those that are gone. Read by arrival, a slow computer falls further behind with every card. A picture that failed
         # is read again when nothing newer waits. The core knows by ``placement`` where each belongs.
@@ -1428,7 +1432,24 @@ class ScanSession:
         placement = capture.meta.get("placement")
         return None if placement is None or capture.meta.get("force") else (capture.meta.get("device"), placement)
 
+    def _waits_for_better(self, capture: Capture, soon: bool) -> bool:
+        """No card came of a chosen picture. Whether it is kept, because the accurate reader is still being prepared."""
+        now = time.monotonic()
+        until = self._for_better.get(capture.id, (now + BETTER_SECONDS, now))[0]
+        if not soon or now >= until:
+            return False
+        self._for_better[capture.id] = (until, now + BETTER_AGAIN)
+        return True
+
+    @staticmethod
+    def _stands_alone(capture: Capture) -> bool:
+        """A person sent this picture, and no other one of its card follows: a file, or the button where the page follows no card."""
+        return bool(capture.meta.get("file") or capture.meta.get("card") and ScanSession._put_down(capture) is None)
+
     def _read(self, capture: Capture) -> None:
+        soon = self.core.better_soon()  # also if it gets ready during this very picture
+        if capture.id in self._for_better and self._waits_for_better(capture, soon):
+            return self.core.ask_for_better()  # the simple reader would only see the same once more
         try:
             with open(self._capture_path(capture), "rb") as file:
                 picture = file.read()
@@ -1444,7 +1465,7 @@ class ScanSession:
             return self._failed(capture, PictureFailed("picture_missing", "The stored picture is gone.", again=False))
         except PictureFailed as error:
             return self._failed(capture, error)
-        self._unstored = _Result(capture, reading, *self._pictures_of(capture, reading, picture))
+        self._unstored = _Result(capture, reading, *self._pictures_of(capture, reading, picture), better_soon=soon or self.core.better_soon())
         self._store_result()
 
     def _store_result(self) -> None:
@@ -1475,15 +1496,21 @@ class ScanSession:
                 tries = capture.tries + 1
                 again = reading.unread and tries < MAX_TRIES
                 left = reading.unread and not again and laid is None and (reading.item_id not in draft.state.items)
+                problem, held = "not_read", False
+                if self._stands_alone(capture) and laid is None and not reading.unread and not (reading.accepted and reading.item_id in draft.state.items):
+                    # The scanner waits for a second picture before it shows a card without a name, and here none comes.
+                    again = held = self._waits_for_better(capture, result.better_soon)
+                    left, tries = not again, 1  # what is newer goes first
+                    problem = "reader_preparing" if again else reading.reason or "not_named"
                 if again or left:
-                    draft.put_capture(capture.model_copy(update={"tries": tries, "state": "waiting" if again else "unread", "problem": "not_read"}))
+                    draft.put_capture(capture.model_copy(update={"tries": tries, "state": "waiting" if again else "unread", "problem": problem}))
                 else:
                     draft.finish_capture(capture, reading)
                 # A blurry picture says nothing about the card that is being read: that ends with another card, with
                 # nothing lying there, or with time.
-                if reading.item_id or reading.reason == "no_card":
+                if not held and (reading.item_id or reading.reason == "no_card"):
                     self._settle_in(draft, (reading.item_id, laid and laid.id) if (reading.more or again) and not draft.state.settings.paused else ())
-                if reading.item_id or reading.reason == "no_card" or laid:
+                if not held and (reading.item_id or reading.reason == "no_card" or laid):
                     self._busy_at = time.monotonic()
                 enough = self._drop_needless(draft, capture, reading) if not (again or left) else []
                 if laid and laid.id not in shown and not os.path.exists(self.picture_path(laid.id)):
@@ -1493,10 +1520,11 @@ class ScanSession:
                     self._note_seen(draft, capture, reading)
             self._unstored = None
         if not again:
+            self._for_better.pop(capture.id, None)
             card = reading.cards[-1] if reading.cards else None
-            self.was_read(capture.id, card, "not_read" if left else None if reading.accepted else reading.reason or "not_accepted")
+            self.was_read(capture.id, card, problem if left else None if reading.accepted else reading.reason or "not_accepted")
         if again or left:
-            live.publish("scan", "capture.failed", {"capture_id": capture.id, "reason": "not_read", "unread": left})
+            live.publish("scan", "capture.failed", {"capture_id": capture.id, "reason": problem, "unread": left})
             return
         live.publish("scan", "capture.done", {
             "capture_id": capture.id, "accepted": reading.accepted, "reason": reading.reason, "item_id": reading.item_id,
@@ -1657,7 +1685,12 @@ class ScanSession:
             with self.change(by_person=False) as draft:
                 # This ends no reading: pictures of the card may still come. What does is another card, an empty table or time.
                 old = draft.state.items.get(card.id)
-                if self._put_card(draft, card, old is not None and old.state == "reading", busy, None):
+                kept = None if old or card.card_id is None else next((one for one in draft.state.captures.values() if one.problem and one.meta.get("item") == card.id), None)
+                if self._put_card(draft, card, old is not None and old.state == "reading", busy, kept):
+                    if kept:  # a picture without a card was read after all
+                        reading = Reading(item_id=card.id, cards=(card,))
+                        self._keep_pictures([card.id], _Result(kept, reading, *self._pictures_of(kept, reading, self.capture_picture(kept.id) or b"")))
+                        draft.finish_capture(kept, reading)
                     self._settle_in(draft, [item.id for item in draft.state.items.values() if item.state == "reading"])
 
     def confirm_copies(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
