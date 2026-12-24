@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 
 import type { components } from "../../api/schema";
 import type { CollectionChange } from "../../data/collectionChange";
+import { followRenames, nameNow } from "../../data/renames";
 import { type Coming, isSame, type Kind, kindOfAnswer } from "./stacks";
 
 type CollectionStack = components["schemas"]["CollectionStack"];
@@ -38,21 +39,45 @@ export interface Out {
 /** By the file and the key of the stack, the newest last. */
 const outs = new Map<string, Out[]>();
 const nameOf = (file: string, key: string) => `${file} ${key}`;
+followRenames((from, to) => {
+  if (from === to) return;
+  const list = all.get(from);
+  all.delete(from);
+  set(to, list ?? NOTHING);
+  for (const [name, known] of outs) {
+    if (!name.startsWith(nameOf(from, ""))) continue;
+    outs.delete(name);
+    outs.set(nameOf(to, name.slice(from.length + 1)), known);
+  }
+});
+/** The Undo goes to the file that the change was made in, whatever that is called now. A new one can have the old name. */
+const isOf = (file: string, { id }: Out): boolean => !id.includes("#") || nameNow(id).startsWith(`${file}#`);
 
 export function noteOut(file: string, key: string, out: Out): void {
   if (out.to < out.from) outs.set(nameOf(file, key), [...(outs.get(nameOf(file, key)) ?? []), out]);
 }
 
-/** The last changes that led to the `now` copies of a stack, the oldest first, if together they took out exactly so many. They are to be undone now. */
-export function takeOuts(file: string, key: string, copies: number, now = 0): Out[] | undefined {
+/** Of a stack that is gone: the last changes, the oldest first, if together they took out exactly so many. They are to be undone now. */
+export function takeOuts(file: string, key: string, copies: number): Out[] | undefined {
   const known = outs.get(nameOf(file, key)) ?? [];
   let at = known.length;
-  let left = now;
-  while (left < now + copies && known[at - 1]?.to === left) left = known[--at]!.from;
-  if (copies === 0 || left !== now + copies) return undefined;
+  let left = 0;
+  while (left < copies && known[at - 1]?.to === left && isOf(file, known[at - 1]!)) left = known[--at]!.from;
+  if (copies === 0 || left !== copies) return undefined;
   outs.set(nameOf(file, key), known.slice(0, at));
   return known.slice(at);
 }
+
+/** The last change that took copies out of a stack, if they are no more than `copies`. It is to be undone now; only the server knows whether that is still possible. */
+export function takeLastOut(file: string, key: string, copies: number): Out | undefined {
+  const known = outs.get(nameOf(file, key)) ?? [];
+  const last = known.at(-1);
+  if (!last || last.from - last.to > copies || !isOf(file, last)) return undefined;
+  outs.set(nameOf(file, key), known.slice(0, -1));
+  return last;
+}
+/** The stack went another way since, so none of them can be undone. */
+export const forgetOuts = (file: string, key: string): void => void outs.delete(nameOf(file, key));
 
 const touched = (stack: CollectionStack, before: number): Touched => ({ before, kind: kindOfAnswer(stack), paid: stack.purchase_price ?? null, bought: stack.purchase_date ?? null });
 

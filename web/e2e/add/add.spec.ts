@@ -625,9 +625,9 @@ test("a copy that was taken out comes back once, also with two quick presses; a 
   expect(await places(page, file)).toEqual([expect.stringMatching(/x3$/)]);
 });
 
-test("while a copy is on its way back, its line counts it: a further press adds none too many", async ({ page }) => {
+for (const way of ["undone", "added"] as const) test(`while a copy is on its way back (${way}), its line counts it: a further press adds none too many`, async ({ page }) => {
   const [copy] = await demoCopies(page, 1);
-  const file = await stored(page, "On its way", []);
+  const file = await stored(page, `On its way ${way}`, []);
   // Three from the page itself, so that a fourth press on the tile means the same kind.
   await openSignedIn(page, `/add?q=${copy!.set_code}`);
   const plus = tileOf(page, copy!.set_code).getByRole("button", { name: /^Add / });
@@ -636,7 +636,11 @@ test("while a copy is on its way back, its line counts it: a further press adds 
   await page.goto("/add?owned=owned");
   await tileOf(page, copy!.set_code).getByRole("button", { name: /^Remove one / }).click();
   await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x2$/)]);
-  await slow(page, 2500, "**/api/v1/undo"); // the tap brings back the copy that went
+  if (way === "undone") await slow(page, 2500, "**/api/v1/undo"); // the tap brings back the copy that went
+  else { // the server refuses that, so it is added
+    await page.route("**/api/v1/undo", (route) => route.fulfill({ status: 409, json: { detail: "Changed since", code: "conflict" } }));
+    await slow(page, 2500);
+  }
   await tileOf(page, copy!.set_code).getByRole("button", { name: /^Add / }).click();
   const line = (await added(page)).getByRole("listitem").filter({ hasText: copy!.set_code });
   await expect(line).toHaveCount(1);
