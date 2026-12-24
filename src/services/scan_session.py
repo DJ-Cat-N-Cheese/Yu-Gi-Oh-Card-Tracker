@@ -1751,6 +1751,8 @@ class ScanSession:
             if old.unseen and card.card_id is not None:
                 fields["unseen"] = False
                 fields.update(self._slot_of(draft, old))
+            if fields["state"] != "ready" and old.seen_again:
+                fields.update(self._suggested(old.model_copy(update=fields), [draft.state.hidden[name] for name in old.seen_again if name in draft.state.hidden]))
             if any(getattr(old, name) != value for name, value in fields.items()):
                 draft.follow_scanner(old, **fields)
         self._join_brief(draft, draft.state.items[card.id])
@@ -1781,7 +1783,7 @@ class ScanSession:
             is_done = marked.state in ("saved", "removed") or marked.leaving or marked.id in busy
             if card.card_id is None or marked.name == card.name and (card.repeats or is_done) and (marked.edited or not _contradict(marked, read)):
                 if not is_done:
-                    draft.see_again(marked, read, **self._better(draft, marked, fields))
+                    draft.see_again(marked, read, **self._better(draft, marked, read, fields))
                 return True
             draft.follow(marked, seen_again=tuple(one for one in marked.seen_again if one != card.id))  # another card after all
             draft.state.hidden.pop(card.id, None)
@@ -1794,7 +1796,7 @@ class ScanSession:
             return False
         if (line if (line.laid_at or 0.0, line.order) > (read.laid_at or 0.0, read.order) else read).laid_clearly:
             return False
-        draft.see_again(line, read, **self._better(draft, line, fields))
+        draft.see_again(line, read, **self._better(draft, line, read, fields))
         return True
 
     @staticmethod
@@ -1808,12 +1810,39 @@ class ScanSession:
             draft.follow_scanner(line, state="needs_review", question="possible_copy", copy_of=old.id, asked=True)
         return True
 
-    def _better(self, draft: _Draft, line: ScanItem, fields: Dict[str, Any]) -> Dict[str, Any]:
-        """What was open on the line, if it is read well now."""
-        if (fields["state"] == "ready" and line.state in ("reading", "needs_review") and line.source == "camera" and not (line.edited or line.is_copy)
-                and line.question not in ("possible_copy", "product")):
+    def _better(self, draft: _Draft, line: ScanItem, read: ScanItem, fields: Dict[str, Any]) -> Dict[str, Any]:
+        """What was open on the line, if it is read well now. Only a picture that surely shows the same card answers for it;
+        any other may show a copy from another set, so what was read there is only suggested."""
+        if (read.state != "ready" or line.state not in ("reading", "needs_review") or line.source != "camera" or line.edited or line.is_copy
+                or line.question in ("possible_copy", "product")):
+            return {}
+        if self._was_only_moved(draft, line, read.id):
             return {**fields, "unseen": False, **self._slot_of(draft, line)}
-        return {}
+        return self._suggested(line, [*(draft.state.hidden[name] for name in line.seen_again if name in draft.state.hidden and name != read.id), read])
+
+    @staticmethod
+    def _was_only_moved(draft: _Draft, line: ScanItem, item_id: str) -> bool:
+        """The page followed the card of ``line`` to this placement. Every placement between them has to be such a move."""
+        def when(name: str) -> Tuple[float, int]:
+            return laid[name].at or 0.0, laid[name].order
+
+        laid, name = draft.state.laid, item_id
+        others = {*line.seen_again, *draft.state.joined, *draft.state.gone}  # they lead to the line, but nobody knows whether they are its card
+        while name in laid and laid[name].began == "moved":
+            name = max((one for one in laid if laid[one].device == laid[name].device and when(one) < when(name)), key=when, default="")
+            if name and laid[name].item_id == line.id and name not in others:
+                return True
+        return False
+
+    @staticmethod
+    def _suggested(line: ScanItem, reads: Iterable[ScanItem]) -> Dict[str, Any]:
+        """The printings that were read where perhaps the same card lay, in front of what the scanner thinks likely."""
+        if {"printing", "rarity", "artwork"} <= set(line.certain):
+            return {}
+        found = {(one.set_code, one.rarity, one.image_id): LikelyPrinting(set_code=one.set_code, rarity=one.rarity, image_id=one.image_id, variant_id=one.variant_id, read=True)
+                 for one in reads if one.state == "ready" and one.set_code and one.rarity and not _contradict(line, one)}
+        likely = (*found.values(), *(one for one in line.likely if (one.set_code, one.rarity, one.image_id) not in found))
+        return {"likely": likely} if likely != line.likely else {}
 
     @staticmethod
     def _slot_of(draft: _Draft, item: ScanItem) -> Dict[str, Any]:

@@ -60,15 +60,58 @@ def test_a_card_that_turns_out_to_be_another_one_gets_its_line_after_all(scanner
     assert states(scanner) == wanted and marks(scanner) == [0, 0]
 
 
-def test_what_was_open_is_filled_in_when_the_card_is_read_well_the_second_time(scanner):  # noqa: F811
-    """A lamp mirrored on the set code, and a hand came between the pictures."""
+def test_what_was_open_is_filled_in_when_the_same_card_is_read_well_after_it_was_moved(scanner):  # noqa: F811
+    """A lamp mirrored on the set code, and a hand pushed the card between the pictures."""
     lay(scanner, reads(1, "set_code", set_code=value(None)), 1)
     first = in_order(scanner)[0]
-    lay(scanner, reads(1, "same_card", repeats=first.id), 2)
+    lay(scanner, reads(1, "same_card", repeats=first.id), 2, began="moved")
     (line,) = in_order(scanner)
     assert (line.id, line.state, line.set_code, len(line.seen_again)) == (first.id, "ready", "AAA-EN001", 1)
     lay(scanner, reads(1, "set_code", set_code=value(None)), 1)  # a late picture of before takes nothing away
     assert states(scanner) == [YES]
+
+
+OPEN = ("needs_review", "printing")
+OTHER_SET = {"set_code": value("BBB-EN007"), "rarity": value("Rare")}
+
+
+@pytest.mark.parametrize("more", [False, True])
+@pytest.mark.parametrize("read", [{}, OTHER_SET])
+def test_a_picture_of_perhaps_another_copy_answers_no_question(scanner, read, more):  # noqa: F811
+    """The set code of the first could not be read, and nobody knows whether the second is the same card: it is only suggested."""
+    unread = {"set_code": value(None), "rarity": value(None)}
+    lay(scanner, reads(1, "set_code", more, **unread), 1)
+    first = in_order(scanner)[0]
+    for _ in range(2):                                          # its later pictures say no more than its first
+        lay(scanner, reads(1, "same_card", repeats=first.id, **read), 2)
+        scanner.session.settle()
+        (line,) = in_order(scanner)
+        assert (line.id, line.set_code, states(scanner), marks(scanner)) == (first.id, None, [OPEN], [1])
+        assert line.fits().set_code == read.get("set_code", value("AAA-EN001")).value
+    lay(scanner, reads(1, "set_code", **unread), 1)             # a late picture of the first takes the suggestion not away
+    (line,) = in_order(scanner)
+    assert line.fits().set_code == read.get("set_code", value("AAA-EN001")).value and states(scanner) == [OPEN]
+    lay(scanner, reads(1), 1)                                   # its own set code, read at last
+    assert in_order(scanner)[0].set_code == "AAA-EN001"
+    assert states(scanner) == ([YES, AGAIN] if read else [YES])
+
+
+def test_two_suggestions_are_no_suggestion(scanner):  # noqa: F811
+    lay(scanner, reads(1, "set_code", set_code=value(None), rarity=value(None)), 1)
+    first = in_order(scanner)[0].id
+    lay(scanner, reads(1, "same_card", repeats=first), 2)
+    lay(scanner, reads(1, "same_card", repeats=first, **OTHER_SET), 3)
+    (line,) = in_order(scanner)
+    assert states(scanner) == [OPEN] and line.fits() is None and {one.set_code for one in line.likely if one.read} == {"AAA-EN001", "BBB-EN007"}
+
+
+def test_a_card_moved_after_nobody_knew_which_it_is_answers_no_question(scanner):  # noqa: F811
+    """It is the same as the one before it, but that one may be another copy."""
+    lay(scanner, reads(1, "set_code", set_code=value(None), rarity=value(None)), 1)
+    first = in_order(scanner)[0].id
+    lay(scanner, reads(1, "set_code", repeats=first, set_code=value(None), rarity=value(None)), 2)
+    lay(scanner, reads(1, "same_card", repeats=first, **OTHER_SET), 3, began="moved")
+    assert states(scanner) == [OPEN] and marks(scanner) == [2]
 
 
 @pytest.mark.parametrize("reason", [None, "same_card"])

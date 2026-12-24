@@ -237,3 +237,20 @@ def test_a_copy_of_a_saved_card_has_a_line(table):
     table.session.mark_saved(list(table.session.state.items), "op", "main.json")
     table.lay(10., "2", HERON, covered=.9)
     assert table.lines() == [(HERON[1], "saved", False), (HERON[1], "needs_review", False)]
+
+
+def test_a_copy_from_another_set_does_not_answer_for_one_whose_code_was_not_read(desk_in_order):
+    """The page is unsure whether it is the same card. The line stays a question, with the code that was read as the suggestion."""
+    desk = desk_in_order
+    without = (*LANTERN_CARD[:3], None)
+    desk.lay(0., "1", without, covered=1.)
+    desk.lay(5., "2", LANTERN_CARD, covered=1.)
+    assert desk.lines() == [(LANTERN_CARD[1], "needs_review", True)]
+    (line,) = desk.session.state.items.values()
+    assert line.question == "printing" and line.set_code is None and line.fits().set_code == LANTERN_CARD[3]
+
+
+def test_a_card_that_was_only_moved_is_filled_in(desk):
+    desk.lay(0., "1", (*LANTERN_CARD[:3], None), covered=1.)
+    desk.lay(5., "2", LANTERN_CARD, covered=1., began="moved")
+    assert [line[:2] for line in desk.lines()] == names(LANTERN_CARD)
