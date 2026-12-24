@@ -541,7 +541,7 @@ def add_catalog_tools(tool: Callable[..., Any], call: Call) -> None:
         topic: Annotated[Optional[str], Field(description="Of repair: show the entries of this topic")] = None,
         limit: LIMIT = 30, offset: OFFSET = 0,
     ) -> Dict[str, Any]:
-        """What the card database is not sure about. Show the user the reason and both values. Name a repair topic with ``quiet`` only if the user asks."""
+        """Doubts about cards. Show the reason and both values; `quiet` topics only if asked."""
         if what == "questions":
             return (await call("GET", "/updates/catalog/questions", params={"kind": kind, "limit": limit, "offset": offset})).data
         data = (await call("GET", f"/updates/catalog/{what}")).data
