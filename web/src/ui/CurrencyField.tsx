@@ -66,9 +66,8 @@ export function RateField({ currency, amount, was, known, onUse, error, hint, ..
               selectKnown();
               requestAnimationFrame(selectKnown); // a press puts the cursor somewhere only after this
             }}
-            onChange={(event) => {
-              typed.current = event.target.value;
-              input.onChange?.(event);
+            onInput={(event) => {
+              typed.current = event.currentTarget.value; // not in onChange: a 4 typed over a 4 is no change
             }}
           />
         )}
