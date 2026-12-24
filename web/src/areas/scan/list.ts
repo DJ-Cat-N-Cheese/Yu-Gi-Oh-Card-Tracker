@@ -1,7 +1,7 @@
 import type { Library } from "../../data/library";
 import { type PriceValue, type TotalValue, ValueSum } from "../../data/money";
 import { filterFromParams, filterOptions, isOpen, type Range } from "../../data/query/filter";
-import type { Item } from "../../data/scan";
+import { cardsOf, type Item } from "../../data/scan";
 import { fold } from "../../data/text";
 
 /** Cards that are the same in everything the list shows, with the newest first. Each is still a card of its own. */
@@ -270,3 +270,14 @@ const DOUBTS: Record<NonNullable<Item["question"]>, readonly [string, string]> =
 };
 export const doubtOf = ({ state, question }: Pick<Item, "state" | "question">): readonly [string, string] | undefined =>
   state === "needs_review" ? DOUBTS[question ?? "card"] : state === "reading" ? ["Reading", "Reading"] : undefined;
+
+/** What "Delete all" takes off the list, and how to say it. */
+export function leaving(items: readonly Item[]): { count: number; text: string } {
+  let [count, open] = [0, 0];
+  for (const { quantity, state } of items) {
+    count += quantity;
+    if (state === "needs_review") open += quantity;
+  }
+  const questions = open === 0 ? "" : count === 1 ? ", an open question" : open === count ? ", all of them open questions" : open === 1 ? ", 1 of them an open question" : `, ${open.toLocaleString("en-US")} of them open questions`;
+  return { count, text: `${cardsOf(count)} ${count === 1 ? "leaves" : "leave"} the list${questions}.` };
+}

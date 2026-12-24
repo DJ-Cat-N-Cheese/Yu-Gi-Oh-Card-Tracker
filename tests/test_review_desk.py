@@ -19,11 +19,12 @@ def scanner(tmp_path):
     return Scanner(tmp_path)
 
 
-def ask(scanner, item_id="a", reason="rarity", **changes):
-    """By default everything but the rarity is certain; artwork is never, because the scanner stopped before it."""
+def ask(scanner, item_id="a", reason="rarity", began=None, **changes):
+    """By default everything but the rarity is certain; artwork is never, because the scanner stopped before it.
+    ``began="laid"``: the page saw it being put down, so what may be one more copy is a question and no mark on the first line."""
     if reason == "rarity":
         changes.setdefault("rarity", value(None, options=("Ultra Rare", "Common")))
-    scanner.scan(shows(seen(item_id, reason=reason, **changes)))
+    scanner.scan(shows(seen(item_id, reason=reason, **changes)), began=began)
 
 
 def refused(call, code):
@@ -353,8 +354,8 @@ def test_a_choice_that_is_gone_is_refused(scanner):
 
 def test_a_repeated_card_is_accepted_as_it_was_read_or_discarded(scanner):
     scanner.scan(shows(seen("a")))
-    ask(scanner, "b", "same_card", repeats="a")
-    ask(scanner, "c", "same_card", repeats="a")
+    ask(scanner, "b", "same_card", repeats="a", began="laid")
+    ask(scanner, "c", "same_card", repeats="a", began="laid")
     assert scanner.desk.resolve(["b"], Answer())[0].copy_of == "a"
     scanner.desk.discard(["c"])
     assert scanner.session.counts()["ready"] == 2
@@ -538,8 +539,8 @@ def test_a_proposal_never_contradicts_what_was_read_or_said(scanner):
 
 def test_one_more_copy_says_only_that(scanner):
     scanner.scan(shows(seen("a")))
-    ask(scanner, "b", "same_card", repeats="a")
-    ask(scanner, "c", "rarity", repeats="a")
+    ask(scanner, "b", "same_card", repeats="a", began="laid")
+    ask(scanner, "c", "rarity", repeats="a", began="laid")
     revisions = {i: scanner.session.item(i).revision for i in "bc"}
     refused(lambda: scanner.desk.one_more(["b"], {"b": 99}), "item_changed")
     refused(lambda: scanner.desk.one_more(["a"]), "no_question")
@@ -561,7 +562,7 @@ def test_one_more_copy_can_be_undone_after_the_scanner_answered(scanner, late):
     card = scan_core._card(seen("b"))
     scanner.session.core.confirm_copy = lambda _item_id: True if late else card
     scanner.scan(shows(seen("a")))
-    ask(scanner, "b", "rarity", repeats="a", language=value("EN"))
+    ask(scanner, "b", "rarity", repeats="a", language=value("EN"), began="laid")
     scanner.desk.one_more(["b"])
     step = scanner.session.undo_list()[0]["id"]
     scanner.work()
@@ -580,7 +581,7 @@ def test_one_more_copy_can_be_undone_after_the_scanner_answered(scanner, late):
 
 def test_a_copy_that_was_still_being_read_is_a_question_after_undo(scanner):
     scanner.scan(shows(seen("a")))
-    scanner.scan(shows(seen("b", reason="rarity", rarity=value(None), repeats="a"), more=True))
+    scanner.scan(shows(seen("b", reason="rarity", rarity=value(None), repeats="a"), more=True), began="laid")
     assert scanner.session.item("b").state == "reading"
     scanner.desk.one_more(["b"]) if scanner.session.item("b").asked else scanner.session.confirm_copies(["b"])
     step = scanner.session.undo_list()[0]["id"]

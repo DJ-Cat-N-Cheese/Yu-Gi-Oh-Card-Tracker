@@ -22887,7 +22887,7 @@
           "scan"
         ],
         "summary": "Clear Session",
-        "description": "Empty the list. Open questions and unread pictures stay. Can be undone.",
+        "description": "Empty the list. Open questions and unread pictures stay, unless `everything`. Saved cards stay in the collection. Can be undone.",
         "operationId": "clear_session_api_v1_scan_session_delete",
         "security": [
           {
@@ -22895,6 +22895,18 @@
           }
         ],
         "parameters": [
+          {
+            "name": "everything",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Open questions, cards still being read and waiting pictures too",
+              "default": false,
+              "title": "Everything"
+            },
+            "description": "Open questions, cards still being read and waiting pictures too"
+          },
           {
             "name": "x-device-id",
             "in": "header",
@@ -24548,6 +24560,25 @@
               "maxLength": 120,
               "title": "Item Id"
             }
+          },
+          {
+            "name": "seen_again",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `seen_again` of the card, if that was this copy. It is counted once: said again, nothing changes and the answer is the card itself",
+              "title": "Seen Again"
+            },
+            "description": "The `seen_again` of the card, if that was this copy. It is counted once: said again, nothing changes and the answer is the card itself"
           },
           {
             "name": "x-device-id",
@@ -65140,6 +65171,18 @@
             ],
             "title": "Copy Of"
           },
+          "seen_again": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen Again",
+            "description": "The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no line and no question, and nothing is counted by itself. Names the first of these times: said with `POST /scan/items/{item_id}/copy`, it was one more copy. Null: not seen again"
+          },
           "skipped": {
             "type": "boolean",
             "title": "Skipped",
@@ -65371,6 +65414,7 @@
           "evidence",
           "new_printing",
           "copy_of",
+          "seen_again",
           "skipped",
           "frame_url",
           "card_url",
@@ -65787,6 +65831,18 @@
             ],
             "title": "Copy Of"
           },
+          "seen_again": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen Again",
+            "description": "The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no line and no question, and nothing is counted by itself. Names the first of these times: said with `POST /scan/items/{item_id}/copy`, it was one more copy. Null: not seen again"
+          },
           "skipped": {
             "type": "boolean",
             "title": "Skipped",
@@ -65989,6 +66045,7 @@
           "evidence",
           "new_printing",
           "copy_of",
+          "seen_again",
           "skipped",
           "frame_url",
           "card_url",
@@ -68228,12 +68285,12 @@
           "removed": {
             "type": "integer",
             "title": "Removed",
-            "description": "Unsaved cards taken off the list"
+            "description": "Unsaved cards taken off the list; with `everything` all of its cards"
           },
           "in_review": {
             "type": "integer",
             "title": "In Review",
-            "description": "Open questions; they stay"
+            "description": "Open questions that are left"
           },
           "undo_id": {
             "anyOf": [
@@ -69150,6 +69207,18 @@
             ],
             "title": "Copy Of"
           },
+          "seen_again": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen Again",
+            "description": "The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no line and no question, and nothing is counted by itself. Names the first of these times: said with `POST /scan/items/{item_id}/copy`, it was one more copy. Null: not seen again"
+          },
           "skipped": {
             "type": "boolean",
             "title": "Skipped",
@@ -69296,6 +69365,7 @@
           "evidence",
           "new_printing",
           "copy_of",
+          "seen_again",
           "skipped",
           "frame_url",
           "card_url",

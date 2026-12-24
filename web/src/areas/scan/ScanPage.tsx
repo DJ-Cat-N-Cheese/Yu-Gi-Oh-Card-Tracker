@@ -15,10 +15,12 @@ import { MenuButton } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
+import { SelectionBar } from "../../ui/SelectionBar";
 import { useArrived } from "../../ui/useArrived";
 import { useKeys } from "../../ui/useKeys";
 import { CameraView } from "./CameraView";
 import { priceOf, seen, useAgree, type SettingsChange, useClear, useSave, useItemsChange, useOneMore, useSameAgain, useSettings, useTakeAgain, useTakeOut } from "./data";
+import { DeleteAll } from "./DeleteAll";
 import { exportSession } from "./export";
 import { PAUSE } from "./icons";
 import { FromDialog } from "./FromDialog";
@@ -117,7 +119,7 @@ function Scan({ session, items }: { session: ScanSession; items: Item[] }) {
             <Pictures session={session} />
           </div>
         </div>
-        <SessionPanel session={session} items={items} target={target} onSettings={changeSettings} joined={scanner.joined} onAgain={scanner.again} />
+        <SessionPanel session={session} items={items} target={target} onSettings={changeSettings} joined={scanner.joined} onAgain={scanner.again} onOneMore={copy.run} />
       </div>
       <Dialog open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Scan settings" actions={<Button look="main" onClick={() => setSettingsOpen(false)}>Done</Button>}>
         <ScanSettings session={session} scanner={scanner} onChange={changeSettings} />
@@ -134,19 +136,30 @@ interface PanelProps {
   joined: Scanner["joined"];
   /** The card is taken once more; its line is gone. */
   onAgain: (item: Item) => void;
+  onOneMore: (item: Item & { again?: string | null }) => void;
 }
 
-function SessionPanel({ session, items, target, onSettings, joined, onAgain }: PanelProps) {
+function SessionPanel({ session, items, target, onSettings, joined, onAgain, onOneMore }: PanelProps) {
   const [changing, setChanging] = useState<readonly Item[]>();
   const save = useSave();
   const clear = useClear();
   const [asking, setAsking] = useState<readonly Item[]>();
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(); // only while somebody selects
+  const stopSelecting = () => setTicked(undefined);
   const remove = useItemsChange();
+  const removeTicked = useItemsChange(stopSelecting);
   const takeOut = useTakeOut();
   const agree = useAgree();
   const again = useTakeAgain(onAgain);
   const removeOne = (item: Item) => (item.filed ? takeOut.run(item) : remove.run({ action: "remove", items: seen([item]) }));
   const ready = useMemo(() => items.filter(({ state }) => state === "ready"), [items]);
+  const unsaved = useMemo(() => items.filter(({ filed }) => !filed), [items]);
+  const chosen = ticked ? unsaved.filter(({ id }) => ticked.has(id)) : [];
+  const tick = ({ id }: Item) => setTicked((before) => {
+    const next = new Set(before);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
   const { library } = target;
   // Above the cards stands what they are scanned into.
   const { scanning_into: into } = session.products;
@@ -175,17 +188,32 @@ function SessionPanel({ session, items, target, onSettings, joined, onAgain }: P
       </div>
       <NotSavedNote change={clear} />
       <NotSavedNote change={remove} />
+      <NotSavedNote change={removeTicked} />
       <NotSavedNote change={takeOut} />
       <NotSavedNote change={agree} />
       <NotSavedNote change={again} />
+      {items.length > 0 && (
+        <div className="scan-select">
+          {unsaved.length > 0 && (
+            <>
+              <Button look="quiet" small onClick={() => setTicked(new Set(unsaved.map(({ id }) => id)))}>Select all {unsaved.length}</Button>
+              <Button look="quiet" small aria-pressed={ticked !== undefined} onClick={() => setTicked(ticked ? undefined : new Set())}>{ticked ? "Done" : "Select"}</Button>
+            </>
+          )}
+          <DeleteAll items={items} clear={clear} onDelete={stopSelecting} />
+        </div>
+      )}
       {count === 0 ? <p className="scan-none">Scanned cards wait here until you save them.</p> : (
         <SessionList
           items={items} library={library} joined={joined} onChange={(item) => setChanging([item])} onRemove={removeOne}
-          onAgain={again.run}
-          onFrom={(item) => setAsking([item])} onAgree={agree.run}
+          onAgain={again.run} ticked={ticked} onTick={tick}
+          onFrom={(item) => setAsking([item])} onAgree={agree.run} onOneMore={onOneMore}
         />
       )}
-      <SaveCards save={save} session={session} ready={ready} target={target} />
+      {chosen.length === 0 && <SaveCards save={save} session={session} ready={ready} target={target} />}
+      <SelectionBar count={chosen.length} onClear={stopSelecting}>
+        <Button look="danger" busy={removeTicked.busy} onClick={() => removeTicked.run({ action: "remove", items: seen(chosen) })}>Remove</Button>
+      </SelectionBar>
       <ChangeDialog items={changing} library={library} onClose={() => setChanging(undefined)} />
       <FromDialog items={asking} onClose={() => setAsking(undefined)} />
     </section>

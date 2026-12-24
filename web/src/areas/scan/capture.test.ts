@@ -13,6 +13,9 @@ const CARDS = Array.from({ length: 6 }, (_, at) => at + 1).map((card) => Float64
 }));
 
 let sent: CaptureMeta[];
+/** The names as they went out. In `sent` they are without what is the capturer's own. */
+let named: string[];
+const ownless = ({ placement }: CaptureMeta) => placement?.replace(/^\w+\.(?=\d+\.)/, "");
 let answers: (Error | { accepted: boolean; reason?: "queue_full" | "paused"; queue: number; item_id?: string })[];
 let states: CaptureState[];
 let freed: number;
@@ -27,12 +30,14 @@ const mayPass = (error: unknown) => (error as Error).message === "lost";
 let place: () => Promise<CaptureMeta["place"]>;
 
 beforeEach(() => {
-  [sent, frames, answers, states, later, freed, missed, now, cut] = [[], [], [], [], [], 0, 0, 0, false];
+  [sent, named, frames, answers, states, later, freed, missed, now, cut] = [[], [], [], [], [], [], 0, 0, 0, false];
   place = () => Promise.resolve({ condition: "Near Mint", storage: "Box" });
   outbox = new Outbox({
     send: (picture, meta) => {
       if (cut) return Promise.reject(new Error("lost"));
-      sent.push(meta);
+      const placement = ownless(meta);
+      sent.push({ ...meta, ...(placement && { placement }) });
+      if (meta.placement) named.push(meta.placement);
       frames.push(picture);
       const answer = answers.shift() ?? { accepted: true, queue: 1 };
       return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
@@ -46,7 +51,7 @@ beforeEach(() => {
 function start(unasked?: number, isRead = true): void {
   let id = 0;
   capturer = new Capturer({
-    outbox, mayPass, isRead: () => isRead, page: "", onMissed: () => missed++,
+    outbox, mayPass, isRead: () => isRead, onMissed: () => missed++,
     ask: vi.fn((capture_id: string) => Promise.resolve({ capture_id, state: "done" as const })),
     place: () => place(),
     newId: () => `c${++id}`,
@@ -173,10 +178,10 @@ test("a card every 1.2 seconds while each upload takes 2.5: none is lost", async
   const slow: (() => void)[] = [];
   const reached: (string | undefined)[] = [];
   const line = new Outbox({
-    send: (_, meta) => new Promise((resolve) => slow.push(() => { reached.push(meta.placement); resolve({ accepted: true, queue: 1 }); })),
+    send: (_, meta) => new Promise((resolve) => slow.push(() => { reached.push(ownless(meta)); resolve({ accepted: true, queue: 1 }); })),
     mayPass: () => true, after: () => undefined,
   });
-  capturer = new Capturer({ outbox: line, mayPass: () => true, page: "", onMissed: () => missed++, ask: (id) => Promise.resolve({ capture_id: id, state: "waiting" }), place, newId: () => `s${Math.random()}`, device: "d", onChange: () => undefined });
+  capturer = new Capturer({ outbox: line, mayPass: () => true, onMissed: () => missed++, ask: (id) => Promise.resolve({ capture_id: id, state: "waiting" }), place, newId: () => `s${Math.random()}`, device: "d", onChange: () => undefined });
   capturer.open();
   for (let i = 0; i < 6; i++) {
     await show(i, 18);
@@ -306,7 +311,7 @@ test("a picture of the next card never goes out under the name of the one before
   const outboxes = new Outbox({ send: (blob, meta) => { seen.push({ meta, card: shows.get(blob)! }); return Promise.resolve({ accepted: true, queue: 1 }); }, mayPass, after: () => undefined });
   let id = 0;
   const own = new Capturer({
-    outbox: outboxes, mayPass, page: "", onMissed: () => missed++, ask: () => new Promise(() => {}), place: () => Promise.resolve(undefined), newId: () => `n${++id}`, device: "d", onChange: () => undefined,
+    outbox: outboxes, mayPass, onMissed: () => missed++, ask: () => new Promise(() => {}), place: () => Promise.resolve(undefined), newId: () => `n${++id}`, device: "d", onChange: () => undefined,
   });
   own.open();
   const look = async (card: number, pictures: number) => {
@@ -322,7 +327,7 @@ test("a picture of the next card never goes out under the name of the one before
   await look(1, 2);
   own.press();
   await look(1, 8);
-  expect(new Set(seen.map(({ meta, card }) => `${card} as ${meta.placement}`))).toEqual(new Set(["0 as 1.1", "1 as 1.2"]));
+  expect(new Set(seen.map(({ meta, card }) => `${card} as ${ownless(meta)}`))).toEqual(new Set(["0 as 1.1", "1 as 1.2"]));
   expect(missed).toBe(1);
 });
 
@@ -423,18 +428,18 @@ test("the card that lies there at the start, after a pause and when the page com
   expect(sent[2]).not.toHaveProperty("watched");
 });
 
-test("no news of an earlier card stops the first card of a page that is opened again", async () => {
-  const names = new Set<string | undefined>();
-  for (const page of ["a.", "b."]) {
-    const again = new Capturer({ outbox, mayPass, page, onMissed: () => undefined, ask: () => Promise.reject(new Error("lost")), place: () => place(), newId: () => `${page}1`, device: "d", onChange: () => undefined });
+test("two capturers never use the same name for a placement, and news of a card before stops no first card", async () => {
+  // The scan page was opened again, or a second page is open: both count from one.
+  for (const page of ["a", "b"]) {
+    const again = new Capturer({ outbox, mayPass, onMissed: () => undefined, ask: () => Promise.reject(new Error("lost")), place: () => place(), newId: () => `${page}1`, device: "d", onChange: () => undefined });
     again.open();
     const first = capturer;
     capturer = again;
     await show(0, 6, 0.066, PRINTED);
     capturer = first;
-    names.add(sent.at(-1)!.placement);
   }
-  expect([...names]).toEqual(["a.1.1", "b.1.1"]);
+  expect(sent.map(({ placement }) => placement)).toEqual(["1.1", "1.1"]);
+  expect(new Set(named).size).toBe(2);
 });
 
 test("the line of the card that lies there is known from the answer to its picture", async () => {

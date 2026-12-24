@@ -78,8 +78,6 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
     mark,
     isRead: () => client.getQueryData(sessionQuery.queryKey)?.settings.reading_paused !== true,
     outbox, ask, mayPass, place: () => placeOfNewCard(client), newId: newKey, device: DEVICE, onChange: setCapture,
-    // Of its own each time the page opens: its counters begin again, and the name of an earlier card must not come back.
-    page: `${newKey().slice(0, 8)}.`,
     onTaken: (placement, picture) => {
       laying.add(placement, picture);
       signals.give("recognised");

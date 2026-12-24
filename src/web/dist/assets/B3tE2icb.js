@@ -1,1 +1,0 @@
-import{Ct as e,Et as t,Rt as n,Tt as r}from"./B1KTbkcf.js";var i=n({queryKey:[`history`,`home`],queryFn:({signal:e})=>t(r.GET(`/api/v1/home`,{signal:e}))});function a(t,n){let{queryKey:r}=i;(t.getQueryData(r)?.scans_to_check!==n||t.isFetching({queryKey:r})>0)&&e(t,{queryKey:r})}export{a as n,i as t};

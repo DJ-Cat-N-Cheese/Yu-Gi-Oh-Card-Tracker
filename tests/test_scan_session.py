@@ -253,7 +253,7 @@ def test_the_catalog_is_known_right_after_a_start_and_while_it_is_updated(monkey
 def test_a_card_goes_where_the_page_said_when_its_picture_was_taken(scanner):
     """Also if it is read, or arrives, after the next place was chosen (G2-S-01)."""
     scanner.session.update_settings({"defaults": {"storage": "Old", "condition": "Good"}, "auto_slot": {"enabled": True}})
-    scanner.engine.answers += [shows(seen("a")), shows(seen("b")), shows(seen("c")), shows(seen("d"))]
+    scanner.engine.answers += [shows(seen("a")), shows(seen("b", card_id=2)), shows(seen("c")), shows(seen("d", card_id=2))]
     scanner.send(placement="1")
     scanner.session.update_settings({"defaults": {"storage": "New", "condition": "Mint"}})
     scanner.send(placement="2", place={"condition": "Good", "storage": "Old"})  # sent late
@@ -340,10 +340,11 @@ def test_without_new_pictures_an_unclear_card_becomes_a_question(scanner, monkey
     assert scanner.items()[0].state == "needs_review"
 
 
-def test_a_possible_repeat_is_asked_about(scanner):
+def test_a_possible_repeat_is_asked_about_if_it_was_seen_being_laid_down(scanner):
     scanner.scan(shows(seen("a")))
-    scanner.scan(shows(seen("b", reason="same_card", repeats="a")))
-    second = scanner.items()[1]
+    scanner.scan(shows(seen("c", card_id=2)))
+    scanner.scan(shows(seen("b", reason="same_card", repeats="a")), began="laid")
+    second = scanner.items()[2]
     assert (second.state, second.question, second.copy_of, second.open_parts) == ("needs_review", "possible_copy", "a", [])
 
 
@@ -385,7 +386,7 @@ def test_a_failed_picture_is_read_again_later_and_then_waits_for_a_person(scanne
     (unread,) = scanner.session.state.captures.values()
     assert (unread.state, unread.problem, scanner.session.counts()["unread_pictures"]) == ("unread", "timeout", 1)
     scanner.start()
-    scanner.engine.answers = [shows(seen("c"))]
+    scanner.engine.answers = [shows(seen("c", card_id=2))]
     scanner.session.try_again(unread.id)
     scanner.work()
     assert [i.id for i in scanner.items()] == ["b", "c"]
@@ -713,7 +714,7 @@ def test_each_device_is_offered_what_it_did_itself(scanner):
     scanner.scan(shows(seen("a")))
     acting_device.set("desk")
     session.edit(["a"], {"condition": "Good"})
-    scanner.scan(shows(seen("b")))
+    scanner.scan(shows(seen("b", card_id=2)))
     assert [s["summary"].split()[0] for s in session.undo_list(device="desk")] == ["Changed"]
     assert [(s["summary"].split()[0], s["possible"]) for s in session.undo_list(device="phone")] == [("Scanned", True), ("Scanned", False)]
     assert session.undo_list(device="tablet") == [] and len(session.undo_list()) == 3
@@ -724,7 +725,7 @@ def test_what_was_only_said_for_all_can_be_told_from_what_was_read(scanner):
     session = scanner.session
     scanner.scan(shows(seen("a", card_id=2, **UNREAD)))
     session.update_settings({"same_for_all": {"first_edition": False}})
-    scanner.scan(shows(seen("b", card_id=2, **UNREAD)))
+    scanner.scan(shows(seen("b", card_id=1, **UNREAD)))
     scanner.scan(shows(seen("c", card_id=2, first_edition=value(False))))
     assert [item.for_all for item in scanner.items()] == [("edition",), ("edition",), ()]
     session.edit(["a"], {"first_edition": True})
@@ -758,8 +759,8 @@ def test_clearing_can_be_undone_however_many_cards_follow(scanner, monkeypatch):
 def test_a_forgotten_step_leaves_none_behind_that_can_never_be_undone(scanner, monkeypatch):
     monkeypatch.setattr(module, "KEPT_UNDO", 3)
     session = scanner.session
-    for name in "ab":
-        scanner.scan(shows(seen(name)))
+    for number, name in enumerate("ab", 1):
+        scanner.scan(shows(seen(name, card_id=number)))
     for item, condition in (("a", "Good"), ("b", "Good"), ("b", "Poor"), ("b", "Played")):
         session.edit([item], {"condition": condition})
     # "Changed a" is forgotten; "Scanned a" could only be undone after it. The first change of b is still there.
@@ -931,6 +932,83 @@ def test_cards_of_an_unfinished_save_cannot_be_changed(scanner):
         refused(change, "being_saved")
     scanner.scan(shows(seen(name="Other")))
     assert scanner.session.item("a").name == "Test Dragon"
+
+
+# ---------------------------------------------------------------- delete all
+def lines(scanner):
+    """What stands in the list, and what it is."""
+    return {i.id: (i.state, i.name, i.set_code, i.position) for i in scanner.items() if i.state != "removed" and not i.leaving}
+
+
+def test_delete_all_takes_every_line_and_one_undo_brings_all_of_it_back(scanner):
+    session = scanner.session
+    session.update_settings({"auto_slot": {"enabled": True}})
+    scanner.scan(shows(seen("a")), placement="p1")
+    scanner.scan(shows(seen("b", card_id=2, set_code=value("AAA-EN002", "missing"))), placement="p2")
+    scanner.send(placement="p3", card=True)  # laid down, not read yet
+    scanner.send(placement="p4")  # waits without a line
+    before, pictures, slot = lines(scanner), set(session._picture_files()), session.state.settings.auto_slot
+    assert sorted(state for state, *_ in before.values()) == ["needs_review", "reading", "ready"]
+    count, undo_id = session.delete_all()
+    assert count == 3 and lines(scanner) == {} and not session.state.captures and session.state.settings.auto_slot.slot == 1
+    assert set(session._picture_files()) == pictures
+    session.undo(undo_id)
+    assert lines(scanner) == before and len(session.state.captures) == 2 and session.state.settings.auto_slot == slot
+    # And what was not read yet is read into its own line.
+    laid = next(name for name, (state, *_) in before.items() if state == "reading")
+    scanner.engine.answers = [lambda meta: shows(seen(meta.item, card_id=3, name="Third")), shows(seen("d", card_id=4, name="Fourth"))]
+    scanner.work()
+    assert [name for _, name, *_ in lines(scanner).values()].count("Third") == 1 and lines(scanner)[laid][1] == "Third" and len(lines(scanner)) == 4
+    assert session.delete_all()[0] == 4 and session.delete_all() == (0, None)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_picture_that_is_read_while_all_is_deleted_brings_nothing_back(scanner, fails):
+    session = scanner.session
+
+    def meanwhile(meta):
+        session.delete_all()
+        if fails:
+            raise RuntimeError("no luck")
+        return shows(seen(meta.item))
+
+    scanner.scan(meanwhile, placement="p1", card=True)
+    assert lines(scanner) == {} and not session.state.captures
+    scanner.scan(lambda meta: shows(seen(meta.item)), placement="p1", card=True)  # a later picture of the same card
+    assert lines(scanner) == {}
+    assert [told for told in scanner.engine.told if told[0] == "forget"][0][2:] == (True,)
+    scanner.scan(lambda meta: shows(seen(meta.item)), placement="p2", card=True, began="laid")  # laid down once more
+    assert [state for state, *_ in lines(scanner).values()] == ["ready"]
+    session.undo()  # that card
+    session.undo()  # and all that was deleted
+    assert len(lines(scanner)) == 1
+
+
+@pytest.mark.parametrize("how", ["delete_all", "take_again"])
+def test_after_a_restart_the_scanner_does_not_ask_about_a_line_that_was_deleted(scanner, how):
+    session = scanner.session
+    for name, number in (("a", 1), ("b", 2)):
+        scanner.scan(lambda meta, number=number: shows(seen(meta.item, card_id=number)), placement=name, card=True)
+    undo_id = session.delete_all()[1] if how == "delete_all" else session.remove(list(lines(scanner)), again=True) and session.undo_list()[0]["id"]
+    scanner.start()
+    assert scanner.session.known_cards() == []
+    scanner.scan(lambda meta: shows(seen(meta.item, card_id=2)), placement="b", card=True)  # a late picture brings nothing back
+    assert lines(scanner) == {} and [told[2:] for told in scanner.engine.told if told[0] == "forget"] == [(True,)]
+    scanner.session.undo(undo_id)
+    assert [known.card_id for known in scanner.session.known_cards()] == [1, 2]
+
+
+def test_delete_all_leaves_what_is_being_saved_and_counts_what_another_device_scanned(scanner):
+    scanner.scan(shows(seen("a")))
+    scanner.scan(shows(seen("b", card_id=2)))
+    scanner.session.being_saved = lambda: ["a"]
+    assert scanner.session.delete_all()[0] == 1 and list(lines(scanner)) == ["a"]
+    scanner.session.being_saved = lambda: []
+    scanner.scan(shows(seen("c", card_id=3)), device="tablet")
+    count, undo_id = scanner.session.delete_all()
+    scanner.scan(shows(seen("d", card_id=4)), device="tablet")
+    scanner.session.undo(undo_id)
+    assert count == 2 and sorted(lines(scanner)) == ["a", "c", "d"]
 
 
 # ---------------------------------------------------------------- what the older pages left

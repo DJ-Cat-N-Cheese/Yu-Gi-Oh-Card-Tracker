@@ -36,7 +36,7 @@ A card is ready only if its name, set code, rarity, language and edition are all
 * **Language.** A language that is known stays, also when you choose or type a set code with other letters: `LOB-EN001` becomes
   `LOB-DE001` for a German card. Only the field **Language** changes it.
 * **A set code the catalog does not have** is shown as read and never replaced by a similar one.
-* **The same card again** may be another copy or the same one, moved. The page follows the movement in the picture; if that does not tell for certain, you are asked.
+* **The same card again** may be another copy or the same one, moved. The page follows the movement in the picture; if that does not tell for certain, the card's line says "Seen again: one more?". Press it if you laid down one more copy; otherwise there is nothing to do.
 
 ## Trouble
 

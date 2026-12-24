@@ -13,6 +13,7 @@ import inspect
 import io
 import logging
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass, fields
@@ -26,6 +27,7 @@ logger = logging.getLogger(__name__)
 PACKAGE = "src.services.scanner.core"
 IMAGES_DIR = os.path.join("data", "images")
 NETWORK_DIR = os.path.join("data", "models", "small_print")
+_REGION = re.compile(r"-[A-Z]{1,2}(?=\d)")  # of a set code
 
 
 # What may be changed in the scan lab: label, step and usual value. The core has the bounds (``ScanSession.LIMITS``).
@@ -272,6 +274,14 @@ class ScanCore:
         """Whether the catalog knows exactly one artwork of this card."""
         card = self._card(card_id)
         return card is not None and len({image.id for image in card.card_images or ()}) == 1
+
+    def is_of_another(self, card_id: Optional[int], set_code: Optional[str]) -> bool:
+        """Whether the catalog has this set code, but on another card."""
+        if not set_code or self._card(card_id) is None:
+            return False
+        wanted = _REGION.sub("-", set_code.upper())             # in whichever language: the catalog may have only the English one
+        return any(_REGION.sub("-", printing.set_code.upper()) == wanted for card in self._known.values() if card.id != card_id
+                   for printing in card.card_sets or ())
 
     def contradiction(self, card_id: Optional[int], set_code: Optional[str], language: Optional[str]) -> Optional[str]:
         """Why a card with this set code cannot be in this language, in a sentence, or ``None``. The rule is the one of the kept scans."""

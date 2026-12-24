@@ -1,4 +1,5 @@
 import type { components } from "../../api/schema";
+import { newKey } from "../../data/tries";
 import { CARD_FROM, PlacementFollower, printed, SharpestPicture, type Step, whiteShare } from "./follow";
 import type { Outbox, Stuck } from "./outbox";
 
@@ -64,8 +65,6 @@ interface Tools {
   place: () => Promise<CaptureMeta["place"]>;
   newId: () => string;
   device: string;
-  /** Begins the names of all placements: other pages of this device count from one too. */
-  page: string;
   /** The recording a picture of this moment belongs to. */
   mark?: () => Pick<CaptureMeta, "recording" | "browser_ms"> | undefined;
   onChange: (state: CaptureState) => void;
@@ -137,7 +136,9 @@ export class Capturer {
   /** Of the last look. The camera may have gone on between the look and the picture, so it belongs to the card only if
    * the next look shows that card too. */
   private fresh: (Taken & { sharp: number; isPress?: boolean }) | undefined;
-  /** Goes into the name of a placement: after a restart the counter begins again, the names do not. */
+  /** These two begin the name of a placement. The counter begins again with a restart, when the scan page is opened again, and
+   * on another page of this device; the names never do, or a card would be taken for the one that had its name before. */
+  private readonly own = newKey().slice(0, 8);
   private round = 1;
   private sequence = 0;
   private placement = 0;
@@ -213,7 +214,7 @@ export class Capturer {
       // Without an earlier card nobody knows what was covered.
       this.covered = this.placement === 0 ? undefined : step.covered;
       this.placement = step.placement;
-      this.laid = { name: `${this.tools.page}${this.round}.${this.placement}`, open: new Set(), good: false, taken: false, began: gap ? undefined : step.began, gap: false };
+      this.laid = { name: `${this.own}.${this.round}.${this.placement}`, open: new Set(), good: false, taken: false, began: gap ? undefined : step.began, gap: false };
       this.wanted = this.handsFree;
       this.asked = undefined;
       this.notBefore = 0;

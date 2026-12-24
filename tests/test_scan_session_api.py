@@ -156,7 +156,7 @@ def test_the_text_reader_is_chosen_only_where_the_scanner_offers_it(app):
 
     engine.set_reader = gone
     app.client.patch(f"{API}/scan/session", json={"reader": "accurate"})
-    app.scanner.scan(shows(seen("still-read")))
+    app.scanner.scan(shows(seen("still-read", card_id=2)))
     assert chosen[-2:] == ["accurate", None] and app.scanner.session.item("still-read")
     assert app.client.patch(f"{API}/scan/session", json={"reader": "other"}).status_code == 422
 
@@ -260,6 +260,22 @@ def test_correcting_and_removing(app):
     assert app.client.post(f"{API}/scan/session/undo", json={"id": removed["undo_id"]}).json()["item_ids"] == ["a", "b"]
     assert app.client.get(f"{API}/scan/session/export").json()["items"][0]["id"] == "a"
     assert app.client.request("DELETE", f"{API}/scan/session").json()["removed"] == 3
+
+
+def test_delete_all_takes_the_questions_too(app):
+    for name, asks in (("a", {}), ("b", {"reason": "rarity"}), ("c", {"card_id": 2})):
+        app.scanner.scan(shows(seen(name, **asks)))
+    app.scanner.send()  # waits to be read
+    app.client.post(f"{API}/scan/session/commit", json={"items": now(app, "a"), "collection": "main.json"})
+    held = app.collections.load_collection("main.json").model_dump()
+    gone = app.client.request("DELETE", f"{API}/scan/session?everything=true").json()
+    assert (gone["removed"], gone["in_review"]) == (2, 0)
+    assert app.client.get(f"{API}/scan/items").json()["total"] == app.client.get(f"{API}/scan/session").json()["counts"]["waiting_pictures"] == 0
+    assert app.collections.load_collection("main.json").model_dump() == held
+    app.client.post(f"{API}/scan/session/undo", json={"id": gone["undo_id"]})
+    assert {item["id"] for item in app.client.get(f"{API}/scan/items").json()["items"]} == {"b", "c"}
+    assert app.client.get(f"{API}/review/items/b").json()["asks"]["field"] == "rarity"
+    assert app.client.get(f"{API}/review/items/b/frame").status_code == 200
 
 
 def test_review_steps(app):
