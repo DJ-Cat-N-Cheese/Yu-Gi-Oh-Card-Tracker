@@ -174,7 +174,7 @@ export function useTakeOut() {
 export function useClear() {
   const client = useQueryClient();
   return useStep({
-    send: (_: { count: number }, once) => take(api.DELETE("/api/v1/scan/session", { headers: mine(once) })),
+    send: ({ everything = false }: { count: number; everything?: boolean }, once) => take(api.DELETE("/api/v1/scan/session", { params: { query: { everything } }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (cleared, { count }) => sayStep(client, `${cardsOf(cleared?.removed ?? count)} removed from the session`, cleared?.undo_id),
   });

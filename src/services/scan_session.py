@@ -590,6 +590,12 @@ def _expects(entry: UndoEntry, item_id: str, old: int, new: int) -> UndoEntry:
     return entry.model_copy(update={"after": {**entry.after, item_id: new}}) if entry.after.get(item_id) == old else entry
 
 
+def _only_line(entry: UndoEntry, item_id: str) -> bool:
+    """This step took only the line of a saved card. Whatever became of the card since, that is no reason not to undo it."""
+    before = entry.before.get(item_id)
+    return before is not None and before.filed  # not by its state: that follows if the saving is undone
+
+
 class _Draft:
     """The next state. Items are never changed in place, so throwing the draft away leaves nothing behind."""
 
@@ -597,6 +603,7 @@ class _Draft:
         self.now, self.touched = now, False
         self.step_id: Optional[str] = None
         self.put_aside: List[Capture] = []
+        self.cleared: Set[str] = set()  # lines of saved cards that Undo brings back, too
         self.followed: List[ScanItem] = []  # as they were before the scanner changed them
         self.joins: Dict[str, str] = {}  # an entry that is gone, and the one it turned out to belong to
         self.state = state.model_copy()
@@ -650,10 +657,12 @@ class _Draft:
         return changed
 
     def bring_back(self, before: ScanItem) -> None:
-        """As it was, but with a new revision. It counts as edited: a person decided about it."""
+        """As it was, but with a new revision. It counts as edited: a person decided about it. Not if nothing was read on it yet:
+        its pictures come back too, and what is on them still belongs into this line."""
         now = self.state.items.get(before.id)
         back = self.change(before.model_copy(update={"revision": max(before.revision, now.revision if now else 0),
-                                                     "scan_of": before.scan_of or (now.scan_of if now else None)}), edited=True)
+                                                     "scan_of": before.scan_of or (now.scan_of if now else None)}),
+                           edited=before.edited or not (before.unseen and before.state == "reading"))
         self.state.gone = [gone for gone in self.state.gone if gone != before.id]
         self.state.cleared = [cleared for cleared in self.state.cleared if cleared != before.id]
         # The step before this one left the card exactly like that, so it is the next that can be undone.
@@ -966,7 +975,7 @@ class ScanSession:
             if by_person:
                 self._refuse_if_being_saved(i for i in ids if i in old.items)
             # A saved card that leaves the list is safe in the collection; undoing the saving brings it back.
-            undone = [i for i in ids if not (i in old.items and old.items[i].state == "saved")]
+            undone = [i for i in ids if i in draft.cleared or not (i in old.items and old.items[i].state == "saved")]
             if undo and (undone or draft.put_aside):
                 new.undo.append(self._undo_entry(undo, summary, undone, old, new, draft.now).model_copy(update={"captures": draft.put_aside}))
                 draft.step_id = new.undo[-1].id
@@ -1453,6 +1462,9 @@ class ScanSession:
         assert result is not None
         capture, reading = result.capture, result.reading
         with self.lock:
+            if capture.id not in self.state.captures:  # everything was deleted while it was read
+                self._unstored = None
+                return
             if card := self._put_down(capture):
                 self._blurred[card] = self._blurred.get(card, 0) + 1
                 if reading.item_id or reading.reason == "no_card" or self._blurred[card] >= BLURRED_TRIES:
@@ -1551,6 +1563,8 @@ class ScanSession:
         tries = capture.tries + 1
         unread = not error.again or tries >= MAX_TRIES
         with self.change(by_person=False) as draft:
+            if capture.id not in draft.state.captures:  # everything was deleted while it was read
+                return
             laid = self._laid(draft, capture)
             if unread and laid:  # its entry asks what it is, the picture need not
                 self._keep_pictures([laid.id], _Result(capture, Reading(), self.capture_picture(capture.id) or b"", {}))
@@ -1882,6 +1896,39 @@ class ScanSession:
             self._errand(self.core.clear)
             return ready, self._mine.step_id
 
+    def delete_all(self) -> Tuple[int, Optional[str]]:
+        """Every line goes, whatever is open about it, and the pictures that wait. Returns the number of cards and the one undo
+        step that brings all of it back. Saved cards stay in the collection, and cards that are being saved right now in the list."""
+        with self.lock:
+            self.settle()
+            self._mine.step_id = None
+            busy = set(self.being_saved())
+            items = [item for item in self.state.items.values() if item.state != "removed" and not item.leaving and item.id not in busy]
+            count = sum(item.quantity for item in items if item.state != "saved" or item.filed)
+            aside = list(self.state.captures.values())
+            with self.change(f"Deleted {count} scanned cards", undo="scan") as draft:
+                for capture in aside:
+                    draft.set_aside(capture, Reading(accepted=False, reason="discarded"))
+                for item in items:
+                    if item.state != "saved":
+                        draft.change(item, state="removed", edited=True)
+                        continue
+                    if item.filed:
+                        draft.cleared.add(item.id)
+                    if item.pictures_due:
+                        draft.change(item, leaving=True)
+                    else:
+                        draft.drop(item.id)
+                if items or aside:
+                    slot = draft.state.settings.auto_slot.model_copy(update={"page": 1, "slot": 1})
+                    draft.set_settings(draft.state.settings.model_copy(update={"auto_slot": slot, "same_for_all": SameForAll(), "not_from": []}))
+            # The scanner still knows them, so a later picture of one brings nothing back. Laid down once more, each is a new card.
+            self.done_with((item.id for item in items), again=True)
+        for capture in aside:
+            self.was_read(capture.id, None, "discarded")
+            live.publish("scan", "capture.done", {"capture_id": capture.id, "accepted": True, "reason": None, "item_id": None, "more": False, "after": 0.0, "lamp": False})
+        return count, self._mine.step_id
+
     def _errand(self, work: Callable[[], None]) -> None:
         self._errands.append(work)
         self._wake.notify_all()
@@ -1946,6 +1993,8 @@ class ScanSession:
     def _why_not(self, entry: UndoEntry, state: Optional[SessionState] = None) -> str:
         state = state or self.state
         for item_id, revision in entry.after.items():
+            if _only_line(entry, item_id):
+                continue
             item = state.items.get(item_id)
             cleared = item is None and not any(i == item_id and r is None for e in state.undo for i, r in e.after.items())
             if item is not None and item.state == "saved" and item.filed:  # it went there by itself, and comes back the same way
@@ -1964,7 +2013,7 @@ class ScanSession:
         opened product by themselves meanwhile are taken out of the collection with it."""
         with self.lock:
             entry = self._can_undo(entry_id, scope)
-            filed = [item for item in map(self.state.items.get, entry.after) if item is not None and item.state == "saved"]
+            filed = [item for item in map(self.state.items.get, entry.after) if item is not None and item.state == "saved" and not _only_line(entry, item.id)]
             if not filed:
                 with self.change(f"Undid: {entry.summary}") as draft:
                     self._undo_in(draft, entry)
@@ -1993,7 +2042,13 @@ class ScanSession:
         draft.state.undo = [e for e in draft.state.undo if e.id != entry.id]
         for item_id, before in entry.before.items():
             now = draft.state.items.get(item_id)
-            if before is not None:
+            if _only_line(entry, item_id):
+                assert before is not None
+                if now is None:  # its picture is stored by now
+                    draft.bring_back(before.model_copy(update={"pictures_due": False}))
+                elif now.leaving:
+                    draft.change(now, leaving=False)
+            elif before is not None:
                 draft.bring_back(before)
             elif now is not None and (entry.captures or now.source == "copy"):  # its picture waits again, or it never was a card
                 draft.never_there(item_id)

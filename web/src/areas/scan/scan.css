@@ -122,6 +122,8 @@
 .scan-bar > .input { flex: 0 1 230px; }
 .scan-bar > .chips { flex: 1 1 300px; }
 .scan-select { display: flex; align-items: center; gap: 12px; margin: -8px 0 -14px -13px; }
+.scan-session > .scan-select { margin: -6px 0 -6px -13px; }
+.scan-delete-all { margin-left: auto; }
 .scan-all-save { position: sticky; bottom: var(--s4); z-index: var(--z-sticky); justify-self: end; display: grid; gap: 10px; width: min(410px, 100%); border-radius: var(--r2); background: var(--bg); box-shadow: 0 0 0 8px var(--bg); }
 
 @media (max-width: 1099px) {
@@ -144,6 +146,7 @@
   .scan-notes { order: 4; }
   .scan-session, .scan-page > .loading { order: 5; }
   .scan-session > .scan-list { order: 1; } /* Save stands above it: the list can be long */
+  .scan-session > .selbar { order: 2; } /* below it, or it would leave the screen with the top of the list */
   .scan-wide { display: none; }
   .scan-all-top > .figures { flex: 1 1 100%; }
   .scan-bar > .input { flex: 1 1 0; }

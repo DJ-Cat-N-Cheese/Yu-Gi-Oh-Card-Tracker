@@ -171,11 +171,12 @@ async def delete_second_look() -> m.SecondLookOut:
 
 @router.delete("/scan/session", response_model=m.ScanCleared)
 @answers
-async def clear_session() -> m.ScanCleared:
-    """Empty the list. Open questions and unread pictures stay. Can be undone."""
+async def clear_session(everything: bool = Query(False, description="Open questions, cards still being read and waiting pictures too")) -> m.ScanCleared:
+    """Empty the list. Open questions and unread pictures stay, unless `everything`. Saved cards stay in the collection. Can be undone."""
     def work() -> m.ScanCleared:
-        removed, undo_id = scanning.scan_session.clear()
-        counts = scanning.scan_session.counts()
+        session = scanning.scan_session
+        removed, undo_id = session.delete_all() if everything else session.clear()
+        counts = session.counts()
         return m.ScanCleared(removed=removed, in_review=counts["needs_review"], undo_id=undo_id)
 
     return await _io_bound(work)

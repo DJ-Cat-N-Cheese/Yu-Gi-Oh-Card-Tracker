@@ -487,8 +487,8 @@ class ScanItemsChanged(BaseModel):
 
 
 class ScanCleared(BaseModel):
-    removed: int = Field(..., description="Unsaved cards taken off the list")
-    in_review: int = Field(..., description="Open questions; they stay")
+    removed: int = Field(..., description="Unsaved cards taken off the list; with `everything` all of its cards")
+    in_review: int = Field(..., description="Open questions that are left")
     undo_id: Optional[str] = Field(..., description="For the undo; null if the list was empty")
 
 

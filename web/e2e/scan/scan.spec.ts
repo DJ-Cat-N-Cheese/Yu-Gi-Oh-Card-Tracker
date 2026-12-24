@@ -1145,3 +1145,52 @@ test("a later picture of a card makes its line better where it stands, and the o
   await expect(lines.locator(".scan-number")).toHaveText(["3", "2", "1"]);
   await expect(lines.nth(0)).toContainText(others!);
 });
+
+test("select all on the scan page, and what is selected is removed, open questions too", async ({ page }) => {
+  await emptySession(page, "Scan select");
+  await scanned(page, { number: 41 }, { number: 42 }, { number: 4, shows: "rarityUnclear" });
+  await page.goto("/scan");
+  await expect(recent(page)).toHaveCount(3);
+  await page.getByRole("button", { name: "Select all 3" }).click();
+  await expect(recent(page).getByRole("checkbox", { checked: true })).toHaveCount(3);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await recent(page).last().click(); // the whole line ticks
+  const bar = page.getByRole("group", { name: "Selection" });
+  await expect(bar).toContainText("2 cards");
+  await recent(page).last().scrollIntoViewIfNeeded();
+  await expect(bar).toBeInViewport(); // also at the end of the list
+  await bar.getByRole("button", { name: "Remove" }).click();
+  await expect(recent(page)).toHaveCount(1);
+  await expect(recent(page).getByRole("checkbox")).toHaveCount(0);
+  await messages(page).getByRole("button", { name: "Undo" }).click();
+  await expect(recent(page)).toHaveCount(3);
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await expect(recent(page).getByRole("checkbox", { checked: false })).toHaveCount(3);
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(recent(page).getByRole("checkbox")).toHaveCount(0);
+});
+
+for (const address of ["/scan", "/scan/session"]) {
+  test(`delete all on ${address} asks once, takes open questions too, and one undo brings everything back`, async ({ page }) => {
+    const file = await emptySession(page, "Scan delete");
+    await scanned(page, { number: 41 }, { number: 4, shows: "rarityUnclear" }, { number: 9, shows: "nothingClear" });
+    const before = (await items(page)).map(({ id }) => id);
+    await page.goto(address);
+    await page.getByRole("button", { name: "Delete all" }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete all scanned cards?" });
+    await expect(dialog).toContainText("3 cards leave the list, 2 of them open questions. Saved cards stay in your collection.");
+    await expectNoSidewaysScroll(page);
+    await expectAccessible(page);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    expect(await items(page)).toHaveLength(3);
+    await page.getByRole("button", { name: "Delete all" }).click();
+    await dialog.getByRole("button", { name: "Delete 3 cards" }).click();
+    await expect(page.getByText(address === "/scan" ? "Scanned cards wait here until you save them." : "No scanned cards")).toBeVisible();
+    expect(await items(page)).toHaveLength(0);
+    expect(await copiesIn(page, file)).toBe(0);
+    await messages(page).getByRole("button", { name: "Undo" }).click();
+    await expect.poll(async () => (await items(page)).map(({ id }) => id)).toEqual(before);
+    await expect(page.getByRole("button", { name: "Delete all" })).toBeVisible();
+  });
+}

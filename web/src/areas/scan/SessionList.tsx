@@ -19,18 +19,21 @@ export interface RowActions {
   onAgain: (item: Item) => void;
   onFrom: (item: Item) => void;
   onAgree: (item: Item) => void;
+  onTick: (item: Item) => void;
 }
 type Entry = SessionLine<Laying> | { head: Run<Laying> };
 interface SessionListProps extends RowActions {
   /** In the order they were laid down. */
   items: readonly Item[];
   library: Library | undefined;
+  /** What is selected, only while somebody selects. */
+  ticked: ReadonlySet<string> | undefined;
   /** Another line turned out to be this card: it lights up once. */
   joined: { id: string; at: number } | undefined;
 }
 
 /** Every card of the session, the last one first. Each has its line from the moment its picture is taken, and keeps its place. */
-export function SessionList({ items, library, joined, ...actions }: SessionListProps) {
+export function SessionList({ items, library, ticked, joined, ...actions }: SessionListProps) {
   const [shown, setShown] = useState(AT_ONCE);
   const list = useRef<HTMLUListElement>(null);
   const [end, setEnd] = useState<HTMLLIElement | null>(null);
@@ -64,7 +67,7 @@ export function SessionList({ items, library, joined, ...actions }: SessionListP
           : (
               <Line
                 key={line.item ? laying.keyOf(line.item.id) : line.waiting!.key} {...line} library={library} inPack={hasPacks}
-                lit={line.item !== undefined && joined?.id === line.item.id} actions={steady}
+                lit={line.item !== undefined && joined?.id === line.item.id} ticked={line.item && !line.item.filed ? ticked?.has(line.item.id) : undefined} actions={steady}
               />
             )))}
         {lines.length > shown && <li key={`more ${shown}`} ref={setEnd} className="scan-list-end" aria-hidden="true" />}
@@ -95,11 +98,12 @@ interface LineProps {
   library: Library | undefined;
   inPack: boolean;
   lit: boolean;
+  ticked: boolean | undefined;
   actions: RowActions;
 }
 const READING = { state: "reading", question: null } as const;
-const Line = memo(function Line({ item, waiting, number, library, inPack, lit, actions }: LineProps) {
-  const { onChange, onRemove, onAgain, onFrom, onAgree } = actions;
+const Line = memo(function Line({ item, waiting, number, library, inPack, lit, ticked, actions }: LineProps) {
+  const { onChange, onRemove, onAgain, onFrom, onAgree, onTick } = actions;
   if (!item) return <Row before={<><Number value={number} /><Thumb picture={waiting?.picture} /></>} title="Being read" detail="Picture on its way" figure={<ItemDoubt item={READING} />} actions={<span className="scan-no-menu" />} />;
   const name = nameOrState(item);
   const fits = item.set_code === null ? item.fits : null;
@@ -107,7 +111,8 @@ const Line = memo(function Line({ item, waiting, number, library, inPack, lit, a
   return (
     <Row
       state={lit ? "joined" : undefined}
-      before={<><Number value={number} /><ItemThumb item={item} /></>} title={name} tip={itemWords(item)} onOpen={() => onChange(item)} mouse={rightClick(() => onRemove(item))}
+      before={<><Number value={number} /><ItemThumb item={item} /></>} title={name} tip={itemWords(item)} mouse={rightClick(() => onRemove(item))}
+      {...(ticked === undefined ? { onOpen: () => onChange(item) } : { select: { name, checked: ticked, onChange: () => onTick(item) } })}
       detail={unread ? "Choose the card" : (
         <>
           {!fits && <ItemPrinting item={item} library={library} />}{" "}
@@ -149,7 +154,7 @@ function useSteady(actions: RowActions): RowActions {
   });
   const call = (name: keyof RowActions) => (item: Item) => latest.current[name](item);
   // oxlint-disable-next-line react/hook-use-state -- made once, never set
-  const [steady] = useState((): RowActions => ({ onChange: call("onChange"), onRemove: call("onRemove"), onAgain: call("onAgain"), onFrom: call("onFrom"), onAgree: call("onAgree") }));
+  const [steady] = useState((): RowActions => ({ onChange: call("onChange"), onRemove: call("onRemove"), onAgain: call("onAgain"), onFrom: call("onFrom"), onAgree: call("onAgree"), onTick: call("onTick") }));
   return steady;
 }
 

@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import type { Item } from "../../data/scan";
 import { isSameAgain } from "./line";
-import { ago, agreed, byPack, canAgree, chosenItems, grouped, listed, type ListQuestion, optionsOf, packName, rangesIn, rangeText, rangeWords, sessionLines, valueOf } from "./list";
+import { ago, agreed, byPack, canAgree, chosenItems, grouped, leaving, listed, type ListQuestion, optionsOf, packName, rangesIn, rangeText, rangeWords, sessionLines, valueOf } from "./list";
 
 const priceOf = ({ card_id: id }: Item) => (id === 3 ? undefined : { amount: id === 1 ? 0.5 : 12 }) as never;
 const from = (pack: number) => ({ product: { opening_id: "o1", name: "Box", pack } }) as unknown as Partial<Item>;
@@ -149,4 +149,12 @@ test("yes names everything it settles, also what nobody has read for certain", (
   expect(agreed({ ...known, open: ["rarity", "edition"] })).toBe("Common, 1st Edition"); // a guess is not certain
   expect(agreed({ ...known, open: ["rarity", "language"], language: null }, [{ id: "DE", label: "German" }])).toBe("Common, German");
   expect(agreed({ ...known, open: ["rarity", "edition"], fits: { ...fits, first_edition: false } })).toBe("Common, Unlimited");
+});
+
+test("before everything is deleted it is said how much goes", () => {
+  const [ready, asked] = [card({ quantity: 1 }), card({ state: "needs_review", quantity: 1 })];
+  expect(leaving([ready, asked, asked])).toEqual({ count: 3, text: "3 cards leave the list, 2 of them open questions." });
+  expect(leaving([asked, asked]).text).toBe("2 cards leave the list, all of them open questions.");
+  expect(leaving([asked]).text).toBe("1 card leaves the list, an open question.");
+  expect(leaving([ready, { ...ready, quantity: 3 }])).toEqual({ count: 4, text: "4 cards leave the list." });
 });
