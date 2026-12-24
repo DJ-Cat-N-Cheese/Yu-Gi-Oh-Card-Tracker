@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from src.core.utils import language_of_code, transform_set_code
+from src.services.printing_moves import chosen_now
 from src.services.review_catalog import recommended_edition, recommended_index, review_options
 from src.services.review_queue import ReviewItem, ReviewQueueService, has_unresolved_rarity_or_printing
 from src.services.scan_printings import Printing, Printings, code_of, is_in, printed_code
@@ -376,6 +377,8 @@ class ReviewDesk:
                       image_id=printing.image_id if printing.image_id is not None else self._artwork(item, full["card"], artwork),
                       variant_id=printing.variant_id, language=full["language"], first_edition=full["edition"], new_printing=_is_new(printing, answer.not_in_catalog or chosen is not None),
                       derived=("language",) if concluded else () if answer.language is not None or other_code and not kept else item.derived)
+        if any(said[part] is not None for part in ("card", "printing", "rarity", "artwork")):
+            fields["corrected"] = chosen_now(item.corrected)
         if answer.condition:
             fields["condition"] = answer.condition
         if answer.storage_given:

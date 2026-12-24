@@ -319,6 +319,8 @@ def scans_follow(session: Dict[str, Any], moves: Moves, by: str, places: List[Pl
         new = {name: value for name, value in line.items() if value != old.get(name)}
         if not new:
             continue
+        if not new.keys().isdisjoint(NAMES):  # all of them, so that a line which is completed later keeps the printing of now
+            new.update({name: line[name] for name in NAMES if name in line})
         mine, marks = line["id"], line.get("corrected") or {}
         apart = [other for other, there in now.items() if other != mine and there & now.get(mine, set()) and not was[other] & was.get(mine, set())]
         known = json.loads(marks.get(by) or "{}")  # begun before a crash
@@ -341,6 +343,39 @@ def scans_back(session: Dict[str, Any], places: Iterable[Place], by: str) -> boo
             if all(line.get(name) == new[name] for name in group):
                 line.update({name: old[name] for name in group})
     return put_back(session, [place for place in places if not place.get("line")]) or changed
+
+
+def kept_steps_follow(steps: Iterable[Mapping[str, Any]], moves: Moves, by: str, stay: Container[Tuple[Any, Any]] = ()) -> None:
+    """What an operation kept for its undo, with the names of now. ``by``: the correction that ``moves`` do or take back. A
+    scanned line says itself what was corrected on it: one that was read rightly has nothing to go back to. ``stay``:
+    printings that keep their name."""
+    moves = moves.without(stay).sure()
+    for step in steps:
+        data = step["data"]
+        fields = [data["fields"]] if isinstance(data.get("fields"), dict) else []
+        found = [line for line in (*(data.get("items") or ()), *fields) if isinstance(line, dict) and "corrected" in line]
+        if not found:  # no scans, or from an older version
+            moves.apply(step)
+            continue
+        lines = {line.get("id", ""): line for line in found if (line.get("card_id"), line.get("variant_id")) not in stay}
+        for name, line in lines.items():
+            line["id"] = name
+        scans_back({"items": lines}, (), by) if moves.undoes else scans_follow({"items": lines}, moves, by, [])
+        lines.get("", {}).pop("id", None)
+
+
+def chosen_now(corrected: Mapping[str, str]) -> Dict[str, str]:
+    """``corrected`` of a line whose printing a person has chosen: no undo of a correction takes that back."""
+    out = {}
+    for by, text in corrected.items():
+        mark = json.loads(text)
+        out[by] = json.dumps({**mark, **{side: {name: value for name, value in mark[side].items() if name not in NAMES} for side in ("old", "new")}}, ensure_ascii=False)
+    return out
+
+
+def scans_by(operation_id: str) -> str:
+    """The name of a correction in ``corrected``: the file that keeps what it changed."""
+    return f"moved-{operation_id}.json"
 
 
 def told_apart(one: Mapping[str, str], one_id: str, other: Mapping[str, str], other_id: str) -> bool:
@@ -571,10 +606,9 @@ def files_follow(data_dir: str, moves: Moves, kept_at: str, links_only: bool = F
 
 def files_back(data_dir: str, kept_at: str, without: Container[str] = ()) -> None:
     """Safe to repeat. What was changed since stays. ``without``: cards whose product links keep their new names."""
-    kept = read_json(kept_at)
-    if not kept:
-        return
-    for name, places in kept["files"].items():
+    kept = {"files": {}, "prices": {}, "links": {}, **(read_json(kept_at) or {})}
+    # Always the scans too: a line that was being read, or came back since with the undo of its saving, was not there yet.
+    for name, places in {_SESSION: [], **kept["files"]}.items():
         _edit(data_dir, os.path.join(data_dir, name), lambda document, name=name, places=places: (
             scans_back(document, places, os.path.basename(kept_at)) if name == _SESSION else put_back(document, places)))
     if kept["prices"]:
@@ -588,4 +622,4 @@ def files_back(data_dir: str, kept_at: str, without: Container[str] = ()) -> Non
                  metadata={"files": sorted(kept["files"]), "price_series": len(kept["prices"]), "product_links": sorted(links)})
 
 
-__all__ = ["Move", "Moves", "drafts_lock", "files_back", "files_follow", "holds_drafts", "ledger_changes", "ledger_entry", "names_before", "printings", "put_back", "scan_lines", "scans_back", "scans_follow", "told_apart"]
+__all__ = ["NAMES", "Move", "Moves", "chosen_now", "drafts_lock", "files_back", "files_follow", "holds_drafts", "kept_steps_follow", "ledger_changes", "ledger_entry", "names_before", "printings", "put_back", "scan_lines", "scans_back", "scans_by", "scans_follow", "told_apart"]

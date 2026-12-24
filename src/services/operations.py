@@ -51,7 +51,7 @@ from src.core.work_done import note_replayed
 from src.services import scan_journal
 from src.services.ledger.journal import JournalFault
 from src.services.ledger.service import COMBINED, ConflictError, LedgerService, NotFoundError, Outcome, fingerprint, ledger_service
-from src.services.printing_moves import Moves, ledger_entry, printings
+from src.services.printing_moves import Moves, kept_steps_follow, ledger_entry, printings, scans_by
 from src.services.stack_history import moment_of
 from src.services.undo_service import (
     UndoError, UndoService, _stack_key, _values, change_records, stack_rows, touched_stacks,
@@ -780,8 +780,8 @@ class Operations:
         stay = {(s["card_data"]["card_id"], s["card_data"]["variant_id"]) for part in (old, *parts) for s in part["stacks"]
                 if (s["before"] or {"quantity": 0})["quantity"] > (s["after"] or {"quantity": 0})["quantity"]}
         repair, undo_follow = _moves(old) is not None, copy.deepcopy(old["undo_follow"])
-        for _, moves in corrections:
-            moves.without(stay).sure().apply(undo_follow)
+        for correction, moves in corrections:
+            kept_steps_follow(undo_follow, moves, scans_by(self._index[correction]["undoes"] or correction), stay)
         target, *files = self._files_now([old, *parts]) if parts else [self.where_now(old, filename)]
         others = list(zip(parts, files))
         stores = dict.fromkeys(step["store"] for step in old["undo_follow"])

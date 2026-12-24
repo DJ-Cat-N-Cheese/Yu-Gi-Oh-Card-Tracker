@@ -42,7 +42,7 @@ from src.core import live, work_done
 from src.core.audit import audit
 from src.core.persistence import persistence
 from src.core.utils import language_of_code
-from src.services.printing_moves import told_apart
+from src.services.printing_moves import NAMES, chosen_now, told_apart
 from src.services.scan_core import CardSeen, CoreUnavailable, Known, PictureFailed, Reading, ScanCore
 from src.services.scan_printings import code_of
 from src.services.scanner.finish_evidence import concrete_rarity
@@ -1210,11 +1210,9 @@ class ScanSession:
     def _rename(self, edit: Callable[[Any], bool], before_write: Callable[[], None]) -> None:
         with self.change(by_person=False, only_names=True) as draft:
             document = draft.state.model_dump(mode="json")
-            is_renamed = edit(document)
-            if is_renamed or self._reading:  # what is being read may follow too, and then has to go back with the correction
-                before_write()
-            if not is_renamed:
+            if not edit(document):
                 return
+            before_write()
             named = SessionState.model_validate(document)
             draft.touched = True
             for name in SessionState.model_fields.keys() - {"items", "revision"}:
@@ -2154,8 +2152,9 @@ class ScanSession:
                 self.refuse_contradiction(item, changes.get("card_id", item.card_id), changes.get("set_code", item.set_code), changes.get("language", item.language))
             with self.change(summary_of("Changed", items), undo="scan") as draft:
                 for item in items:
-                    if any(getattr(item, name) != value for name, value in changes.items()):
-                        draft.change(item, **changes, **({"edited": True} if item.state == "ready" else {}),
+                    chosen = {"corrected": chosen_now(item.corrected)} if not changes.keys().isdisjoint(NAMES) else {}
+                    if any(getattr(item, name) != value for name, value in {**changes, **chosen}.items()):
+                        draft.change(item, **changes, **chosen, **({"edited": True} if item.state == "ready" else {}),
                                      **({"derived": ()} if "language" in changes and "derived" not in changes else {}),
                                      **({"for_all": tuple(part for part in item.for_all if part != "edition")} if "first_edition" in changes else {}))
                 copies = [(item.id, self._put_copy(draft, draft.state.items[item.id])) for item in items for _ in range(more_copies)]
@@ -2532,6 +2531,8 @@ class ScanSession:
             for item in items:
                 now = draft.state.items.get(item.id)
                 if now is None or (now.state == "saved" and now.operation_id == operation_id):
+                    if now is not None:  # it knows the other lines, too (``told_apart``)
+                        item = item.model_copy(update={"corrected": {**item.corrected, **{by: mark for by, mark in now.corrected.items() if by in item.corrected}}})
                     self._unsave(draft, item, operation_id)
                     if filed and (item.asked or item.product):
                         self._ask_product(draft, draft.state.items[item.id], None)

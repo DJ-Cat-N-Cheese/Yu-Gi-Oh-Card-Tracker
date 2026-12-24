@@ -52,7 +52,7 @@ from src.services.collection_editor import CollectionEditor
 from src.services.ledger.journal import JournalError
 from src.services.ledger.service import ConflictError
 from src.services.offload import Check, io_bound, stoppable, to_the_end, without_collector
-from src.services.printing_moves import Move, Moves, drafts_lock, files_back, files_follow, ledger_changes, ledger_entry
+from src.services.printing_moves import Move, Moves, drafts_lock, files_back, files_follow, ledger_changes, ledger_entry, scans_by
 from src.services.sources import SourceError, iso, now, read_json, read_original, write_atomic, write_json
 
 logger = logging.getLogger(__name__)
@@ -816,7 +816,7 @@ class CatalogRepair:
         """The last step of a collection's operation: imports, scans and prices follow. If it was undone, they go back,
         and those corrections stay undone."""
         undone = data.get("undoes")
-        kept_at = os.path.join(os.path.dirname(self._record_path(data["repair"])), f"moved-{undone or data['operation_id']}.json") \
+        kept_at = os.path.join(os.path.dirname(self._record_path(data["repair"])), scans_by(undone or data["operation_id"])) \
             if data.get("repair") else None
         if undone:
             self._undone(data["ids"])
