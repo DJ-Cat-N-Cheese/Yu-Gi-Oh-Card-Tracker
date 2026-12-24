@@ -23,18 +23,19 @@ from src.api import common, routes_collections, routes_updates
 from src.api.auth import get_principal
 from src.core.audit import audit
 from src.core.changelog_manager import ChangelogManager
-from src.core.models import Collection
+from src.core.models import Collection, CollectionVariant
 from src.core.persistence import PersistenceManager
 from src.core.process_lock import catalog_lock_file, one_turn
 from src.core.utils import generate_variant_id
-from src.services import backup_service, catalog_faults, catalog_repair
+from src.services import backup_service, catalog_faults, catalog_migration, catalog_repair
 from src.services.catalog_faults import ASK, FINE, FIX, UNKNOWN, Lists, judge, judge_field
 from src.services.catalog_repair import CatalogRepair, RepairRefused, totals
 from src.services.ledger.service import ConflictError
 from src.services.operations import Operations
 from src.services.sources import Unreadable
 from src.services.yugipedia_sets import Row
-from tests.test_catalog_auto import _codes, _restore_rows, env  # noqa: F401 (fixtures)
+from tests.test_catalog_auto import _add as _add_printing
+from tests.test_catalog_auto import _changed, _codes, _restore_rows, _shop, env  # noqa: F401 (fixtures)
 from tests.test_catalog_base import run
 
 CARD = "First Dragon"
@@ -133,8 +134,9 @@ def _set(numbers, regions=("EN", "DE"), rarities=("Rare",)):
     ("GAM-G002", [("GAM-DEG2", "DE", ("Rare",), 2)], {"DE"}, ASK),  # a lost E as well as a lost DE leads to G
     ("GAM-G002", [("GAM-EN004", "EN", ("Rare",), 4)], {"DE"}, ASK),  # the German list lacks a card
     ("GAM-DE012", [("GAM-G012", "DE", ("Rare",), 1)], {"DE"}, UNKNOWN),
-    ("GAM-DE012", [("GAM-G012", "DE", ("Rare",), 2)], {"DE"}, ASK),  # the new form, where the list only knows the old one
-    ("GAM-SE2", [], {"EN"}, ASK), ("GAM-IN002", [], {"EN"}, ASK),  # can be right: SE is Special Edition
+    ("GAM-DE012", [("GAM-G012", "DE", ("Rare",), 2)], {"DE"}, UNKNOWN),  # the new form, where the list only knows the old one: both can be real
+    ("GAM-SE2", [], {"EN"}, UNKNOWN), ("GAM-E002", [], {"EN"}, UNKNOWN),  # Special Edition, European English: can be right
+    ("GAM-IN002", [], {"EN"}, FIX),  # no region at all
     ("GAM-GEN002", [], {"DE"}, FIX),
     ("GAM-DE002", [], {"DE"}, FINE),
     ("GAM-G007", [], {"DE"}, UNKNOWN),
@@ -150,10 +152,10 @@ def test_a_wrong_region_letter_is_certain_only_under_all_conditions(code, more, 
 @pytest.mark.parametrize("rarity, listed, state, topic", [
     ("New", ("Rare",), FIX, "no_rarity"), ("New", ("Rare", "Ultra Rare"), ASK, "no_rarity"), ("2", ("Rare",), FIX, "no_rarity"),
     ("Starfoil", ("Starfoil Rare",), FIX, "spelling"), ("Cr", ("Collector's Rare",), FIX, "spelling"),
-    ("Common", ("Short Print",), ASK, "stock"), ("Secret Rare", ("Prismatic Secret Rare",), ASK, "secret"),
+    ("Common", ("Short Print",), FIX, "stock"), ("Secret Rare", ("Prismatic Secret Rare",), ASK, "secret"),
     ("Gold Rare", ("Ghost Rare",), ASK, "rarity"), ("Rare", ("Rare", "Ultra Rare"), FINE, ""), ("Glitter Rare", ("Rare",), UNKNOWN, ""),
 ])
-def test_a_rarity_that_contradicts_the_list_is_never_replaced_by_itself(rarity, listed, state, topic):
+def test_a_rarity_that_only_one_list_contradicts_is_not_replaced(rarity, listed, state, topic):
     verdict = judge(_known(*_set((1, 2), rarities=listed)), 1, "GAM-DE001", rarity, {"DE"})
     assert (verdict.state, verdict.topic) == (state, topic)
     assert state != ASK or {r for _, r in verdict.targets} == set(listed)
@@ -174,6 +176,59 @@ def test_the_rarity_tells_which_form_of_a_code_it_is(rarity, forms, targets):
     assert verdict.state == (FIX if rarity == "Gold Rare" else ASK)
 
 
+@pytest.mark.parametrize("more, state", [
+    ([], FIX),  # the German list lacks cards, but the English one has all, and this one once
+    ([("GAM-ENS002", "EN", ("Rare",), 2)], ASK),  # twice in the set: which one is it?
+    ([("GAM-DE009", "DE", ("Rare",), 9)], ASK),  # there are codes without a letter for the deck
+])
+def test_a_lost_letter_of_the_deck_needs_the_whole_english_list(more, state):
+    rows = [(f"GAM-EN{deck}{n:03}", "EN", ("Rare",), n + 10 * (deck == "S")) for n in (1, 2, 3) for deck in "IS"]
+    rows = [row for row in rows if row[0] not in {code for code, *_ in more}]
+    verdict = judge(_known(*rows, ("GAM-DEI002", "DE", ("Rare",), 2), *more), 2, "GAM-DE002", "Rare", {"DE"})
+    assert (verdict.state, verdict.targets) == (state, (("GAM-DEI002", "Rare"),))
+
+
+def _voices(**rarities):
+    """One code, English and German: rarity -> sources."""
+    def item(region, found):
+        return {"card_id": 1, "region": region, "name": CARD, "rarities": {r: {"sources": {s: "x" for s in sources}, "sets": ["Gamma"]}
+                                                                          for r, sources in found.items()}}
+
+    return Lists(_Fixed({f"GAM-{region}001": item(region, found) for region, found in rarities.items()}))
+
+
+YP, YGO, BOTH = ("yugipedia",), ("ygoprodeck",), ("yugipedia", "ygoprodeck")
+
+
+@pytest.mark.parametrize("lists, code, rarity, state", [
+    ({"EN": {"Prismatic Secret Rare": BOTH}}, "GAM-EN001", "Secret Rare", FIX),
+    ({"EN": {"Prismatic Secret Rare": YP}}, "GAM-EN001", "Secret Rare", ASK),
+    ({"EN": {"Prismatic Secret Rare": BOTH, "Ultra Rare": BOTH}}, "GAM-EN001", "Secret Rare", ASK),  # two are possible
+    ({"EN": {"Prismatic Secret Rare": BOTH}, "DE": {"Prismatic Secret Rare": YP}}, "GAM-DE001", "Secret Rare", FIX),
+    ({"EN": {"Prismatic Secret Rare": YP}, "DE": {"Prismatic Secret Rare": YP}}, "GAM-DE001", "Secret Rare", ASK),
+    ({"EN": {"Prismatic Secret Rare": BOTH, "Secret Rare": BOTH}, "DE": {"Prismatic Secret Rare": YP}}, "GAM-DE001", "Secret Rare", ASK),
+    ({"DE": {"Common": YP}}, "GAM-DE001", "Super Short Print", FIX),  # the same card
+    ({"EN": {"Short Print": YP, "Ultra Rare": YP}}, "GAM-EN001", "Common", ASK),
+    ({"EN": {"Secret Rare": YGO, "Ultra Rare": YP}}, "GAM-EN001", "Secret Rare", FINE),  # one against one
+])
+def test_when_another_rarity_is_certain(lists, code, rarity, state):
+    assert judge(_voices(**lists), 1, code, rarity, {"DE"}).state == state
+
+
+def test_a_shop_makes_a_slip_of_one_source_certain_and_can_be_right_alone():
+    lists = _voices(EN={"Secret Rare": YGO, "Ultra Rare": YP})
+    item = lists.of("GAM")["GAM-EN001"]
+    item["shop"] = {"tcgplayer": ["Ultra Rare"], "whole": True}
+    assert judge(lists, 1, "GAM-EN001", "Secret Rare", {"EN"}).targets == (("GAM-EN001", "Ultra Rare"),)
+    item["shop"] = {"tcgplayer": ["Ultra Rare"], "whole": False}
+    assert judge(lists, 1, "GAM-EN001", "Secret Rare", {"EN"}).state == FINE
+    item["shop"] = {"tcgplayer": ["Ultra Rare", "Gold Rare"], "whole": True}
+    assert judge(lists, 1, "GAM-EN001", "Gold Rare", {"EN"}).state == FINE
+    item["rarities"] = {"Secret Rare": {"sources": {"ygoprodeck": "x"}, "sets": ["Gamma"], "gone": True}, "Ultra Rare": item["rarities"]["Ultra Rare"]}
+    item["shop"] = {"tcgplayer": ["Ultra Rare"], "whole": True}
+    assert judge(lists, 1, "GAM-EN001", "New", {"EN"}).targets == (("GAM-EN001", "Ultra Rare"),)
+
+
 def test_a_short_form_needs_the_list():
     assert catalog_faults.right_name("Cr", set(), {"Collector's Rare"}) is None
     assert catalog_faults.right_name("PLatinum Secret Rare", set(), {"Platinum Secret Rare"}) == "Platinum Secret Rare"
@@ -185,14 +240,16 @@ def test_a_short_form_needs_the_list():
     ("type", "Effect Monster", {"type": "XYZ Monster", "frameType": "xyz"}, {"kind": "monster", "types": ["Dragon", "Xyz", "Effect"]}, FIX),
     ("type", "Effect Monster", {"type": "XYZ Monster", "frameType": "xyz"}, {"kind": "monster", "types": ["Dragon", "Synchro"]}, FINE),
     ("type", "My Monster", {"type": "XYZ Monster", "frameType": "xyz"}, {"kind": "monster", "types": ["Dragon", "Xyz"]}, FINE),
-    ("name", "Old", {"name": "New name"}, {"names": {"en": "New name"}}, ASK),
+    ("name", "Old", {"name": "New name"}, {"names": {"en": "New name"}}, FIX),
     ("name", "Old", {"name": "New name"}, {"names": {"en": "Old"}}, FINE),
-    ("race", "Fiend", {"race": "Dragon"}, {"race": "Dragon"}, ASK),
+    ("race", "Fiend", {"race": "Dragon"}, {"race": "Dragon"}, FIX),
     ("desc", "Mine.", {"desc": "Theirs."}, {"desc": "Something else."}, FINE),
 ])
 def test_a_local_value_is_certain_only_with_the_mark_of_the_old_import(name, mine, theirs, said, state):
-    assert judge_field(name, mine, theirs, said, "en").state == state
-    assert judge_field(name, mine, theirs, None, "en").state == FINE  # nobody confirms it
+    assert judge_field(name, mine, theirs, said, "en", True).state == state
+    assert judge_field(name, mine, theirs, None, "en", True).state == FINE  # nobody confirms it
+    if name in ("name", "race"):
+        assert judge_field(name, mine, theirs, said, "en").state == FINE  # the owner typed it
 
 
 # the whole way -------------------------------------------------------------------
@@ -201,7 +258,7 @@ def test_a_local_value_is_certain_only_with_the_mark_of_the_old_import(name, min
 def _faulty(world):
     """One of each kind."""
     _lists(world, *_regions((50, 51, 52)), ("GAM-DE053", "DE", ["Ultra Rare"]), ("GAM-EN053", "EN", ["Ultra Rare"]), ("GAM-FR053", "FR", ["Ultra Rare"]),
-           ("GAM-DE054", "DE", ["Short Print"]), ("GAM-EN054", "EN", ["Short Print"]), ("GAM-FR054", "FR", ["Short Print"]))
+           ("GAM-DE054", "DE", ["Gold Rare"]), ("GAM-EN054", "EN", ["Gold Rare"]), ("GAM-FR054", "FR", ["Gold Rare"]))
     _overlay(world, 1, variants={"scanned": _add("GAM-G050"), "mine": _add("GAM-X999", "Common")})
     world.own(_stack("GAM-G050", "Super Rare", 2, storage_position="P1"), _stack("GAM-G050", "Super Rare", 1, storage_location=None),
               _stack("GAM-DE050", "Super Rare", 3), _stack("GAM-DE053", "New", 4), _stack("GAM-DE054", "Common", 5),
@@ -219,7 +276,7 @@ def test_what_is_certain_is_corrected_and_the_rest_is_asked(world):
     assert totals(collection) == before
     assert all((e.purchase_price, e.purchase_date, e.scanned_at) == (1.5, "2024-01-02", "2025-01-01T00:00:00Z")
                for c in collection.cards for v in c.variants for e in v.entries)
-    assert world.topics() == {"stock": [{"set_code": "GAM-DE054", "rarity": "Common"}]} and result["repair"]["questions"] == 1
+    assert world.topics() == {"rarity": [{"set_code": "GAM-DE054", "rarity": "Common"}]} and result["repair"]["questions"] == 1
     shown = _printings(world)
     assert ("GAM-G050", "Super Rare") not in shown and ("GAM-X999", "Common") in shown
     owned = {v.variant_id: (v.set_code, v.rarity) for c in collection.cards for v in c.variants}
@@ -440,11 +497,11 @@ def test_two_stacks_in_one_place_are_joined_only_if_nothing_differs(world):
 
 
 def test_one_answer_for_a_kind_of_fault(world):
-    _lists(world, *_regions((50, 51), ("Short Print",)), *_regions((52,), ("Rare", "Ultra Rare")))
+    _lists(world, *_regions((50, 51), ("Gold Rare",)), *_regions((52,), ("Rare", "Ultra Rare")))
     world.own(*[_stack(f"GAM-DE05{n}", "Common", 1) for n in (0, 1)], _stack("GAM-DE052", "New", 1))
     world.go()
-    assert {t: len(e) for t, e in world.topics().items()} == {"stock": 2, "no_rarity": 1}
-    assert run(world.repair.answer([{"topic": "stock", "decision": "keep"}])) == {"answered": 2, "corrected": 0, "skipped": [], "waiting": False}
+    assert {t: len(e) for t, e in world.topics().items()} == {"rarity": 2, "no_rarity": 1}
+    assert run(world.repair.answer([{"topic": "rarity", "decision": "keep"}])) == {"answered": 2, "corrected": 0, "skipped": [], "waiting": False}
     assert list(world.topics()) == ["no_rarity"] and ("GAM-DE050", "Common", 1) in world.owned()
     assert run(world.repair.answer([{"topic": "no_rarity", "decision": "fix"}]))["skipped"]
     assert run(world.repair.answer([{"topic": "no_rarity", "decision": "fix", "choice": 1}]))["corrected"] == 1
@@ -505,12 +562,12 @@ def test_the_api_shows_answers_and_undoes_a_repair(world, monkeypatch):
     world.go()
     status = api.get("/api/v1/updates/catalog/repair").json()
     group, last = status["groups"][0], status["last"]
-    assert (group["topic"], group["title"], group["copies"]) == ("stock", "Common or Short Print", 5) and last["copies"] == 7
-    assert group["entries"][0]["options"] == [{"set_code": "GAM-DE054", "rarity": "Short Print"}]
+    assert (group["topic"], group["title"], group["copies"]) == ("rarity", "Rarity is not on the list of this set", 5) and last["copies"] == 7
+    assert group["entries"][0]["options"] == [{"set_code": "GAM-DE054", "rarity": "Gold Rare"}]
     detail = api.get(f"/api/v1/updates/catalog/repairs/{last['id']}").json()
     assert detail["changes"][0]["kind"] == "owned" and detail["total"] == len(detail["changes"])
-    done = api.post("/api/v1/updates/catalog/repair/answers", json={"answers": [{"topic": "stock", "decision": "fix"}]}).json()
-    assert done.pop("undo_id") and done == {"answered": 1, "corrected": 1, "waiting": False, "soon": False, "skipped": []} and ("GAM-DE054", "Short Print", 5) in world.owned()
+    done = api.post("/api/v1/updates/catalog/repair/answers", json={"answers": [{"topic": "rarity", "decision": "fix"}]}).json()
+    assert done.pop("undo_id") and done == {"answered": 1, "corrected": 1, "waiting": False, "soon": False, "skipped": []} and ("GAM-DE054", "Gold Rare", 5) in world.owned()
     for repair in api.get("/api/v1/updates/catalog/repairs").json():
         assert api.post(f"/api/v1/updates/catalog/repairs/{repair['id']}/undo").json()["kept"] == []
         assert api.post(f"/api/v1/updates/catalog/repairs/{repair['id']}/undo").status_code == 409
@@ -803,7 +860,7 @@ def test_the_same_unexpected_error_in_many_cards_stops_early_and_is_explained_on
 
 
 def test_a_question_is_answered_while_another_card_cannot_be_corrected(world, monkeypatch):
-    _lists(world, *_regions((50,)), *[(code, region, ["Short Print"], "Second Mage") for code, region, _ in _regions((60,))])
+    _lists(world, *_regions((50,)), *[(code, region, ["Gold Rare"], "Second Mage") for code, region, _ in _regions((60,))])
     world.own(_stack("GAM-G050", "Super Rare", 2), _stack("GAM-DE060", "Common", 3, card=2, image=2))
     _update_only(world, monkeypatch)
     real = catalog_repair.LanguageRepair._card
@@ -814,10 +871,10 @@ def test_a_question_is_answered_while_another_card_cannot_be_corrected(world, mo
 
     monkeypatch.setattr(catalog_repair.LanguageRepair, "_card", wrong)
     run(world.repair.run(["en"]))
-    assert set(world.topics()) == {"left", "stock"}
-    done = run(world.repair.answer([{"topic": "stock", "decision": "fix", "choice": 0}]))
+    assert set(world.topics()) == {"left", "rarity"}
+    done = run(world.repair.answer([{"topic": "rarity", "decision": "fix", "choice": 0}]))
     assert (done["answered"], done["waiting"]) == (1, False) and done["corrected"] > 0
-    assert world.owned() == {("GAM-G050", "Super Rare", 2), ("GAM-DE060", "Short Print", 3)}
+    assert world.owned() == {("GAM-G050", "Super Rare", 2), ("GAM-DE060", "Gold Rare", 3)}
 
 
 def test_with_many_such_cards_the_repair_itself_is_wrong_and_nothing_is_written(world, monkeypatch):
@@ -1040,3 +1097,131 @@ def test_a_repair_that_cannot_wait_for_a_backup_changes_nothing(world, monkeypat
             run(world.repair.run(["en"]))
     assert world.files() == start and world.repair.repairs() == []
     assert run(world.repair.run(["en"]))["corrected"]
+
+
+# without questions -----------------------------------------------------------------
+
+
+def _slip(world, *codes, ygo=("Super Rare", "Secret Rare")):
+    """Codes that YGOPRODeck has in two rarities; the set lists and TCGplayer agree on the first one."""
+    world.web.cards["en"] = _changed(c1=lambda c: [_add_printing("Gamma", code, r)(c) for code in codes for r in ygo])
+    _lists(world, *[(code, "EN", ["Super Rare"]) for code in codes])
+
+
+def test_a_rarity_that_two_sources_contradict_goes_if_nothing_uses_it(world, monkeypatch):
+    codes = ("GAM-EN070", "GAM-EN071", "GAM-EN072")
+    _slip(world, *codes)
+    world.go()  # nobody contradicts it yet, so it is there
+    assert ("GAM-EN070", "Secret Rare") in _printings(world)
+    world.own(_stack("GAM-EN071", "Secret Rare", 2, language="EN"))
+    monkeypatch.setattr(catalog_repair, "WRONG_AT_MOST", 0)
+    _shop(world, *[(code, CARD, "Super Rare") for code in codes])
+    world.go()
+    assert ("GAM-EN070", "Secret Rare") in _printings(world)  # so many at once: the lists are wrong
+    monkeypatch.setattr(catalog_repair, "WRONG_AT_MOST", 1)
+    cu.write_json(world.store.path("repair"), {**world.repair.state(), "stamp": None})
+    before = world.files()
+    run(world.repair.run(["en"]))
+    shown = _printings(world)
+    assert {code: {r for c, r in shown if c == code} for code in codes} == {code: {"Super Rare"} for code in codes}
+    assert world.owned() == {("GAM-EN071", "Super Rare", 2)} and world.topics() == {}
+    last = world.repair.repairs()[0]
+    assert {c["before"][0] for c in world.repair.detail(last["id"])["changes"] if c["kind"] == "wrong"} >= {"GAM-EN070", "GAM-EN072"}
+    run(world.repair.undo(last["id"]))
+    assert {k: v for k, v in world.files().items() if "card_db" in k} == {k: v for k, v in before.items() if "card_db" in k}
+    world.go()
+    assert ("GAM-EN070", "Secret Rare") in _printings(world)  # not again after an undo
+
+
+def test_what_the_owner_typed_stays_without_a_question(world):
+    world.web.cards["en"] = _changed(c1=lambda c: [_add_printing("Gamma", code, "Prismatic Secret Rare")(c) for code in ("GAM-EN070", "GAM-EN071")])
+    _lists(world, *_regions((70, 71), ("Prismatic Secret Rare",), ("EN",)))
+    _overlay(world, 1, variants={"typed": _add("GAM-EN070", "Secret Rare"), "imported": _add("GAM-EN071", "Secret Rare")})
+    path = catalog_migration.report_path(os.path.dirname(world.service._get_db_file("en")), "en")
+    catalog_migration.write_report(path, {"items": {"variant_adds": [{"card_id": 1, "set_code": "GAM-EN071", "set_rarity": "Secret Rare"}], "field_edits": []}})
+    world.go()
+    shown = _printings(world)
+    assert ("GAM-EN070", "Secret Rare") in shown and ("GAM-EN071", "Secret Rare") not in shown and world.topics() == {}
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_a_value_of_an_old_import_gives_way_and_a_typed_one_stays(world, monkeypatch, typed):
+    async def cards(_, ids):
+        return {i: {"kind": "monster", "race": "Dragon", "names": {}} for i in ids}
+
+    monkeypatch.setattr("src.services.yugipedia_sets.cards", cards)
+    path = catalog_migration.report_path(os.path.dirname(world.service._get_db_file("en")), "en")
+    theirs = "Machine"
+    if typed:
+        with audit.batch("Edit card"):
+            audit.record("card", 1, "update", before={"race": theirs}, after={"race": "Fiend"}, metadata={"language": "en"})
+    _overlay(world, 1, fields={"race": "Fiend"})
+    catalog_migration.write_report(path, {"items": {"variant_adds": [], "field_edits": [
+        {"card_id": 1, "fields": {"race": {"local": "Fiend", "upstream": theirs}}}, {"card_id": 1, "fields": {"desc": {"local": "x", "upstream": "y"}}}]}})
+    monkeypatch.setitem(world.web.cards["en"][0], "race", "Dragon")
+    world.go()
+    assert run(world.service.load_card_database("en"))[0].race == ("Fiend" if typed else "Dragon") and world.topics() == {}
+
+
+def test_a_proposal_of_review_that_is_no_rarity_does_not_keep_it(world):
+    _lists(world, *_regions((70,), ("Rare",), ("EN",)))
+    world.web.cards["en"] = _changed(c1=lambda c: [_add_printing("Gamma", "GAM-EN070", r)(c) for r in ("Rare",)])
+    world.go()
+    base = json.loads(open(world.service._get_db_file("en"), encoding="utf-8").read())
+    vid = generate_variant_id(1, "GAM-EN070", "2", 1)
+    base[0]["card_sets"].append({"variant_id": vid, "set_name": "Gamma", "set_code": "GAM-EN070", "set_rarity": "2", "card_image_id": 1})
+    world.service._save_json_file(world.service._get_db_file("en"), base)
+    world.service._cards_cache.clear()
+    queue = world.tmp / "data" / "review_queue.json"
+    queue.write_text(json.dumps({"items": [{"id": "a", "variant_id": None, "candidates": [{"variant_id": vid, "rarity": "2"}]}]}))
+    run(world.repair.run(["en"]))
+    assert {r for c, r in _printings(world) if c == "GAM-EN070"} == {"Rare"}
+
+
+def _many(world, monkeypatch, at_least=3):
+    monkeypatch.setattr(catalog_repair, "MANY_AT_LEAST", at_least)
+    _lists(world, *_regions(range(50, 54)))
+    world.own(*[_stack(f"GAM-G05{n}", "Super Rare", 2) for n in range(4)], _stack("GAM-DE050", "super rare", 1, storage_location=None))
+
+
+def test_very_many_corrections_at_once_are_one_question(world, monkeypatch):
+    _many(world, monkeypatch)
+    before = world.owned()
+    world.go()
+    (group,) = world.repair.status()["groups"]
+    assert group["topic"] == "many" and group["copies"] == 8 and "GAM-G050 Super Rare → GAM-DE050 Super Rare" in group["entries"][0]["reason"]
+    assert {o for o in world.owned() if o[0] != "GAM-DE050"} == {o for o in before if o[0] != "GAM-DE050"}
+    done = run(world.updates.answers.about_repair([{"topic": "many", "decision": "fix"}]))
+    assert done["answered"] == 1 and {code for code, *_ in world.owned()} == {f"GAM-DE05{n}" for n in range(4)} and world.topics() == {}
+    run(world.updates.answers.undo(done["undo_id"]))
+    assert {code for code, *_ in world.owned()} >= {f"GAM-G05{n}" for n in range(4)} and list(world.topics()) == ["many"]
+    run(world.repair.answer([{"topic": "many", "decision": "keep"}]))
+    world.go()
+    assert world.topics() == {} and ("GAM-G050", "Super Rare", 2) in world.owned()
+
+
+def test_the_limit_grows_with_the_collection(world, monkeypatch):
+    monkeypatch.setattr(catalog_repair, "MANY_SHARE", 1)
+    _many(world, monkeypatch, 0)
+    world.go()
+    assert world.topics() == {} and "GAM-DE053" in {code for code, *_ in world.owned()}
+
+
+def test_repair_now_needs_no_source(world, monkeypatch):
+    monkeypatch.setattr(routes_updates.updates, "catalog_updates", world.updates)
+    app = FastAPI()
+    app.dependency_overrides[get_principal] = lambda: SimpleNamespace(scope="admin")
+    app.include_router(routes_updates.router)
+    api = TestClient(app)
+    _faulty(world)
+    world.go()
+    assert api.post("/api/v1/updates/catalog/repair").json() == {"corrected": 0, "questions": 1, "repair": None}
+    collection = world.persistence.load_collection("Main.json")
+    collection.cards[0].variants.append(CollectionVariant(**_stack("GAM-G052", "Super Rare")[1]))
+    world.persistence.save_collection(collection, "Main.json")
+    world.web.calls.clear()
+    done = api.post("/api/v1/updates/catalog/repair").json()
+    assert done["corrected"] == 1 and ("GAM-DE052", "Super Rare", 1) in world.owned() and world.web.calls == []
+    assert api.post(f"/api/v1/updates/catalog/repairs/{done['repair']}/undo").json()["kept"] == []
+    with world.repair._busy:
+        assert api.post("/api/v1/updates/catalog/repair").status_code == 409

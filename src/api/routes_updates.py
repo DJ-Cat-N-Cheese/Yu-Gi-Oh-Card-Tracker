@@ -214,7 +214,7 @@ class CatalogChange(BaseModel):
     printings: Optional[int] = Field(None, description="Of a new card")
     field: Optional[str] = None
     current: FieldValue = Field(None, description="Value before")
-    proposed: FieldValue = Field(None, description="Value after")
+    proposed: FieldValue = Field(None, description="Value after; of a printing: the picture, if it is a further artwork of a code")
 
 
 class CatalogUpdateDetail(CatalogUpdate):
@@ -295,8 +295,8 @@ LeftOutWhy = Literal["announced", "not_confirmed", "own_change", "no_rarity"]
 class LeftOut(BaseModel):
     """Something the sources have and the catalog did not take over."""
 
-    why: LeftOutWhy = Field(description="announced: not released yet. not_confirmed: a printing of a new card that the sources do not "
-                                        "agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: "
+    why: LeftOutWhy = Field(description="announced: not released yet. not_confirmed: a printing or its artwork that the "
+                                        "sources do not agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: "
                                         "the source has something else where the rarity belongs, such as a number")
     card_id: Optional[int]
     name: str
@@ -367,7 +367,7 @@ class RepairResult(BaseModel):
     at: str
     corrected: int = Field(description="Corrected entries, for the line 'Catalog cleaned: 312 entries corrected'")
     copies: int = Field(description="Owned copies that got another set code or rarity")
-    kinds: Dict[str, int] = Field(description="Entries per kind: owned, edit, spelling, junk, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected")
+    kinds: Dict[str, int] = Field(description="Entries per kind: owned, edit, spelling, junk, wrong, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected")
     undone: bool
     kept: int = Field(default=0, description="Parts that an undo left, because they are in use or were changed since. The undo can be repeated.")
 
@@ -440,6 +440,12 @@ class RepairAnswered(BaseModel):
     soon: bool = Field(description="With waiting: the correction follows as soon as the running check has ended")
     undo_id: Optional[str] = Field(description="For POST /updates/catalog/answers/{id}/undo")
     skipped: List[SkippedAnswer] = Field(description="Still open, with the reason")
+
+
+class RepairRun(BaseModel):
+    corrected: int = Field(description="Corrected entries")
+    questions: int = Field(description="Kinds of faults that only the owner can decide")
+    repair: Optional[str] = Field(None, description="For GET /updates/catalog/repairs/{id} and its undo; null: nothing was wrong")
 
 
 class RepairKept(BaseModel):
@@ -635,6 +641,12 @@ async def catalog_repair_status() -> Any:
     """What the last correction of existing entries did, and what only the owner can decide, grouped by kind of fault."""
     await _catalog(updates.catalog_updates.answers.resume)
     return await _catalog(updates.catalog_updates.repair.status)
+
+
+@router.post("/updates/catalog/repair", response_model=RepairRun, dependencies=ADMIN)
+async def repair_catalog_now() -> Any:
+    """Corrects wrong entries now, with the lists that are here. It also happens by itself after every update. Can take a minute."""
+    return await _change(updates.catalog_updates.repair_now)
 
 
 @router.post("/updates/catalog/repair/answers", response_model=RepairAnswered, dependencies=ADMIN)

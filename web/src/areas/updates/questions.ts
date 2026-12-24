@@ -176,20 +176,21 @@ function ofRepair(topic: string, entry: RepairQuestion["entries"][number]): Ques
   const now = isPrinting(current) ? current : undefined;
   const [mine, theirs] = now ? ["", ""] : [fieldText(current as CatalogQuestion["current"]), fieldText(proposed)];
   const isLong = mine.length + theirs.length > LONG;
-  const onCard = now !== undefined && options.length === 0;
+  const isMany = topic === "many";
+  const onCard = now !== undefined && options.length === 0 && !isMany;
   return {
     id,
-    card: entry.card_id,
+    ...(!isMany && { card: entry.card_id }),
     name: entry.name,
     detail: now ? [now.set_code, now.rarity].filter(Boolean).join(" · ") : isLong ? fieldName(field) : `${fieldName(field)}: ${mine} → ${theirs}`,
     ...(isLong && { texts: { mine, theirs } }),
-    ...(now && { now }),
+    ...(now && !isMany && { now }),
     stays: now ? unchanged(now, topic === "left" ? [entry.wanted ?? undefined] : options) : "",
     outcomes: now ? printingOutcomes(topic, now, entry) : [{ changes: [valueChange(field, current as Value, proposed)] }],
     ...(entry.copies > 0 && { owned: ownedText(topic, entry.copies) }),
     reason: entry.reason,
     images: [],
-    yes: now
+    yes: isMany ? [{ label: "Correct all", send: answer("fix") }] : now
       ? options.map((option, at) => ({ label: [option.set_code !== now.set_code && option.set_code, option.rarity !== now.rarity && option.rarity].filter(Boolean).join(" ") || "Correct", send: answer("fix", at) }))
       : [{ label: "Use new", send: answer("fix") }],
     no: { label: topic === "left" ? "Leave as it is" : "Keep mine", send: answer("keep") },
@@ -203,6 +204,7 @@ function unchanged(now: PrintingNow, options: readonly (PrintingNow | undefined)
 }
 
 function printingOutcomes(topic: string, now: PrintingNow, { options, wanted }: RepairQuestion["entries"][number]): Outcome[] {
+  if (topic === "many") return [];
   if (topic === "left") {
     if (wanted) return [{ title: "Would be corrected like this", changes: printingChanges(now, wanted) }];
     const all = [now.set_code, now.rarity].filter(Boolean).join(", ");

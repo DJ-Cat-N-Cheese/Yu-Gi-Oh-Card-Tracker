@@ -18,11 +18,12 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { useArrived } from "../../ui/useArrived";
-import { catalogQuery, LOOK_FOR_PICTURES, picturesQuery } from "./data";
+import { catalogQuery, LOOK_FOR_PICTURES, picturesQuery, repairQuery } from "./data";
 import { missingPictures, sourceLines } from "./pictures";
 import { PriceFiles } from "./PriceFiles";
 import { importsQuery, linkedPagesQuery, PAGES } from "./priceImports";
 import { SetPictures } from "./SetPictures";
+import { whenShort } from "./words";
 
 const LANGUAGES = new Intl.DisplayNames("en", { type: "language" });
 
@@ -41,6 +42,7 @@ export function ByHand() {
       <PriceFiles />
       <Pictures />
       <SetPictures />
+      <Repair />
       <DownloadAgain languages={languages} />
       <DoubledCards languages={languages} />
     </div>
@@ -77,6 +79,27 @@ function Pictures() {
           ))}
         </>
       )}
+    </section>
+  );
+}
+
+/** Also happens by itself after every update. What it did stands under "What changed". */
+function Repair() {
+  const { data } = useQuery(repairQuery);
+  const repair = useChange({
+    send: (_: object, once) => take(api.POST("/api/v1/updates/catalog/repair", { headers: once })),
+    refreshes: ["updates", "app", "collections", "decks"],
+    onSaved: (output) => say(output?.corrected ? `${counted(output.corrected, "entry")} corrected` : "Nothing to correct"),
+  });
+  const last = data?.last;
+  return (
+    <section aria-labelledby="by-hand-repair">
+      <h3 id="by-hand-repair">Wrong rarities and codes</h3>
+      <NotSavedNote change={repair} />
+      <div className="updates-by-hand-line">
+        <Button small busy={repair.busy} onClick={() => repair.run({})}><Icon name="check" />Repair now</Button>
+        <span className="small" role="status">{repair.busy ? "Repairing. This can take a minute." : last && !last.undone && `${counted(last.corrected, "entry")} corrected, ${whenShort(last.at)}`}</span>
+      </div>
     </section>
   );
 }

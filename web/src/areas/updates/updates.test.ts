@@ -37,7 +37,7 @@ test("what was not taken over stands there with its reason", () => {
     { why: "no_rarity", name: "D", card_id: 4, set_code: "D-EN1", rarity: "2" },
   ] as LeftOut[]).map((one) => `${leftOutWhat(one)} | ${leftOutWhy(one)}`);
   expect(lines).toEqual([
-    "A-EN1 · Rare | Comes out on 1 February 2027", "B-EN1 · Rare | New card, not confirmed: release date unknown",
+    "A-EN1 · Rare | Comes out on 1 February 2027", "B-EN1 · Rare | Not confirmed: release date unknown",
     "ATK: 1200, the source has 1300 | Your change stays", "D-EN1 · “2” | YGOPRODeck has no real rarity yet",
   ]);
 });
@@ -48,6 +48,13 @@ test("a card that could not be corrected is put right on its own page, or left a
   expect(group).toMatchObject({ none: { label: "Leave all as they are" } });
   expect(group!.all).toBeUndefined();
   expect(doneText("Leave as it is", 1, "Golem")).toBe("Left as it is: Golem");
+});
+
+test("very many corrections are one question, with one answer for all of them", () => {
+  const [group] = groupQuestions([], [{ topic: "many", title: "Very many corrections at once", copies: 300, entries: [entry("m", { card_id: 0, name: "120 printings", copies: 300, current: { set_code: "", rarity: "" }, reason: "for example A-G1 Rare → A-DE1 Rare" })] } as RepairQuestion]);
+  const question = group!.questions[0]!;
+  expect([question.name, question.card, question.reason || group!.reason]).toEqual(["120 printings", undefined, "for example A-G1 Rare → A-DE1 Rare"]);
+  expect(question.yes).toEqual([{ label: "Correct all", send: { about: "repair", answers: [{ topic: "many", decision: "fix", ids: ["m"] }] } }]);
 });
 
 test("chosen artworks go with the answer, long texts are for reading side by side", () => {
@@ -122,6 +129,7 @@ test("a message says what was done", () => {
 
 test("a correction says what stood there before", () => {
   expect(linesOfRepair([{ kind: "value", card_id: 1, name: null, before: { atk: 1 }, after: { atk: 2 }, copies: 0 }])[0]).toMatchObject({ name: "Card 1", before: "ATK: 1", after: "ATK: 2" });
+  expect(linesOfRepair([{ kind: "wrong", card_id: 1, name: "Owl", before: ["A-EN1", "Rare"], after: null, copies: 0 }])[0]).toMatchObject({ before: "A-EN1 Rare", after: "removed" });
 });
 
 test("a ban list says what it changed, and whether its day is the one from which it counts", () => {

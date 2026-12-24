@@ -139,10 +139,10 @@ def undo(shop):
                                       ("bought", "answered"), ("partly sold", "answered")])
 def test_purchases_sales_and_openings_follow_a_corrected_printing(shop, how, why):
     if why == "answered":
-        _lists(shop, *_regions((60, 61), ("Short Print",)))
+        _lists(shop, *_regions((60, 61), ("Gold Rare",)))
         shop.own(_stack("GAM-DE060", "Common", 3, vid=OLD))
         shop.go()
-        wrong, real = ("GAM-DE060", "Common"), ("GAM-DE060", "Short Print")
+        wrong, real = ("GAM-DE060", "Common"), ("GAM-DE060", "Gold Rare")
     else:
         wrong, real = WRONG, REAL
     which = {"code": wrong[0], "rarity": wrong[1]}
@@ -549,10 +549,10 @@ def test_scanned_cards_that_wait_follow_a_corrected_printing(shop, monkeypatch, 
     """Also an open session, whose next save would otherwise bring the old names back."""
     wrong, real = WRONG, REAL
     if why == "answered":
-        _lists(shop, *_regions((60, 61), ("Short Print",)))
+        _lists(shop, *_regions((60, 61), ("Gold Rare",)))
         shop.own(_stack("GAM-DE060", "Common", 3, vid=OLD))
         shop.go()
-        wrong, real = ("GAM-DE060", "Common"), ("GAM-DE060", "Short Print")
+        wrong, real = ("GAM-DE060", "Common"), ("GAM-DE060", "Gold Rare")
     right = generate_variant_id(1, *real, 1)
     scanner = Scanner(shop.data)
     monkeypatch.setattr(persistence, "locks_before_moving", [lambda: scanner.session.lock])  # as scanning.py does
