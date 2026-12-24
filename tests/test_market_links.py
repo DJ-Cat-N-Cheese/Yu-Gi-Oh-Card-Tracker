@@ -134,22 +134,59 @@ PAGE = "https://www.cardmarket.com/en/YuGiOh/Products/Singles/Invented-Set/Test-
 
 
 def test_a_stated_version_proves_nothing_about_rarities_its_card_does_not_have():  # ML1-02
-    rarities = {n: ("Ultra Rare", "Secret Rare") if n == 0 else ("Ultra Rare", "Collector's Rare") if n % 2 else ("Rare", "Ultra Rare") for n in range(12)}
-    catalog = [card(n, f"Test Card {chr(65 + n)}", *(("Invented Set", f"INV-EN{n:03}", r) for r in own)) for n, own in rarities.items()]
-    products = [{"idProduct": 700_000 + 10 * n + i, "idExpansion": 5, "name": f"Test Card {chr(65 + n)}"} for n in range(12) for i in range(2)]
-    links = links_of(ml.sets_of(catalog), products, {}, {}, versions=ml.typed_versions([PAGE.format("A", 1, "Ultra-Rare")]))
-    assert {p[0] for p, link in links.items() if link.confirmed} == {0}
+    own = {n: ("Ultra Rare", "Secret Rare") if n < 2 else ("Ultra Rare", "Collector's Rare") if n % 2 else ("Rare", "Ultra Rare") for n in range(12)}
+    own.update({n: ("Common", "Ghost Rare") for n in range(12, 20)})  # these show that the numbers of the set follow an order
+    catalog = [card(n, f"Test Card {chr(65 + n)}", *(("Invented Set", f"INV-EN{n:03}", r) for r in rarities)) for n, rarities in own.items()]
+    products = [{"idProduct": 700_000 + 10 * n + i, "idExpansion": 5, "name": f"Test Card {chr(65 + n)}"} for n in own for i in range(2)]
+    europe = {700_000 + 10 * n + i: (1.0, 30.0)[i] for n in range(12, 20) for i in range(2)}
+    us = {(n, f"INV-EN{n:03}", r): (1.0, 30.0)[i] for n in range(12, 20) for i, r in enumerate(own[n])}
+    typed = ml.typed_versions([PAGE.format(name, 1, "Ultra-Rare") for name in "AB"])
+    links = links_of(ml.sets_of(catalog), products, europe, us, versions=typed)
+    assert {p[0] for p, link in links.items() if link.confirmed} == {0, 1, *range(12, 20)}
 
 
 def test_a_stated_version_in_the_middle_needs_one_side_to_be_known():  # ML1-02
-    sets, products, europe, us = in_blocks()
-    middle = ml.typed_versions([PAGE.format("C", 2, "Ultra-Rare")])
-    links = links_of(sets, products, {}, {}, versions=middle)
+    middle = ml.typed_versions([PAGE.format(name, 2, "Ultra-Rare") for name in "CE"])
+    names = [*ORDER, "Ghost Rare"]
+    links = links_of(*in_blocks(names, prices=dict(zip(names, (2.0, 2.0, 2.0, 30.0)))), versions=middle)
     assert links[2, "INV-EN002", "Ultra Rare"] == ml.Link((700_102,), ml.ORDERED)  # its own printing
-    assert not any(link.confirmed for p, link in links.items() if p[0] != 2)
-    sets, products, europe, us = in_blocks(prices=TIED)  # here the Secret Rare is known to come after it
-    middle |= ml.typed_versions([PAGE.format("E", 2, "Ultra-Rare")])
-    assert all(link.confirmed for link in links_of(sets, products, europe, us, versions=middle).values())
+    assert not any(links[n, f"INV-EN{n:03}", r].confirmed for n in range(12) for r in ORDER if n not in (2, 4))
+    # Here the Secret Rare is known to come after it.
+    assert all(link.confirmed for link in links_of(*in_blocks(prices=TIED), versions=middle).values())
+
+
+def without_order():
+    """A set whose product numbers follow no order: cards 0 to 7 have two rarities, all with the dearer one second; of cards
+    8 to 14, that have two others, three have the dearer one first."""
+    own = {n: ("Super Rare", "Collector's Rare") if n < 8 else ("Ultra Rare", "Collector's Rare") for n in range(15)}
+    catalog = [card(n, f"Test Card {chr(65 + n)}", *(("Invented Set", f"INV-EN{n:03}", r) for r in rarities)) for n, rarities in own.items()]
+    products = [{"idProduct": 700_000 + 10 * n + i, "idExpansion": 5, "name": f"Test Card {chr(65 + n)}"} for n in own for i in range(2)]
+    us = {(n, f"INV-EN{n:03}", r): (1.0, 30.0)[i] for n, rarities in own.items() for i, r in enumerate(rarities)}
+    europe = {700_000 + 10 * n + i: (1.0, 30.0)[i != (n > 11)] for n in own for i in range(2)}
+    return ml.sets_of(catalog), products, europe, us
+
+
+def test_a_product_number_proves_nothing_where_the_set_has_no_order():
+    sets, products, europe, us = without_order()
+    of = lambda n, rarity: (n, f"INV-EN{n:03}", rarity)  # noqa: E731
+    links = links_of(sets, products, europe, us)
+    assert all(link.confirmed for link in links.values())  # by the clear prices of each card
+    assert links[of(8, "Ultra Rare")].products == (700_080,) and links[of(12, "Ultra Rare")].products == (700_121,)
+    europe[700_010] = europe[700_011] = us[of(1, "Super Rare")] = us[of(1, "Collector's Rare")] = 5.0  # card 1: both cost the same
+    for more in ({}, {"versions": ml.typed_versions([PAGE.format("B", 1, "Super-Rare")])},
+                 {"recorded": {of(n, "Super Rare"): 700_000 + 10 * n for n in (2, 3)}}):
+        links = links_of(sets, products, europe, us, **more)
+        assert links[of(1, "Super Rare")] == ml.Link((700_010, 700_011), ml.OPEN)
+        assert links[of(1, "Super Rare")].settles == (0, 0)
+    # And its place is not the V number of an address.
+    box = [{"idExpansion": 5, "name": "Invented Set Booster Box"}]
+    assert ml.page_paths(sets, products, box, ml.match_expansions(products, [], sets), links) == {}
+
+
+def test_the_likeliest_version_comes_first_only_if_the_prices_of_the_set_lean_to_it():
+    leaning = {"Super Rare": 2.0, "Ultra Rare": 2.4, "Secret Rare": 30.0}
+    for cards, found in ((12, ml.Link((700_105, 700_005), ml.OPEN, True)), (6, ml.Link((700_005, 700_105), ml.OPEN))):
+        assert links_of(*in_blocks(cards=cards, prices=leaning))[5, "INV-EN005", "Ultra Rare"] == found
 
 
 def test_very_clear_prices_of_a_card_are_an_order_of_their_own():  # ML1-03

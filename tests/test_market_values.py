@@ -167,23 +167,35 @@ def test_a_stated_link_wins_is_audited_and_can_be_taken_back(world):
     assert [a[2] for a, _ in entries] == ["create", "delete"] and entries[1][1]["before"]["cardmarket"] == 3003
 
 
-def test_versions_that_a_person_kept_on_two_cards_show_the_order_of_the_whole_set(world):
+def test_the_window_gets_what_is_known_of_the_whole_set(world, monkeypatch):
+    real, ask = market_values.market_links.cardmarket_links, lambda n: world.api.get("/api/v1/prices/links", params={"item": f"card:{n}/secret{n}"}).json()
+    stated = []
+
+    def links(*args):
+        stated.append(args[5])
+        found = real(*args)
+        found[3, "MIX-EN003", "Secret Rare"] = market_values.Link((3003, 2003), "unconfirmed", True, (6, 0), False)
+        found[4, "MIX-EN004", "Secret Rare"] = market_values.Link((2004, 3004), "unconfirmed", False, (0, 0), True)
+        return found
+
+    monkeypatch.setattr(market_values.market_links, "cardmarket_links", links)
     run(world)
-    others = [CardRef(n, f"MIX-EN{n:03}", "Secret Rare") for n in range(1, CARDS + 1) if n not in (3, 6)]
-    settles = lambda item: [c["settles"] for c in world.api.get("/api/v1/prices/links", params={"item": item}).json()["candidates"]]  # noqa: E731
-    assert settles("card:6/secret6") == [0, 0]  # one card alone says nothing about the others
-    for card, source, method in ((3, "manual", "unconfirmed"), (6, "agent:tester", "unconfirmed"), (6, "manual", "price order")):
+    one, other = ask(3), ask(4)
+    assert [(c["cardmarket_product"], c["settles"]) for c in one["candidates"]] == [(3003, 6), (2003, 0)] and (one["likeliest"], one["disputed"]) == (True, False)
+    assert [c["settles"] for c in other["candidates"]] == [0, 0] and (other["likeliest"], other["disputed"]) == (False, True)
+    # What a person keeps is evidence for the set, what an assistant keeps is not. The contradiction stays visible.
+    for card, source in ((4, "manual"), (5, "agent:tester")):
         world.api.put("/api/v1/prices/links", json={"item": f"card:{card}/secret{card}", "cardmarket_product": 3000 + card, "source": source})
-        run(world)
-        assert {world.book.products(ref).link.method for ref in others} == {method}
-        if card == 3:
-            assert settles("card:6/secret6") == [0, CARDS - 2]
-    assert [v.price.value for v in world.book.values(others)] == [50.0] * (CARDS - 2)
-    # Another card the other way round: said for both, and nothing is proven any more.
-    world.api.put("/api/v1/prices/links", json={"item": "card:4/secret4", "cardmarket_product": 2004, "source": "manual"})
     run(world)
-    shown = [world.api.get("/api/v1/prices/links", params={"item": i}).json() for i in ("card:4/secret4", "card:5/secret5")]
-    assert [(one["disputed"], one["method"]) for one in shown] == [(True, "recorded"), (True, "unconfirmed")]
+    assert stated[-1] == {(4, "MIX-EN004", "Secret Rare"): 3004}
+    assert (ask(4)["method"], ask(4)["disputed"]) == ("recorded", True)
+
+
+def test_kept_versions_do_not_spread_where_no_price_shows_an_order(world):
+    for card in (3, 4):
+        world.api.put("/api/v1/prices/links", json={"item": f"card:{card}/secret{card}", "cardmarket_product": 3000 + card, "source": "manual"})
+    run(world)
+    assert {world.book.products(CardRef(n, f"MIX-EN{n:03}", "Secret Rare")).link.method for n in (1, 2, 5, 6, 7, 8)} == {"unconfirmed"}
 
 
 def test_links_of_the_version_before_are_read(world):
