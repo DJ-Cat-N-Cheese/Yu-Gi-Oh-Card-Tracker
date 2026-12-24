@@ -84,6 +84,38 @@ def test_cards_go_into_the_packs_by_themselves(box):
     assert copies(box) == 5 and "s6" not in packs(box, opening) and "s6" not in states(box)
 
 
+@pytest.mark.parametrize("pictures", ["stored", "due", "stored meanwhile"])
+def test_delete_all_leaves_the_collection_alone_and_undo_brings_the_saved_lines_back(box, pictures):
+    def store():
+        with box.session.change(by_person=False) as draft:
+            item = draft.state.items["a"]
+            draft.drop("a") if item.leaving else draft.change(item, pictures_due=False)
+
+    def shown():
+        return {i.id: i.state for i in box.session.state.items.values() if i.state != "removed" and not i.leaving}
+
+    opening = box.running_box()
+    box.desk.scan(tde("a"))
+    box.desk.scan(shows(seen("other")))
+    if pictures == "stored":
+        store()
+    count, undo_id = box.session.delete_all()
+    assert count == 2 and shown() == {}
+    box.desk.work()
+    assert copies(box) == 1 and packs(box, opening) == {"a": 1}
+    if pictures == "stored meanwhile":
+        store()
+    box.session.undo(undo_id)
+    box.desk.work()
+    assert shown() == {"a": "saved", "other": "ready"} and box.session.item("a").filed
+    assert copies(box) == 1 and packs(box, opening) == {"a": 1}
+    # If the saving is undone in between, the card is out of the list for good, as without the deletion.
+    _, undo_id = box.session.delete_all()
+    box.operations.undo(next(e.operation_id for e in box.session.state.undo if e.operation_id))
+    box.session.undo(undo_id)
+    assert copies(box) == 0 and shown() == {"other": "ready"}
+
+
 def test_a_card_from_elsewhere_stays_in_the_list_and_is_saved_with_the_others(box):
     opening = box.running_box()
     box.desk.scan(shows(seen("other")))

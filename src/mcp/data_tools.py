@@ -105,8 +105,8 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         base: Annotated[str, Field(description="`base` of the draft the user saw")],
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """The order is recorded already, and this document knows more (`order.new_dates`): its number, the days it was paid, sent, arrived, tracking code.
-        Adds only that: no cards, no costs."""
+        """Adds what this document knows more about an order recorded already (`order.new_dates`): number, days paid, sent, arrived,
+        tracking code. No cards, no costs."""
         r = await call("POST", f"/imports/{seg(import_id)}/dates", json={"revision": revision, "base": base}, request_id=request_id)
         return changed(r, "Added dates to an order that was there", dates=r.data["dates"], entry_id=r.data["entry_id"])
 
@@ -138,8 +138,8 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
 
     @tool(read_only=True, foreign=True, needs=("GET", "/money/sellers", "sellers"))
     async def purchases_sellers(limit: LIMIT = 50, offset: OFFSET = 0) -> Dict[str, Any]:
-        """Whom the user ordered from, the last order first: orders, copies, spent, usual days until sent and in transit, copies that did not come.
-        null: not known. `alike`: ids of names that may be the same seller; the user decides that in OpenYuGi."""
+        """Sellers, the last order first: orders, copies, spent, usual days until sent and in transit, copies that did not come.
+        null: not known. `alike`: ids that may be the same seller; the user decides that in the app."""
         data = (await call("GET", "/money/sellers")).data
         return {**page(data["sellers"], "sellers", limit, offset), "alike": data["alike"], "orders_without_seller": data["orders_without_seller"]}
 
@@ -250,7 +250,7 @@ def add_ledger_tools(tool: Callable[..., Any], call: Call, api: OpenYuGiApi) -> 
 
     @tool(read_only=True, needs=("GET", "/operations/pending", LEDGER))
     async def ledger_check() -> Dict[str, Any]:
-        """Whether purchases and sales can be read completely and add up, and operations that wait for the user's decision."""
+        """Whether purchases and sales are readable and add up, and operations that wait for the user's decision."""
         state = (await call("GET", "/ledger/status")).data
         out = {"status": {k: v for k, v in state.items() if k != "missing"}, "waiting": (await call("GET", "/operations/pending")).data["operations"]}
         if state["state"] in ("ok", "missing_entries"):
@@ -277,7 +277,7 @@ def add_ledger_tools(tool: Callable[..., Any], call: Call, api: OpenYuGiApi) -> 
         token: Annotated[Optional[str], Field(description="Of the preview the user agreed to. Without it nothing is saved")] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Share one amount over all copies whose cost is not known, by today's value. First call: a preview with a `token`."""
+        """Share one amount over all copies of unknown cost, by today's value. First call: a preview with a `token`."""
         body = {"amount": amount, "date": date, "preview": token is None, **given(collections=collections, token=token)}
         r = await call("POST", "/ledger/opening-amount", json=body, request_id=request_id)
         if token is None:
@@ -292,8 +292,8 @@ def add_ledger_tools(tool: Callable[..., Any], call: Call, api: OpenYuGiApi) -> 
             "storages: one to turn into sealed stock, see info_describe_route('POST', '/sealed/old-storages/convert')"))] = None,
         limit: LIMIT = 30, offset: OFFSET = 0, request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """What an older OpenYuGi kept elsewhere: orders that are not among the purchases yet, and sealed products kept as
-        storages. Lists them; with token or convert it takes them over."""
+        """Orders of an older OpenYuGi that are not among the purchases yet, and sealed products kept as storages: lists them;
+        with token or convert takes them over."""
         if what == "storages":
             if convert is None:
                 return (await call("GET", "/sealed/old-storages")).data
@@ -427,7 +427,7 @@ def add_keeping_tools(tool: Callable[..., Any], call: Call) -> None:
         restore: Annotated[Optional[str], Field(description="`name` of the one to save; without it: the list")] = None,
         answers: Annotated[Optional[Dict[str, Any]], Field(description="The user's answers after a refusal: maybe_saved, overwrite")] = None,
     ) -> Dict[str, Any]:
-        """Edits of a collection that could not be saved (full disk, crash): list them, or save one. The user decides."""
+        """Edits of a collection that could not be saved: list them, or save one. The user decides."""
         if restore is None:
             return (await call("GET", "/recovery")).data
         r = await call("POST", f"/recovery/{seg(restore)}/restore", json=answers or {})
@@ -573,7 +573,7 @@ def add_catalog_tools(tool: Callable[..., Any], call: Call) -> None:
         run_id: Annotated[Optional[str], Field(description="Show the changes of this one")] = None,
         limit: LIMIT = 30, offset: OFFSET = 0, language: LANGUAGE = "en",
     ) -> Dict[str, Any]:
-        """What automatic updates and repairs of the card database changed, newest first; or cards listed twice (duplicates)."""
+        """What updates and repairs of the card database changed, newest first; or cards listed twice (duplicates)."""
         if what == "duplicates":
             return (await call("GET", "/db/duplicates", params={"language": language})).data
         path = "/updates/catalog/runs" if what == "updates" else "/updates/catalog/repairs"
@@ -615,7 +615,7 @@ def add_catalog_tools(tool: Callable[..., Any], call: Call) -> None:
 
     @tool(read_only=True, needs=("GET", "/updates", UPDATES))
     async def updates_status() -> Dict[str, Any]:
-        """Automatic updates: switched on or not, sources, open questions, and what runs right now."""
+        """Automatic updates: on or off, sources, open questions, and what runs now."""
         state = (await call("GET", "/updates")).data
         return {**state, "catalog_state": (await call("GET", "/updates/catalog")).data, "running_jobs": (await call("GET", "/jobs")).data["jobs"]}
 
@@ -636,7 +636,7 @@ def add_catalog_tools(tool: Callable[..., Any], call: Call) -> None:
         card_id: int, set_code: str, rarity: str, since: DAY = None, until: DAY = None,
         points: Annotated[int, Field(ge=2, le=400, description="Most points per line; peaks are kept")] = 60,
     ) -> Dict[str, Any]:
-        """The price of one printing over time and what was paid for it. Say when its confidence is low."""
+        """The price of one printing over time and what was paid. Say when its confidence is low."""
         params = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "from": since, "to": until, "max_points": points}
         return (await call("GET", "/prices/chart", params=params)).data
 

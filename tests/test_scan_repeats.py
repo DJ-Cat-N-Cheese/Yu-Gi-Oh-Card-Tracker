@@ -185,3 +185,18 @@ def test_cards_that_were_taken_off_to_be_laid_down_anew_are_no_earlier_copy(tabl
     for at, card in enumerate((MILL, LANTERN_CARD, HERON)):
         table.lay(40. + 10. * at, f"b.{at}", card, covered=.9, began="laid")
     assert table.lines() == [(card[1], "ready", False) for card in (MILL, LANTERN_CARD, HERON)]
+
+
+def test_after_delete_all_and_a_restart_nothing_is_asked_about_the_saved_cards(table):
+    table.lay(0., "a.1", LANTERN_CARD)
+    table.lay(10., "a.2", HERON, covered=.9, began="laid")
+    table.lines()
+    with table.session.change(by_person=False) as draft:
+        for item in list(draft.state.items.values()):
+            draft.change(item, state="saved")
+    table.session.delete_all()
+    table.lines()
+    table.restart()
+    for at, card in enumerate((HERON, LANTERN_CARD)):
+        table.lay(40. + 10. * at, f"b.{at}", card, covered=.9, began="laid")
+    assert table.lines() == [(card[1], "ready", False) for card in (HERON, LANTERN_CARD)]

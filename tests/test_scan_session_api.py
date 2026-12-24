@@ -250,6 +250,22 @@ def test_correcting_and_removing(app):
     assert app.client.request("DELETE", f"{API}/scan/session").json()["removed"] == 3
 
 
+def test_delete_all_takes_the_questions_too(app):
+    for name, asks in (("a", {}), ("b", {"reason": "rarity"}), ("c", {"card_id": 2})):
+        app.scanner.scan(shows(seen(name, **asks)))
+    app.scanner.send()  # waits to be read
+    app.client.post(f"{API}/scan/session/commit", json={"items": now(app, "a"), "collection": "main.json"})
+    held = app.collections.load_collection("main.json").model_dump()
+    gone = app.client.request("DELETE", f"{API}/scan/session?everything=true").json()
+    assert (gone["removed"], gone["in_review"]) == (2, 0)
+    assert app.client.get(f"{API}/scan/items").json()["total"] == app.client.get(f"{API}/scan/session").json()["counts"]["waiting_pictures"] == 0
+    assert app.collections.load_collection("main.json").model_dump() == held
+    app.client.post(f"{API}/scan/session/undo", json={"id": gone["undo_id"]})
+    assert {item["id"] for item in app.client.get(f"{API}/scan/items").json()["items"]} == {"b", "c"}
+    assert app.client.get(f"{API}/review/items/b").json()["asks"]["field"] == "rarity"
+    assert app.client.get(f"{API}/review/items/b/frame").status_code == 200
+
+
 def test_review_steps(app):
     for name in "abc":
         app.scanner.scan(shows(seen(name, reason="rarity", rarity=value(None))))

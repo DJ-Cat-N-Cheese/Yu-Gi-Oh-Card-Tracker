@@ -112,6 +112,7 @@ def test_tools_are_grouped_described_and_flag_destructive_ones():
         "ledger_correct", "ledger_remove", "purchases_change", "opening_take_out_card", "opening_cancel", "undo_apply",
         "import_save", "import_discard", "ledger_decide", "sealed_change", "sealed_remove", "collection_change", "storage_change",
         "storage_delete", "deck_change", "deck_delete", "deck_folders", "catalog_answer", "catalog_undo", "catalog_merge_duplicates", "prices_link",
+        "scan_session",
     }
     assert {name for name, t in tools.items() if t.annotations.destructive_hint} == can_delete_or_overwrite
     for name in can_delete_or_overwrite:
@@ -488,6 +489,56 @@ def test_price_purchase_scan_and_backup_tools(fake, tmp_path):
     assert _data(run(_call(api, "prices_query", {"card_id": 1})))  # R1-07: an integer id works too
     assert _sent(seen, "GET", "/api/v1/prices/latest")[1] == {"card_id": "1"}
     assert "not valid base64" in _error(run(_call(api, "scan_photo", {"image_base64": "***"})))
+
+
+@pytest.fixture
+def scan_list(app_env, tmp_path, monkeypatch):
+    from src.services import scanning
+    from tests.scan_helpers import Scanner
+
+    scanner = Scanner(tmp_path / "scans")
+    monkeypatch.setattr(scanning, "scan_session", scanner.session)
+    return scanner
+
+
+def test_an_assistant_reads_and_empties_the_scan_list(app_env, scan_list):
+    from tests.scan_helpers import seen, shows
+
+    api, session = app_env.api("write"), scan_list.session
+
+    async def story():
+        async with Client(build_server(api, output_dir="")) as client:
+            async def use(**args):
+                return await client.call_tool("scan_session", args)
+
+            def names():
+                return sorted(i.id for i in session.state.items.values() if i.state != "removed")
+
+            for name, asks in (("a", {}), ("b", {"reason": "rarity"}), ("c", {"card_id": 2})):
+                scan_list.scan(shows(seen(name, **asks)))
+            first = _data(await use(action="list", limit=2))
+            assert (first["total"], first["next_offset"], len(first["cards"])) == (3, 2, 2)
+            cards = first["cards"] + _data(await use(action="list", offset=2))["cards"]
+            assert {c["id"]: (c["state"], c.get("question")) for c in cards} == {"a": ("ready", None), "b": ("needs_review", "rarity"), "c": ("ready", None)}
+            assert "remove needs items" in _error(await use(action="remove")) and names() == ["a", "b", "c"]
+            assert "undo needs" in _error(await use(action="undo"))
+            _error(await use(action="remove", items=[{"id": "a", "revision": 0}]))  # changed since it was read
+
+            gone = _data(await use(action="remove", items=[c for c in cards if c["id"] == "a"]))
+            assert names() == ["b", "c"] and gone["undo_id"] in gone["undo"] and "undo_apply" not in gone["undo"]
+            scan_list.send()  # a picture that nobody has read yet
+            everything = _data(await use(action="delete_all"))
+            assert names() == [] and not session.state.captures and everything["questions_left"] == 0 and "Took 2 cards" in everything["changed"]
+            assert _data(await use(action="undo", undo_id=everything["undo_id"]))["ok"]
+            assert names() == ["b", "c"] and len(session.state.captures) == 1
+
+    run(story())
+
+
+def test_a_reading_key_can_only_list_the_scan_list(app_env, scan_list):
+    api = app_env.api("read")
+    listed, refused = run(_calls(api, ("scan_session", {"action": "list"}), ("scan_session", {"action": "delete_all"})))
+    assert _data(listed) == {"total": 0, "cards": []} and "write" in _error(refused)
 
 
 def test_prices_value_reads_only(fake):

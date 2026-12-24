@@ -22887,7 +22887,7 @@
           "scan"
         ],
         "summary": "Clear Session",
-        "description": "Empty the list. Open questions and unread pictures stay. Can be undone.",
+        "description": "Empty the list. Open questions and unread pictures stay, unless `everything`. Saved cards stay in the collection. Can be undone.",
         "operationId": "clear_session_api_v1_scan_session_delete",
         "security": [
           {
@@ -22895,6 +22895,18 @@
           }
         ],
         "parameters": [
+          {
+            "name": "everything",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Open questions, cards still being read and waiting pictures too",
+              "default": false,
+              "title": "Everything"
+            },
+            "description": "Open questions, cards still being read and waiting pictures too"
+          },
           {
             "name": "x-device-id",
             "in": "header",
@@ -68005,12 +68017,12 @@
           "removed": {
             "type": "integer",
             "title": "Removed",
-            "description": "Unsaved cards taken off the list"
+            "description": "Unsaved cards taken off the list; with `everything` all of its cards"
           },
           "in_review": {
             "type": "integer",
             "title": "In Review",
-            "description": "Open questions; they stay"
+            "description": "Open questions that are left"
           },
           "undo_id": {
             "anyOf": [

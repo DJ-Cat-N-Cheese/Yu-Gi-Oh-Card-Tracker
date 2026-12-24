@@ -4561,7 +4561,7 @@ export interface paths {
         post?: never;
         /**
          * Clear Session
-         * @description Empty the list. Open questions and unread pictures stay. Can be undone.
+         * @description Empty the list. Open questions and unread pictures stay, unless `everything`. Saved cards stay in the collection. Can be undone.
          */
         delete: operations["clear_session_api_v1_scan_session_delete"];
         options?: never;
@@ -20102,12 +20102,12 @@ export interface components {
         ScanCleared: {
             /**
              * Removed
-             * @description Unsaved cards taken off the list
+             * @description Unsaved cards taken off the list; with `everything` all of its cards
              */
             removed: number;
             /**
              * In Review
-             * @description Open questions; they stay
+             * @description Open questions that are left
              */
             in_review: number;
             /**
@@ -35750,7 +35750,10 @@ export interface operations {
     };
     clear_session_api_v1_scan_session_delete: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Open questions, cards still being read and waiting pictures too */
+                everything?: boolean;
+            };
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
