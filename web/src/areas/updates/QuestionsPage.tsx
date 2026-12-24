@@ -9,6 +9,8 @@ import { useUndoEntry } from "../../data/lastUndo";
 import { overviewQuery } from "../../data/rowPicture";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
+import { counted } from "../../ui/Figures";
+import { Fold } from "../../ui/Fold";
 import { Icon } from "../../ui/Icon";
 import { LargePicture } from "../../ui/LargePicture";
 import { LoadingRows } from "../../ui/Loading";
@@ -67,19 +69,39 @@ export function Component() {
 function GroupOf({ group, onAnswer }: { group: Group; onAnswer: OnAnswer }) {
   const [count, setCount] = useState(FIRST);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
-  const { id, title, reason, summary, questions } = group;
-  const picked = new Set(questions.map((question) => question.id).filter((one) => ticked.has(one))); // answered ones are gone
+  const { id, title, reason, summary, questions, suggested } = group;
+  // With a suggestion everything is ticked, and `ticked` has what was taken out.
+  const picked = new Set(questions.map((question) => question.id).filter((one) => ticked.has(one) !== suggested)); // answered ones are gone
+  const marked = suggested ? ticked : picked;
   const { all, none } = picked.size > 0 ? group.some(picked) : group;
   // Somebody else answered what was ticked. The buttons must not mean all the others then.
-  const gone = ticked.size - picked.size;
+  const gone = suggested ? 0 : ticked.size - picked.size;
   const isLost = gone > 0 && picked.size === 0;
-  const words = (label: string) => (picked.size > 0 ? someText(label, picked.size) : label);
+  const words = (label: string) => (picked.size > 0 && picked.size < questions.length ? someText(label, picked.size) : label);
   const heading = `questions-${id}`;
   const press = ({ label, send }: Choice) => {
     setTicked(new Set());
     onAnswer(send, label);
     document.querySelector<HTMLElement>("h1")?.focus();
   };
+  const list = (
+    <>
+      <List label={title}>
+        {questions.slice(0, count).map((question) => (
+          <QuestionRow
+            key={question.id}
+            question={question}
+            onAnswer={(...given) => {
+              setTicked(new Set([...marked].filter((one) => one !== question.id)));
+              onAnswer(...given);
+            }}
+            tick={questions.length > 1 ? { checked: picked.has(question.id), onChange: (isOn) => setTicked(new Set(isOn !== suggested ? [...marked, question.id] : [...marked].filter((one) => one !== question.id))) } : undefined}
+          />
+        ))}
+      </List>
+      {questions.length > count && <Button small wide look="quiet" onClick={() => setCount(count + MORE)}>Show {Math.min(MORE, questions.length - count)} more</Button>}
+    </>
+  );
   return (
     <section className="updates-questions" aria-labelledby={heading}>
       <div className="updates-questions-head">
@@ -93,27 +115,14 @@ function GroupOf({ group, onAnswer }: { group: Group; onAnswer: OnAnswer }) {
             {gone === 1 ? "1 that you ticked was" : `${gone} that you ticked were`} answered elsewhere. {isLost && <Button small onClick={() => setTicked(new Set())}>OK</Button>}
           </p>
         )}
-        {questions.length > 1 && !isLost && (
+        {questions.length > 1 && !isLost && (!suggested || picked.size > 0) && (
           <div className="updates-questions-all">
             {all && <Button small onClick={() => press(all)}>{words(all.label)}</Button>}
             <Button small look="quiet" onClick={() => press(none)}>{words(none.label)}</Button>
           </div>
         )}
       </div>
-      <List label={title}>
-        {questions.slice(0, count).map((question) => (
-          <QuestionRow
-            key={question.id}
-            question={question}
-            onAnswer={(...given) => {
-              setTicked(new Set([...picked].filter((one) => one !== question.id)));
-              onAnswer(...given);
-            }}
-            tick={questions.length > 1 ? { checked: picked.has(question.id), onChange: (isOn) => setTicked(new Set(isOn ? [...picked, question.id] : [...picked].filter((one) => one !== question.id))) } : undefined}
-          />
-        ))}
-      </List>
-      {questions.length > count && <Button small wide look="quiet" onClick={() => setCount(count + MORE)}>Show {Math.min(MORE, questions.length - count)} more</Button>}
+      {suggested && questions.length > 1 ? <Fold title={`Show the ${counted(questions.length, "card")}`}>{list}</Fold> : list}
     </section>
   );
 }
@@ -152,7 +161,7 @@ function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
   );
   return (
     <Row
-      select={tick && { name: `Select ${name}${detail ? `, ${detail}` : ""}`, ...tick }}
+      select={tick && { name: `${name}${detail ? `, ${detail}` : ""}`, ...tick }}
       before={<Thumb picture={card === undefined ? undefined : cardPicture(card)} />}
       title={name}
       {...(card !== undefined && { to: cardAddress(card) })}

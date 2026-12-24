@@ -50,6 +50,8 @@ export interface Group {
   title: string;
   /** The same for all questions, so it is said once. */
   reason?: string;
+  /** One answer fits all of them. The list is folded and everything in it ticked. */
+  suggested: boolean;
   /** The same now and after for the whole group. */
   summary: readonly NowThen[];
   questions: Question[];
@@ -87,12 +89,13 @@ const KINDS: Record<Kind, Words> = {
 };
 const LONG = 90;
 
-interface Printing { set_code?: string | null; rarity?: string | null; set_name?: string | null }
-const PARTS = [["set_code", "Set code"], ["rarity", "Rarity"], ["set_name", "Set"]] as const;
+interface Printing { set_code?: string | null; rarity?: string | null; set_name?: string | null; language?: string | null }
+const LANGUAGES = new Intl.DisplayNames("en", { type: "language" });
+const PARTS = [["set_code", "Set code"], ["rarity", "Rarity"], ["set_name", "Set"], ["language", "Language"]] as const;
 /** The values of a printing that differ; without `to` it goes away, without `from` it is new. */
 function printingChanges(from: Printing | undefined, to: Printing | undefined): NowThen[] {
   return PARTS.flatMap(([key, name]) => {
-    const [old, now] = [from?.[key], to?.[key]];
+    const [old, now] = [from, to].map((one) => (key === "language" && one?.language ? LANGUAGES.of(one.language) : one?.[key]));
     if ((old ?? "") === (now ?? "")) return [];
     return [{ name, ...(old && { from: old }), ...(now && { to: now }), marks: key === "set_code" }];
   });
@@ -174,23 +177,25 @@ function ofRepair(topic: string, entry: RepairQuestion["entries"][number]): Ques
   const { id, field, current, proposed, options } = entry;
   const answer = (decision: "fix" | "keep", choice?: number): Answers => ({ about: "repair", answers: [{ topic, decision, ids: [id], ...(choice !== undefined && { choice }) }] });
   const now = isPrinting(current) ? current : undefined;
+  const suggested = entry.suggested ? options.slice(0, 1) : options;
   const [mine, theirs] = now ? ["", ""] : [fieldText(current as CatalogQuestion["current"]), fieldText(proposed)];
   const isLong = mine.length + theirs.length > LONG;
-  const onCard = now !== undefined && options.length === 0;
+  const isMany = topic === "many";
+  const onCard = now !== undefined && options.length === 0 && !isMany;
   return {
     id,
-    card: entry.card_id,
+    ...(!isMany && { card: entry.card_id }),
     name: entry.name,
     detail: now ? [now.set_code, now.rarity].filter(Boolean).join(" · ") : isLong ? fieldName(field) : `${fieldName(field)}: ${mine} → ${theirs}`,
     ...(isLong && { texts: { mine, theirs } }),
-    ...(now && { now }),
+    ...(now && !isMany && { now }),
     stays: now ? unchanged(now, topic === "left" ? [entry.wanted ?? undefined] : options) : "",
-    outcomes: now ? printingOutcomes(topic, now, entry) : [{ changes: [valueChange(field, current as Value, proposed)] }],
-    ...(entry.copies > 0 && { owned: ownedText(topic, entry.copies) }),
+    outcomes: now ? printingOutcomes(topic, now, { ...entry, options: suggested }) : [{ changes: [valueChange(field, current as Value, proposed)] }],
+    ...(entry.copies > (now?.language ? 1 : 0) && { owned: ownedText(topic, entry.copies) }),
     reason: entry.reason,
     images: [],
-    yes: now
-      ? options.map((option, at) => ({ label: [option.set_code !== now.set_code && option.set_code, option.rarity !== now.rarity && option.rarity].filter(Boolean).join(" ") || "Correct", send: answer("fix", at) }))
+    yes: isMany ? [{ label: "Correct all", send: answer("fix") }] : now
+      ? options.map((option, at) => ({ label: [option.set_code !== now.set_code && option.set_code, option.rarity !== now.rarity && option.rarity, option.language !== now.language && option.language && `Copy is ${LANGUAGES.of(option.language)}`].filter(Boolean).join(" ") || "Correct", send: answer("fix", at) }))
       : [{ label: "Use new", send: answer("fix") }],
     no: { label: topic === "left" ? "Leave as it is" : "Keep mine", send: answer("keep") },
     ...(onCard && { onCard }),
@@ -203,6 +208,7 @@ function unchanged(now: PrintingNow, options: readonly (PrintingNow | undefined)
 }
 
 function printingOutcomes(topic: string, now: PrintingNow, { options, wanted }: RepairQuestion["entries"][number]): Outcome[] {
+  if (topic === "many") return [];
   if (topic === "left") {
     if (wanted) return [{ title: "Would be corrected like this", changes: printingChanges(now, wanted) }];
     const all = [now.set_code, now.rarity].filter(Boolean).join(", ");
@@ -264,18 +270,19 @@ function together(answers: readonly Answers[]): Answers {
   return repairs.length > 0 ? { about: "repair", answers: repairs } : { about: "updates", answers: updates };
 }
 
-function group(id: string, title: string, questions: Question[], all: string | undefined, none: string): Group {
+function group(id: string, title: string, questions: Question[], all: string | undefined, none: string, suggested = false): Group {
   const reason = questions[0]!.reason;
   const isShared = questions.length > 1 && questions.every((question) => question.reason === reason);
   const choices = (about: readonly Question[]) => ({
     // Only where nothing has to be chosen for any of them.
-    ...(all && about.every(({ yes }) => yes.length === 1) && { all: { label: all, send: together(about.map(({ yes }) => yes[0]!.send)) } }),
+    ...(all && (suggested || about.every(({ yes }) => yes.length === 1)) && { all: { label: all, send: together(about.map(({ yes }) => yes[0]!.send)) } }),
     none: { label: none, send: together(about.map(({ no }) => no.send)) },
   });
   return {
     id,
     title,
     ...(isShared && { reason }),
+    suggested,
     summary: questions.length > 1 ? summaryOf(questions) : [],
     questions: isShared ? questions.map((question) => ({ ...question, reason: "" })) : questions,
     ...choices(questions),
@@ -283,9 +290,17 @@ function group(id: string, title: string, questions: Question[], all: string | u
   };
 }
 
+/** `other_code:DE`: German copies that have an English code. */
+function allText(topic: string): string {
+  const [kind, language] = topic.split(":");
+  if (language && kind === "other_code") return `Use the ${LANGUAGES.of(language)} code for all`;
+  return language && kind === "other_language" ? `All are ${LANGUAGES.of(language)}` : "Correct all";
+}
+
 /** What only the owner can decide, by kind: first what is already in the collection. */
 export function groupQuestions(updates: readonly CatalogQuestion[], repairs: readonly RepairQuestion[]): Group[] {
-  const corrections = repairs.map(({ topic, title, entries }) => group(topic, title, entries.map((entry) => ofRepair(topic, entry)), "Correct all", topic === "left" ? "Leave all as they are" : "Keep all mine"));
+  const corrections = repairs.map(({ topic, title, entries }) =>
+    group(topic, title, entries.map((entry) => ofRepair(topic, entry)), allText(topic), topic === "left" ? "Leave all as they are" : "Keep all mine", entries.every(({ suggested }) => suggested)));
   const news = (Object.keys(KINDS) as Kind[]).flatMap((kind) => {
     const found = updates.filter((question) => question.kind === kind).map(ofUpdate);
     return found.length > 0 ? [group(kind, KINDS[kind].title, found, KINDS[kind].all, KINDS[kind].none)] : [];

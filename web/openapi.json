@@ -29388,6 +29388,51 @@
             "HTTPBearer": []
           }
         ]
+      },
+      "post": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Repair Catalog Now",
+        "description": "Corrects wrong entries now, with the lists that are here. It also happens by itself after every update. Can take a minute.",
+        "operationId": "repair_catalog_now_api_v1_updates_catalog_repair_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepairRun"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/updates/catalog/repair/answers": {
@@ -37478,7 +37523,7 @@
               }
             ],
             "title": "Proposed",
-            "description": "Value after"
+            "description": "Value after; of a printing: the picture, if it is a further artwork of a code"
           }
         },
         "type": "object",
@@ -48750,7 +48795,7 @@
               }
             ],
             "title": "Card Questions",
-            "description": "Open questions about the card database, by the kind of an update or the topic of a correction"
+            "description": "Open questions about the card database, by the kind of an update or the topic of a correction; without the quiet ones"
           },
           "to_claim": {
             "anyOf": [
@@ -51918,7 +51963,7 @@
               "no_rarity"
             ],
             "title": "Why",
-            "description": "announced: not released yet. not_confirmed: a printing of a new card that the sources do not agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: the source has something else where the rarity belongs, such as a number"
+            "description": "announced: not released yet. not_confirmed: a printing or its artwork that the sources do not agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: the source has something else where the rarity belongs, such as a number"
           },
           "card_id": {
             "anyOf": [
@@ -59678,6 +59723,18 @@
           "rarity": {
             "type": "string",
             "title": "Rarity"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "Of the copies; only where set code and language do not match"
           }
         },
         "type": "object",
@@ -62786,7 +62843,7 @@
             },
             "type": "object",
             "title": "Kinds",
-            "description": "Entries per kind: owned, edit, spelling, junk, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected"
+            "description": "Entries per kind: owned, edit, spelling, junk, wrong, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected"
           },
           "undone": {
             "type": "boolean",
@@ -62908,7 +62965,7 @@
               }
             ],
             "title": "Current",
-            "description": "For a printing {set_code, rarity}"
+            "description": "For a printing {set_code, rarity, language}"
           },
           "proposed": {
             "anyOf": [
@@ -62954,6 +63011,12 @@
             "type": "array",
             "title": "Options",
             "description": "Possible corrections of a printing"
+          },
+          "suggested": {
+            "type": "boolean",
+            "title": "Suggested",
+            "description": "The evidence is for the first option; it is taken if an answer names no choice",
+            "default": false
           },
           "wanted": {
             "anyOf": [
@@ -63203,6 +63266,11 @@
             "type": "string",
             "title": "Title"
           },
+          "quiet": {
+            "type": "boolean",
+            "title": "Quiet",
+            "description": "Can wait for good: nothing reminds of it, and Home does not count it"
+          },
           "copies": {
             "type": "integer",
             "title": "Copies"
@@ -63219,6 +63287,7 @@
         "required": [
           "topic",
           "title",
+          "quiet",
           "copies",
           "entries"
         ],
@@ -63251,7 +63320,7 @@
             },
             "type": "object",
             "title": "Kinds",
-            "description": "Entries per kind: owned, edit, spelling, junk, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected"
+            "description": "Entries per kind: owned, edit, spelling, junk, wrong, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected"
           },
           "undone": {
             "type": "boolean",
@@ -63275,6 +63344,38 @@
         ],
         "title": "RepairResult",
         "description": "One automatic correction of existing entries."
+      },
+      "RepairRun": {
+        "properties": {
+          "corrected": {
+            "type": "integer",
+            "title": "Corrected",
+            "description": "Corrected entries"
+          },
+          "questions": {
+            "type": "integer",
+            "title": "Questions",
+            "description": "Kinds of faults that only the owner can decide"
+          },
+          "repair": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repair",
+            "description": "For GET /updates/catalog/repairs/{id} and its undo; null: nothing was wrong"
+          }
+        },
+        "type": "object",
+        "required": [
+          "corrected",
+          "questions"
+        ],
+        "title": "RepairRun"
       },
       "RepairStatus": {
         "properties": {

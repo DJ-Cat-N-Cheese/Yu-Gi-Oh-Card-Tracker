@@ -1,8 +1,11 @@
 """Which rarities the catalog has for a printing, for the questions about scanned cards."""
 
+from src.core import rarities
+
 
 def concrete_rarity(label):
-    return str(label or "").strip().lower() not in {"", "unknown", "none", "?", "tbd", "new"}
+    """Whether it can be printed on a card: neither a placeholder nor a slip of a source such as ``2``."""
+    return str(label or "").strip().lower() not in {"", "unknown", "none", "?", "tbd", "new"} and not rarities.is_junk(label)
 
 
 def catalog_rows(cache, cid, code):

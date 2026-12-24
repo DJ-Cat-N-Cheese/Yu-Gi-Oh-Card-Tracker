@@ -5,6 +5,7 @@ import { useMemo } from "react";
 
 import { messageOf } from "../../api/errors";
 import { cardPicture, printingId } from "../../data/addresses";
+import { countOf, QUESTIONS, repairQuery } from "../../data/cardQuestions";
 import { useLibrary } from "../../data/catalog";
 import { useChoice } from "../../data/choice";
 import { type Library, printingName } from "../../data/library";
@@ -23,6 +24,7 @@ import { counted } from "../../ui/Figures";
 import type { ListFilter } from "../../ui/filters/FilterDialog";
 import { useFilters } from "../../ui/filters/useFilters";
 import { Icon } from "../../ui/Icon";
+import { Link } from "../../ui/Link";
 import { LoadingRows } from "../../ui/Loading";
 import { MenuButton } from "../../ui/Menu";
 import { useArrived } from "../../ui/useArrived";
@@ -59,7 +61,9 @@ const SIDE_BY_SIDE = "(min-width: 1000px)";
 export function Component() {
   const { library, error, retry } = useLibrary(NO_COLLECTION);
   const own = useQuery(ownQuery);
-  const arrived = useArrived(useQuery(migrationQuery).isPending); // its note stands above everything
+  const repairs = useQuery(repairQuery);
+  const arrived = useArrived(useQuery(migrationQuery).isPending, repairs.isPending); // what they say stands above everything
+  const unclear = countOf(repairs.data?.groups ?? [], true);
   const address = useAddressFilter(FIXED);
   const { params, typed, search } = address;
   const undo = useUndoEntry();
@@ -114,6 +118,7 @@ export function Component() {
   return (
     <Page title="Card catalog" actions={actions}>
       <OwnChangesNote />
+      {unclear > 0 && <p className="small"><Link to={QUESTIONS}>Code and language do not match: {counted(unclear, "card")}</Link></p>}
       <Segmented
         label="Show"
         value={view}

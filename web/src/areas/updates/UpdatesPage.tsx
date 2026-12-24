@@ -27,7 +27,7 @@ import { useAddress } from "../../ui/useAddress";
 import { useArrived } from "../../ui/useArrived";
 import { ByHand } from "./ByHand";
 import { allChanges, ONLY_PRICES } from "./changes";
-import { banListsQuery, catalogQuery, LOOK_FOR_PICTURES, picturesQuery, QUESTIONS, questionsQuery, repairQuery, repairsQuery, runsQuery, scansQuery, statusQuery, type UpdateJob, type UpdateStatus } from "./data";
+import { banListsQuery, catalogQuery, countOf, LOOK_FOR_PICTURES, picturesQuery, QUESTIONS, questionsQuery, repairQuery, repairsQuery, runsQuery, scansQuery, statusQuery, type UpdateJob, type UpdateStatus } from "./data";
 import { Offline } from "./Offline";
 import { PriceSpace } from "./PriceSpace";
 import { Rates } from "./Rates";
@@ -131,7 +131,7 @@ function Questions() {
   const repairs = useQuery(repairQuery);
   const failed = [updates, repairs].find(({ error, data }) => error && !data);
   if (failed) return <Note kind="bad">{messageOf(failed.error)}</Note>;
-  const open = (updates.data?.length ?? 0) + (repairs.data?.groups.reduce((sum, { entries }) => sum + entries.length, 0) ?? 0);
+  const open = (updates.data?.length ?? 0) + countOf(repairs.data?.groups ?? [], false);
   return open > 0 && <Note kind="warn" action={<ButtonLink small to={QUESTIONS}>Answer</ButtonLink>}><b>{counted(open, "question")}</b> about the card database</Note>;
 }
 

@@ -5917,7 +5917,11 @@ export interface paths {
          */
         get: operations["catalog_repair_status_api_v1_updates_catalog_repair_get"];
         put?: never;
-        post?: never;
+        /**
+         * Repair Catalog Now
+         * @description Corrects wrong entries now, with the lists that are here. It also happens by itself after every update. Can take a minute.
+         */
+        post: operations["repair_catalog_now_api_v1_updates_catalog_repair_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8668,7 +8672,7 @@ export interface components {
             current?: string | number | boolean | (string | number | null)[] | null;
             /**
              * Proposed
-             * @description Value after
+             * @description Value after; of a printing: the picture, if it is a further artwork of a code
              */
             proposed?: string | number | boolean | (string | number | null)[] | null;
         };
@@ -13134,7 +13138,7 @@ export interface components {
             own_changes: components["schemas"]["OwnChangesOpen"] | null;
             /**
              * Card Questions
-             * @description Open questions about the card database, by the kind of an update or the topic of a correction
+             * @description Open questions about the card database, by the kind of an update or the topic of a correction; without the quiet ones
              */
             card_questions: {
                 [key: string]: number;
@@ -14355,7 +14359,7 @@ export interface components {
         LeftOut: {
             /**
              * Why
-             * @description announced: not released yet. not_confirmed: a printing of a new card that the sources do not agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: the source has something else where the rarity belongs, such as a number
+             * @description announced: not released yet. not_confirmed: a printing or its artwork that the sources do not agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: the source has something else where the rarity belongs, such as a number
              * @enum {string}
              */
             why: "announced" | "not_confirmed" | "own_change" | "no_rarity";
@@ -17169,6 +17173,11 @@ export interface components {
             set_code: string;
             /** Rarity */
             rarity: string;
+            /**
+             * Language
+             * @description Of the copies; only where set code and language do not match
+             */
+            language?: string | null;
         };
         /** PrintingList */
         PrintingList: {
@@ -18301,7 +18310,7 @@ export interface components {
             copies: number;
             /**
              * Kinds
-             * @description Entries per kind: owned, edit, spelling, junk, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected
+             * @description Entries per kind: owned, edit, spelling, junk, wrong, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected
              */
             kinds: {
                 [key: string]: number;
@@ -18346,7 +18355,7 @@ export interface components {
             field: string | null;
             /**
              * Current
-             * @description For a printing {set_code, rarity}
+             * @description For a printing {set_code, rarity, language}
              */
             current: components["schemas"]["PrintingChoice-Output"] | string | number | boolean | (string | number | null)[] | null;
             /**
@@ -18359,6 +18368,12 @@ export interface components {
              * @description Possible corrections of a printing
              */
             options: components["schemas"]["PrintingChoice-Output"][];
+            /**
+             * Suggested
+             * @description The evidence is for the first option; it is taken if an answer names no choice
+             * @default false
+             */
+            suggested: boolean;
             /** @description Topic 'left': what the correction would have made of the printing */
             wanted?: components["schemas"]["PrintingChoice-Output"] | null;
         };
@@ -18463,6 +18478,11 @@ export interface components {
             topic: string;
             /** Title */
             title: string;
+            /**
+             * Quiet
+             * @description Can wait for good: nothing reminds of it, and Home does not count it
+             */
+            quiet: boolean;
             /** Copies */
             copies: number;
             /** Entries */
@@ -18489,7 +18509,7 @@ export interface components {
             copies: number;
             /**
              * Kinds
-             * @description Entries per kind: owned, edit, spelling, junk, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected
+             * @description Entries per kind: owned, edit, spelling, junk, wrong, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected
              */
             kinds: {
                 [key: string]: number;
@@ -18502,6 +18522,24 @@ export interface components {
              * @default 0
              */
             kept: number;
+        };
+        /** RepairRun */
+        RepairRun: {
+            /**
+             * Corrected
+             * @description Corrected entries
+             */
+            corrected: number;
+            /**
+             * Questions
+             * @description Kinds of faults that only the owner can decide
+             */
+            questions: number;
+            /**
+             * Repair
+             * @description For GET /updates/catalog/repairs/{id} and its undo; null: nothing was wrong
+             */
+            repair?: string | null;
         };
         /** RepairStatus */
         RepairStatus: {
@@ -39458,6 +39496,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RepairStatus"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    repair_catalog_now_api_v1_updates_catalog_repair_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepairRun"];
                 };
             };
             /** @description The request was refused */
