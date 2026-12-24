@@ -116,6 +116,7 @@ class Findings:
     verdicts: Dict[Key, Verdict]
     always: Set[Key]  # the owner agreed to join stacks
     used: Set[str]  # ids that other files refer to, as they will be
+    only_linked: Set[str]  # of those the ones that nothing but a stated product names; it follows by the name of the printing
     alone: Set[str]  # of those the ones that may not be joined: other collections have them too
     questions: List[Dict[str, Any]]
     owned: Dict[int, Dict[Tuple[str, str, Optional[int]], str]]  # per card the printings as they will be, with their id
@@ -358,6 +359,7 @@ class LanguageRepair:
         self.old_overlay = overlay or {}
         self.overlay = {**self.old_overlay, "cards": dict(self.old_overlay.get("cards") or {})}
         self.changes: List[Dict[str, Any]] = []
+        self.dropped: Set[str] = set()  # ids of wrong printings whose right one is there already
         self.pages: List[Dict[str, Any]] = []  # typed Cardmarket pages that yield to the one of the right printing
         self.fields: Dict[int, Dict[str, Any]] = {}  # values that take the place of a removed local edit
         self.new_base = Packed()
@@ -493,9 +495,11 @@ class LanguageRepair:
                     and self.change("wrong", entry_id("wrong", *key, vid), card, list(key[1:]), None, "the code belongs to the card whose name this one had"):
                 continue
             place = (data["set_code"], data["set_rarity"], image)
-            if target and vid not in self.found.used and (place in there or place in {at(o["data"]) for o in out.values() if o["op"] == "add"}):
+            is_free = vid not in self.found.used or vid in self.found.only_linked - self.found.owned_ids
+            if target and is_free and (place in there or place in {at(o["data"]) for o in out.values() if o["op"] == "add"}):
                 if data.get("cardmarket_url"):
                     pages.append((place, key, data["cardmarket_url"]))
+                self.dropped.add(vid)
                 continue  # the catalog has the right one already
             mine = self._owned_id(cid, *place, first)
             taken = {s.get("variant_id") for s in card.get("card_sets") or []} | set(ops) | set(out)
@@ -697,7 +701,7 @@ class LanguageRepair:
         if pictures[1] - pictures[0] - {i["id"] for i in new.get("card_images") or []} or (pictures[0] - pictures[1] and not mine):
             return "the correction would also change artworks"
         kept_ids = {s.get("variant_id") for s in new.get("card_sets") or []}
-        lost = {s.get("variant_id") for s in old.get("card_sets") or []} & (self.found.owned_ids | self.found.used) - kept_ids
+        lost = {s.get("variant_id") for s in old.get("card_sets") or []} & (self.found.owned_ids | self.found.used) - kept_ids - self.dropped
         if lost:
             return "the correction would remove a printing that is in use"
         return None
@@ -836,16 +840,21 @@ class CatalogRepair:
                  *(os.path.join(self.collections.data_dir, f) for f in sorted(self.collections.list_collections()))]
         return {"rules": str(RULES), **{path: _digest(path) for path in files}}
 
-    def _references(self) -> Set[str]:
+    def _references(self, only_linked: Optional[Set[str]] = None) -> Set[str]:
         """Printing ids in prices, purchases, sealed products, drafts and open scans. What Review only proposed counts too,
-        but for a text that is no rarity: nobody can choose it."""
+        but for a text that is no rarity: nobody can choose it. ``only_linked`` gets those that only a stated product names."""
         found: Set[str] = set()
+        linked: Set[str] = set()
+        links = os.path.join(self.data_dir, "prices", "recorded_links.json")
         for folder, folders, files in os.walk(self.data_dir):
             if folder == self.data_dir:
                 folders[:] = [f for f in folders if f not in NOT_REFERENCES]
             for name in files:
                 if folder == self.data_dir and name == "review_queue.json":
                     found.update(m.decode() for m in _ID.findall(json.dumps(_without_junk(read_json(os.path.join(folder, name)))).encode()))
+                elif os.path.join(folder, name) == links:
+                    stated = (read_json(links) or {}).get("links")  # not those that were taken back
+                    linked.update(m.decode() for m in _ID.findall(json.dumps(stated).encode()))
                 elif name.endswith((".json", ".jsonl")) and name != "image_sources.json" and not name.startswith("."):
                     with open(os.path.join(folder, name), "rb") as handle:
                         tail = b""
@@ -859,7 +868,9 @@ class CatalogRepair:
             raise RepairRefused(f"the purchases cannot be read, so they could not follow: {exc}") from exc
         for record in list(ledger.journal.records.values()):
             found.update(m.decode() for m in _ID.findall(json.dumps(record).encode()))
-        return found
+        if only_linked is not None:
+            only_linked |= linked - found
+        return found | linked
 
     @staticmethod
     def _later(known: Mapping[str, Any], decided: Mapping[str, Any]) -> Set[str]:
@@ -901,14 +912,15 @@ class CatalogRepair:
                         key = (int(cid), data["set_code"], data["set_rarity"])
                         if not op.get("origin") and (key not in came or data.get("set_name") == TYPED_SET):
                             by_hand.entered([printing(*key)])
-        used, places, files = self._references(), defaultdict(set), Counter()
+        only_linked: Set[str] = set()
+        used, places, files = self._references(only_linked), defaultdict(set), Counter()
         for key, use in uses.items():
             for vid in use.ids:
                 places[key[0], vid].add(key)
         for collection in loaded.values():
             files.update({v.variant_id for card in collection.cards for v in card.variants})
         alone = {vid for vid in used if files[vid] > 1}
-        found = Findings({}, {}, set(), used, alone, [], defaultdict(dict), set(), {}, decided, defaultdict(list), left=left, imported=imported, by_hand=by_hand)
+        found = Findings({}, {}, set(), used, only_linked, alone, [], defaultdict(dict), set(), {}, decided, defaultdict(list), left=left, imported=imported, by_hand=by_hand)
         reasons: Dict[Key, Tuple[str, Tuple[Target, ...], str]] = {}
         failed: Dict[int, Refusal] = {}
         for key in sorted(uses, key=lambda k: (catalog_faults.prefix_of(k[1].upper()), k)):

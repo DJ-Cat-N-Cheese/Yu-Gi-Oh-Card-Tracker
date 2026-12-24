@@ -13,11 +13,12 @@ import { Away } from "../../ui/Away";
 import { printingWords, type Schemas } from "./queries";
 
 type Stated = Schemas["StatedLink"] | null;
+type Choice = Pick<Schemas["StatedLink"], "cardmarket" | "tcgplayer" | "source" | "url" | "note"> | null;
 
-const state = (item: string, stated: Stated, once?: Record<"Idempotency-Key", string>) =>
+const state = (item: string, stated: Choice, once: Record<"Idempotency-Key", string>) =>
   stated && (stated.cardmarket || stated.tcgplayer)
     ? take(api.PUT("/api/v1/prices/links", {
-      body: { item, cardmarket_product: stated.cardmarket ?? null, tcgplayer_product: stated.tcgplayer ?? null, source: stated.source ?? "manual", source_url: stated.url ?? null, note: stated.note ?? null },
+      body: { item, cardmarket_product: stated.cardmarket ?? null, tcgplayer_product: stated.tcgplayer ?? null, source: stated.source ?? "manual", source_url: stated.url ?? null, note: stated.note ?? null, chosen: Boolean(stated.cardmarket) },
       headers: once,
     }))
     : take(api.DELETE("/api/v1/prices/links", { params: { query: { item } }, headers: once }));
@@ -30,9 +31,9 @@ function keptWords({ settles }: Candidate): string {
   return "Version kept, for this card only. The price follows later";
 }
 
-interface Choice {
+interface Change {
   item: string;
-  stated: Stated;
+  stated: Choice;
   before: Stated;
   said: string;
 }
@@ -42,7 +43,8 @@ function useKeepVersion(onDone: () => void) {
   const client = useQueryClient();
   const takeBack = async (item: string, before: Stated) => {
     try {
-      await state(item, before);
+      // The server knows what was there; the page only says which one.
+      await take(api.POST("/api/v1/prices/links/undo", { body: { item, recorded_at: before?.recorded_at ?? null } }));
       say("Undone");
     } catch {
       say("Not undone. Try it again on the page of the card.", { bad: true });
@@ -50,7 +52,7 @@ function useKeepVersion(onDone: () => void) {
     void client.invalidateQueries({ queryKey: ["app"] });
   };
   return useChange({
-    send: ({ item, stated }: Choice, once) => state(item, stated, once),
+    send: ({ item, stated }: Change, once) => state(item, stated, once),
     refreshes: ["app"],
     onSaved: (_, { item, before, said }) => {
       say(said, { undo: () => void takeBack(item, before) });
@@ -75,14 +77,17 @@ export function CardmarketVersions({ open, onClose, ...rest }: VersionsProps) {
 function Versions({ library, printing, link, onClose }: Omit<VersionsProps, "open">) {
   const keep = useKeepVersion(onClose);
   if (!link) return null;
-  const { item, candidates, likeliest, disputed } = link;
+  const { item, candidates, likeliest, disputed, method } = link;
   const before = link.recorded ?? null;
   const words = printingWords(library, printing);
   if (before?.cardmarket) {
+    const counts = method === "recorded";
     return (
       <>
-        <p>Product {before.cardmarket} was chosen for {words}. Without this choice the app works it out again from names and prices.</p>
-        {disputed && <p>The choice does not fit what is known of this set.</p>}
+        {counts && !before.moved && <p>Product {before.cardmarket} was chosen for {words}. Without this choice the app works it out again from names and prices.</p>}
+        {counts && before.moved && <p>Product {before.cardmarket} was chosen before this card was corrected to {words}. It counts for this printing only.</p>}
+        {!counts && <p>{words} is certainly product {candidates[0]!.cardmarket_product}. Product {before.cardmarket}, chosen before the card was corrected, is not used.</p>}
+        {counts && disputed && <p>The choice does not fit what is known of this set.</p>}
         <NotSavedNote change={keep} />
         <div className="actions">
           <Away to={candidates[0]!.url}>Look at it</Away>

@@ -749,7 +749,7 @@ def test_a_copy_with_a_purchase_is_asked_about_again_with_the_one_that_came(worl
     world.go()
     press = _press(world)
     vid = generate_variant_id(1, "GAM-050", "Super Rare", 1)
-    monkeypatch.setattr(world.repair, "_references", lambda: {vid})
+    monkeypatch.setattr(world.repair, "_references", lambda *_: {vid})
     _own_more(world, _stack("GAM-050", "Super Rare", 1, storage_location="Other"))
     done = run(world.updates.answers.about_repair(press))
     assert (done["answered"], done["corrected"], len(done["skipped"])) == (0, 0, 1) and {row[0] for row in _languages(world)} == {"GAM-050"}

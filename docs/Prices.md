@@ -84,7 +84,10 @@ are calculated from the prices by product. Recorded prices stay with the printin
 calculated again, so the value of a collection can make a step on the day of such a change.
 
 You or an assistant can state the right product with `PUT /api/v1/prices/links`. It counts more than every estimate, is
-in the history, and `DELETE` takes it back.
+in the history, and `DELETE` takes it back. `POST /prices/links/undo` brings the one before back exactly as it was: the
+server keeps the last few of each printing (`before` in `recorded_links.json`). `chosen: true` says that somebody chose
+the product for this very printing. Without it, a product that came with a correction keeps its mark (`moved`). If such
+a product yields to a certain one, the window names the certain one and says that the other is not used.
 
 The card page links to the printing at Cardmarket. A page typed in for the printing (`cardmarket_url`) comes first, then
 its one certain product. If it is not certain, the page offers the possible versions with their prices, and the right one
@@ -118,7 +121,7 @@ only if no printing has one.
 | --- | --- |
 | `GET /prices/value?item=&day=` | One value with range, state, sources and notes |
 | `GET /prices/history?item=&from=&to=&max_points=` | The chart: combined line, averages before the first day, US prices in dollars and converted, recorded prices. Days without a price are left out, never filled in |
-| `GET`, `PUT`, `DELETE /prices/links` | The products behind an item, and its page at Cardmarket |
+| `GET`, `PUT`, `DELETE /prices/links`, `POST /prices/links/undo` | The products behind an item, and its page at Cardmarket |
 | `GET /prices/current`, `/prices/current/{version}` | Today's values of the whole catalog in one file, in whole cents |
 | `GET /collections/{file}/value-history` | One total per day: copies, value, lowest and highest possible value, copies without a price, and the value by mark (`kinds`) and by state |
 
@@ -135,7 +138,7 @@ written to it: calls that need it answer 503, the job shows the reason, and a da
 ## Sealed products of a set
 
 The values job also works out which of Cardmarket's sealed products belong to which set (`src/services/set_products.py`,
-kept in `links.json.gz`). A wrong product under a set is worse than a missing one, so a part of a name is never enough:
+kept in `product_links.json.gz`; earlier versions have a `links.json.gz` of their own). A wrong product under a set is worse than a missing one, so a part of a name is never enough:
 
 - **By name:** all words of the product's name, without those of the packaging ("Booster Box", "Case"), are the name of
   exactly one set, and the cards that Cardmarket files with it do not contradict.
@@ -155,7 +158,7 @@ follow in an answer of their own.
 | `collection_totals.json` | no |
 | `recorded_links.json` | no, somebody stated them |
 | `rates.json` | the last 90 days |
-| `series/` (the same prices by product, for charts), `links.json.gz`, `current.json.gz` | yes, from the ones above; `series/` only while no daily files were removed |
+| `series/` (the same prices by product, for charts), `product_links.json.gz`, `current.json.gz` | yes, from the ones above; `series/` only while no daily files were removed |
 
 ### Space
 

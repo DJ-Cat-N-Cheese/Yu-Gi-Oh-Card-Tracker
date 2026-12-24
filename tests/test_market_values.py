@@ -3,6 +3,7 @@
 import asyncio
 import gzip
 import json
+import os
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -212,7 +213,8 @@ def test_links_of_the_version_before_are_read(world):
     document = json.loads(gzip.open(world.book.links_path).read())
     document["printings"] = [row[:6] for row in document["printings"]]
     del document["pages"]
-    market_values.write_atomic(world.book.links_path, gzip.compress(json.dumps(document).encode()))
+    os.remove(world.book.links_path)  # that version has a file of its own; it is used until the first links are built
+    market_values.write_atomic(world.book.old_links_path, gzip.compress(json.dumps(document).encode()))
     assert world.book.products(PLAIN).link.products == (1003,) and world.book.page(1003).endswith("?idProduct=1003")
 
 
@@ -425,7 +427,7 @@ def test_the_job_runs_when_something_changed_and_not_all_the_time(world):
 
 def test_damaged_files_are_built_again(world):
     run(world)
-    for name in ("current.json.gz", "links.json.gz"):
+    for name in ("current.json.gz", "product_links.json.gz"):
         (world.tmp / "prices" / name).write_bytes(b"\x1f\x8bnothing")
     assert world.book.values([PLAIN])[0].price.value is None and world.book.current() is None
     assert world.job.due(datetime(2027, 1, 1, tzinfo=timezone.utc), None)

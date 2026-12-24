@@ -6127,6 +6127,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/prices/links/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Product Link
+         * @description Undo the last change of a stated link: the one from before counts again, exactly as it was.
+         */
+        post: operations["restore_product_link_api_v1_prices_links_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/prices/current": {
         parameters: {
             query?: never;
@@ -17417,6 +17437,19 @@ export interface components {
             /** @description What somebody stated: products, source, url, time */
             recorded: components["schemas"]["StatedLink"] | null;
         };
+        /** ProductLinkBack */
+        ProductLinkBack: {
+            /**
+             * Item
+             * @description card:<card id>/<variant id> or sealed:<product id>
+             */
+            item: string;
+            /**
+             * Recorded At
+             * @description That of the link to take again; null if there was none
+             */
+            recorded_at?: string | null;
+        };
         /** ProductLinkIn */
         ProductLinkIn: {
             /**
@@ -17440,6 +17473,12 @@ export interface components {
             source_url?: string | null;
             /** Note */
             note?: string | null;
+            /**
+             * Chosen
+             * @description Somebody chose it for this very printing. Without it, a product that came here with a correction still counts for this printing alone
+             * @default false
+             */
+            chosen: boolean;
         };
         /** ProductList */
         ProductList: {
@@ -22037,6 +22076,12 @@ export interface components {
             note?: string | null;
             /** Recorded At */
             recorded_at?: string | null;
+            /**
+             * Moved
+             * @description Stated for another rarity or card and came here with a correction: counts for this printing alone, and not at all if its product is certain (method is not recorded)
+             * @default false
+             */
+            moved: boolean;
         };
         /** StockChange */
         StockChange: {
@@ -40056,6 +40101,48 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductLink"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    restore_product_link_api_v1_prices_links_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductLinkBack"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

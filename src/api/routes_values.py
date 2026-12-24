@@ -125,6 +125,8 @@ class StatedLink(BaseModel):
     url: Optional[str] = None
     note: Optional[str] = None
     recorded_at: Optional[str] = None
+    moved: bool = Field(False, description="Stated for another rarity or card and came here with a correction: counts for this printing "
+                                           "alone, and not at all if its product is certain (method is not recorded)")
 
 
 class ProductLink(BaseModel):
@@ -148,6 +150,13 @@ class ProductLinkIn(BaseModel):
     source: str = Field(min_length=1, max_length=100, description="Who says so: manual or agent:<name>")
     source_url: Optional[str] = Field(None, max_length=500, description="Page that shows it")
     note: Optional[str] = Field(None, max_length=500)
+    chosen: bool = Field(False, description="Somebody chose it for this very printing. Without it, a product that came here with a "
+                                            "correction still counts for this printing alone")
+
+
+class ProductLinkBack(BaseModel):
+    item: str = Field(description=ITEM_HELP)
+    recorded_at: Optional[str] = Field(None, max_length=40, description="That of the link to take again; null if there was none")
 
 
 class PriceTable(BaseModel):
@@ -396,13 +405,26 @@ async def record_product_link(body: ProductLinkIn) -> Any:
             raise LookupError("Cardmarket has no such product in the price file")
         book.record_link(book.link_key(found), {
             "item": body.item, "cardmarket": body.cardmarket_product, "tcgplayer": body.tcgplayer_product,
-            "source": body.source, "url": body.source_url, "note": body.note}, f"Stated the product of {body.item}")
+            "source": body.source, "url": body.source_url, "note": body.note}, f"Stated the product of {body.item}", is_chosen=body.chosen)
         return _link(book, body.item, found)
 
     try:
         return await io_bound(save)
     except LookupError as exc:
         raise not_found(str(exc)) from exc
+
+
+@router.post("/prices/links/undo", response_model=ProductLink)
+async def restore_product_link(body: ProductLinkBack) -> Any:
+    """Undo the last change of a stated link: the one from before counts again, exactly as it was."""
+    if body.recorded_at is None:
+        return await forget_product_link(body.item)
+    book, found = updates.price_book, await resolve(body.item)
+    try:
+        await io_bound(book.restore_link, book.link_key(found), body.recorded_at, f"Took the earlier product of {body.item} again")
+    except LookupError as exc:
+        raise not_found(str(exc)) from exc
+    return await io_bound(_link, book, body.item, found)
 
 
 @router.delete("/prices/links", response_model=ProductLink)

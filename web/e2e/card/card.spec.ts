@@ -797,6 +797,31 @@ test("nothing beside the picture is wider than its column, on a narrow phone and
   }
 });
 
+const url = (number: number) => `https://www.cardmarket.com/en/YuGiOh/Products?idProduct=${number}`;
+
+test("a product that came with a correction says whether it counts", async ({ page }) => {
+  const { second } = await start(page);
+  let counts = false;
+  await page.route("**/api/v1/prices/links*", (route) => {
+    const product = counts ? 2003 : 3003;
+    return route.fulfill({ json: { item: "card:1/x", method: counts ? "recorded" : "price order", confirmed: true, tcgplayer_product: null, likeliest: false, disputed: false, cardmarket_url: url(product), cardmarket_search: null, recorded: { cardmarket: 2003, moved: true, recorded_at: "2026-12-24T08:00:00Z" }, candidates: [{ cardmarket_product: product, amount: "50.00", currency: "EUR", url: url(product), settles: 0 }] } });
+  });
+  const window = page.getByRole("dialog", { name: "Versions on Cardmarket" });
+  await page.goto(at(second));
+  await more(page, "Chosen Cardmarket version");
+  await expect(window).toContainText("is certainly product 3003. Product 2003, chosen before the card was corrected, is not used.");
+  await expect(window.getByRole("link", { name: "Look at it" })).toHaveAttribute("href", url(3003));
+  await expectAccessible(page, "[role=dialog]");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/yields-${page.viewportSize()!.width}.png` });
+  counts = true;
+  await page.reload();
+  await more(page, "Chosen Cardmarket version");
+  await expect(window).toContainText("Product 2003 was chosen before this card was corrected to");
+  await expect(window.getByRole("link", { name: "Look at it" })).toHaveAttribute("href", url(2003));
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/counts-${page.viewportSize()!.width}.png` });
+  await expectNoSidewaysScroll(page);
+});
+
 test("the page leads to the printing at Cardmarket, and says so if it is not certain which one that is", async ({ page }) => {
   const { first, german, second } = await start(page);
   const link = (name: string) => page.locator("main").getByRole("link", { name, exact: true });
@@ -812,12 +837,15 @@ test("the page leads to the printing at Cardmarket, and says so if it is not cer
 
   const sent: unknown[] = [];
   const versions = [[2003, "2.00", 7], [3003, "50.00", 0], [4003, null, 0]].map(([number, amount, settles]) => ({ cardmarket_product: number, amount, currency: "EUR", url: `${shop}?idProduct=${number}`, settles }));
-  let stated: { cardmarket: number } | null = null;
+  let stated: { cardmarket: number; recorded_at: string; moved?: boolean } | null = null;
   let likeliest = false;
-  await page.route("**/api/v1/prices/links*", async (route) => {
+  await page.route("**/api/v1/prices/links**", async (route) => {
     const request = route.request();
-    if (request.method() !== "GET") sent.push(request.method() === "PUT" ? (request.postDataJSON() as { cardmarket_product: number }).cardmarket_product : request.method());
-    if (request.method() === "PUT") stated = { cardmarket: sent.at(-1) as number };
+    if (request.method() === "POST") {
+      sent.push(["undo", (request.postDataJSON() as { recorded_at: string | null }).recorded_at]);
+      stated = null;
+    } else if (request.method() !== "GET") sent.push(request.method() === "PUT" ? (request.postDataJSON() as { cardmarket_product: number }).cardmarket_product : request.method());
+    if (request.method() === "PUT") stated = { cardmarket: sent.at(-1) as number, recorded_at: "2026-12-24T08:00:00Z" };
     if (request.method() === "DELETE") stated = null;
     const candidates = stated ? versions.filter((one) => one.cardmarket_product === stated!.cardmarket) : versions;
     await route.fulfill({ json: { item: "card:1/x", method: stated ? "recorded" : "unconfirmed", confirmed: stated !== null, tcgplayer_product: null, recorded: stated, candidates, likeliest, disputed: stated !== null, cardmarket_url: stated ? candidates[0]!.url : null, cardmarket_search: `${shop}/Search?searchString=x` } });
@@ -854,7 +882,9 @@ test("the page leads to the printing at Cardmarket, and says so if it is not cer
   await expect(window).toContainText("does not fit what is known of this set");
   await window.getByRole("button", { name: "Forget the choice" }).click();
   await expect(several).toBeVisible();
-  expect(sent).toEqual([3003, "DELETE", 2003, "DELETE", 3003, "DELETE"]);
+  // The server knows what the choice was; the page says only which one.
+  await page.locator(".toast", { hasText: "Cardmarket version forgotten" }).getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => sent).toEqual([3003, ["undo", null], 2003, ["undo", null], 3003, "DELETE", ["undo", "2026-12-24T08:00:00Z"]]);
   await expectNoSidewaysScroll(page);
 });
 

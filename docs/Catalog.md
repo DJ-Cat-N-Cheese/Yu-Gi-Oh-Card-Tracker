@@ -191,7 +191,8 @@ in the ledger change together with the collection, as one operation. Import draf
 scanned cards that are not cleared yet, orders of older versions, recorded prices and stated product links follow right after, also after a crash. Only the name changes, never an
 amount, a date or a number of copies; a ledger that is damaged or would not add up stops the correction before anything is written.
 A stated product link also follows a printing that is in no collection. After a correction to another rarity it counts for this
-printing alone (`docs/Prices.md`). A Cardmarket address typed in for the wrong printing goes to the right one; if that has
+printing alone (`docs/Prices.md`). If nothing but such a link names the wrong printing and the right one is there already, the
+wrong one goes. A Cardmarket address typed in for the wrong printing goes to the right one; if that has
 another one, it keeps it, and the history names the one that is not used.
 If stacks of two codes have one inner id, a record follows the stack whose code it names.
 Until the next picture sync a corrected printing may show the card's other artwork.

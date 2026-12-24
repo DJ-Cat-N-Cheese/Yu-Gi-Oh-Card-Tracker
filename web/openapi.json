@@ -30184,6 +30184,63 @@
         }
       }
     },
+    "/api/v1/prices/links/undo": {
+      "post": {
+        "tags": [
+          "prices"
+        ],
+        "summary": "Restore Product Link",
+        "description": "Undo the last change of a stated link: the one from before counts again, exactly as it was.",
+        "operationId": "restore_product_link_api_v1_prices_links_undo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductLinkBack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductLink"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/prices/current": {
       "get": {
         "tags": [
@@ -60425,6 +60482,33 @@
         ],
         "title": "ProductLink"
       },
+      "ProductLinkBack": {
+        "properties": {
+          "item": {
+            "type": "string",
+            "title": "Item",
+            "description": "card:<card id>/<variant id> or sealed:<product id>"
+          },
+          "recorded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded At",
+            "description": "That of the link to take again; null if there was none"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item"
+        ],
+        "title": "ProductLinkBack"
+      },
       "ProductLinkIn": {
         "properties": {
           "item": {
@@ -60487,6 +60571,12 @@
               }
             ],
             "title": "Note"
+          },
+          "chosen": {
+            "type": "boolean",
+            "title": "Chosen",
+            "description": "Somebody chose it for this very printing. Without it, a product that came here with a correction still counts for this printing alone",
+            "default": false
           }
         },
         "type": "object",
@@ -72964,6 +73054,12 @@
               }
             ],
             "title": "Recorded At"
+          },
+          "moved": {
+            "type": "boolean",
+            "title": "Moved",
+            "description": "Stated for another rarity or card and came here with a correction: counts for this printing alone, and not at all if its product is certain (method is not recorded)",
+            "default": false
           }
         },
         "type": "object",
