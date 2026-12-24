@@ -59723,6 +59723,18 @@
           "rarity": {
             "type": "string",
             "title": "Rarity"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "Of the copies; only for topic 'language'"
           }
         },
         "type": "object",
@@ -62953,7 +62965,7 @@
               }
             ],
             "title": "Current",
-            "description": "For a printing {set_code, rarity}"
+            "description": "For a printing {set_code, rarity, language}"
           },
           "proposed": {
             "anyOf": [

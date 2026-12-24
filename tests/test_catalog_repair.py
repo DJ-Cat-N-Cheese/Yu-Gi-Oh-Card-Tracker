@@ -563,7 +563,7 @@ def test_the_api_shows_answers_and_undoes_a_repair(world, monkeypatch):
     status = api.get("/api/v1/updates/catalog/repair").json()
     group, last = status["groups"][0], status["last"]
     assert (group["topic"], group["title"], group["copies"]) == ("rarity", "Rarity is not on the list of this set", 5) and last["copies"] == 7
-    assert group["entries"][0]["options"] == [{"set_code": "GAM-DE054", "rarity": "Gold Rare"}]
+    assert group["entries"][0]["options"] == [{"set_code": "GAM-DE054", "rarity": "Gold Rare", "language": None}]
     detail = api.get(f"/api/v1/updates/catalog/repairs/{last['id']}").json()
     assert detail["changes"][0]["kind"] == "owned" and detail["total"] == len(detail["changes"])
     done = api.post("/api/v1/updates/catalog/repair/answers", json={"answers": [{"topic": "rarity", "decision": "fix"}]}).json()

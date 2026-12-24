@@ -134,23 +134,30 @@ corrects them (`catalog_repair.py`, rules in `catalog_faults.py`). It does nothi
 | --- | --- |
 | `SP17-G037` becomes `SP17-DE037`, and other codes with wrong or lost letters | the set's list for the language of the copies is complete, no code of the set is written the old way, and exactly one code there has this card, number and rarity. Where a set has several codes per number (`DE`, `DEG`, `DES`), the rarity decides; it cannot if two of them have it, if none has it, or if the rarity itself is unclear. A lost letter of the deck (`DE012` for `DEI012`) also needs only a complete English list that has the card once |
 | an owned printing gets the rarity of the list | exactly one rarity is possible, and it is certain: two sources have it, or the regional list has it and the English code has the same one. "Common" and the short prints are one card, so there the list is enough |
-| a rarity that two sources contradict goes | nothing uses it, and the code keeps a real one. Rows that you added by hand stay. If more than 2 % of the rows of a card database were wrong, the lists are wrong, and none goes |
+| a rarity that two sources contradict goes | nothing uses it, and the code keeps a real one. Rows that you added by hand stay. If more than 200 rows of a card database were wrong, the lists are wrong, and none goes |
 | "New" or "2" becomes the real rarity | the list has exactly one for this code |
 | one spelling per rarity ("Starfoil" is "Starfoil Rare") | a source lists that rarity for the code |
-| rows without a real rarity go, doubled printings become one | the real rarity of the code is known; nothing uses the row, also no purchase, scan or question of Review. Else it goes once nothing uses it any more. The same if the code belongs to another card |
+| rows without a real rarity go, doubled printings become one | the real rarity of the code is known; nothing uses the row, also no purchase, scan or question of Review. Else it goes once nothing uses it any more. The same if the code belongs to another card. A printing that was added locally goes if a source has the same one (code, rarity and artwork) by now; the inner id that you use stays |
+| an owned copy moves to another card | its set code and its stored name both belong to that one card. Purchases, orders, scans that wait and prices follow. A deck or a scan picture that names the old card by its number, or an unclear name, makes it a question |
 | an owned printing that is missing in the card database is added | it is on the list |
 | a link rating stored as level, "Effect Monster" for every type | the marks of an earlier import, and both sources agree on another value |
 | any other local value | it came with an earlier import (the report of the [migration](#one-time-migration) lists it, and the history has no edit by hand), and both sources agree on another value |
 | a local copy of an official card goes | nothing differs |
 
-**What you typed yourself always stays**, also against both sources, and is no question.
+**What you entered or changed by hand** (page, API or assistant: printing, rarity, set code or a value of a card) is never changed without a
+question, with one exception: no source supports it, and YGOPRODeck, Yugipedia and TCGplayer all name exactly one and the same other value
+for this card and number. That is corrected, stands in the history with both values, and can be undone. **If you undo it, or enter your value again, it stays**
+and is not asked again. A value of a card that you typed always stays and is no question. The history tells what was entered by hand (`catalog_by_hand.py`); imports, scans and
+fills by the app are not. If the history cannot be read, nothing is corrected. The name of a card and the card a copy belongs to are not covered by the exception.
 
 **What still is a question**, one per kind of fault, and only if your copies, purchases or scans use the printing:
 
 * two or more real printings are possible (codes, rarities), or only one source says that yours is wrong;
 * a change would lose something: two stacks that differ, a card that cannot be corrected without changing something else;
-* very many at once (`many`): if one run would change more than 5 % of the printings you own, and more than 100, all of them wait for
-  one answer. A wrong list is more likely than so many faults. The rest of the repair goes on.
+* set code and language of a copy do not match (`GAM-EN050`, German), and the set has a code for that language. Only the card in the box can tell, so
+  you choose the code or the language. Old sets with one code for all languages are not asked. A copy that a purchase or another file names is asked only for what those can follow;
+* more than 25 corrections of owned cards in one run (`many`): printings, moves to another card, and changed names, texts and values of owned cards
+  count one each, whatever the size of the collection. All of them wait for one answer. A wrong list is more likely than so many faults. The rest of the repair goes on.
 
 "Keep mine" answers it for good. A printing that nobody uses is never a question. A code of another region, of the old form or of a
 possible later printing, for which no list is there, stays as it is without a question.
@@ -160,7 +167,8 @@ losing or changing something else stays as it is in every file and becomes a que
 50 such cards, even if only in one language, the correction itself must be wrong, and nothing is written in any.
 
 **Collections.** Owned copies follow a corrected printing. Number, price, date, condition, language, edition, storage and
-position stay. Two stacks in the same place are only joined if nothing but their number differs; else it is a question.
+position stay. If the right printing is there already, both become one: stacks in the same place are joined if nothing but their number differs, else it is
+a question; all others stay apart. Undo brings both printings back. The same printing under two inner ids becomes one in the same way.
 Where only the inner id differs, the card database takes the id of the collection.
 
 **Purchases and everything else that names the printing** follow (`printing_moves.py`): purchases, sales, openings and products
@@ -178,7 +186,8 @@ purchase, sale or opening: then all collections stay as they are, and the answer
 you entered after the repair is never reset. A purchase or sale of a corrected card that was entered after the repair keeps the repair too: undo that entry first. In the card database what you changed since, and cards with a printing that a collection
 uses since, stay and are listed; the undo can be repeated. If another collection has the right printing under the inner id of the wrong one, it gets the right inner id too, so that all its purchases still find it. A purchase, sale or order that was removed before the repair and is brought back later gets the corrected names, and loses them again if the repair is undone after that; if its cards come back too, both keep the old name until the next repair. Nothing is guessed: an entry that was made after the repair, or whose cards were changed since, or that names several printings which the repair had joined, is not brought back after the repair was undone (409); enter it again. The list of repairs says only what really happened, also after a failed
 write or a crash; a run that corrected nothing and only took over inner ids is not in it. An undone or refused
-correction is not made again. After a crash or with a full disk every file is whole, old or new, and the next run does the rest.
+correction is not made again. After a crash or with a full disk every file is whole, old or new, and the next run does the rest,
+also between `overlay.json` and the card database, which belong together.
 The result does not depend on time or device, so two devices with a shared folder write the same (but for
 `overlay.last-good.info.json` and the former copies `overlay.last-good-<time>.json`).
 

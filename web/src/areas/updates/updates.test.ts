@@ -50,6 +50,15 @@ test("a card that could not be corrected is put right on its own page, or left a
   expect(doneText("Leave as it is", 1, "Golem")).toBe("Left as it is: Golem");
 });
 
+test("a copy whose code and language do not match: every answer says which of the two is wrong", () => {
+  const now = { set_code: "A-EN1", rarity: "Rare", language: "DE" };
+  const [group] = groupQuestions([], [{ topic: "language", title: "Set code and language do not match", copies: 3, entries: [
+    entry("x", { current: now, options: [{ ...now, set_code: "A-DE1" }, { ...now, language: "EN" }] })] } as RepairQuestion]);
+  const question = group!.questions[0]!;
+  expect(question.yes.map(({ label }) => label)).toEqual(["A-DE1", "Copy is English"]);
+  expect(question.outcomes.map(({ changes }) => changes.map(({ name, from, to }) => [name, from, to]))).toEqual([[["Set code", "A-EN1", "A-DE1"]], [["Language", "German", "English"]]]);
+});
+
 test("very many corrections are one question, with one answer for all of them", () => {
   const [group] = groupQuestions([], [{ topic: "many", title: "Very many corrections at once", copies: 300, entries: [entry("m", { card_id: 0, name: "120 printings", copies: 300, current: { set_code: "", rarity: "" }, reason: "for example A-G1 Rare → A-DE1 Rare" })] } as RepairQuestion]);
   const question = group!.questions[0]!;

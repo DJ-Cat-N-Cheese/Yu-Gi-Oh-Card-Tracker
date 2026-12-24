@@ -17173,6 +17173,11 @@ export interface components {
             set_code: string;
             /** Rarity */
             rarity: string;
+            /**
+             * Language
+             * @description Of the copies; only for topic 'language'
+             */
+            language?: string | null;
         };
         /** PrintingList */
         PrintingList: {
@@ -18350,7 +18355,7 @@ export interface components {
             field: string | null;
             /**
              * Current
-             * @description For a printing {set_code, rarity}
+             * @description For a printing {set_code, rarity, language}
              */
             current: components["schemas"]["PrintingChoice-Output"] | string | number | boolean | (string | number | null)[] | null;
             /**

@@ -342,6 +342,90 @@ def test_an_empty_history_has_nothing(tmp_path):
         audit.set_directory(None)
 
 
+# doubles and languages --------------------------------------------------------------------
+
+
+def _stacks(world):  # noqa: F811
+    return {(v.set_code, v.variant_id): sorted((e.storage_location or "", e.quantity) for e in v.entries)
+            for c in world.persistence.load_collection("Main.json").cards for v in c.variants}
+
+
+def test_a_corrected_code_joins_the_printing_that_is_there(world, monkeypatch):  # noqa: F811
+    """One printing, in the collection and in the catalog; stacks in the same place are one with the sum."""
+    world.web.cards["en"] = _changed(c1=_add_printing("Gamma", "GAM-EN051", "Super Rare"))
+    _lists(world, *_regions((50, 51)))
+    _shop(world, ("GAM-EN051", "First Dragon", "Super Rare"))
+    _overlay(world, 1, variants={"typed": _add("GAM-IN051")})
+    here = {"language": "EN"}
+    world.own(_stack("GAM-IN051", "Super Rare", 1, **here), _stack("GAM-IN051", "Super Rare", 2, storage_location=None, **here),
+              _stack("GAM-EN051", "Super Rare", 4, **here), _stack("GAM-EN051", "Super Rare", 5, storage_location="Other", **here))
+    _update_only(world, monkeypatch)
+    before, start = _stacks(world), world.files()
+    run(world.repair.run(["en"]))
+    ((code, vid), stacks), = _stacks(world).items()
+    assert code == "GAM-EN051" and stacks == [("", 2), ("Box", 5), ("Other", 5)]
+    rows = [s for s in _view(world)[1].card_sets if s.set_code in ("GAM-EN051", "GAM-IN051")]
+    assert [(s.set_code, s.variant_id) for s in rows] == [("GAM-EN051", vid)]
+    assert run(world.repair.undo(world.repair.repairs()[0]["id"]))["kept"] == [] and _stacks(world) == before and world.files() == start
+
+
+@pytest.mark.parametrize("owned", ["nothing", "the added one", "the listed one"])
+def test_an_added_printing_that_a_source_has_too_is_there_once(world, monkeypatch, owned):  # noqa: F811
+    world.web.cards["en"] = _changed(c1=_add_printing("Gamma", "GAM-EN051", "Super Rare"))
+    _lists(world, *_regions((51,)))
+    _update_only(world, monkeypatch)
+    listed = _printings(world)[("GAM-EN051", "Super Rare")]
+    _overlay(world, 1, variants={"added": _add("GAM-EN051", "super rare"), "twice": _add("GAM-EN051")})
+    mine = {"nothing": None, "the added one": "added", "the listed one": listed}[owned]
+    if mine:
+        world.own(_stack("GAM-EN051", "Super Rare", 2, vid=mine, language="EN"))
+    start = world.files()
+    run(world.repair.run(["en"]))
+    rows = [s.variant_id for s in _view(world)[1].card_sets if s.set_code == "GAM-EN051"]
+    assert rows == [mine or listed]
+    assert run(world.repair.undo(world.repair.repairs()[0]["id"]))["kept"] == [] and world.files() == start
+
+
+def test_one_printing_with_two_inner_ids_is_one_stack(world):  # noqa: F811
+    _lists(world, *_regions((51,)))
+    world.own(_stack("GAM-DE051", "Super Rare", 1, vid="old-1"), _stack("GAM-DE051", "Super Rare", 2, vid="old-2"))
+    world.go()
+    assert world.owned() == {("GAM-DE051", "Super Rare", 3)} and world.topics() == {}
+
+
+def test_code_and_language_that_do_not_match_are_asked(world):  # noqa: F811
+    _lists(world, *_regions((50, 51, 52, 53)), ("GAM-054", "EN", ["Super Rare"]), ("GAM-055", "EN", ["Super Rare"]), ("GAM-DE055", "DE", ["Super Rare"]))
+    world.own(_stack("GAM-EN050", "Super Rare", 1), _stack("GAM-EN051", "Super Rare", 2), _stack("GAM-EN051", "Super Rare", 3, language="EN"),
+              _stack("GAM-DE052", "Super Rare", 4, language="EN"), _stack("GAM-DE053", "Super Rare", 5),
+              _stack("GAM-054", "Super Rare", 6), _stack("GAM-055", "Super Rare", 7, language="EN"))
+    world.go()
+    before = world.owned()
+    (group,) = world.repair.status()["groups"]
+    asked = {q["current"]["set_code"]: q for q in group["entries"]}
+    assert group["topic"] == "language" and {code: (q["current"]["language"], q["copies"]) for code, q in asked.items()} == {
+        "GAM-EN050": ("DE", 1), "GAM-EN051": ("DE", 2), "GAM-DE052": ("EN", 4)}  # the only code of a set is for all languages
+    assert [(o["set_code"], o["language"]) for o in asked["GAM-EN050"]["options"]] == [("GAM-DE050", "DE"), ("GAM-EN050", "EN")]
+    answers = [("GAM-EN050", 0), ("GAM-EN051", 0), ("GAM-DE052", 1)]
+    done = run(world.updates.answers.about_repair([{"topic": "language", "decision": "fix", "ids": [asked[code]["id"]], "choice": choice} for code, choice in answers]))
+    assert world.topics() == {}
+    found = {(v.set_code, e.language, e.quantity) for c in world.persistence.load_collection("Main.json").cards for v in c.variants for e in v.entries}
+    assert found >= {("GAM-DE050", "DE", 1), ("GAM-DE051", "DE", 2), ("GAM-EN051", "EN", 3), ("GAM-DE052", "DE", 4)} and len(found) == 7
+    changes = [c for c in world.repair.detail(world.repair.repairs()[0]["id"])["changes"] if c["kind"] == "owned" and isinstance(c["before"], dict)]
+    assert sorted((c["before"]["set_code"], c["before"]["language"], c["after"]["set_code"], c["after"]["language"]) for c in changes) == [
+        ("GAM-DE052", "EN", "GAM-DE052", "DE"), ("GAM-EN051", "DE", "GAM-DE051", "DE")]
+    run(world.updates.answers.undo(done["undo_id"]))
+    assert world.owned() == before
+
+
+def test_a_language_that_shall_stay_is_not_asked_again(world):  # noqa: F811
+    _lists(world, *_regions((50,)))
+    world.own(_stack("GAM-EN050", "Super Rare", 1))
+    world.go()
+    run(world.repair.answer([{"topic": "language", "decision": "keep"}]))
+    world.go()
+    assert world.topics() == {} and world.owned() == {("GAM-EN050", "Super Rare", 1)}
+
+
 @pytest.mark.parametrize("undone", [False, True])
 def test_what_names_a_copy_goes_to_the_right_card_with_it(swapped, monkeypatch, undone):
     """Its purchase, its prices and the scans that wait, and back again with the undo."""

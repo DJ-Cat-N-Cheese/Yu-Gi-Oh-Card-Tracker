@@ -38,6 +38,7 @@ TOPICS = {
     "stacks": "Correcting would join two stacks with different details",
     "left": "Could not be corrected automatically",
     "by_hand": "Entered by hand, but the lists have something else",
+    "language": "Set code and language do not match",
     "used": "Two codes share one inner id that purchases or other files use",
     "name": "Card names",
     "text": "Card texts",
@@ -154,6 +155,24 @@ def all_against(lists: Lists, card_id: int, set_code: str, rarity: str, target: 
         return False
     names = {*there["rarities"], *(there.get("shop") or {}).get(SHOP, ())}
     return all({n for n in names if voice in sources_of(there, n)} == {target[1]} for voice in VOICES)
+
+
+def language_mismatch(lists: Lists, card_id: int, set_code: str, rarity: str, language: str) -> Optional[Tuple[str, List[Target]]]:
+    """For a copy in a language that its set code is not for: the language of the code, and the printings of this card in
+    the language of the copy. None if nothing contradicts: also if the set has no code for that language, since many old
+    sets had one code for all."""
+    code = (set_code or "").strip().upper()
+    item = lists.item(card_id, code)
+    if item is None or language not in REGIONS or item["region"] in REGIONS[language]:
+        return None
+    said = next((spoken for spoken, regions in REGIONS.items() if item["region"] in regions), None)
+    number = (_letters(code) or ("", -1, ""))[1]
+    codes = {c: other for c, other in lists.of(prefix_of(code)).items() if other["card_id"] == card_id and other["region"] in REGIONS[language] and _on_list(other)}
+    same = {c for c in codes if (_letters(c) or ("", -1, ""))[1] == number}
+    if said is None or not same and not letters(code):
+        return None
+    name = right_name(rarity, *lists.rarities(card_id, code)) or rarity
+    return said, [(c, r) for c in sorted(same) for r in ([name] if name in lists.possible(card_id, c) else lists.possible(card_id, c))]
 
 
 def right_name(rarity: str, listed: Set[str], known: Set[str]) -> Optional[str]:

@@ -417,6 +417,29 @@ class CollectionEditor:
         return True
 
     @staticmethod
+    def correct_stacks(collection: Collection, card_id: int, variant_id: str, language: str, new_id: str, set_code: str, rarity: str,
+                       new_language: str) -> int:
+        """The stacks of a printing in one language are of another printing, or in another language. They join stacks that are
+        there already. Returns how many copies that are."""
+        card = next(c for c in collection.cards if c.card_id == card_id)
+        variant = next(v for v in card.variants if v.variant_id == variant_id)
+        moving = [entry for entry in variant.entries if entry.language == language]
+        if not moving:
+            return 0
+        variant.entries = [entry for entry in variant.entries if entry.language != language]
+        target = next((v for v in card.variants if v.variant_id == new_id), None)
+        if target is None:
+            target = CollectionVariant(variant_id=new_id, set_code=set_code, rarity=rarity, image_id=variant.image_id, entries=[])
+            card.variants.append(target)
+        copies = sum(entry.quantity for entry in moving)
+        for entry in moving:
+            entry.language = new_language
+            CollectionEditor.place_entry(target, entry)
+        if not variant.entries:
+            card.variants.remove(variant)
+        return copies
+
+    @staticmethod
     def move_to_card(collection: Collection, card_id: int, variant_id: str, to_card: int, name: str, new_id: str,
                      image_id: Optional[int], *, join: str = "equal") -> Optional[str]:
         """A printing that was stored with the wrong card goes to the right one, with every stack as it is. ``join`` is as in

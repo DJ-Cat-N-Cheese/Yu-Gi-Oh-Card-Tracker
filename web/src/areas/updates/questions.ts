@@ -87,12 +87,13 @@ const KINDS: Record<Kind, Words> = {
 };
 const LONG = 90;
 
-interface Printing { set_code?: string | null; rarity?: string | null; set_name?: string | null }
-const PARTS = [["set_code", "Set code"], ["rarity", "Rarity"], ["set_name", "Set"]] as const;
+interface Printing { set_code?: string | null; rarity?: string | null; set_name?: string | null; language?: string | null }
+const LANGUAGES = new Intl.DisplayNames("en", { type: "language" });
+const PARTS = [["set_code", "Set code"], ["rarity", "Rarity"], ["set_name", "Set"], ["language", "Language"]] as const;
 /** The values of a printing that differ; without `to` it goes away, without `from` it is new. */
 function printingChanges(from: Printing | undefined, to: Printing | undefined): NowThen[] {
   return PARTS.flatMap(([key, name]) => {
-    const [old, now] = [from?.[key], to?.[key]];
+    const [old, now] = [from, to].map((one) => (key === "language" && one?.language ? LANGUAGES.of(one.language) : one?.[key]));
     if ((old ?? "") === (now ?? "")) return [];
     return [{ name, ...(old && { from: old }), ...(now && { to: now }), marks: key === "set_code" }];
   });
@@ -191,7 +192,7 @@ function ofRepair(topic: string, entry: RepairQuestion["entries"][number]): Ques
     reason: entry.reason,
     images: [],
     yes: isMany ? [{ label: "Correct all", send: answer("fix") }] : now
-      ? options.map((option, at) => ({ label: [option.set_code !== now.set_code && option.set_code, option.rarity !== now.rarity && option.rarity].filter(Boolean).join(" ") || "Correct", send: answer("fix", at) }))
+      ? options.map((option, at) => ({ label: [option.set_code !== now.set_code && option.set_code, option.rarity !== now.rarity && option.rarity, option.language !== now.language && option.language && `Copy is ${LANGUAGES.of(option.language)}`].filter(Boolean).join(" ") || "Correct", send: answer("fix", at) }))
       : [{ label: "Use new", send: answer("fix") }],
     no: { label: topic === "left" ? "Leave as it is" : "Keep mine", send: answer("keep") },
     ...(onCard && { onCard }),
