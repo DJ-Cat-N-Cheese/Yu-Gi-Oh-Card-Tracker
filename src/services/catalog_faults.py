@@ -223,7 +223,10 @@ def _judge_rarity(lists: Lists, card_id: int, code: str, set_code: str, rarity: 
     if mine in possible:  # only a shop has it, but that is enough to leave it alone
         return Verdict(FINE)
     if {mine.lower(), *(r.lower() for r in possible)} <= SAME_CARD_STOCK:
-        topic = "stock"
+        only = _stock_word(lists, card_id, code)
+        if only not in possible:
+            return Verdict(FINE, "stock")  # nobody can see it on the card, so there is nothing to ask
+        return Verdict(FIX, "stock", ((code, only),), "the same card, and every list that marks short prints in this set has this")
     elif "Secret" in mine and any("Secret" in r for r in possible):
         topic = "secret"
     else:
@@ -235,11 +238,42 @@ def _judge_rarity(lists: Lists, card_id: int, code: str, set_code: str, rarity: 
     return Verdict(ASK, topic, targets, "the list of this set has another rarity")
 
 
+@functools.lru_cache(maxsize=4096)
+def _version(code: str) -> Optional[Tuple[str, Tuple[str, int, str]]]:
+    """``GAM-DEI002`` -> the version of the set (``DE``) and the place in it, which is the same in every language."""
+    parts = _letters(code)
+    if parts is None:
+        return None
+    form = next((v for v in sorted(VERSIONS, key=len, reverse=True) if v and parts[0].startswith(v) and region_of(f"X-{v}1") == region_of(code)), "")
+    return form, (parts[0][len(form):], *parts[1:])
+
+
+def _stock_word(lists: Lists, card_id: int, code: str) -> Optional[str]:
+    """"Common" or a kind of short print: the one word on which two sources agree for this code and the English ones in its place.
+    None if a list has another word, or only one source speaks. A list that marks no short print in the whole set says
+    nothing, nor does TCGplayer, which never marks one."""
+    mine = _version(code)
+    says: Dict[Tuple[str, str], Set[str]] = {}  # the list of a source for one version of the set -> its words for this place
+    marks: Set[Tuple[str, str]] = set()
+    for other, item in lists.of(prefix_of(code)).items():
+        version = _version(other)
+        if mine is None or version is None:
+            continue
+        is_here = item["card_id"] == card_id and version[1] == mine[1] and (other == code or VERSIONS[version[0]] == "EN")
+        for rarity in item["rarities"]:
+            for source in sources_of(item, rarity) - {SHOP}:
+                if rarity.lower() in SAME_CARD_STOCK - {"common"}:
+                    marks.add((source, version[0]))
+                if is_here:
+                    says.setdefault((source, version[0]), set()).add(rarity)
+    heard = {voice: words for voice, words in says.items() if voice in marks}
+    every = set().union(*heard.values())
+    return every.pop() if len(every) == 1 and len({source for source, _ in heard}) > 1 else None
+
+
 def _why_certain(lists: Lists, card_id: int, code: str, mine: str, only: str) -> Optional[str]:
     """Why the only rarity that a code can have is the right one for a copy with another; None if a slip in the list is as
     likely as one of the owner."""
-    if {mine.lower(), only.lower()} <= SAME_CARD_STOCK:
-        return "the same card; the list says whether it is a short print"
     if len(sources_of(lists.item(card_id, code) or {"rarities": {}}, only)) > 1:
         return "two sources have only this rarity"
     region, parts = region_of(code), _letters(code)

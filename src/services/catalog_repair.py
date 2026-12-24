@@ -57,7 +57,7 @@ from src.services.sources import SourceError, iso, now, read_json, read_original
 
 logger = logging.getLogger(__name__)
 
-RULES = 4  # raise it when the rules change, so that everything is looked at again
+RULES = 5  # raise it when the rules change, so that everything is looked at again
 KEEP_REPAIRS = 10  # with copies of the files; the first one stays for good
 ASK_AT_MOST = 500  # cards per run that Yugipedia is asked about, ten per request
 OWNED_AT_MOST = 25  # corrections of owned printings and of names of owned cards in one run; with more the owner is asked once
@@ -949,7 +949,7 @@ class CatalogRepair:
                 found.slips.add(place)
             if asks:
                 verdict = replace(verdict, state=ASK, topic="by_hand", reason=f"{asks}; {verdict.targets[0][0]} at {_says(lists, key[0], verdict.targets[0][0])}")
-            if verdict.state == FINE and lists.rarities(key[0], key[1].upper())[0]:
+            if verdict == Verdict(FINE) and lists.rarities(key[0], key[1].upper())[0]:  # not "stock": the list has another word
                 verdict = Verdict(FINE, "listed")
             found.verdicts[key] = verdict
             if key[0] in left:

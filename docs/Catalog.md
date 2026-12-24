@@ -133,7 +133,8 @@ corrects them (`catalog_repair.py`, rules in `catalog_faults.py`). It does nothi
 | By itself | Condition |
 | --- | --- |
 | `SP17-G037` becomes `SP17-DE037`, and other codes with wrong or lost letters | the set's list for the language of the copies is complete, no code of the set is written the old way, and exactly one code there has this card, number and rarity. Where a set has several codes per number (`DE`, `DEG`, `DES`), the rarity decides; it cannot if two of them have it, if none has it, or if the rarity itself is unclear. A lost letter of the deck (`DE012` for `DEI012`) also needs only a complete English list that has the card once |
-| an owned printing gets the rarity of the list | exactly one rarity is possible, and it is certain: two sources have it, or the regional list has it and the English code has the same one. "Common" and the short prints are one card, so there the list is enough |
+| an owned printing gets the rarity of the list | exactly one rarity is possible, and it is certain: two sources have it, or the regional list has it and the English code has the same one. |
+| "Common" becomes "Short Print", or the other way round | both YGOPRODeck and Yugipedia say so for this code or the English one in the same place of the set, and no list of theirs for these codes has the other word. A list that marks no short print anywhere in the set does not count, nor does TCGplayer. Otherwise your copies stay as they are, without a question: it is the same card, and nobody can see it on it |
 | a rarity that two sources contradict goes | nothing uses it, and the code keeps a real one. Rows that you added by hand stay. If more than 200 rows of a card database were wrong, the lists are wrong, and none goes |
 | "New" or "2" becomes the real rarity | the list has exactly one for this code |
 | one spelling per rarity ("Starfoil" is "Starfoil Rare") | a source lists that rarity for the code |

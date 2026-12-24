@@ -29,6 +29,7 @@ from src.core.process_lock import catalog_lock_file, one_turn
 from src.core.utils import generate_variant_id
 from src.services import backup_service, catalog_faults, catalog_migration, catalog_repair
 from src.services.catalog_faults import ASK, FINE, FIX, UNKNOWN, Lists, judge, judge_field
+from src.services.catalog_printings import region_of
 from src.services.catalog_repair import CatalogRepair, RepairRefused, totals
 from src.services.ledger.service import ConflictError
 from src.services.operations import Operations
@@ -152,7 +153,7 @@ def test_a_wrong_region_letter_is_certain_only_under_all_conditions(code, more, 
 @pytest.mark.parametrize("rarity, listed, state, topic", [
     ("New", ("Rare",), FIX, "no_rarity"), ("New", ("Rare", "Ultra Rare"), ASK, "no_rarity"), ("2", ("Rare",), FIX, "no_rarity"),
     ("Starfoil", ("Starfoil Rare",), FIX, "spelling"), ("Cr", ("Collector's Rare",), FIX, "spelling"),
-    ("Common", ("Short Print",), FIX, "stock"), ("Secret Rare", ("Prismatic Secret Rare",), ASK, "secret"),
+    ("Common", ("Short Print",), FINE, "stock"), ("Secret Rare", ("Prismatic Secret Rare",), ASK, "secret"),
     ("Gold Rare", ("Ghost Rare",), ASK, "rarity"), ("Rare", ("Rare", "Ultra Rare"), FINE, ""), ("Glitter Rare", ("Rare",), UNKNOWN, ""),
 ])
 def test_a_rarity_that_only_one_list_contradicts_is_not_replaced(rarity, listed, state, topic):
@@ -207,12 +208,85 @@ YP, YGO, BOTH = ("yugipedia",), ("ygoprodeck",), ("yugipedia", "ygoprodeck")
     ({"EN": {"Prismatic Secret Rare": BOTH}, "DE": {"Prismatic Secret Rare": YP}}, "GAM-DE001", "Secret Rare", FIX),
     ({"EN": {"Prismatic Secret Rare": YP}, "DE": {"Prismatic Secret Rare": YP}}, "GAM-DE001", "Secret Rare", ASK),
     ({"EN": {"Prismatic Secret Rare": BOTH, "Secret Rare": BOTH}, "DE": {"Prismatic Secret Rare": YP}}, "GAM-DE001", "Secret Rare", ASK),
-    ({"DE": {"Common": YP}}, "GAM-DE001", "Super Short Print", FIX),  # the same card
     ({"EN": {"Short Print": YP, "Ultra Rare": YP}}, "GAM-EN001", "Common", ASK),
     ({"EN": {"Secret Rare": YGO, "Ultra Rare": YP}}, "GAM-EN001", "Secret Rare", FINE),  # one against one
 ])
 def test_when_another_rarity_is_certain(lists, code, rarity, state):
     assert judge(_voices(**lists), 1, code, rarity, {"DE"}).state == state
+
+
+def _words(marks=(), **says):
+    """``GAM-DE001`` as ``DE={"yugipedia": "Common"}``. ``marks``: the lists that have a short print elsewhere in the set."""
+    def item(card, region, found):
+        by_name = {}
+        for source, names in found.items():
+            for name in names.split("/"):
+                by_name.setdefault(name, {"sources": {}, "sets": ["Gamma"]})["sources"][source] = "x"
+        return {"card_id": card, "region": region_of(f"GAM-{region}1"), "rarities": by_name}
+
+    codes = {f"GAM-{region}001": item(1, region, found) for region, found in says.items()}
+    codes.update({f"GAM-{region}009": item(9, region, {source: "Short Print" for source in found if (region, source) in marks})
+                  for region, found in says.items()})
+    return Lists(_Fixed(codes))
+
+
+C, S = "Common", "Short Print"
+EVERY = [(region, source) for region in ("", "E", "EN", "G", "DE") for source in ("yugipedia", "ygoprodeck")]
+
+
+@pytest.mark.parametrize("says, marks, code, rarity, to", [
+    ({"DE": {"yugipedia": S}, "EN": {"yugipedia": S, "ygoprodeck": S}}, [], "GAM-DE001", C, S),  # all three lists agree
+    ({"DE": {"yugipedia": C}, "EN": {"yugipedia": C, "ygoprodeck": C}}, EVERY, "GAM-DE001", S, C),
+    ({"DE": {"yugipedia": C}, "EN": {"yugipedia": C, "ygoprodeck": C}}, EVERY[4:5], "GAM-DE001", S, None),  # one marks some, the others none
+    ({"G": {"yugipedia": C}, "": {"yugipedia": C, "ygoprodeck": S}}, [], "GAM-G001", S, None),  # as in old sets
+    ({"G": {"yugipedia": C}, "": {"yugipedia": C, "ygoprodeck": S}}, EVERY, "GAM-G001", S, None),  # they differ
+    ({"DE": {"yugipedia": C}, "EN": {"yugipedia": f"{C}/{S}", "ygoprodeck": f"{C}/{S}"}}, EVERY, "GAM-DE001", S, None),  # both words
+    ({"DE": {"yugipedia": C}, "E": {"ygoprodeck": S}, "EN": {"yugipedia": C, "ygoprodeck": C}}, EVERY, "GAM-DE001", S, None),
+    ({"G": {"yugipedia": C}}, EVERY, "GAM-G001", S, None),  # only one speaks
+    ({"DE": {"yugipedia": S}, "EN": {"yugipedia": S}}, [], "GAM-DE001", C, None),  # twice the same source
+    ({"EN": {"yugipedia": S, "ygoprodeck": S}}, [], "GAM-EN001", C, S),
+    ({"EN": {"yugipedia": C, "ygoprodeck": S}}, [], "GAM-EN001", "Super Short Print", None),
+])
+def test_common_and_short_print_need_every_list_that_marks_short_prints(says, marks, code, rarity, to):
+    verdict = judge(_words(marks, **says), 1, code, rarity, {"DE"})
+    assert (verdict.state, verdict.targets) == ((FIX, ((code, to),)) if to else (FINE, ()))
+
+
+def test_the_english_code_of_another_card_or_deck_says_nothing_about_short_prints():
+    lists = _words(DE={"yugipedia": S}, EN={"yugipedia": S, "ygoprodeck": S})
+    codes = lists.of("GAM")
+    codes["GAM-EN001"]["card_id"] = 2
+    assert judge(lists, 1, "GAM-DE001", C, {"DE"}).state == FINE
+    codes["GAM-ENI001"] = {**codes.pop("GAM-EN001"), "card_id": 1}
+    assert judge(lists, 1, "GAM-DE001", C, {"DE"}).state == FINE
+    codes["GAM-DEI001"] = codes.pop("GAM-DE001")
+    assert judge(lists, 1, "GAM-DEI001", C, {"DE"}).targets == (("GAM-DEI001", S),)
+
+
+@pytest.mark.parametrize("source, region", [("yugipedia", "DE"), ("yugipedia", "EN"), ("ygoprodeck", "EN")])
+@pytest.mark.parametrize("before", [C, S])
+def test_one_list_that_changes_and_comes_back_does_not_turn_a_copy(source, region, before):
+    """Each list alone, with short prints marked elsewhere or not."""
+    for marks in (EVERY, []):
+        for mine in (C, S):
+            seen = []
+            for word in (before, S if before == C else C) * 2 + (before,):
+                says = {"DE": {"yugipedia": before}, "EN": {"yugipedia": before, "ygoprodeck": before}}
+                says[region][source] = word
+                verdict = judge(_words(marks, **says), 1, "GAM-DE001", mine, {"DE"})
+                assert verdict.state in (FINE, FIX)
+                mine = verdict.targets[0][1] if verdict.state == FIX else mine
+                seen.append(mine)
+            assert len(set(seen)) == 1
+
+
+def test_a_short_print_that_one_german_list_calls_common_stays_in_the_collection(world):  # noqa: F811
+    world.web.cards["en"] = _changed(c1=_add_printing("Gamma", "GAM-EN050", "Short Print"))
+    _lists(world, ("GAM-DE050", "DE", ["Common"]))
+    world.own(_stack("GAM-DE050", "Short Print", 2))
+    for _ in range(2):
+        world.go()
+        assert world.owned() == {("GAM-DE050", "Short Print", 2)} and world.topics() == {}
 
 
 def test_a_shop_makes_a_slip_of_one_source_certain_and_can_be_right_alone():
