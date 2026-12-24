@@ -246,7 +246,8 @@ class PriceBook:
         del singles, sealed, europe, sets, american, typed
         check()
         nothing = Link((), OPEN)
-        rows = [[*p, found.products, found.method, only.get(p), int(found.guess)] for p in sorted({*links, *only})
+        rows = [[*p, found.products, found.method, only.get(p), int(found.guess),
+                 *([found.settles, int(found.disputed)] if any(found.settles) or found.disputed else ())] for p in sorted({*links, *only})
                 for found in (links.get(p, nothing),)]
         document = {"schema_version": LINKS_VERSION, "made_at": iso(now()), "printings": rows, "sealed": sealed_rows, "pages": pages}
         write_atomic(self.links_path, gzip.compress(json.dumps(document, separators=(",", ":")).encode(), 6, mtime=0))
@@ -391,9 +392,10 @@ class PriceBook:
             if self._links is None or self._links[0] != stamp:
                 document = self._load(self.links_path) or {"printings": [], "sealed": []}
                 cards: Dict[int, List[Tuple[str, str, Products]]] = {}
-                for card_id, code, rarity, products, method, tcg, *guess in document["printings"]:  # version 2 had no guess
+                for card_id, code, rarity, products, method, tcg, *more in document["printings"]:  # version 2 had no more
+                    guess, settles, disputed = (*more, *(0, (), 0)[len(more):])
                     cards.setdefault(card_id, []).append(
-                        (code, sys.intern(rarity), Products(Link(tuple(products), sys.intern(method), guess == [1]), tcg)))
+                        (code, sys.intern(rarity), Products(Link(tuple(products), sys.intern(method), guess == 1, tuple(settles), disputed == 1), tcg)))
                 of_set: Dict[str, List[Dict[str, Any]]] = {}
                 for row in document["sealed"]:
                     for ref in row.get("sets") or ():
@@ -430,7 +432,7 @@ class PriceBook:
         if stated:
             old = found or Products(Link((), OPEN))
             if stated.get("cardmarket"):
-                old = replace(old, link=Link((stated["cardmarket"],), RECORDED), other_language=False, other_print=False, stated_by=stated.get("source") or "")
+                old = replace(old, link=Link((stated["cardmarket"],), RECORDED, disputed=old.link.disputed), other_language=False, other_print=False, stated_by=stated.get("source") or "")
             return replace(old, tcgplayer=stated.get("tcgplayer") or old.tcgplayer)
         return found
 

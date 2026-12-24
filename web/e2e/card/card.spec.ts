@@ -794,15 +794,15 @@ test("the page leads to the printing at Cardmarket, and says so if it is not cer
   await expect(link("Search on Cardmarket")).toHaveAttribute("target", "_blank");
 
   const sent: unknown[] = [];
-  const versions = [[2003, "2.00"], [3003, "50.00"], [4003, null]].map(([number, amount]) => ({ cardmarket_product: number, amount, currency: "EUR", url: `${shop}?idProduct=${number}` }));
+  const versions = [[2003, "2.00", 7], [3003, "50.00", 0], [4003, null, 0]].map(([number, amount, settles]) => ({ cardmarket_product: number, amount, currency: "EUR", url: `${shop}?idProduct=${number}`, settles }));
   let stated: { cardmarket: number } | null = null;
   await page.route("**/api/v1/prices/links*", async (route) => {
     const request = route.request();
     if (request.method() !== "GET") sent.push(request.method() === "PUT" ? (request.postDataJSON() as { cardmarket_product: number }).cardmarket_product : request.method());
-    if (request.method() === "PUT") stated = { cardmarket: 3003 };
+    if (request.method() === "PUT") stated = { cardmarket: sent.at(-1) as number };
     if (request.method() === "DELETE") stated = null;
-    const candidates = stated ? versions.slice(1, 2) : versions;
-    await route.fulfill({ json: { item: "card:1/x", method: stated ? "recorded" : "unconfirmed", confirmed: stated !== null, tcgplayer_product: null, recorded: stated, candidates, likeliest: !stated, cardmarket_url: stated ? candidates[0]!.url : null, cardmarket_search: `${shop}/Search?searchString=x` } });
+    const candidates = stated ? versions.filter((one) => one.cardmarket_product === stated!.cardmarket) : versions;
+    await route.fulfill({ json: { item: "card:1/x", method: stated ? "recorded" : "unconfirmed", confirmed: stated !== null, tcgplayer_product: null, recorded: stated, candidates, likeliest: !stated, disputed: stated !== null, cardmarket_url: stated ? candidates[0]!.url : null, cardmarket_search: `${shop}/Search?searchString=x` } });
   });
   await page.goto(at(second));
   const several = page.getByRole("button", { name: "Cardmarket, 3 versions" });
@@ -815,16 +815,22 @@ test("the page leads to the printing at Cardmarket, and says so if it is not cer
   await expectAccessible(page, "[role=dialog]");
   await window.getByRole("button", { name: "Keep product 3003" }).click();
   await expect(link("Cardmarket")).toHaveAttribute("href", `${shop}?idProduct=3003`);
-  await page.locator(".toast", { hasText: "Version kept" }).getByRole("button", { name: "Undo" }).click();
+  await page.locator(".toast", { hasText: "Version kept for this card only, until another card of the set agrees" }).getByRole("button", { name: "Undo" }).click();
+  await expect(several).toBeVisible();
+  // The likeliest one says something about the whole set.
+  await several.click();
+  await window.getByRole("button", { name: "Keep product 2003" }).click();
+  await page.locator(".toast", { hasText: "Version kept, also for 7 other cards of this set" }).getByRole("button", { name: "Undo" }).click();
   await expect(several).toBeVisible();
   // Later it can still be forgotten.
   await several.click();
   await window.getByRole("button", { name: "Keep product 3003" }).click();
   await expect(link("Cardmarket")).toBeVisible();
   await more(page, "Chosen Cardmarket version");
+  await expect(window).toContainText("does not fit what is known of this set");
   await window.getByRole("button", { name: "Forget the choice" }).click();
   await expect(several).toBeVisible();
-  expect(sent).toEqual([3003, "DELETE", 3003, "DELETE"]);
+  expect(sent).toEqual([3003, "DELETE", 2003, "DELETE", 3003, "DELETE"]);
   await expectNoSidewaysScroll(page);
 });
 

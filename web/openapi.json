@@ -52729,6 +52729,12 @@
             "type": "string",
             "title": "Url",
             "description": "Its page at Cardmarket"
+          },
+          "settles": {
+            "type": "integer",
+            "title": "Settles",
+            "description": "About how many other cards of the set get fewer possible versions if a person keeps this one",
+            "default": 0
           }
         },
         "type": "object",
@@ -60292,6 +60298,12 @@
             "type": "boolean",
             "title": "Likeliest",
             "description": "Not certain, but the first candidate is the likeliest"
+          },
+          "disputed": {
+            "type": "boolean",
+            "title": "Disputed",
+            "description": "Versions that people stated contradict each other, or the prices of the set",
+            "default": false
           },
           "cardmarket_url": {
             "anyOf": [

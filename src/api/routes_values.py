@@ -9,6 +9,7 @@ from __future__ import annotations
 import gzip
 import re
 from datetime import date
+from itertools import zip_longest
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -114,6 +115,7 @@ class LinkCandidate(BaseModel):
     amount: Optional[str]
     currency: str = "EUR"
     url: str = Field(description="Its page at Cardmarket")
+    settles: int = Field(0, description="About how many other cards of the set get fewer possible versions if a person keeps this one")
 
 
 class StatedLink(BaseModel):
@@ -132,6 +134,7 @@ class ProductLink(BaseModel):
     tcgplayer_product: Optional[int]
     candidates: List[LinkCandidate] = Field(description="Not certain: those that are possible")
     likeliest: bool = Field(description="Not certain, but the first candidate is the likeliest")
+    disputed: bool = Field(False, description="Versions that people stated contradict each other, or the prices of the set")
     cardmarket_url: Optional[str] = Field(description="Page of exactly this item: typed in by hand, or of its one certain product. "
                                                       "null: not certain which, see candidates")
     cardmarket_search: Optional[str] = Field(description="Search at Cardmarket for the name of the card")
@@ -362,11 +365,13 @@ def _link(book: PriceBook, item: str, found: Any) -> ProductLink:
         search = market_links.search_page(name or found.set_code)  # the name only: Cardmarket's product list has no set codes
     else:
         page = product
+    # A copy that the catalog does not have says nothing about its set.
+    settles = products.link.settles if ids and not products.other_language else ()
     return ProductLink(item=item, method=products.link.method if ids else None, confirmed=sure, cardmarket_url=page, cardmarket_search=search,
                        tcgplayer_product=products.tcgplayer if products else None, recorded=book.recorded().get(key),
                        candidates=[LinkCandidate(cardmarket_product=i, amount=_euro(prices[i].value),
-                                                 url=book.page(i)) for i in ids],
-                       likeliest=bool(ids) and products.link.guess)
+                                                 url=book.page(i), settles=more) for i, more in zip_longest(ids, settles, fillvalue=0)],
+                       likeliest=bool(ids) and products.link.guess, disputed=bool(ids) and products.link.disputed)
 
 
 @router.get("/prices/links", response_model=ProductLink)

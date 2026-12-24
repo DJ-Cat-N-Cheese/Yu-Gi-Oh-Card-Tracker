@@ -170,11 +170,18 @@ def test_a_stated_link_wins_is_audited_and_can_be_taken_back(world):
 def test_one_version_that_a_person_kept_shows_the_order_of_the_whole_set(world):
     run(world)
     item, others = "card:3/secret3", [CardRef(n, f"MIX-EN{n:03}", "Secret Rare") for n in range(1, CARDS + 1) if n != 3]
+    mine = world.api.get("/api/v1/prices/links", params={"item": item}).json()
+    assert [c["settles"] for c in mine["candidates"]] == [0, CARDS - 1] and not mine["disputed"]
     for source, method in (("agent:tester", "unconfirmed"), ("manual", "price order")):
         world.api.put("/api/v1/prices/links", json={"item": item, "cardmarket_product": 3003, "source": source})
         run(world)
         assert {world.book.products(ref).link.method for ref in others} == {method}
     assert [v.price.value for v in world.book.values(others)] == [50.0] * (CARDS - 1)
+    # Another card the other way round: said for both, and nothing is proven any more.
+    world.api.put("/api/v1/prices/links", json={"item": "card:4/secret4", "cardmarket_product": 2004, "source": "manual"})
+    run(world)
+    shown = [world.api.get("/api/v1/prices/links", params={"item": i}).json() for i in ("card:4/secret4", "card:5/secret5")]
+    assert [(one["disputed"], one["method"]) for one in shown] == [(True, "recorded"), (True, "unconfirmed")]
 
 
 def test_links_of_the_version_before_are_read(world):
