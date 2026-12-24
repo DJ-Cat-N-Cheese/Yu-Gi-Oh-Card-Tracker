@@ -48,21 +48,21 @@ function soften(gray: ArrayLike<number>): Float64Array {
 }
 
 const AROUND = 10; // cells to each side
-/** The mean of the cells around each one. Beyond the edge the last cell goes on. */
+/** The mean of the cells around each one of a line. Beyond its ends the last cell goes on. */
+function alongLine(from: Float64Array, to: Float64Array, start: number, count: number, apart: number): void {
+  const at = (place: number) => from[start + clip(place, 0, count - 1) * apart]!;
+  let sum = 0;
+  for (let i = -AROUND; i <= AROUND; i++) sum += at(i);
+  for (let i = 0; i < count; i++) {
+    to[start + i * apart] = sum / (2 * AROUND + 1);
+    sum += at(i + AROUND + 1) - at(i - AROUND);
+  }
+}
 function around(cells: Float64Array): Float64Array {
   const rows = new Float64Array(cells.length);
   const means = new Float64Array(cells.length);
-  const run = (from: Float64Array, to: Float64Array, start: number, count: number, apart: number) => {
-    const at = (place: number) => from[start + clip(place, 0, count - 1) * apart]!;
-    let sum = 0;
-    for (let i = -AROUND; i <= AROUND; i++) sum += at(i);
-    for (let i = 0; i < count; i++) {
-      to[start + i * apart] = sum / (2 * AROUND + 1);
-      sum += at(i + AROUND + 1) - at(i - AROUND);
-    }
-  };
-  for (let y = 0; y < HEIGHT; y++) run(cells, rows, y * WIDTH, WIDTH, 1);
-  for (let x = 0; x < WIDTH; x++) run(rows, means, x, HEIGHT, WIDTH);
+  for (let y = 0; y < HEIGHT; y++) alongLine(cells, rows, y * WIDTH, WIDTH, 1);
+  for (let x = 0; x < WIDTH; x++) alongLine(rows, means, x, HEIGHT, WIDTH);
   return means;
 }
 
