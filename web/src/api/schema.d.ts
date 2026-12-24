@@ -4561,7 +4561,7 @@ export interface paths {
         post?: never;
         /**
          * Clear Session
-         * @description Empty the list. Open questions and unread pictures stay. Can be undone.
+         * @description Empty the list. Open questions and unread pictures stay, unless `everything`. Saved cards stay in the collection. Can be undone.
          */
         delete: operations["clear_session_api_v1_scan_session_delete"];
         options?: never;
@@ -19089,6 +19089,11 @@ export interface components {
             /** Copy Of */
             copy_of: string | null;
             /**
+             * Seen Again
+             * @description The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no line and no question, and nothing is counted by itself. Names the first of these times: said with `POST /scan/items/{item_id}/copy`, it was one more copy. Null: not seen again
+             */
+            seen_again: string | null;
+            /**
              * Skipped
              * @description Outdated, always false
              */
@@ -19317,6 +19322,11 @@ export interface components {
             new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
+            /**
+             * Seen Again
+             * @description The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no line and no question, and nothing is counted by itself. Names the first of these times: said with `POST /scan/items/{item_id}/copy`, it was one more copy. Null: not seen again
+             */
+            seen_again: string | null;
             /**
              * Skipped
              * @description Outdated, always false
@@ -20092,12 +20102,12 @@ export interface components {
         ScanCleared: {
             /**
              * Removed
-             * @description Unsaved cards taken off the list
+             * @description Unsaved cards taken off the list; with `everything` all of its cards
              */
             removed: number;
             /**
              * In Review
-             * @description Open questions; they stay
+             * @description Open questions that are left
              */
             in_review: number;
             /**
@@ -20476,6 +20486,11 @@ export interface components {
             new_printing: boolean;
             /** Copy Of */
             copy_of: string | null;
+            /**
+             * Seen Again
+             * @description The camera saw this card once more, and it could not tell whether one more copy was put down. That makes no line and no question, and nothing is counted by itself. Names the first of these times: said with `POST /scan/items/{item_id}/copy`, it was one more copy. Null: not seen again
+             */
+            seen_again: string | null;
             /**
              * Skipped
              * @description Outdated, always false
@@ -35735,7 +35750,10 @@ export interface operations {
     };
     clear_session_api_v1_scan_session_delete: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Open questions, cards still being read and waiting pictures too */
+                everything?: boolean;
+            };
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
@@ -36676,7 +36694,10 @@ export interface operations {
     };
     copy_item_api_v1_scan_items__item_id__copy_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `seen_again` of the card, if that was this copy. It is counted once: said again, nothing changes and the answer is the card itself */
+                seen_again?: string | null;
+            };
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;

@@ -6,6 +6,10 @@ content again in every picture. Three things can happen: it is still there
 (same card, wherever the camera points), part of it is hidden (a hand), or it
 is gone (another card).
 
+A lamp in the hand, its reflection, a shadow or the exposure of the camera
+change how bright a place is, not what is printed there. So content is
+compared after every place was set against its own surroundings (``even``).
+
 Everything here is plain arithmetic on 135 x 240 gray cells, so the browser
 can do the same. The outline comes from the server once a card is located;
 until then the guide frame stands in. Looking for the card's edges instead was
@@ -32,10 +36,20 @@ def sample(gray, x, y):
 
 
 def soften(gray):
-    """3 x 3 mean: a slightly blurred picture still matches a sharp one."""
+    """3 x 3 mean."""
     padded = np.pad(gray.astype(np.float32), 1, mode="edge")
     rows = padded[:-2] + padded[1:-1] + padded[2:]
     return (rows[:, :-2] + rows[:, 1:-1] + rows[:, 2:]) / 9.
+
+
+def even(gray):
+    """What light does not change: each cell against its surroundings, in units of what varies there.
+
+    A little blurred before, so that a blurred picture still matches a sharp one, and one that was turned is found."""
+    soft, around = soften(soften(gray)), dict(ksize=(21, 21), borderType=cv2.BORDER_REPLICATE)
+    middle = cv2.boxFilter(soft, -1, **around)
+    spread = np.sqrt(np.maximum(0., cv2.boxFilter(soft * soft, -1, **around) - middle ** 2))
+    return 40. * (soft - middle) / (spread + 3. + .05 * middle)      # noise of an even place stays small
 
 
 @dataclass(frozen=True)
@@ -46,9 +60,9 @@ class Found:
 
 
 class Patch:
-    """The content of one outline, found again after shift, turn and change of size."""
+    """The content of one outline, found again after shift, turn and change of size. All pictures as ``even`` gives them."""
 
-    def __init__(self, gray: np.ndarray, outline: np.ndarray):
+    def __init__(self, picture: np.ndarray, outline: np.ndarray):
         self.outline = np.asarray(outline, float)
         a, b, c, d = self.outline
         # A little inside the border, so that a loose outline does not remember the table.
@@ -56,20 +70,19 @@ class Patch:
         points = (a + u[..., None] * (b - a)) * (1 - v[..., None]) + (d + u[..., None] * (c - d)) * v[..., None]
         self.centre = self.outline.mean(0)
         self.x, self.y = (points - self.centre).reshape(-1, 2).T
-        soft = soften(gray)
-        self.values = sample(soft, self.x + self.centre[0], self.y + self.centre[1])
-        gx = (sample(soft, self.x + self.centre[0] + 1, self.y + self.centre[1])
-              - sample(soft, self.x + self.centre[0] - 1, self.y + self.centre[1])) / 2
-        gy = (sample(soft, self.x + self.centre[0], self.y + self.centre[1] + 1)
-              - sample(soft, self.x + self.centre[0], self.y + self.centre[1] - 1)) / 2
+        self.values = sample(picture, self.x + self.centre[0], self.y + self.centre[1])
+        gx = (sample(picture, self.x + self.centre[0] + 1, self.y + self.centre[1])
+              - sample(picture, self.x + self.centre[0] - 1, self.y + self.centre[1])) / 2
+        gy = (sample(picture, self.x + self.centre[0], self.y + self.centre[1] + 1)
+              - sample(picture, self.x + self.centre[0], self.y + self.centre[1] - 1)) / 2
         # Change of the cells for: shift x, shift y, size, turn, brightness, contrast.
         self.slope = np.stack([gx, gy, gx * self.x + gy * self.y, gy * self.x - gx * self.y,
                                np.ones_like(gx), self.values - self.values.mean()], 1)
         self.contrast = float(self.values.std())
 
-    def _read(self, soft, pose):
+    def _read(self, picture, pose):
         dx, dy, size, turn = pose
-        return sample(soft, self.centre[0] + dx + size * self.x - turn * self.y,
+        return sample(picture, self.centre[0] + dx + size * self.x - turn * self.y,
                       self.centre[1] + dy + size * self.y + turn * self.x)
 
     @staticmethod
@@ -77,15 +90,14 @@ class Patch:
         a, b = a - a.mean(), b - b.mean()
         return float((a * b).sum() / max(1e-6, np.sqrt((a * a).sum() * (b * b).sum())))
 
-    def find(self, gray: np.ndarray, start=(0., 0., 1., 0.), reach: int = 12) -> "tuple[Found, tuple]":
-        soft = soften(gray)
+    def find(self, picture: np.ndarray, start=(0., 0., 1., 0.), reach: int = 12) -> "tuple[Found, tuple]":
         # Coarse: every fourth cell on a grid of shifts around the last place.
         few = slice(None, None, 3)
         best = -2., start
         for sx in range(-reach, reach + 1, 3):
             for sy in range(-reach, reach + 1, 3):
                 pose = start[0] + sx, start[1] + sy, start[2], start[3]
-                there = sample(soft, self.centre[0] + pose[0] + pose[2] * self.x[few] - pose[3] * self.y[few],
+                there = sample(picture, self.centre[0] + pose[0] + pose[2] * self.x[few] - pose[3] * self.y[few],
                                self.centre[1] + pose[1] + pose[2] * self.y[few] + pose[3] * self.x[few])
                 alike = self._alike(there, self.values[few])
                 if alike > best[0]:
@@ -93,7 +105,7 @@ class Patch:
         pose = best[1]
         # Fine: least squares; cells that fit badly (hand, reflection) lose their say.
         for _ in range(8):
-            error = self._read(soft, pose) - self.values
+            error = self._read(picture, pose) - self.values
             spread = max(4., 1.5 * float(np.median(np.abs(error - np.median(error)))))
             weight = 1 / (1 + ((error - np.median(error)) / spread) ** 2)
             left = (self.slope * weight[:, None]).T @ self.slope + np.eye(6) * 1e-3
@@ -105,7 +117,7 @@ class Patch:
                     float(np.clip(turn * (1 - step[2]) - size * step[3], -.8, .8)))
             if abs(step[0]) + abs(step[1]) < .02:
                 break
-        there = self._read(soft, pose)
+        there = self._read(picture, pose)
         gain, offset = self._light(there)
         error = np.abs(there - offset - gain * self.values)
         hidden = float((error > max(12., .55 * gain * self.contrast)).mean())
@@ -147,17 +159,18 @@ def printed(gray: np.ndarray) -> float:
     return float((detail[:height, :width].reshape(height // 10, 10, width // 10, 10).mean((1, 3)) > 6).mean())
 
 
-def foreign(gray: np.ndarray, *known: np.ndarray) -> float:
-    """Share of the guide that is printed and shows nothing of the ``known`` pictures, not even a little beside it."""
+def foreign(gray: np.ndarray, picture: np.ndarray, *known: np.ndarray) -> float:
+    """Share of the guide that is printed and shows nothing of the ``known`` pictures, not even a little beside it.
+
+    ``picture`` is ``even(gray)``, and the known ones are given like that."""
     (left, top), _, (right, bottom), _ = GUIDE.astype(int)
     detail = _tiles(np.abs(4 * gray[1:-1, 1:-1] - gray[:-2, 1:-1] - gray[2:, 1:-1] - gray[1:-1, :-2] - gray[1:-1, 2:]),
                     left, top, right, bottom).mean((1, 3)) > 6
-    here, best = _flat(_tiles(soften(gray), left, top, right, bottom)), np.full(detail.shape, -1.)
+    here, best = _flat(_tiles(picture, left, top, right, bottom)), np.full(detail.shape, -1.)
     for one in known:
-        soft = soften(one)
         for dy in (-2, 0, 2):
             for dx in (-2, 0, 2):
-                there = _flat(_tiles(soft, left + dx, top + dy, right + dx, bottom + dy))
+                there = _flat(_tiles(one, left + dx, top + dy, right + dx, bottom + dy))
                 best = np.maximum(best, (here * there).sum((1, 3)))
     return float((detail & (best < .6)).mean())
 
@@ -173,13 +186,25 @@ def _flat(tiles):
     return tiles / np.maximum(1e-6, np.sqrt((tiles ** 2).sum((1, 3), keepdims=True)))
 
 
+def _follow(card: Patch, picture: np.ndarray, pose) -> "tuple[Found, tuple]":
+    """From its last place; after a jerk of the hand further around. The place stays if it is not seen."""
+    found, now = card.find(picture, pose)
+    if found.match < PlacementFollower.GONE:
+        again, other = card.find(picture, reach=24)
+        if again.match > found.match:
+            found, now = again, other
+    return found, now if found.match >= PlacementFollower.GONE else pose
+
+
 class _Movement:
     """What happened between two pictures at rest: was the card only moved, or one more laid on it, also if it is the same?
 
     The card before is followed forwards and the one that lies there now backwards. A hand that pushes a card leaves
-    most of it in view, so at every moment one of the two is seen. A card that is laid down hides the one below, and
-    is itself still tilted, blurred and far away then: for some pictures neither is seen, but print that lies in no
-    picture at rest. Without such print a hand covered everything, and what it did there nobody knows.
+    most of it in view, so at every moment one of the two is seen. A card that is laid down hides the one below, which
+    does not move, and is itself still tilted, blurred and far away then: for some pictures neither is seen, but print
+    that lies in no picture at rest. If a hand covered everything for a moment, nobody knows what it did there. A card
+    that was lifted or pushed away before it was out of sight may be the one that lies there now, and so may one that
+    lies exactly where it lay.
     """
     SEEN = .72                          # correlation: this card, wherever it is
     CLEAR = .9                          # at least this alike: nothing lies over it
@@ -188,57 +213,55 @@ class _Movement:
     #                                     The band of a lamp lies on every card alike, so with one few pictures show neither.
     #                                     Fitted on five recordings; a sixth, not used for it, was the only independent check
     THERE = .97, 1.5                    # as alike and as near: nobody touched it
+    STAYED = 2.                         # cells: not moved before it was out of sight
+    SMOOTH = .15                        # printed share of the guide: with less, a hand covers everything
     LONGEST = 45
 
-    def __init__(self, card: Patch, gray: np.ndarray):
-        self.card, self.rest = card, gray
+    def __init__(self, card: Patch, picture: np.ndarray):
+        self.card, self.rest = card, picture
         self._pose = 0., 0., 1., 0.
-        self._pictures: Deque[Tuple[np.ndarray, float]] = deque()
+        self._pictures: Deque[Tuple[np.ndarray, np.ndarray, float]] = deque()
         self._lost = False              # a picture in which it was not seen is gone from the memory
+        self._gone = self._moved = False    # out of sight once; and before that no longer where it lay
 
-    def add(self, gray: np.ndarray, match: Optional[float] = None) -> None:
-        """``match``: of the card, if the caller has looked for it already."""
-        if match is None:
-            found, pose = self.card.find(gray, self._pose)
-            if found.match < PlacementFollower.GONE:
-                again, other = self.card.find(gray, reach=24)
-                if again.match > found.match:
-                    found, pose = again, other
-            if found.match >= PlacementFollower.GONE:
-                self._pose = pose
-            match = found.match
-        self._pictures.append((gray, match))
+    def add(self, gray: np.ndarray, picture: np.ndarray, found: Optional[Found] = None) -> None:
+        """``found``: the card in this picture, if the caller has looked for it already."""
+        if found is None:
+            found, self._pose = _follow(self.card, picture, self._pose)
+        self._gone = self._gone or found.match < PlacementFollower.GONE
+        self._moved = self._moved or not self._gone and found.match >= self.SEEN and self._shift(found) > self.STAYED
+        self._pictures.append((gray, picture, found.match))
         if len(self._pictures) > self.LONGEST:
-            self._lost |= self._pictures.popleft()[1] < self.SEEN
+            self._lost |= self._pictures.popleft()[2] < self.SEEN
+
+    def _shift(self, found: Found) -> float:
+        return float(np.abs(found.outline - self.card.outline).max())
 
     def was(self, now: Patch) -> Optional[str]:
-        last = self._pictures[-1][0]
-        unseen, over, strange = 0, 0., 0.
-        first = next((at for at, (_, match) in enumerate(self._pictures) if match < self.CLEAR), None)
+        last = self._pictures[-1][1]
+        unseen, over, strange, smooth = 0, 0., 0., False
+        first = next((at for at, (_, _, match) in enumerate(self._pictures) if match < self.CLEAR), None)
         pose, together = (0., 0., 1., 0.), first is None    # one picture in which both are seen
-        for gray, match in reversed(list(self._pictures)[first:] if first is not None else []):
-            found, other = now.find(gray, pose)
-            if found.match < PlacementFollower.GONE:
-                again, wide = now.find(gray, reach=24)
-                if again.match > found.match:
-                    found, other = again, wide
-            if found.match >= PlacementFollower.GONE:
-                pose = other
+        for gray, picture, match in reversed(list(self._pictures)[first:] if first is not None else []):
+            found, pose = _follow(now, picture, pose)
             best, together = max(match, found.match), together or min(match, found.match) >= PlacementFollower.GONE
             if best < self.CLEAR:
-                print_there = foreign(gray, self.rest, last)
+                print_there = foreign(gray, picture, self.rest, last)
                 strange = max(strange, print_there)
                 if best < self.SEEN:
-                    unseen, over = unseen + 1, max(over, print_there)
+                    unseen, over, smooth = unseen + 1, max(over, print_there), smooth or printed(gray) < self.SMOOTH
+        found, _ = self.card.find(last, reach=24)
+        shift = self._shift(found)
         none, one, more = self.CARD
         if strange >= (one if unseen else none) or unseen > 1 and over >= more:
-            return None if self._lost else "laid"
+            in_place = found.match >= self.CLEAR and shift <= self.THERE[1]
+            return None if self._lost or self._moved or smooth or in_place else "laid"
+        if not self._gone:
+            return "moved"              # followed all the way
         if self._lost or strange >= self.HAND:
-            return None                 # nobody knows: the person is asked
+            return None                 # nobody knows
         if not unseen:                  # no picture shows how one became the other: then it may be another card
             return "moved" if together or now.find(self.rest, reach=24)[0].match >= PlacementFollower.GONE else None
-        found, _ = self.card.find(last, reach=24)
-        shift = float(np.abs(found.outline - self.card.outline).max())
         return "moved" if found.match >= self.THERE[0] and shift <= self.THERE[1] else None
 
 
@@ -268,37 +291,33 @@ class PlacementFollower:
 
     def add(self, gray: np.ndarray) -> Step:
         gray = np.asarray(gray, np.float32)
-        steady = False
+        picture, steady = even(gray), False
         if self._before is not None:
-            moved, _ = self._before.find(gray, reach=9)
+            moved, _ = self._before.find(picture, reach=9)
             height = np.linalg.norm(moved.outline[3] - moved.outline[0])
             shift = np.linalg.norm(moved.outline - self._before.outline, axis=1).max() / max(1., height)
             steady = moved.match >= self.SAME and moved.hidden < .12 and shift < self.CALM
         self._calm = self._calm + 1 if steady else 0
-        self._before = Patch(gray, self._area)
+        self._before = Patch(picture, self._area)
 
         outline = self._area
         if self._card is not None:
-            found, pose = self._card.find(gray, self._pose)
-            if found.match < self.GONE:
-                again, other = self._card.find(gray, reach=24)      # a jerk of the hand: look further around
-                if again.match > found.match:
-                    found, pose = again, other
+            found, self._pose = _follow(self._card, picture, self._pose)
             if found.match >= self.GONE:
-                self._pose, outline = pose, found.outline
+                outline = found.outline
                 self._covered = max(self._covered, found.hidden)
             else:
                 self._covered = 1.
             self._changed = self._changed or self._covered >= self.COVERED
             if self._movement is not None:
-                self._movement.add(gray, found.match if self._movement.card is self._card else None)
+                self._movement.add(gray, picture, found if self._movement.card is self._card else None)
         new = self._changed and self._calm >= 2 and self._before.contrast >= self.CONTRAST
         covered, began = self._covered, None
         if new and printed(gray) >= self.PRINTED:       # a hand that lies still is no card
             began = self._movement and self._movement.was(self._before)
-            self._movement = _Movement(self._before, gray)
+            self._movement = _Movement(self._before, picture)
         elif self._movement is not None and not self._changed and self._calm >= self.AT_REST:
-            self._movement = _Movement(self._before, gray)    # better than the first picture, where the hand was still there
+            self._movement = _Movement(self._before, picture)    # better than the first picture, where the hand was still there
         if new:
             self.placement += 1
             self._card, self._pose = self._before, (0., 0., 1., 0.)

@@ -75,7 +75,7 @@ This file says what must not be broken, where things are, and how to run and tes
 * **No wrong card saved by itself** comes before every other number. Every rule has a test that fails without it, and no rule is fitted to a single picture.
 * `core/readers.py`: Apple Vision on a Mac, docTR on Windows and Linux.
 * `src/services/scan_session.py` and its neighbours keep the list, the questions and saving; `scan_core.py` is their only way to the scanner.
-* **One line for each card laid down.** It stays until a person removes or saves it, or it turns out to be the card before. Two equal neighbours count as two only if the page clearly saw the second being laid down, or a person says so (`_ask_doubled`).
+* **One line for each card laid down.** It stays until a person removes or saves it, or it turns out to be the card before. Two equal neighbours count as two only if the page clearly saw the second being laid down, or a person says so (`_ask_doubled`). Otherwise the line that is there says quietly that the card was seen again (`seen_again`); one press counts one more. A card goes into an earlier line only if nothing read on it contradicts that line (`_contradict`); if it is not known, it keeps a line of its own.
 * `second_look.py`: a small language model (Qwen3-VL), optional and off at first. It helps only where the scanner left something open, and never against what the scanner read.
 
 ### 4.5. Pictures and prices

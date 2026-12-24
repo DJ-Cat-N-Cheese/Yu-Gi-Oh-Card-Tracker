@@ -90,17 +90,44 @@ test("One more whose answer was lost can be tried again and adds one copy", asyn
   expect(await items(page)).toHaveLength(2);
 });
 
-test("the same card scanned again is asked about, not counted", async ({ page }) => {
+test("the same card scanned again is no line and no question; one press counts it", async ({ page }) => {
   const file = await emptySession(page, "Again");
   await scanned(page, { number: 31 });
   await startScanning(page);
   await lay(page, 31, "sameCard");
-  await expect(line(page)).toContainText("Same card again, or one more?");
-  await expect(page.getByRole("button", { name: "Save 1 of 2 cards" })).toBeVisible();
-  await page.getByRole("button", { name: "Yes, one more" }).click();
+  const again = page.getByRole("button", { name: /^Seen again: one more/ });
+  await expect(again).toBeVisible();
+  await expect(recent(page)).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Save 1 card" })).toBeEnabled();
+  expect(await items(page)).toMatchObject([{ state: "ready", seen_again: expect.any(String) }]);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await again.click();
+  await expect(again).toHaveCount(0);
   await page.getByRole("button", { name: "Save 2 cards" }).click();
   await expect(page.getByText(/2 cards saved to/).first()).toBeVisible();
   expect(await copiesIn(page, file)).toBe(2);
+});
+
+test("pressing on a slow line counts the card that was seen again once", async ({ page }) => {
+  await emptySession(page, "Slow line");
+  await scanned(page, { number: 32 }, { number: 32, shows: "sameCard", laid: false });
+  for (const path of ["**/api/v1/scan/items/*/copy**", "**/api/v1/scan/items?**", "**/api/v1/scan/items"]) {
+    await page.route(path, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await route.continue();
+    });
+  }
+  await page.goto("/scan");
+  const again = page.getByRole("button", { name: /^Seen again: one more/ });
+  await expect(again).toBeVisible();
+  for (let press = 0; press < 12; press++) {
+    await again.click({ timeout: 500 }).catch(() => undefined);
+    await page.waitForTimeout(80);
+  }
+  await expect(again).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save 2 cards" })).toBeVisible();
+  expect(await items(page)).toHaveLength(2);
 });
 
 test("only one device scans; the other one can take over", async ({ page }) => {
@@ -822,7 +849,7 @@ test("a card swapped from one picture to the next is not counted twice, and the 
   await expect.poll(() => copiesIn(page, file)).toBe(3);
 });
 
-test("a second line of the same card is asked about, and only a yes saves it", async ({ page }) => {
+test("the card that still lies there after the page was loaded again is the same card", async ({ page }) => {
   const file = await emptySession(page, "Same again");
   await startScanning(page);
   await lay(page, 60);
@@ -831,9 +858,9 @@ test("a second line of the same card is asked about, and only a yes saves it", a
   await expect.poll(async () => (await items(page)).map(({ state }) => state)).toEqual(["ready"]);
   await startScanningAgain(page); // loaded again, and the card still lies there
   await lay(page, 60);
-  await expect(recent(page)).toHaveCount(2);
-  await expect(recent(page).first()).toContainText("Again?");
-  await page.getByRole("button", { name: "Save 1 of 2 cards" }).click();
+  await expect(page.getByRole("button", { name: /^Seen again: one more/ })).toBeVisible();
+  await expect(recent(page)).toHaveCount(1);
+  await page.getByRole("button", { name: "Save 1 card" }).click();
   await expect.poll(() => copiesIn(page, file)).toBe(1);
 });
 
@@ -1144,4 +1171,73 @@ test("a later picture of a card makes its line better where it stands, and the o
   await page.reload();
   await expect(lines.locator(".scan-number")).toHaveText(["3", "2", "1"]);
   await expect(lines.nth(0)).toContainText(others!);
+});
+
+test("select all on the scan page, and what is selected is removed, open questions too", async ({ page }) => {
+  await emptySession(page, "Scan select");
+  await scanned(page, { number: 41 }, { number: 42 }, { number: 4, shows: "rarityUnclear" });
+  await page.goto("/scan");
+  await expect(recent(page)).toHaveCount(3);
+  await page.getByRole("button", { name: "Select all 3" }).click();
+  await expect(recent(page).getByRole("checkbox", { checked: true })).toHaveCount(3);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await recent(page).last().click(); // the whole line ticks
+  const bar = page.getByRole("group", { name: "Selection" });
+  await expect(bar).toContainText("2 cards");
+  await recent(page).last().scrollIntoViewIfNeeded();
+  await expect(bar).toBeInViewport(); // also at the end of the list
+  await bar.getByRole("button", { name: "Remove" }).click();
+  await expect(recent(page)).toHaveCount(1);
+  await expect(recent(page).getByRole("checkbox")).toHaveCount(0);
+  await messages(page).getByRole("button", { name: "Undo" }).click();
+  await expect(recent(page)).toHaveCount(3);
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await expect(recent(page).getByRole("checkbox", { checked: false })).toHaveCount(3);
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(recent(page).getByRole("checkbox")).toHaveCount(0);
+});
+
+for (const address of ["/scan", "/scan/session"]) {
+  test(`delete all on ${address} asks once, takes open questions too, and one undo brings everything back`, async ({ page }) => {
+    const file = await emptySession(page, "Scan delete");
+    await scanned(page, { number: 41 }, { number: 4, shows: "rarityUnclear" }, { number: 9, shows: "nothingClear" });
+    const before = (await items(page)).map(({ id }) => id);
+    await page.goto(address);
+    await page.getByRole("button", { name: "Delete all" }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete all scanned cards?" });
+    await expect(dialog).toContainText("3 cards leave the list, 2 of them open questions. Saved cards stay in your collection.");
+    await expectNoSidewaysScroll(page);
+    await expectAccessible(page);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    expect(await items(page)).toHaveLength(3);
+    await page.getByRole("button", { name: "Delete all" }).click();
+    await dialog.getByRole("button", { name: "Delete 3 cards" }).click();
+    await expect(page.getByText(address === "/scan" ? "Scanned cards wait here until you save them." : "No scanned cards")).toBeVisible();
+    expect(await items(page)).toHaveLength(0);
+    expect(await copiesIn(page, file)).toBe(0);
+    await messages(page).getByRole("button", { name: "Undo" }).click();
+    await expect.poll(async () => (await items(page)).map(({ id }) => id)).toEqual(before);
+    await expect(page.getByRole("button", { name: "Delete all" })).toBeVisible();
+  });
+}
+
+test("delete all by keyboard keeps the place on the page, and Undo pressed twice undoes once", async ({ page }) => {
+  await emptySession(page, "Scan keys");
+  await scanned(page, { number: 41 }, { number: 42 });
+  for (const address of ["/scan", "/scan/session"]) {
+    await page.goto(address);
+    await page.getByRole("button", { name: "Delete all" }).focus();
+    await page.keyboard.press("Enter");
+    const yes = page.getByRole("dialog").getByRole("button", { name: "Delete 2 cards" });
+    await expect(yes).toBeVisible();
+    await yes.press("Enter");
+    await expect(page.getByText(address === "/scan" ? "Scanned cards wait here until you save them." : "No scanned cards")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest("#content") !== null && document.activeElement !== document.body)).toBe(true);
+    await messages(page).getByRole("button", { name: "Undo" }).evaluate((button: HTMLElement) => { button.click(); button.click(); });
+    await expect.poll(async () => (await items(page)).length).toBe(2);
+    await expect(messages(page).getByText("Undone")).toBeVisible();
+    await page.waitForTimeout(500);
+    await expect(page.getByText("Cannot be undone")).toHaveCount(0);
+  }
 });

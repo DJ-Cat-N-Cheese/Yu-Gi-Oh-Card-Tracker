@@ -116,9 +116,10 @@ export function useTakeAgain(onGone: (item: Item) => void) {
 export function useOneMore() {
   const client = useQueryClient();
   return useStep({
-    send: ({ id }: Item, once) => take(api.POST("/api/v1/scan/items/{item_id}/copy", { params: { path: { item_id: id } }, headers: mine(once) })),
+    send: ({ id, again }: Item & { again?: string | null }, once) => take(api.POST("/api/v1/scan/items/{item_id}/copy", { params: { path: { item_id: id }, query: { ...(again && { seen_again: again }) } }, headers: mine(once) })),
     refreshes: REFRESHES,
-    onSaved: (saved, { name }) => sayStep(client, `One more ${name ?? "card"}`, saved?.undo_id),
+    // The answer is the card itself if this time was counted already.
+    onSaved: (saved, { id, name }) => saved?.id !== id && sayStep(client, `One more ${name ?? "card"}`, saved?.undo_id),
   });
 }
 
@@ -174,7 +175,7 @@ export function useTakeOut() {
 export function useClear() {
   const client = useQueryClient();
   return useStep({
-    send: (_: { count: number }, once) => take(api.DELETE("/api/v1/scan/session", { headers: mine(once) })),
+    send: ({ everything = false }: { count: number; everything?: boolean }, once) => take(api.DELETE("/api/v1/scan/session", { params: { query: { everything } }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (cleared, { count }) => sayStep(client, `${cardsOf(cleared?.removed ?? count)} removed from the session`, cleared?.undo_id),
   });

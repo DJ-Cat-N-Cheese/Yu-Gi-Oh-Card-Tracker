@@ -94,7 +94,12 @@ export async function takeBack(client: QueryClient, id: string, done = "Undone",
 /** Says what was done to the list and offers to take it back. `isSaid`: a window says both itself; Ctrl+Z still knows the step. */
 export function sayStep(client: QueryClient, text: string, id: string | null | undefined, isSaid = false): void {
   if (!id) return void say(text);
-  const undo = () => void takeBack(client, id);
+  let isPressed = false;
+  const undo = () => {
+    if (isPressed) return; // twice in a row; if it fails, the message about that has its own "Try again"
+    isPressed = true;
+    void takeBack(client, id);
+  };
   setLastUndo(undo);
   if (!isSaid) say(text, { undo });
 }

@@ -31,10 +31,11 @@ import { useArrived } from "../../ui/useArrived";
 import { useMedia } from "../../ui/useMedia";
 import { VirtualList, VirtualWall } from "../../ui/Virtual";
 import { priceOf, seen, useClear, useSave, useItemsChange, useOneMore, useTakeOut } from "./data";
+import { DeleteAll } from "./DeleteAll";
 import { exportSession } from "./export";
 import { FromDialog } from "./FromDialog";
 import { ChangeDialog } from "./ItemDialog";
-import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords } from "./ItemRow";
+import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords, SeenAgain } from "./ItemRow";
 import { byPack, canSayFrom, doubtOf, type Facet, type FacetOption, FACETS, type Group, isUncertain, type ListQuestion, listed, type Order, orderIn, ORDERS, optionsOf, type RangeName, RANGES, rangesIn, rangeText, rangeWords, rememberOrder, valueOf } from "./list";
 import { Packs } from "./Packs";
 import { rightClick } from "./rightClick";
@@ -133,6 +134,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
   const copy = useOneMore();
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
   const chosen = [...ticked].flatMap((id) => byId.get(id) ?? []);
+  const unsaved = chosen.filter(({ filed }) => !filed); // the others are in the collection
   const shown = groups.reduce((sum, group) => sum + group.items.length, 0);
   const uncertain = items.filter(isUncertain).length;
   const { ranges = {} } = question;
@@ -178,7 +180,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
         key={group.key} before={<ItemThumb item={item} />} tip={itemWords(item)} mouse={rightClick(remove1(group))}
         title={<>{name}{count > 1 && <span className="scan-times"> ×{count}</span>}</>}
         onOpen={() => setChanging([item])}
-        detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place={!item.filed} /> <ItemProduct item={item} inPack={inPack} onChange={() => setAsking(group.items)} /></>}
+        detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place={!item.filed} /> <ItemProduct item={item} inPack={inPack} onChange={() => setAsking(group.items)} /> {group.items.filter(({ seen_again: again }) => again !== null).slice(0, 1).map((one) => <SeenAgain key={one.id} item={one} onOneMore={() => copy.run({ ...one, again: one.seen_again })} />)}</>}
         select={{ name, checked: group.items.every(({ id }) => ticked.has(id)), onChange: (on) => tick(group, on) }}
         figure={doubtOf(item) ? <ItemDoubt item={item} /> : <Price price={priceOf(library, item)} narrow />}
         actions={<MenuButton label={`More for ${name}`} entries={entriesOf(group)} />}
@@ -196,7 +198,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
         key={group.key} name={name} count={group.items.length} first={index < 14} showPrice={!doubt} price={priceOf(library, item)}
         to={item.card_id === null ? `/review?card=${item.id}` : cardAddress(item.card_id)}
         picture={item.image_id === null ? (item.card_url ?? undefined) : cardPicture(item.image_id)}
-        {...(rarity && { rarity })} {...(code && { code })}
+        {...(rarity && { rarity })} {...(code && { code })} {...(group.items.some(({ seen_again: again }) => again !== null) && { facts: "Seen again" })}
         press={{ label: `Look at ${name}${doubt ? `, ${doubt[0]}` : ""}`, run: () => setChanging([item]) }}
         select={selecting ? { checked: group.items.every(({ id }) => ticked.has(id)), onChange: (on) => tick(group, on) } : undefined}
         onHold={() => tick(group, true)} drag={rightClick(remove1(group))}
@@ -262,6 +264,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
             <Button look="quiet" small onClick={() => select(new Set(groups.flatMap((group) => group.items.map(({ id }) => id))))}>Select all {shown}</Button>
             {look === "tiles" && <Button look="quiet" small aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>{selecting ? "Done" : "Select"}</Button>}
             {isFiltered && <span className="small" role="status">{shown} of {cardsOf(items.length)}</span>}
+            <DeleteAll items={items} clear={clear} onDelete={stopSelecting} />
           </div>
           <div className="scan-all">
             {packs && inPacks ? (
@@ -272,7 +275,8 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
       )}
       <SelectionBar count={chosen.length} onClear={stopSelecting}>
         {chosen.every(canSayFrom) && <Button onClick={() => setAsking(chosen)}>From product</Button>}
-        {!chosen.some(({ filed }) => filed) && <><Button onClick={() => setChanging(chosen)}>Change</Button><Button look="danger" busy={change.busy} onClick={() => remove(chosen)}>Remove</Button></>}
+        {!chosen.some(({ filed }) => filed) && <Button onClick={() => setChanging(chosen)}>Change</Button>}
+        {unsaved.length > 0 && <Button look="danger" busy={change.busy} onClick={() => remove(unsaved)}>Remove{unsaved.length < chosen.length && ` ${unsaved.length}`}</Button>}
       </SelectionBar>
       {!isPhone && saving}
       <ChangeDialog items={changing} library={library} onClose={() => setChanging(undefined)} onDone={stopSelecting} />

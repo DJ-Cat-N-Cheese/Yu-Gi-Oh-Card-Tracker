@@ -90,7 +90,7 @@ def item_out(item: ScanItem, places: Optional[Mapping[str, InProduct]] = None) -
     place = (products_of([item]) if places is None else places).get(item.id) if item.filed else None
     session, url = scanning.scan_session, f"/api/v1/scan/items/{item.id}/frame"
     return m.ScanItemOut(
-        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "fits", "evidence", "derived", "for_all", "product"}), product=m.ItemProduct(**vars(place)) if place else None, undo_id=session.undo_id(item.id), open=item.open_parts if item.state != "ready" else [],
+        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "fits", "evidence", "derived", "for_all", "product", "seen_again"}), seen_again=next(iter(item.seen_again), None), product=m.ItemProduct(**vars(place)) if place else None, undo_id=session.undo_id(item.id), open=item.open_parts if item.state != "ready" else [],
         fits=m.FittingPrinting(**fits.model_dump()) if (fits := item.fits()) else None,
         derived=[part for part in item.derived if part in item.certain], for_all=list(item.for_all), evidence=list(item.evidence), frame_url=url if session.has_frame(item) else None,
         card_url=f"{url}?view=card" if session.has_frame(item, card=True) else None)
@@ -171,11 +171,12 @@ async def delete_second_look() -> m.SecondLookOut:
 
 @router.delete("/scan/session", response_model=m.ScanCleared)
 @answers
-async def clear_session() -> m.ScanCleared:
-    """Empty the list. Open questions and unread pictures stay. Can be undone."""
+async def clear_session(everything: bool = Query(False, description="Open questions, cards still being read and waiting pictures too")) -> m.ScanCleared:
+    """Empty the list. Open questions and unread pictures stay, unless `everything`. Saved cards stay in the collection. Can be undone."""
     def work() -> m.ScanCleared:
-        removed, undo_id = scanning.scan_session.clear()
-        counts = scanning.scan_session.counts()
+        session = scanning.scan_session
+        removed, undo_id = session.delete_all() if everything else session.clear()
+        counts = session.counts()
         return m.ScanCleared(removed=removed, in_review=counts["needs_review"], undo_id=undo_id)
 
     return await _io_bound(work)
@@ -496,9 +497,11 @@ async def change_items(request: m.ScanItemsBatch) -> m.ScanItemsChanged:
 
 @router.post("/scan/items/{item_id}/copy", response_model=m.ScanItemOut, status_code=status.HTTP_201_CREATED)
 @answers
-async def copy_item(item_id: str = Path(..., max_length=120)) -> m.ScanItemOut:
+async def copy_item(item_id: str = Path(..., max_length=120),
+                    seen_again: Optional[str] = Query(None, max_length=120, description="The `seen_again` of the card, if that was this copy. It is counted once: "
+                                                                                       "said again, nothing changes and the answer is the card itself")) -> m.ScanItemOut:
     """One more copy: a card of its own with its own id."""
-    return await one_step(lambda: item_out(scanning.scan_session.add_copy(item_id)))
+    return await one_step(lambda: item_out(scanning.scan_session.add_copy(item_id, seen_again)))
 
 
 @router.get("/scan/items/{item_id}/frame", response_class=Response, responses=PICTURE)

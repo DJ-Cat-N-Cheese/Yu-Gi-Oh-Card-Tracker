@@ -16,6 +16,8 @@ CARD_W, CARD_H = 268, 391
 _REF_W, _REF_H = 400, 583
 _ART = (48, 106, 350, 407)          # x0, y0, x1, y1 of the illustration in _REF units
 _FEATURES = 2500
+_FRAME_W, _FRAME_H = 135, 240
+FRAME = [(x / _FRAME_W, y / _FRAME_H) for x, y in ((16, 18), (119, 18), (119, 168), (16, 168))]     # as ``GUIDE`` in follow.py
 
 
 @dataclass(frozen=True)
@@ -24,6 +26,20 @@ class Placement:
     inliers: int
     image_id: int
     others: Tuple[int, ...] = ()    # artworks of the card that fit nearly as well or have no local picture
+    seen: Optional[np.ndarray] = None   # around the points of the artwork that were found, in the picture
+
+    def in_front(self, shape: Tuple[int, ...]) -> float:
+        """Share of the artwork that was seen in the frame of the page. Of a card under another one, or beside it, little is."""
+        if self.seen is None:
+            return 0.
+        height, width = shape[:2]
+        across = min(width, height * _FRAME_W / _FRAME_H)       # the page follows the middle of the picture, 9 : 16
+        down = across * _FRAME_H / _FRAME_W
+        frame = np.float32(FRAME) * (across, down) + ((width - across) / 2, (height - down) / 2)
+        x0, y0, x1, y1 = np.float32(_ART) * CARD_W / _REF_W
+        whole = cv2.perspectiveTransform(np.float32([[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]), self.matrix)[0]
+        shown = cv2.intersectConvexConvex(self.seen.astype(np.float32), frame.astype(np.float32))[0]
+        return float(shown / max(1., cv2.contourArea(whole.astype(np.float32))))
 
     @property
     def outline(self) -> np.ndarray:
@@ -69,7 +85,7 @@ class Picture:
             self._features[strong] = (np.float32([p.pt for p in points]) / self._scale, found)
         return self._features[strong]
 
-    def _fit(self, reference, strong) -> Optional[Tuple[np.ndarray, int]]:
+    def _fit(self, reference, strong) -> Optional[Tuple[np.ndarray, int, np.ndarray]]:
         points, features = self.features(strong)
         if features is None or len(points) < 10:
             return None
@@ -83,7 +99,8 @@ class Picture:
         if matrix is None or mask.sum() < max(10, .25 * len(good)):
             return None
         inliers = source[mask.ravel() > 0].astype(np.float32)
-        if cv2.contourArea(cv2.convexHull(inliers)) < 10000:
+        hull = cv2.convexHull(inliers)
+        if cv2.contourArea(hull) < 10000:
             return None
         outline = cv2.perspectiveTransform(
             np.float32([[[0, 0], [_REF_W, 0], [_REF_W, _REF_H], [0, _REF_H]]]), matrix)[0]
@@ -91,7 +108,7 @@ class Picture:
         if (not np.isfinite(outline).all() or not cv2.isContourConvex(outline)
                 or sides.min() < 200 or sides.max() > 2.4 * sides.min()):
             return None
-        return matrix @ np.diag([_REF_W / CARD_W, _REF_H / CARD_H, 1.]), int(mask.sum())
+        return matrix @ np.diag([_REF_W / CARD_W, _REF_H / CARD_H, 1.]), int(mask.sum()), cv2.perspectiveTransform(hull, matrix)[:, 0]
 
     def locate(self, image_ids: Iterable[int], images_dir: str, passes=(False, True)) -> Optional[Placement]:
         """The best placement over all artworks of a card. Never downloads a picture.
@@ -114,7 +131,7 @@ class Picture:
                     continue
                 found = self._fit(reference, strong)
                 if found and (best is None or found[1] > best.inliers):
-                    best = Placement(found[0], found[1], image_id)
+                    best = Placement(found[0], found[1], image_id, seen=found[2])
                 if found:
                     fits[image_id] = max(found[1], fits.get(image_id, 0))
             if best:
