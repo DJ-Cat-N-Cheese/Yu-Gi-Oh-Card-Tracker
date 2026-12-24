@@ -44,7 +44,7 @@ import { takeOuts, type Touched, useAdded } from "./added";
 import { type AddedLine, addedLines, AddedMenu, AddedNow } from "./AddedNow";
 import { addOperation, type NewCopies, oncePerPrinting, onePerPrinting, stacksInAllLanguages, withoutPrinting } from "./copies";
 import { useLines } from "./lines";
-import { type Kind, onItsWay, passes, printingOfKind, type Source, sourcesOf, sourceToTake } from "./stacks";
+import { type Coming, type Kind, onItsWay, passes, printingOfKind, type Source, sourcesOf, sourceToTake } from "./stacks";
 import { Facts } from "./StackLine";
 import { addStep, type Step, takeStep, useAddCopies } from "./useAddCopies";
 import { useNewCopies } from "./useNewCopies";
@@ -114,7 +114,12 @@ export function Component() {
   const isChanged = lines.added + lines.removed > 0;
   const sums = <>{lines.added > 0 && <b className="add-more">{signed(lines.added)}</b>}{lines.removed > 0 && <b className="add-less">{signed(-lines.removed)}</b>}</>;
   const addOne = (printing: number) => add.step(addition(printing));
-  const sourcesNow = (printing: number) => sourcesOf(library, standsFor, printing, copies, add.latest(idOf(printing))).filter(({ kind }) => passes(kind, filter)); // whoever filters means those copies
+  const keyOfKind = (kind: Kind) => {
+    const printing = printingOfKind(library, kind);
+    return printing === undefined ? "" : idOf(printing);
+  };
+  const latest = (key: string) => add.latest(key, library.collection, keyOfKind);
+  const sourcesNow = (printing: number) => sourcesOf(library, standsFor, printing, copies, latest(idOf(printing))).filter(({ kind }) => passes(kind, filter)); // whoever filters means those copies
   const takeFromSource = (printing: number, { kind, stack }: Source) => add.step(takeStep(library, file, idOf(printing), kind, stack));
   /** Never guesses: if it is not clear which kind goes, it is asked. */
   const takeOne = (printing: number) => {
@@ -127,10 +132,6 @@ export function Component() {
       none.current = say(byCopies ? "None that fits the filters" : "None in this collection", { brief: true });
     }
   };
-  const keyOfKind = (kind: Kind) => {
-    const printing = printingOfKind(library, kind);
-    return printing === undefined ? "" : idOf(printing);
-  };
   const stillOut = ({ before, kind }: Touched) => Math.min(0, onItsWay(add.coming.get(keyOfKind(kind)) ?? [], kind) - before);
   /** For a stack that is there, or there again. */
   const comingBack = ({ kind }: Touched) => onItsWay(add.coming.get(keyOfKind(kind)) ?? [], kind);
@@ -138,7 +139,7 @@ export function Component() {
   const putBack = ({ key: stack, was }: AddedLine, out: number) => {
     const { storage_position, ...kind } = was.kind;
     const key = keyOfKind(was.kind);
-    const coming = onItsWay(add.latest(key), was.kind);
+    const coming = onItsWay(latest(key), was.kind);
     const back = out + was.before - coming;
     if (back <= 0) return;
     const again = { op: "add" as const, ...kind, exact_code: true, not_in_catalog: true, quantity: back, storage_position, purchase_price: was.paid, purchase_date: was.bought };
@@ -310,7 +311,7 @@ function NewIn({ library, file, copies: { language, condition, firstEdition, sto
   );
 }
 
-function PrintingTile({ library, printing, standsFor, coming, first, lifts, onAdd, onTake }: { library: Library; printing: number; standsFor: Int32Array; coming: ReadonlyMap<string, readonly Step[]>; first: boolean; lifts: boolean; onAdd: (() => void) | undefined; onTake: () => void }) {
+function PrintingTile({ library, printing, standsFor, coming, first, lifts, onAdd, onTake }: { library: Library; printing: number; standsFor: Int32Array; coming: ReadonlyMap<string, readonly Coming[]>; first: boolean; lifts: boolean; onAdd: (() => void) | undefined; onTake: () => void }) {
   const { cards, printings, rarities } = library;
   const overview = useQuery(overviewQuery).data;
   // Only the mouse drags here: a finger held on a tile shows its words, and moves the page.

@@ -2,13 +2,13 @@ import { expect, test } from "vitest";
 
 import type { components } from "../../api/schema";
 import { keyOf } from "../../data/collectionChange";
-import { idOfPrinting } from "../../data/library";
+import { idOfPrinting, type Library } from "../../data/library";
 import { EMPTY_FILTER } from "../../data/query/filter";
 import { type TestStack, testLibrary } from "../../data/testLibrary";
 import { fileRenamed } from "../../data/renames";
 import { addedOf, forgetAdded, noteOut, rememberAdded, takeLastOut, takeOuts } from "./added";
 import { addOperation, onePerPrinting } from "./copies";
-import { type Coming, kindOfStack, onItsWay, passes, printingOfKind, sourcesOf, sourceToTake } from "./stacks";
+import { type Coming, kindOfStack, notDrawn, onItsWay, passes, printingOfKind, sourcesOf, sourceToTake } from "./stacks";
 import { addStep, comingBack, joined, stepWords, takeStep } from "./useAddCopies";
 
 const CARDS = [{ id: 1, name: "Azure", images: [1], printings: [{ code: "AB-EN001", rarity: "Common" }, { code: "AB-EN001", rarity: "Rare" }] }];
@@ -39,6 +39,16 @@ test("what is on its way counts, so fast presses never take more than there is",
   expect(ask([stack()], [less, less])).toEqual({ sources: [], source: undefined });
   expect(ask([], [one]).source).toMatchObject({ copies: 1, fits: true }); // it is not in the collection yet
   expect(ask([], [one, less]).source).toBeUndefined();
+});
+
+test("what is loaded but not drawn yet counts for a press, in both directions", () => {
+  const [none, two, three] = [[], [stack()], [stack({ quantity: 3 })]].map((stacks) => testLibrary(CARDS, stacks)) as [Library, Library, Library];
+  expect(notDrawn(two.collection, two.collection)).toEqual([]);
+  expect(notDrawn(two.collection, testLibrary(CARDS, [stack()]).collection)).toEqual([]);
+  expect(notDrawn(none.collection, two.collection)).toEqual([{ kind: kindOfStack(two, 0), copies: 2 }]);
+  expect(notDrawn(three.collection, two.collection)).toEqual([{ kind: kindOfStack(two, 0), copies: -1 }]);
+  expect(ask([], notDrawn(none.collection, two.collection)).source).toMatchObject({ copies: 2, fits: true });
+  expect(ask([stack()], notDrawn(two.collection, none.collection)).source).toBeUndefined();
 });
 
 test("a copy that came and went before it was sent is none; the rest is one operation for each kind", () => {
@@ -124,17 +134,18 @@ test("what was changed goes along with a new name, and a new collection with the
 test("a tap brings back what was just taken out, and what it was not certain of is up to the server", () => {
   const now = testLibrary(CARDS, [stack({ quantity: 1 })]);
   const key = keyOf(now.collection!, 0);
+  const inNow = (one: string) => (one === key ? 1 : 0);
   const more = addStep("a.json", "a", addOperation(now, 0, NEW, 1));
   const less = takeStep(now, "a.json", "a", more.kind, 0);
   const goOut = (from: number, to: number, id: string) => rememberAdded("a.json", { changed: [{ ...answer(to), key }], removed: [], undo_id: id }, Array.from({ length: from - to }, () => less));
   goOut(2, 1, "one");
-  expect(comingBack([more, less], now.collection!)).toBeUndefined(); // nothing comes in the end
+  expect(comingBack([more, less], inNow)).toBeUndefined(); // nothing comes in the end
   const other = addStep("a.json", "b", addOperation(now, 1, NEW, 1));
-  expect(comingBack([other, more, more], now.collection!)).toMatchObject([
+  expect(comingBack([other, more, more], inNow)).toMatchObject([
     { copies: 1, operation: { op: "undo", stack: key, had: 1, outs: [{ id: "one" }] } }, { copies: 1, operation: { op: "add", quantity: 1 } }, { key: "b" },
   ]);
-  expect(comingBack([more], now.collection!)).toBeUndefined(); // only once
+  expect(comingBack([more], inNow)).toBeUndefined(); // only once
   goOut(3, 1, "two");
-  expect(comingBack([more], now.collection!)).toBeUndefined(); // one press took out two: which of them is not known
+  expect(comingBack([more], inNow)).toBeUndefined(); // one press took out two: which of them is not known
   forgetAdded("a.json");
 });

@@ -184,6 +184,73 @@ test("several that went in one change are added new", async ({ page }) => {
   expect((await state(page, file))[0]?.[0]).toBe(3);
 });
 
+const total = async (page: Page, file: string) => (await state(page, file)).reduce((sum, [copies]) => sum + copies!, 0);
+const shows = (page: Page, { set_code }: Copy, copies: number) =>
+  expect(tileOf(page, set_code).getByRole("button", { name: /^Add / })).toHaveAccessibleName(copies === 0 ? /None in/ : new RegExp(`\\b${copies} cop`));
+
+const waiting = () => {
+  let resolve!: () => void;
+  return { promise: new Promise<void>((done) => { resolve = done; }), resolve: () => resolve() };
+};
+
+test("each press counts while the collection still loads after the change before", async ({ page }) => {
+  const { file, copy } = await start(page, "Still loading", 2);
+  await takeOne(page, file, copy, 1);
+  let loads = 0;
+  const arrived = waiting();
+  await page.route("**/compact*", async (route) => {
+    if (++loads > 1) await arrived.promise; // the first belongs to the Undo, which waits for it
+    await route.continue().catch(() => undefined);
+  });
+  await plus(page, copy);
+  await expect(toast(page, "1 copy put back")).toBeVisible();
+  await expect.poll(() => loads).toBe(2);
+  for (const [press, left] of [[plus, 3], [minus, 2], [minus, 1], [minus, 0], [plus, 1], [minus, 0]] as const) {
+    await press(page, copy);
+    await expect.poll(() => total(page, file)).toBe(left);
+    await page.waitForTimeout(300); // the answer is here, the collection is not
+    if (left === 1 && press === plus) arrived.resolve(); // the Undo waits for the collection
+    await shows(page, copy, left);
+  }
+  await expect.poll(() => loads).toBeGreaterThan(2);
+  await page.waitForTimeout(1000);
+  await shows(page, copy, 0);
+  expect(await total(page, file)).toBe(0);
+  await expect(page.getByText(/^Not saved/)).toHaveCount(0);
+});
+
+test("a load that brings a change before its answer does not count it twice", async ({ page }) => {
+  const { file, copy } = await start(page, "Loaded before", 3);
+  await takeOne(page, file, copy, 2);
+  let loads = 0;
+  const [arrive, answer] = [waiting(), waiting()];
+  await page.route("**/compact*", async (route) => {
+    if (++loads === 2) await arrive.promise; // the first belongs to the Undo, which waits for it
+    await route.continue().catch(() => undefined);
+  });
+  await plus(page, copy);
+  await expect(toast(page, "1 copy put back")).toBeVisible();
+  await expect.poll(() => loads).toBe(2);
+  await page.route(/\/batch\?/, async (route) => {
+    const response = await route.fetch();
+    await answer.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await minus(page, copy);
+  await expect.poll(() => total(page, file)).toBe(2);
+  const loaded = page.waitForResponse("**/compact*");
+  arrive.resolve();
+  await (await loaded).finished();
+  await page.waitForTimeout(300);
+  await shows(page, copy, 2);
+  await minus(page, copy);
+  await minus(page, copy);
+  answer.resolve();
+  await expect.poll(() => total(page, file)).toBe(0);
+  await shows(page, copy, 0);
+  await expect(page.getByText(/^Not saved/)).toHaveCount(0);
+});
+
 for (const start0 of [3, 11, 29]) {
   test(`random presses at random speed give what was pressed (${start0})`, async ({ page }) => {
     test.setTimeout(150_000);
@@ -201,11 +268,9 @@ for (const start0 of [3, 11, 29]) {
       wanted += isLess ? -1 : 1;
       if (press() < 0.4) await page.waitForTimeout(press() * 900);
     }
-    const total = async () => (await state(page, file)).reduce((sum, [copies]) => sum + copies!, 0);
-    await expect.poll(total, { timeout: 30_000 }).toBe(wanted);
+    await expect.poll(() => total(page, file), { timeout: 30_000 }).toBe(wanted);
     await page.waitForTimeout(2500);
-    expect(await total()).toBe(wanted);
-    const label = tileOf(page, copy.set_code).getByRole("button", { name: /^Add / });
-    await expect(label).toHaveAccessibleName(wanted === 0 ? /None in/ : new RegExp(`\\b${wanted} cop`));
+    expect(await total(page, file)).toBe(wanted);
+    await shows(page, copy, wanted);
   });
 }

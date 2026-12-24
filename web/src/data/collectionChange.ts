@@ -113,11 +113,18 @@ export function patched(collection: Collection, change: CollectionChange): Colle
   };
 }
 
+interface Known {
+  steps: Set<string>;
+  at: string;
+  heard: Set<string>;
+  /** The last change could not be put in: this ends when it is loaded. */
+  loading?: Promise<void> | undefined;
+}
 /**
  * Of each collection: the steps it has taken since it was loaded, as "from>to", where the last one led, and all that
  * were ever heard of.
  */
-const taken = new WeakMap<QueryClient, Map<string, { steps: Set<string>; at: string; heard: Set<string> }>>();
+const taken = new WeakMap<QueryClient, Map<string, Known>>();
 
 /** What a page shows on top of what is loaded until its own changes are answered. It has to be off while a change is put in. */
 export interface OnTop {
@@ -146,13 +153,14 @@ export function takeCollectionChange(client: QueryClient, change: CollectionChan
 function putIn(client: QueryClient, change: CollectionChange): void {
   const queryKey = collectionKey(change.file);
   const loaded = client.getQueryState<Collection>(queryKey);
-  const files = taken.get(client) ?? new Map<string, { steps: Set<string>; at: string; heard: Set<string> }>();
+  const files = taken.get(client) ?? new Map<string, Known>();
   taken.set(client, files);
-  const known = files.get(change.file) ?? { steps: new Set<string>(), at: "", heard: new Set<string>() };
+  const known: Known = files.get(change.file) ?? { steps: new Set<string>(), at: "", heard: new Set<string>() };
   files.set(change.file, known);
   const step = `${change.previous_revision}>${change.revision}`;
   const again = known.heard.has(step);
   known.heard.add(step);
+  known.loading = undefined;
   if (loaded && loaded.data?.revision !== change.revision) {
     if (known.at !== loaded.data?.revision) known.steps.clear(); // it was loaded anew
     const follows = loaded.data?.revision === change.previous_revision;
@@ -162,11 +170,20 @@ function putIn(client: QueryClient, change: CollectionChange): void {
       client.setQueryData(queryKey, next);
       known.steps.add(step);
       known.at = change.revision;
-    } else if (follows || !known.steps.has(step)) void reload(client, { queryKey });
+    } else if (follows || !known.steps.has(step)) known.loading = reload(client, { queryKey });
   }
   void refreshAround(client);
   // Scans are linked to stacks by key: a stack that moved took its scans along.
   if (!change.complete || change.removed.length > 0) void reload(client, { queryKey: ["images"] });
+}
+
+/**
+ * Right after an answer was put in: what is loaded may still be from before it, or become so again when a load that is under way
+ * arrives. Then this ends once that is over. Undefined: the answer is in what is loaded, and stays.
+ */
+export function untilLoaded(client: QueryClient, file: string): Promise<void> | undefined {
+  const queryKey = collectionKey(file);
+  return taken.get(client)?.get(file)?.loading ?? (client.getQueryState(queryKey)?.fetchStatus === "fetching" ? reload(client, { queryKey }) : undefined);
 }
 
 /** Own changes that hold the news until their answer is here, and the news that came meanwhile. */
