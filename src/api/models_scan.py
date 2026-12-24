@@ -242,8 +242,8 @@ class ShownSlot(Strict):
 class CapturePlace(Strict):
     condition: Condition
     storage: Optional[Place]
-    slot: Optional[ShownSlot] = Field(None, description="The next free slot as the page showed it; null: none is given. If other cards got it "
-                                                        "meanwhile, the card gets the one after them. Left out: the next one when it is read")
+    slot: Optional[ShownSlot] = Field(None, description="The slot that the page showed; null: none is given. If a card of the session has it by "
+                                                        "now, the next free one is given. Left out: the slot of the settings when it is read")
 
 
 class CaptureMeta(Strict):

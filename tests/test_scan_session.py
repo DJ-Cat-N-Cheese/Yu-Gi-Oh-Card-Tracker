@@ -1196,19 +1196,76 @@ def test_a_slot_chosen_after_a_card_was_laid_down_is_for_the_next_card(scanner, 
     assert scanner.session.state.settings.auto_slot.slot == 8
 
 
-def test_late_cards_never_get_a_slot_that_another_count_gives(scanner):
+def _next(session):
+    slot = session.state.settings.auto_slot
+    return slot.page, slot.slot
+
+
+def test_a_typed_slot_that_a_card_has_moves_on_at_once(scanner):
+    """So the page shows the slot that the next card gets. Undo gives the slot of its card back."""
     session = scanner.session
-    session.update_settings({"auto_slot": {"enabled": True, "slot": 8}})
-    session.update_settings({"auto_slot": {"page": 2, "slot": 1}})
-    names = iter("abcdefghijkl")
-    for number, shown in enumerate([(1, 2), (8, 1), (8, 1), (8, 1), (1, 2)]):  # the third late one comes to where the new count began
-        scanner.scan(shows(seen(next(names))), placement=f"x{number}", began="laid", place=_shown(*shown))
-    assert [position for _, position in _slots(scanner)] == ["P2-S1", "P1-S8", "P1-S9", "P2-S2", "P2-S3"]
-    session.update_settings({"auto_slot": {"page": 1, "slot": 6}})  # counts towards a slot a late card took
-    session.update_settings({"auto_slot": {"page": 1, "slot": 4}})
-    for number, shown in enumerate([6, 4, 4, 4]):
-        scanner.scan(shows(seen(next(names))), placement=f"y{number}", began="laid", place=_shown(shown))
-    assert [position for _, position in _slots(scanner)][5:] == ["P1-S6", "P1-S4", "P1-S5", "P1-S7"]
+    session.update_settings({"auto_slot": {"enabled": True, "slot": 2}})
+    for name in "abc":
+        scanner.scan(shows(seen(name)), placement=name, began="laid", place=_shown(_next(session)[1]))
+    session.update_settings({"auto_slot": {"page": 1, "slot": 1}})
+    assert _next(session) == (1, 1)
+    session.update_settings({"auto_slot": {"page": 1, "slot": 3}})
+    assert _next(session) == (1, 5)
+    scanner.scan(shows(seen("d")), placement="d", began="laid", place=_shown(3))  # the page did not know it yet
+    assert session.item("d").position == "P1-S5" and _next(session) == (1, 6)
+    session.undo()
+    assert _next(session) == (1, 5)
+    session.edit(["c"], {"position": "P1-S5"})
+    assert _next(session) == (1, 6)
+
+
+def test_a_late_card_and_a_storage_chosen_there_and_back_give_no_slot_twice(scanner):
+    session = scanner.session
+    session.update_settings({"defaults": {"storage": "Box"}, "auto_slot": {"enabled": True, "slot": 4}})
+    scanner.send(placement="1", card=True, began="laid", place=_shown(4, storage="Box"))
+    scanner.send(placement="2", card=True, began="laid", place=_shown(4, storage="Box"))
+    session.update_settings({"defaults": {"storage": "Other"}})
+    scanner.engine.answers += [shows(seen("a")), shows(seen("b"))]
+    scanner.work()
+    assert _next(session) == (1, 4)  # there it is free
+    session.update_settings({"defaults": {"storage": "Box"}})
+    assert _next(session) == (1, 6)
+    scanner.scan(shows(seen("c")), placement="3", began="laid", place=_shown(6, storage="Box"))
+    assert [position for _, position in _slots(scanner)] == ["P1-S4", "P1-S5", "P1-S6"]
+
+
+def test_clear_starts_the_slots_anew_whatever_was_typed_before(scanner):
+    """Delete all does the same (SS2-01)."""
+    session = scanner.session
+    session.update_settings({"auto_slot": {"enabled": True}})
+    names = iter("abcdefg")
+
+    def lay():
+        name = next(names)
+        scanner.scan(shows(seen(name)), placement=name, began="laid", place=_shown(_next(session)[1], _next(session)[0]))
+
+    lay()
+    lay()
+    session.update_settings({"auto_slot": {"page": 1, "slot": 6}})
+    lay()
+    session.clear()
+    assert _next(session) == (1, 1)
+    seen_on_page = []
+    for _ in range(4):
+        seen_on_page.append("P{}-S{}".format(*_next(session)))
+        lay()
+    assert seen_on_page == [position for _, position in _slots(scanner)] == ["P1-S1", "P1-S2", "P1-S3", "P1-S4"]
+
+
+def test_slots_of_saved_cards_are_taken_in_their_collection_only(scanner):
+    session = scanner.session
+    session.update_settings({"collection": "main.json", "auto_slot": {"enabled": True}})
+    scanner.scan(shows(seen("a")), placement="1", began="laid", place=_shown(1))
+    session.mark_saved(["a"], "op", "main.json")
+    session.update_settings({"auto_slot": {"page": 1, "slot": 1}})
+    assert _next(session) == (1, 2)
+    session.update_settings({"collection": "other.json", "auto_slot": {"page": 1, "slot": 1}})
+    assert _next(session) == (1, 1)
 
 
 def test_a_late_card_keeps_storage_and_slot_and_one_laid_down_without_slots_gets_none(scanner):
@@ -1225,19 +1282,31 @@ def test_a_late_card_keeps_storage_and_slot_and_one_laid_down_without_slots_gets
     assert _slots(scanner) == [("Older", None), ("Older", "P1-S3"), ("New", "P1-S1")]
 
 
-def test_random_choices_and_late_pictures_never_give_one_slot_twice(scanner):
-    """Two devices show what they last heard; choices only go forward, so every slot may be given once."""
-    chance, session = random.Random(5), scanner.session
+@pytest.mark.parametrize("seed", range(6))
+def test_random_choices_and_late_pictures_never_give_one_slot_twice(scanner, seed):
+    """Two devices show what they last heard, and type forward and back; cards are removed, and storages chosen."""
+    chance, session = random.Random(seed), scanner.session
     session.update_settings({"auto_slot": {"enabled": True}})
-    heard = [(1, 1), (1, 1)]
-    for number in range(150):
-        now = session.state.settings.auto_slot
+
+    def heard():
+        return _shown(_next(session)[1], _next(session)[0], session.state.settings.defaults.storage)
+
+    shown, late = [heard(), heard()], []
+    for number in range(80):
         for device in (0, 1):
             if chance.random() < 0.4:
-                heard[device] = now.at
-        if chance.random() < 0.15:
-            session.update_settings({"auto_slot": {"page": now.page + 1, "slot": chance.randint(1, 9)}})
-        page, slot = chance.choice(heard)
-        scanner.scan(shows(seen(f"r{number}")), placement=f"r{number}", began="laid", place=_shown(slot, page))
-    given = [position for _, position in _slots(scanner)]
-    assert len(given) == 150 and None not in given and len(set(given)) == 150
+                shown[device] = heard()
+        if chance.random() < 0.2:
+            session.update_settings({"auto_slot": {"page": chance.randint(1, 3), "slot": chance.randint(1, 9)}})
+        if chance.random() < 0.1:
+            session.update_settings({"defaults": {"storage": chance.choice([None, "Box"])}})
+        if chance.random() < 0.1 and scanner.items("ready"):
+            session.remove([chance.choice(scanner.items("ready")).id])
+        late.append((number, chance.choice(shown)))
+        while late and chance.random() < 0.6:
+            name, place = late.pop(chance.randrange(len(late)))
+            scanner.scan(shows(seen(f"r{name}")), placement=f"r{name}", began="laid", place=place)
+            lines = [(item.storage, item.position) for item in scanner.items("ready")]
+            assert None not in [position for _, position in lines] and len(set(lines)) == len(lines)
+            now = session.state.settings
+            assert (now.defaults.storage, now.auto_slot.position) not in lines  # what the page shows is free

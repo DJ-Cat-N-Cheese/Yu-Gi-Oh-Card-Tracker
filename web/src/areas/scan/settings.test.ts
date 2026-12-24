@@ -14,7 +14,7 @@ const START = {
 /** What the server has, and its answers to changes that were not given yet, the oldest first. */
 let settings = START;
 let revision = 1;
-let answers: { yes: () => void; no: () => void; save: () => void }[] = [];
+let answers: { yes: () => void; no: () => void; save: (as?: Settings) => void }[] = [];
 let holdReading: Promise<void> | undefined;
 let client = new QueryClient();
 let leave = () => undefined as void;
@@ -42,9 +42,9 @@ beforeEach(async () => {
     }
     const change = (await request.json()) as SettingsChange;
     let saved: ReturnType<typeof session> | undefined;
-    const save = () => {
+    const save = (as = changed(settings, change)) => {
       if (saved) return;
-      settings = changed(settings, change);
+      settings = as;
       revision++;
       saved = session();
     };
@@ -157,4 +157,19 @@ test("a picture says which slot the page showed when it was taken, not one chose
   await answered("yes");
   await answered("yes");
   expect(await place).toEqual({ condition: "Near Mint", storage: null, slot: { page: 1, slot: 2 } });
+});
+
+test("a typed slot that a card has is said, together with the free one the page shows then", async () => {
+  settings = changed(START, { auto_slot: { enabled: true } });
+  await client.invalidateQueries({ queryKey: sessionQuery.queryKey });
+  saveSettings(client, { auto_slot: { page: 1, slot: 2 } });
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  answers[0]!.save(changed(settings, { auto_slot: { page: 1, slot: 5 } })); // the server goes on to the free one
+  await answered("yes");
+  await settled();
+  expect(shown().settings.auto_slot).toMatchObject({ page: 1, slot: 5 });
+  saveSettings(client, { auto_slot: { page: 2, slot: 1 } });
+  await answered("yes");
+  await settled();
+  expect(messageStore.get().map(({ text }) => text)).toEqual(["Page 1, slot 2 is taken. Next free: page 1, slot 5"]);
 });

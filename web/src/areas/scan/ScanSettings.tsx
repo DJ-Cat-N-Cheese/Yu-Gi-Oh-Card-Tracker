@@ -74,8 +74,8 @@ export function NextSlot({ slot, onChange }: { slot: Settings["auto_slot"]; onCh
       />
       {slot.enabled && (
         <div className="scan-slots">
-          <Count label="Page" value={slot.page} most={10_000} onChange={(page) => onChange({ auto_slot: { page } })} />
-          <Count label="Slot" value={slot.slot} most={slot.slots_per_page} onChange={(next) => onChange({ auto_slot: { slot: next } })} />
+          <Count label="Page" value={slot.page} most={10_000} onChange={(page) => onChange({ auto_slot: { page, slot: slot.slot } })} />
+          <Count label="Slot" value={slot.slot} most={slot.slots_per_page} onChange={(next) => onChange({ auto_slot: { page: slot.page, slot: next } })} />
           <Count label="Slots a page" value={slot.slots_per_page} most={100} onChange={(size) => onChange({ auto_slot: { slots_per_page: size, ...(slot.slot > size && { slot: 1 }) } })} />
         </div>
       )}

@@ -678,6 +678,27 @@ test("a slot typed while earlier settings are still being saved stays, and the n
   expect(await items(page)).toMatchObject([{ storage: "Blue", condition: "Played" }]);
 });
 
+test("a typed slot that a card has moves on to the next free one, and the next card goes where the page says", async ({ page }) => {
+  await emptySession(page, "Taken slots", ["Blue"]);
+  await change(page, "PATCH", "/scan/session", { defaults: { storage: "Blue" }, auto_slot: { enabled: true, page: 1, slot: 2 } });
+  await startScanning(page);
+  await lay(page, 60);
+  await expect(recent(page).first()).toContainText("page 1, slot 2");
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New cards" });
+  const slot = dialog.getByLabel("Slot", { exact: true });
+  await expect(slot).toHaveValue("3");
+  await slot.fill("2");
+  await slot.press("Tab");
+  await expect(messages(page)).toContainText("Page 1, slot 2 is taken. Next free: page 1, slot 3");
+  await expect(slot).toHaveValue("3");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(page.locator(".scan-new")).toContainText("Blue page 1, slot 3");
+  await lay(page, 61);
+  await expect(recent(page)).toHaveCount(2);
+  await expect(recent(page).first()).toContainText("page 1, slot 3");
+});
+
 test("a reload keeps the page's own camera", async ({ page }) => {
   await emptySession(page, "Reload");
   await startScanning(page);

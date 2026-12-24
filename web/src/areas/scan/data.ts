@@ -64,6 +64,7 @@ export function saveSettings(client: QueryClient, change: SettingsChange): void 
       noLongerWaiting(change);
       client.setQueryData(queryKey, withWaiting(session, asked));
       sayAnswered(client, session);
+      sayTaken(change, session.settings.auto_slot, client.getQueryData(queryKey)?.settings.auto_slot);
     } catch (error) {
       noLongerWaiting(change);
       say(`Not saved. ${messageOf(error)}`, { bad: true });
@@ -72,6 +73,12 @@ export function saveSettings(client: QueryClient, change: SettingsChange): void 
       void client.invalidateQueries({ queryKey });
     }
   })();
+}
+
+/** A card has the slot that was typed, so the server went on to a free one. Not while a later choice is on its way. */
+function sayTaken({ auto_slot: typed }: SettingsChange, now: Settings["auto_slot"], shown: Settings["auto_slot"] | undefined): void {
+  if (!typed?.page || !typed.slot || !now.enabled || (typed.page === now.page && typed.slot === now.slot)) return;
+  if (shown?.page === now.page && shown.slot === now.slot) say(`Page ${typed.page}, slot ${typed.slot} is taken. Next free: page ${now.page}, slot ${now.slot}`);
 }
 
 const REFRESHES = ["scan", "review"] as const;
