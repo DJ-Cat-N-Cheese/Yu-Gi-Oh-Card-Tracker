@@ -160,7 +160,11 @@ fills by the app are not. If the history cannot be read, nothing is corrected. T
   * an English copy with a German code: it is German, and the code stays. New copies start as English, so this counts only if nobody chose the language.
 
   Where the evidence is not clear (two German versions, or a language that somebody chose) the card is a question of its own without a suggestion.
+  Asian prints (`A`) are never offered. **These questions are quiet:** neither Home nor Updates counts them; the card catalog has a link to them.
+  An answer counts once, and only for the copies that were on the page: what is added or changed later, also while the list is open, is a new question.
+  Copies that shall stay as they are can be moved to another place without being asked about again.
   Old sets with one code for all languages are not asked. A copy that a purchase or another file names is asked only for what those can follow;
+* a code of an old set that no list here has (below), one question for the set;
 * more than 25 corrections of owned cards in one run (`many`): printings, moves to another card, and changed names count one each, whatever the size of the collection.
   What all three sources back, and other texts and values of owned cards, count apart, with a limit of 100. What is over its limit waits for one answer.
   A wrong list is more likely than so many faults. The rest of the repair goes on.
@@ -169,8 +173,9 @@ fills by the app are not. If the history cannot be read, nothing is corrected. T
 possible later printing, for which no list is there, stays as it is without a question.
 
 **Versions of old sets.** Old sets were reprinted, so a card can have several real codes in one language: `PSV-G087` and `PSV-DE087`, or `PSV-087`, `PSV-E087` and
-`PSV-EN087`. None of them is ever corrected to another, joined with it, or given its rarity. If the list lacks one of them, the copy stays as it is. `G` becomes `DE` only in a set
-in which no list has any code with a single letter.
+`PSV-EN087`. None of them is ever corrected to another, joined with it, or given its rarity by itself. A set counts as old if any of its codes, from any source, has
+one letter or none before the number (`AST-047`), so this also holds while a list is missing. If the set has the version of your copy, only not for this card, the copy stays
+as it is. If no list has that version at all and exactly one other code is possible, the copies wait as one question for the set. `G` becomes `DE` by itself only in sets that are not old.
 
 **One card never stops the others.** Everything is tried before anything is written. A card that cannot be corrected without
 losing or changing something else stays as it is in every file and becomes a question; the rest is corrected. With more than

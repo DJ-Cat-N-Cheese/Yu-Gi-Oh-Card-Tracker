@@ -417,16 +417,13 @@ class CollectionEditor:
         return True
 
     @staticmethod
-    def correct_stacks(collection: Collection, card_id: int, variant_id: str, language: str, new_id: str, set_code: str, rarity: str,
+    def correct_stacks(collection: Collection, card_id: int, variant_id: str, moving: List[CollectionEntry], new_id: str, set_code: str, rarity: str,
                        new_language: str) -> int:
-        """The stacks of a printing in one language are of another printing, or in another language. They join stacks that are
-        there already. Returns how many copies that are."""
+        """These stacks of a printing are of another printing, or in another language. They join stacks that are there
+        already. Returns how many copies that are."""
         card = next(c for c in collection.cards if c.card_id == card_id)
         variant = next(v for v in card.variants if v.variant_id == variant_id)
-        moving = [entry for entry in variant.entries if entry.language == language]
-        if not moving:
-            return 0
-        variant.entries = [entry for entry in variant.entries if entry.language != language]
+        variant.entries = [entry for entry in variant.entries if not any(entry is one for one in moving)]
         target = next((v for v in card.variants if v.variant_id == new_id), None)
         if target is None:
             target = CollectionVariant(variant_id=new_id, set_code=set_code, rarity=rarity, image_id=variant.image_id, entries=[])

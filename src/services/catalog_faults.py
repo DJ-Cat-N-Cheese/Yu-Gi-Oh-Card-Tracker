@@ -29,6 +29,7 @@ REGIONS = {"EN": ("EN", "NA", "EU", "AU"), "DE": ("DE",), "FR": ("FR", "FC"), "I
 OTHER_LETTERS = {"A", "C", "E", "J", "K", "AE", "AU", "EU", "NA", "FC", "ES", "ZH", "SE"} | OTHER_REGIONS - {"DE", "FR", "IT", "SP", "PT"}
 # Old sets were reprinted, so one card can have several real codes in a language: PSV-G087 and PSV-DE087, PSV-087, -E087 and -EN087.
 VERSIONS = {"": "EN", "E": "EN", "EN": "EN", "G": "DE", "DE": "DE", "F": "FR", "FR": "FR", "I": "IT", "IT": "IT", "S": "ES", "SP": "ES", "P": "PT", "PT": "PT"}
+ASIAN = {"A", "AE"}  # Asian English prints: never offered in place of another code
 CODE = re.compile(r"[A-Z0-9]+-([A-Z]*)(\d+)([A-Z]*)")
 VOICES = {"yugipedia": "Yugipedia", "ygoprodeck": "YGOPRODeck", SHOP: "TCGplayer"}
 TOPICS = {
@@ -43,21 +44,27 @@ TOPICS = {
     "language": "Set code and language do not match",
     "other_code": "{} copies with an English code",
     "other_language": "English copies with a {} code",
+    "version": "Old or new code in {}",
     "used": "Two codes share one inner id that purchases or other files use",
     "name": "Card names",
     "text": "Card texts",
     "values": "Type, attribute and other values",
     "many": "Many corrections at once",
 }
+QUIET = {"language", "other_code", "other_language"}  # found on the pages of the card database; nothing reminds of them
 
 
 LANGUAGES = {"EN": "English", "DE": "German", "FR": "French", "IT": "Italian", "ES": "Spanish", "PT": "Portuguese"}
 
 
 def title_of(topic: str) -> str:
-    """``other_code:DE``: some topics are apart for each language."""
-    kind, _, language = topic.partition(":")
-    return TOPICS[kind].format(LANGUAGES.get(language, ""))
+    """``other_code:DE``, ``version:SRL``: some topics are apart for each language or set."""
+    kind, _, of = topic.partition(":")
+    return TOPICS[kind].format(LANGUAGES.get(of, of))
+
+
+def is_quiet(topic: str) -> bool:
+    return topic.partition(":")[0] in QUIET
 
 
 @dataclass(frozen=True)
@@ -181,7 +188,7 @@ def language_mismatch(lists: Lists, card_id: int, set_code: str, rarity: str, la
     said = next((spoken for spoken, regions in REGIONS.items() if item["region"] in regions), None)
     number = (_letters(code) or ("", -1, ""))[1]
     codes = {c: other for c, other in lists.of(prefix_of(code)).items() if other["card_id"] == card_id and other["region"] in REGIONS[language]
-             and any(not found.get("gone") for found in other["rarities"].values())}
+             and letters(c) not in ASIAN and any(not found.get("gone") for found in other["rarities"].values())}
     same = {c for c in codes if (_letters(c) or ("", -1, ""))[1] == number}
     if said is None or not same and not letters(code):
         return None
@@ -245,7 +252,24 @@ def _why_certain(lists: Lists, card_id: int, code: str, mine: str, only: str) ->
 
 
 def _judge_code(lists: Lists, card_id: int, code: str, rarity: str, languages: Set[str]) -> Verdict:
-    """A code on no list. Certain only if the list for the language is complete, no code of the set is written this way,
+    """A code on no list. Old sets were printed with several codes per language, and the list of one of them can be missing.
+    So in a set that shows a sign of that, a code that can be such a version is never corrected without a question, and
+    one is asked only if a single other code is possible."""
+    verdict, form = _closest_code(lists, card_id, code, rarity, languages), letters(code)
+    if form not in VERSIONS or verdict.state not in (FIX, ASK) or not _is_old(lists, prefix_of(code)):
+        return verdict
+    if len({target for target, _ in verdict.targets}) != 1 or VERSIONS[form] not in {"EN", *languages}:
+        return Verdict(UNKNOWN)
+    return Verdict(ASK, f"version:{prefix_of(code)}", verdict.targets, "old sets can have a second code for one language, and the lists here may lack it")
+
+
+def _is_old(lists: Lists, prefix: str) -> bool:
+    """Any code of the set with one letter or none, from any source."""
+    return any(form is not None and len(form) < 2 for form in map(letters, lists.of(prefix)))
+
+
+def _closest_code(lists: Lists, card_id: int, code: str, rarity: str, languages: Set[str]) -> Verdict:
+    """What a code on no list should be. Certain only if the list for the language is complete, no code of the set is written this way,
     and exactly one code there has the same card, number and rarity."""
     prefix, parts = prefix_of(code), _letters(code)
     codes = lists.of(prefix)
@@ -255,10 +279,10 @@ def _judge_code(lists: Lists, card_id: int, code: str, rarity: str, languages: S
     every = {region for found in REGIONS.values() for region in found}
     regions = {region for language in languages for region in REGIONS.get(language, ())} or every
     same = sorted(c for c, item in codes.items() if item["card_id"] == card_id and item["region"] in regions
-                  and _on_list(item) and (_letters(c) or ("", -1, ""))[1] == number)
+                  and (_letters(c) or ("",))[0] not in ASIAN and _on_list(item) and (_letters(c) or ("", -1, ""))[1] == number)
     found = rarities.find(rarity)
-    if letters in VERSIONS and any(form == letters or form in VERSIONS and len(form) == 1 for form in {(_letters(c) or ("?",))[0] for c in codes}):
-        # Another version of the same card is no correction, even if the list lacks this one.
+    if letters in VERSIONS and any((_letters(c) or ("?",))[0] == letters for c in codes):
+        # The set has this version: another one is no correction, even if the list lacks this card.
         same = [c for c in same if VERSIONS.get(_letters(c)[0]) != VERSIONS[letters]]
     # One number can have several forms with a rarity each, such as DE, DEG and DES: the rarity tells which it is.
     targets: List[Target] = [(c, found.name) for c in same if found and found.name in lists.rarities(card_id, c)[0]]

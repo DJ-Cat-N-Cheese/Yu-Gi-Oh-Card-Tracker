@@ -6,6 +6,7 @@ import gzip
 import json
 import os
 import random
+import sys
 import time
 from types import SimpleNamespace
 
@@ -46,8 +47,10 @@ class Web:
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
+def env(tmp_path, monkeypatch, request):
     audit.set_directory(str(tmp_path / "audit"))
+    if "world" in request.fixturenames:  # the repair: a code without letters would make this an old set
+        monkeypatch.setattr(sys.modules[__name__], "UPSTREAM", json.loads(json.dumps(UPSTREAM).replace("GAM-001", "GAM-EN001")))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(ygo_api, "DB_DIR", str(tmp_path / "db"))
     monkeypatch.setattr(ygo_api, "SETS_FILE", str(tmp_path / "db" / "sets.json"))

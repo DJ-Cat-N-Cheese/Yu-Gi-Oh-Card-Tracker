@@ -8,6 +8,7 @@ import pytest
 import src.services.catalog_updates as cu
 from src.core.audit import audit
 from src.core.changelog_manager import ChangelogManager
+from src.core.models import CollectionEntry, CollectionVariant
 from src.core.utils import generate_variant_id
 from src.services import catalog_faults, catalog_migration, catalog_repair
 from src.services.catalog_by_hand import ByHand
@@ -540,11 +541,43 @@ def test_a_version_that_the_list_lacks_becomes_no_other_and_is_no_question(world
     assert _codes_owned(world) == {(code, "Super Rare", language)} and world.topics() == {}
 
 
-def test_an_old_set_without_g_on_its_list_keeps_a_g(world):  # noqa: F811
-    _lists(world, *_regions((50,)), ("GAM-E050", "EU", ["Super Rare"]))
-    world.own(_stack("GAM-G050", "Super Rare", 1))
+@pytest.mark.parametrize("sign", ["GAM-E050", "GAM-050"])
+def test_without_the_list_with_g_a_g_waits_as_one_question_for_the_set(world, sign):  # noqa: F811
+    """One letter or none in any code says that the set is old; the list that is missing cannot say it."""
+    _lists(world, *_regions((50, 51)), (sign, "EN", ["Super Rare"]), ("GAM-051", "EN", ["Super Rare"]))
+    world.own(_stack("GAM-G050", "Super Rare", 1), _stack("GAM-G051", "Super Rare", 2))
     world.go()
-    assert _codes_owned(world) == {("GAM-G050", "Super Rare", "DE")} and world.topics() == {}
+    mine = {("GAM-G050", "Super Rare", "DE"), ("GAM-G051", "Super Rare", "DE")}
+    (group,) = world.repair.status()["groups"]
+    assert _codes_owned(world) == mine and (group["topic"], group["title"], group["quiet"], len(group["entries"])) == ("version:GAM", "Old or new code in GAM", False, 2)
+    assert [[o["set_code"] for o in q["options"]] for q in group["entries"]] == [["GAM-DE051"], ["GAM-DE050"]] and not group["entries"][0]["suggested"]
+    run(world.repair.answer([{"topic": group["topic"], "decision": "fix", "ids": [group["entries"][1]["id"]]}]))
+    assert _codes_owned(world) == {("GAM-DE050", "Super Rare", "DE"), ("GAM-G051", "Super Rare", "DE")}
+    world.own(_stack("GAM-DE050", "Super Rare", 1), _stack("GAM-G050", "Super Rare", 1, storage_location="Other"))
+    world.go()  # the same printing once more
+    assert ("GAM-G050", "Super Rare", "DE") in _codes_owned(world) and list(world.topics()) == ["version:GAM"]
+
+
+@pytest.mark.parametrize("voices", [1, 3])
+def test_not_even_three_sources_turn_a_g_of_an_old_set_into_de(world, voices):  # noqa: F811
+    _sources(world, voices)
+    _lists(world, *_regions((50, 51)), ("GAM-050", "EN", ["Super Rare"]))
+    _shop(world, ("GAM-DE051", "First Dragon", "Super Rare"))
+    world.own(_stack("GAM-G051", "Super Rare", 1))
+    world.go()
+    assert _codes_owned(world) == {("GAM-G051", "Super Rare", "DE")}
+
+
+@pytest.mark.parametrize("rows, code, language", [
+    ((("GAM-039", "EN"), ("GAM-E039", "EN"), ("GAM-G039", "DE"), ("GAM-A039", "AU")), "GAM-EN039", "EN"),
+    ((("GAM-EN050", "EN"), ("GAM-A039", "AU")), "GAM-EN039", "EN"),
+    ((("GAM-G039", "DE"), ("GAM-A039", "AU")), "GAM-G039", "EN")])
+def test_an_asian_print_is_never_offered(world, rows, code, language):  # noqa: F811
+    _lists(world, *[(one, region, ["Super Rare"]) for one, region in rows])
+    world.own(_stack(code, "Super Rare", 1, language=language))
+    world.go()
+    shown = [o["set_code"] for group in world.repair.status()["groups"] for q in group["entries"] for o in q["options"]]
+    assert "GAM-A039" not in shown and (code == "GAM-G039" or shown == [])
 
 
 @pytest.mark.parametrize("form", ["G", "DE"])
@@ -569,3 +602,156 @@ def test_of_two_german_codes_none_is_suggested_and_a_g_code_only_gets_its_langua
     done = run(world.repair.answer([{"topic": topic, "decision": "fix"} for topic in groups]))
     assert done["answered"] == 1 and [one["id"] for one in done["skipped"]] == [open_one["id"]]
     assert _codes_owned(world) == {("GAM-050", "Super Rare", "DE"), ("GAM-G051", "Super Rare", "DE")}
+
+
+# an answer is about the copies that were seen ------------------------------------------------
+
+
+def _own_more(world, *stacks):  # noqa: F811
+    """As the page adds them: into what is there."""
+    held = world.persistence.load_collection("Main.json")
+    for card, variant in stacks:
+        there = next(c for c in held.cards if c.card_id == card)
+        same = next((v for v in there.variants if v.variant_id == variant["variant_id"]), None)
+        same.entries.extend(CollectionEntry(**e) for e in variant["entries"]) if same else there.variants.append(CollectionVariant(**variant))
+    world.persistence.save_collection(held, "Main.json")
+
+
+def _press(world, decision="fix"):  # noqa: F811
+    return [{"topic": group["topic"], "decision": decision, "ids": [q["id"] for q in group["entries"]]} for group in world.repair.status()["groups"]]
+
+
+def _languages(world):  # noqa: F811
+    return sorted((v.set_code, e.language, e.storage_location, e.quantity) for c in world.persistence.load_collection("Main.json").cards for v in c.variants for e in v.entries)
+
+
+CASES = {"the code": (("GAM-050", "DE"), ("GAM-G050", "DE")), "the language": (("GAM-G050", "EN"), ("GAM-G050", "DE"))}
+ONLY_G = [("GAM-050", "EN", ["Super Rare"]), ("GAM-G050", "DE", ["Super Rare"])]
+
+
+@pytest.mark.parametrize("wrong, right", CASES.values(), ids=CASES)
+@pytest.mark.parametrize("place", ["Box", "Other"])
+@pytest.mark.parametrize("press", ["fix", "keep"])
+def test_an_answer_does_not_count_for_copies_that_come_later(world, wrong, right, place, press):  # noqa: F811
+    _lists(world, *ONLY_G)
+    world.own(_stack(wrong[0], "Super Rare", 1, language=wrong[1]))
+    world.go()
+    run(world.updates.answers.about_repair(_press(world, press)))
+    first = (*(right if press == "fix" else wrong), "Box", 1)
+    assert _languages(world) == [first] and world.topics() == {}
+    _own_more(world, _stack(wrong[0], "Super Rare", 1, language=wrong[1], storage_location=place, **({} if press == "fix" else {"scanned_at": None})))
+    later = sorted([first, (*wrong, place, 1)])
+    for _ in range(2):
+        run(world.repair.run(["en"], again=True))
+        assert _languages(world) == later
+        (group,) = world.repair.status()["groups"]
+        assert group["quiet"] and [q["copies"] for q in group["entries"]] == [1]
+    run(world.updates.answers.about_repair(_press(world)))
+    assert ("GAM-G050", "DE", place) in {row[:3] for row in _languages(world)} and world.topics() == {}
+
+
+@pytest.mark.parametrize("wrong, right", CASES.values(), ids=CASES)
+@pytest.mark.parametrize("how, answered, left", [("another box", 1, 1), ("the same stack", 0, 3), ("another box, looked at", 0, 2)])
+def test_what_comes_while_the_list_is_open_is_not_answered(world, wrong, right, how, answered, left):  # noqa: F811
+    _lists(world, *ONLY_G)
+    world.own(_stack(wrong[0], "Super Rare", 1, language=wrong[1]))
+    world.go()
+    press = _press(world)
+    if how == "the same stack":
+        world.own(_stack(wrong[0], "Super Rare", 3, language=wrong[1]))
+    else:
+        _own_more(world, _stack(wrong[0], "Super Rare", 1, language=wrong[1], storage_location="Other"))
+    if "looked at" in how:
+        world.go()
+    done = run(world.updates.answers.about_repair(press))
+    assert (done["answered"], done["corrected"], len(done["skipped"])) == (answered, answered, 1 - answered)
+    assert (done["undo_id"] is None) == (not answered)
+    found = _languages(world)
+    assert sum(row[3] for row in found if row[:2] == wrong) == left and sum(row[3] for row in found if row[:2] == right) == answered
+    (group,) = world.repair.status()["groups"]
+    assert group["copies"] == left
+    if answered:
+        run(world.updates.answers.undo(done["undo_id"]))
+        assert {row[:2] for row in _languages(world)} == {wrong} and world.repair.status()["groups"][0]["copies"] == 2
+
+
+def test_an_answer_that_waits_counts_only_for_the_seen_copies_too(world):  # noqa: F811
+    _lists(world, *ONLY_G)
+    world.own(_stack("GAM-050", "Super Rare", 1))
+    world.go()
+    press = _press(world)
+    assert world.repair._busy.acquire(blocking=False)
+    try:
+        assert run(world.updates.answers.about_repair(press))["waiting"]
+    finally:
+        world.repair._busy.release()
+    _own_more(world, _stack("GAM-050", "Super Rare", 1, storage_location="Other"))
+    world.go()
+    assert _languages(world) == [("GAM-050", "DE", "Other", 1), ("GAM-G050", "DE", "Box", 1)] and world.topics().keys() == {"other_code:DE"}
+
+
+@pytest.mark.parametrize("wrong, right", CASES.values(), ids=CASES)
+def test_after_a_stop_an_answer_is_not_carried_out_twice(world, monkeypatch, wrong, right):  # noqa: F811
+    """The other collection still gets it; the one that was done does not get it again for the same stack."""
+    _lists(world, *ONLY_G)
+    for name in ("Main.json", "Other.json"):
+        world.own(_stack(wrong[0], "Super Rare", 1, language=wrong[1]), name=name)
+    world.go()
+    real = world.repair._collection
+
+    def stop(filename, *args):
+        if filename == "Other.json":
+            raise KeyboardInterrupt
+        return real(filename, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.repair, "_collection", stop)
+        patch.setattr(world.repair, "_settle", lambda _: None)
+        with pytest.raises(KeyboardInterrupt):
+            run(world.updates.answers.about_repair(_press(world)))
+    assert _languages(world) == [(*right, "Box", 1)]
+    world.own(_stack(wrong[0], "Super Rare", 1, language=wrong[1]))
+    run(world.repair.run(["en"]))
+    assert _languages(world) == [(*wrong, "Box", 1)] and world.owned("Other.json") == {(right[0], "Super Rare", 1)}
+    assert world.persistence.load_collection("Other.json").cards[0].variants[0].entries[0].language == right[1]
+    assert [q["copies"] for group in world.repair.status()["groups"] for q in group["entries"]] == [1]
+
+
+def test_a_copy_that_stays_as_it_is_may_be_moved(world):  # noqa: F811
+    _lists(world, *ONLY_G)
+    world.own(_stack("GAM-050", "Super Rare", 1))
+    world.go()
+    run(world.repair.answer(_press(world, "keep")))
+    world.own(_stack("GAM-050", "Super Rare", 1, storage_location="Other"))
+    world.go()
+    assert world.topics() == {}
+    world.own(_stack("GAM-G050", "Super Rare", 1))
+    world.go()  # it is gone
+    world.own(_stack("GAM-050", "Super Rare", 1, storage_location="Other"))
+    world.go()
+    assert world.topics().keys() == {"other_code:DE"}
+
+
+def test_undo_on_the_page_of_changes_leaves_the_copies_and_does_not_ask_again(world):  # noqa: F811
+    _lists(world, *ONLY_G)
+    world.own(_stack("GAM-050", "Super Rare", 1))
+    world.go()
+    run(world.updates.answers.about_repair(_press(world)))
+    assert run(world.repair.undo(world.repair.repairs()[0]["id"]))["kept"] == []
+    world.go()
+    assert _languages(world) == [("GAM-050", "DE", "Box", 1)] and world.topics() == {}
+
+
+def test_a_copy_with_a_purchase_is_asked_about_again_with_the_one_that_came(world, monkeypatch):  # noqa: F811
+    """The purchase could not follow a part of the copies, so nothing is done with the old answer, and it says so."""
+    _lists(world, *ONLY_G)
+    world.own(_stack("GAM-050", "Super Rare", 1))
+    world.go()
+    press = _press(world)
+    vid = generate_variant_id(1, "GAM-050", "Super Rare", 1)
+    monkeypatch.setattr(world.repair, "_references", lambda: {vid})
+    _own_more(world, _stack("GAM-050", "Super Rare", 1, storage_location="Other"))
+    done = run(world.updates.answers.about_repair(press))
+    assert (done["answered"], done["corrected"], len(done["skipped"])) == (0, 0, 1) and {row[0] for row in _languages(world)} == {"GAM-050"}
+    assert [q["copies"] for group in world.repair.status()["groups"] for q in group["entries"]] == [2]
+    assert run(world.updates.answers.about_repair(_press(world)))["corrected"] == 1 and {row[0] for row in _languages(world)} == {"GAM-G050"}

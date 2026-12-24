@@ -133,7 +133,7 @@ class CatalogAnswers:
                 if (await io_bound(self._finish, record))["answered"]:
                     raise type(exc)(f"Your answer is saved, but the correction could not be made: {exc}") from exc
                 raise
-            kept = await io_bound(self._finish, record)
+            kept, skipped = await io_bound(self._finish, record), skipped + done.get("skipped", [])
         return {**kept, "corrected": done["corrected"], "waiting": done["waiting"], "skipped": skipped}
 
     async def carry_waiting(self) -> List[str]:

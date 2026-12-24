@@ -13138,7 +13138,7 @@ export interface components {
             own_changes: components["schemas"]["OwnChangesOpen"] | null;
             /**
              * Card Questions
-             * @description Open questions about the card database, by the kind of an update or the topic of a correction
+             * @description Open questions about the card database, by the kind of an update or the topic of a correction; without the quiet ones
              */
             card_questions: {
                 [key: string]: number;
@@ -18478,6 +18478,11 @@ export interface components {
             topic: string;
             /** Title */
             title: string;
+            /**
+             * Quiet
+             * @description Can wait for good: nothing reminds of it, and Home does not count it
+             */
+            quiet: boolean;
             /** Copies */
             copies: number;
             /** Entries */

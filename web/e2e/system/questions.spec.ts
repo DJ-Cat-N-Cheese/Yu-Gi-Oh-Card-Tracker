@@ -383,3 +383,32 @@ test("one press answers a whole pattern, and single cards can be taken out of it
   await expect(page.getByText("No open questions")).toBeVisible();
   expect(sent[1]).toEqual([{ topic: "other_code:DE", decision: "fix", ids: ["p1"], choice: 1 }]);
 });
+
+test("what is quiet stands in the card catalog, and nothing on Updates or Home reminds of it", async ({ page }) => {
+  const now = { set_code: "DS12-001", rarity: "Rare", language: "DE" };
+  const entries = ["Lantern Oracle", "Iron Golem"].map((name, at) => ({ id: `q${at}`, card_id: 1002 + at, name, copies: 1, reason: "German cards have a code of their own in these sets", language: null, field: null,
+    current: now, proposed: null, suggested: true, options: [{ ...now, set_code: "DS12-DE001" }, { ...now, language: "EN" }] }));
+  const group = { topic: "other_code:DE", title: "German copies with an English code", quiet: true, copies: 2, entries };
+  const loud = { topic: "version:DS12", title: "Old or new code in DS12", quiet: false, copies: 1, entries: [{ ...entries[0], id: "v", name: "Paper Dragon", suggested: false, reason: "old sets can have a second code for one language, and the lists here may lack it",
+    current: { ...now, set_code: "DS12-G001" }, options: [{ ...now, set_code: "DS12-DE001" }] }] };
+  let groups: object[] = [group];
+  await page.route("**/api/v1/updates/catalog/questions?*", (route) => route.fulfill({ json: { total: 0, kinds: {}, items: [] } }));
+  await page.route("**/api/v1/updates/catalog/repair", (route) => route.fulfill({ json: { last: null, groups } }));
+  await openSignedIn(page, "/updates");
+  await expect(page.getByRole("heading", { name: "Kept current" })).toBeVisible();
+  await expect(page.getByText("about the card database")).toHaveCount(0);
+  await shot(page, "quiet-updates");
+  groups = [loud, group];
+  await page.reload();
+  await expect(page.getByText("1 question about the card database")).toBeVisible();
+  await page.goto("/catalog");
+  const link = page.getByRole("link", { name: "Code and language do not match: 2 cards" });
+  await expect(link).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "quiet-catalog");
+  await link.click();
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText([/^Old or new code in DS12/, /^German copies with an English code/]);
+  await expectNoSidewaysScroll(page);
+  await shot(page, "quiet-questions");
+});

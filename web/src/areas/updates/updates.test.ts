@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import { allChanges, linesOfRepair } from "./changes";
-import type { CatalogQuestion, LeftOut, RepairQuestion } from "./data";
+import { type CatalogQuestion, countOf, type LeftOut, type RepairQuestion } from "./data";
 import { leftOutWhat, leftOutWhy } from "./leftOut";
 import { doneText, groupQuestions, idsOf, scanOf, someText, withImages, withPictures } from "./questions";
 import { withoutNotSaved } from "./words";
@@ -17,7 +17,7 @@ test("one answer for a whole group names every question, and says a shared reaso
 });
 
 test("where something has to be chosen there is no answer that changes the whole group", () => {
-  const topic = { topic: "stock", title: "Common or Short Print", copies: 6, entries: [
+  const topic = { topic: "stock", title: "Common or Short Print", quiet: false, copies: 6, entries: [
     entry("x", { options: [{ set_code: "A-EN1", rarity: "New" }] }), entry("y", { options: [{ set_code: "A-E1", rarity: "Rare" }, { set_code: "A-EN1", rarity: "Super Rare" }] })] } as RepairQuestion;
   const [group] = groupQuestions([], [topic]);
   expect(group!.all).toBeUndefined();
@@ -44,7 +44,7 @@ test("what was not taken over stands there with its reason", () => {
 });
 
 test("a card that could not be corrected is put right on its own page, or left as it is", () => {
-  const [group] = groupQuestions([], [{ topic: "left", title: "Could not be corrected automatically", copies: 3, entries: [entry("x", {}), entry("y", { current: { set_code: "", rarity: "" } })] } as RepairQuestion]);
+  const [group] = groupQuestions([], [{ topic: "left", title: "Could not be corrected automatically", quiet: false, copies: 3, entries: [entry("x", {}), entry("y", { current: { set_code: "", rarity: "" } })] } as RepairQuestion]);
   expect(group!.questions.map(({ detail, yes, no, onCard }) => [detail, yes.length, no.label, onCard])).toEqual([["A-E1 · New", 0, "Leave as it is", true], ["", 0, "Leave as it is", true]]);
   expect(group).toMatchObject({ none: { label: "Leave all as they are" } });
   expect(group!.all).toBeUndefined();
@@ -53,7 +53,7 @@ test("a card that could not be corrected is put right on its own page, or left a
 
 test("a copy whose code and language do not match: every answer says which of the two is wrong", () => {
   const now = { set_code: "A-EN1", rarity: "Rare", language: "DE" };
-  const [group] = groupQuestions([], [{ topic: "language", title: "Set code and language do not match", copies: 3, entries: [
+  const [group] = groupQuestions([], [{ topic: "language", title: "Set code and language do not match", quiet: false, copies: 3, entries: [
     entry("x", { current: now, options: [{ ...now, set_code: "A-DE1" }, { ...now, language: "EN" }] })] } as RepairQuestion]);
   const question = group!.questions[0]!;
   expect(question.yes.map(({ label }) => label)).toEqual(["A-DE1", "Copy is English"]);
@@ -64,8 +64,8 @@ test("with a suggestion one press answers all, and says what it does", () => {
   const now = { set_code: "A-1", rarity: "Rare", language: "DE" };
   const one = (id: string, code: string) => entry(id, { suggested: true, copies: 1, current: { ...now, set_code: code }, options: [{ ...now, set_code: "A-DE1" }, { ...now, set_code: code, language: "EN" }] });
   const [group, german] = groupQuestions([], [
-    { topic: "other_code:DE", title: "German copies with an English code", copies: 2, entries: [one("x", "A-1"), one("y", "A-2")] },
-    { topic: "other_language:DE", title: "English copies with a German code", copies: 1, entries: [one("z", "A-3")] }] as RepairQuestion[]);
+    { topic: "other_code:DE", title: "German copies with an English code", quiet: false, copies: 2, entries: [one("x", "A-1"), one("y", "A-2")] },
+    { topic: "other_language:DE", title: "English copies with a German code", quiet: false, copies: 1, entries: [one("z", "A-3")] }] as RepairQuestion[]);
   expect([group!.suggested, group!.all!.label, german!.all!.label]).toEqual([true, "Use the German code for all", "All are German"]);
   expect(group!.all!.send.answers).toEqual(["x", "y"].map((id) => ({ topic: "other_code:DE", decision: "fix", ids: [id], choice: 0 })));
   expect(group!.questions[0]!.yes.map(({ label }) => label)).toEqual(["A-DE1", "Copy is English"]);
@@ -80,7 +80,7 @@ test("a repair that is refused does not speak of saving", () => {
 });
 
 test("very many corrections are one question, with one answer for all of them", () => {
-  const [group] = groupQuestions([], [{ topic: "many", title: "Very many corrections at once", copies: 300, entries: [entry("m", { card_id: 0, name: "120 printings", copies: 300, current: { set_code: "", rarity: "" }, reason: "for example A-G1 Rare → A-DE1 Rare" })] } as RepairQuestion]);
+  const [group] = groupQuestions([], [{ topic: "many", title: "Very many corrections at once", quiet: false, copies: 300, entries: [entry("m", { card_id: 0, name: "120 printings", copies: 300, current: { set_code: "", rarity: "" }, reason: "for example A-G1 Rare → A-DE1 Rare" })] } as RepairQuestion]);
   const question = group!.questions[0]!;
   expect([question.name, question.card, question.reason || group!.reason]).toEqual(["120 printings", undefined, "for example A-G1 Rare → A-DE1 Rare"]);
   expect(question.yes).toEqual([{ label: "Correct all", send: { about: "repair", answers: [{ topic: "many", decision: "fix", ids: ["m"] }] } }]);
@@ -115,7 +115,7 @@ test("artworks: those that are there, and with them the chosen ones", () => {
   expect(withPictures({ ...older, images }, [])[0]!.changes[0]).toMatchObject({ from: { text: "those it has now" }, to: { text: "the same", choice: { of: 2 } } });
 });
 
-const repairs = (topic: string, ...entries: object[]) => groupQuestions([], [{ topic, title: topic, copies: 3, entries: entries.map((more, at) => entry(`${at}`, more)) } as RepairQuestion])[0]!;
+const repairs = (topic: string, ...entries: object[]) => groupQuestions([], [{ topic, title: topic, quiet: false, copies: 3, entries: entries.map((more, at) => entry(`${at}`, more)) } as RepairQuestion])[0]!;
 const printing = (set_code: string, rarity: string) => ({ set_code, rarity });
 
 test("a correction shows only what changes, one after for each choice, and what the copies do", () => {
@@ -170,10 +170,15 @@ test("a ban list says what it changed, and whether its day is the one from which
 const scan = (scan_id: string, card_id: number, set_code: string, rarity: string) => ({ scan_id, card_id, set_code, rarity, language: "EN", first_edition: false, image_id: 2, scans: 1, poor: 0 });
 
 test("the photo of the printing in question is offered, also if only its rarity is stored differently", () => {
-  const [group] = groupQuestions([ask("a", {})], [{ topic: "stock", title: "x", copies: 3, entries: [entry("x", { options: [{ set_code: "A-EN1", rarity: "New" }] })] } as RepairQuestion]);
+  const [group] = groupQuestions([ask("a", {})], [{ topic: "stock", title: "x", quiet: false, copies: 3, entries: [entry("x", { options: [{ set_code: "A-EN1", rarity: "New" }] })] } as RepairQuestion]);
   const question = group!.questions[0]!;
   expect(scanOf(question, [scan("other card", 3, "A-E1", "New"), scan("other code", 2, "A-E2", "New")])).toBeUndefined();
   expect(scanOf(question, [scan("rare", 2, "a-e1", "Rare"), scan("new", 2, "A-E1", "New")])?.scan_id).toBe("new");
   expect(scanOf(question, [scan("rare", 2, "A-E1", "Rare")])?.scan_id).toBe("rare");
   expect(scanOf(groupQuestions([ask("a", {})], [])[0]!.questions[0]!, [scan("s", 1, "A-E1", "New")])).toBeUndefined();
+});
+
+test("quiet questions count only where one looks for them", () => {
+  const groups = [{ quiet: false, entries: [1, 2] }, { quiet: true, entries: [3, 4, 5] }] as unknown as RepairQuestion[];
+  expect([countOf(groups, false), countOf(groups, true)]).toEqual([2, 3]);
 });

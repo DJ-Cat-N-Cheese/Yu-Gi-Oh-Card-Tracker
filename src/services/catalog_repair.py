@@ -57,7 +57,7 @@ from src.services.sources import SourceError, iso, now, read_json, read_original
 
 logger = logging.getLogger(__name__)
 
-RULES = 3  # raise it when the rules change, so that everything is looked at again
+RULES = 4  # raise it when the rules change, so that everything is looked at again
 KEEP_REPAIRS = 10  # with copies of the files; the first one stays for good
 ASK_AT_MOST = 500  # cards per run that Yugipedia is asked about, ten per request
 OWNED_AT_MOST = 25  # corrections of owned printings and of names of owned cards in one run; with more the owner is asked once
@@ -77,6 +77,7 @@ NOT_REFERENCES = {"db", "catalog", "catalog_update", "sources", "collections", "
 _ID = re.compile(rb"\b(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b")
 NOT_COUNTED = {"id", "missing", "confirmed"}  # inner ids and additions: nothing that people see as a correction
 BUSY = "The catalog is being checked at the moment. Try again in a few minutes"
+CHANGED = "its copies were changed since, so look at it again"
 UNTIL = "The undo works until one of the corrected cards is changed"
 
 
@@ -132,8 +133,64 @@ class Findings:
     homes: Dict[Key, Home] = field(default_factory=dict)  # copies that go to another card
     waits: Set[int] = field(default_factory=set)  # cards whose names and other values stay for now
     renamed: Set[int] = field(default_factory=set)  # cards that get the name of another card
-    spoken: Dict[Tuple[Key, str], Tuple[str, Target, str]] = field(default_factory=dict)  # see :func:`correct_collection`
+    spoken: Dict[Tuple[Key, str], List["Said"]] = field(default_factory=dict)  # answers about some stacks of a printing
+    answered: Dict[Key, "Said"] = field(default_factory=dict)  # answers about all of them; they are in ``corrections`` too
+    heeded: Dict[str, Mapping[str, Any]] = field(default_factory=dict)  # these answers as they are stored; each counts for one run
+    notes: Dict[str, Tuple[Mapping[str, Any], Mapping[str, Any]]] = field(default_factory=dict)  # decisions, before and now
     slips: Set[str] = field(default_factory=set)  # corrections that all three sources agree on; if somebody enters such a printing again, it stays
+
+
+# A stack as somebody saw it: collection, inner id, storage, position; condition, edition, number, date, scan.
+Stack = Tuple[Any, ...]
+
+
+@dataclass(frozen=True)
+class Said:
+    """An answer about copies, for the stacks that the person saw and for no others."""
+
+    change: str
+    target: Target
+    language: str
+    seen: "Counter[Stack]"
+
+
+def stack_of(filename: str, variant: Any, entry: Any) -> Stack:
+    return (filename, variant.variant_id, entry.storage_location or "", entry.storage_position or "", entry.condition, entry.first_edition,
+            entry.quantity, entry.purchase_date or "", entry.scanned_at or "")
+
+
+def _stacks(collections: Mapping[str, Collection]) -> Dict[Tuple[Key, str], "Counter[Stack]"]:
+    found: Dict[Tuple[Key, str], Counter[Stack]] = defaultdict(Counter)
+    for filename, collection in collections.items():
+        for card in collection.cards:
+            for variant in card.variants:
+                for entry in variant.entries:
+                    found[(card.card_id, variant.set_code, variant.rarity), entry.language][stack_of(filename, variant, entry)] += 1
+    return found
+
+
+def _copies(stacks: "Counter[Stack]") -> int:
+    return sum(stack[6] * count for stack, count in stacks.items())
+
+
+def _still(seen: Iterable[Iterable[Any]], rest: "Counter[Stack]") -> List[Stack]:
+    """Which of the seen stacks are there, taken out of ``rest``. One that was only moved to another place counts."""
+    found, gone = [], []
+    for stack in map(tuple, seen):
+        (found if rest[stack] else gone).append(stack)
+        rest[stack] -= bool(rest[stack])
+    for stack in gone:
+        moved = next((other for other in sorted(rest) if rest[other] and (other[0], *other[4:]) == (stack[0], *stack[4:])), None)
+        if moved:
+            found.append(moved)
+            rest[moved] -= 1
+    return found
+
+
+def _is_open(question: Mapping[str, Any], decided: Mapping[str, Any]) -> bool:
+    """Without an answer, or with one that was carried out before the question came again."""
+    decision = decided.get(question["id"])
+    return decision is None or bool(decision.get("done"))
 
 
 def _of(refused: Mapping[int, "Refusal"]) -> str:
@@ -197,13 +254,14 @@ def correct_collection(collection: Collection, corrections: Mapping[Key, Target]
                        decided: Mapping[str, Any], right: Mapping[Tuple[int, str, str, str], Key] = MappingProxyType({}),
                        left: Container[int] = (), failed: Optional[Dict[int, Refusal]] = None,
                        homes: Mapping[Key, Home] = MappingProxyType({}),
-                       spoken: Mapping[Tuple[Key, str], Tuple[str, Target, str]] = MappingProxyType({})) -> Tuple[List[Dict[str, Any]], Set[Key], List[Move]]:
+                       spoken: Mapping[Tuple[Key, str], List[Said]] = MappingProxyType({}),
+                       answered: Mapping[Key, Said] = MappingProxyType({}), filename: str = "") -> Tuple[List[Dict[str, Any]], Set[Key], List[Move]]:
     """Apply the corrections to a loaded collection. Returns what was done, the keys that could not be done, and the
     printings that have another id now. ``right``: card, inner id, code and rarity of stacks that have the right name
     already, but share the inner id of a corrected one; they get the new id with it, because their purchases do. ``left``: cards that
     stay as they are. ``failed`` takes the cards with an unexpected error; the collection is of no use then. ``homes``:
-    printings that go to another card. ``spoken``: what the owner said about copies whose code and language did not match:
-    the id of that question, the printing and the language."""
+    printings that go to another card. ``spoken`` and ``answered``: what the owner said about some or all
+    stacks of a printing; a stack that was added or changed since stays as it is."""
     moves: Dict[Tuple[int, str], Move] = {}
     done: List[Dict[str, Any]] = []
     held: Set[Key] = set()
@@ -211,7 +269,9 @@ def correct_collection(collection: Collection, corrections: Mapping[Key, Target]
     def correct(card: Any) -> None:
         for variant in list(card.variants):
             key = (card.card_id, variant.set_code, variant.rarity)
-            target = corrections.get(key)
+            target, said = corrections.get(key), answered.get(key)
+            if said and any(count > said.seen[stack] for stack, count in Counter(stack_of(filename, variant, e) for e in variant.entries).items()):
+                continue
             if target is None and (card.card_id, variant.variant_id, *key[1:]) in right:
                 key, target = right[card.card_id, variant.variant_id, *key[1:]], key[1:]
             if target is None:
@@ -220,7 +280,7 @@ def correct_collection(collection: Collection, corrections: Mapping[Key, Target]
             move = Move(card.card_id, variant.variant_id, new_id, *target, *was)
             if CollectionEditor.correct_printing(collection, card.card_id, variant.variant_id, new_id, *target,
                                                  join="always" if key in always else "equal"):
-                done.append({"id": printing_id(*key), "kind": "owned", "card_id": card.card_id, "name": card.name,
+                done.append({"id": said.change if said else printing_id(*key), "kind": "owned", "card_id": card.card_id, "name": card.name,
                              "from": list(was), "to": list(target), "copies": copies})
                 moves[card.card_id, move.old_id] = move
             else:
@@ -228,13 +288,17 @@ def correct_collection(collection: Collection, corrections: Mapping[Key, Target]
         for variant in list(card.variants) if spoken else ():
             for language in sorted({e.language for e in variant.entries}):
                 key = (card.card_id, variant.set_code, variant.rarity)
-                change, target, new_language = spoken.get((key, language)) or ("", (), "")
-                if change:
-                    new_id = variant.variant_id if target == key[1:] else generate_variant_id(card.card_id, *target, variant.image_id)
-                    copies = CollectionEditor.correct_stacks(collection, card.card_id, variant.variant_id, language, new_id, *target, new_language)
+                for said in spoken.get((key, language), ()):
+                    here = [(e, stack_of(filename, variant, e)) for e in variant.entries if e.language == language]
+                    there = Counter(stack for _, stack in here)
+                    moving = [e for e, stack in here if there[stack] <= said.seen[stack]]
+                    if not moving:
+                        continue
+                    new_id = variant.variant_id if said.target == key[1:] else generate_variant_id(card.card_id, *said.target, variant.image_id)
+                    copies = CollectionEditor.correct_stacks(collection, card.card_id, variant.variant_id, moving, new_id, *said.target, said.language)
                     was, now = ({"set_code": code, "rarity": rarity, "language": spoken_in} for code, rarity, spoken_in in (
-                        (*key[1:], language), (*target, new_language)))
-                    done.append({"id": change, "kind": "owned", "card_id": card.card_id, "name": card.name, "copies": copies, "from": was, "to": now})
+                        (*key[1:], language), (*said.target, said.language)))
+                    done.append({"id": said.change, "kind": "owned", "card_id": card.card_id, "name": card.name, "copies": copies, "from": was, "to": now})
         groups: Dict[Tuple[Any, ...], List[Any]] = defaultdict(list)
         for variant in card.variants:
             if variant.set_code:
@@ -400,7 +464,8 @@ class LanguageRepair:
             image = data.get("card_image_id") or first
             target, verdict = self.found.corrections.get(key), self.found.verdicts.get(key, Verdict(FINE))
             new_id, op = vid, dict(op)
-            if target and self.change("edit", printing_id(*key), card, list(key[1:]), list(target), verdict.reason):
+            said = self.found.answered.get(key)
+            if target and self.change("edit", said.change if said else printing_id(*key), card, list(key[1:]), list(target), verdict.reason):
                 data = {k: v for k, v in data.items() if k not in ("set_rarity_code", "variant_id")}
                 data.update(set_code=target[0], set_rarity=target[1])
                 op.update(data=data, origin="repair")
@@ -718,7 +783,7 @@ class CatalogRepair:
         kept_at = os.path.join(os.path.dirname(self._record_path(data["repair"])), f"moved-{undone or data['operation_id']}.json") \
             if data.get("repair") else None
         if undone:
-            self.decide({i: {"decision": "undone"} for i in data["ids"]})
+            self._undone(data["ids"])
             if kept_at:
                 files_back(self.data_dir, kept_at)
         elif kept_at:
@@ -766,7 +831,12 @@ class CatalogRepair:
 
     @staticmethod
     def _later(known: Mapping[str, Any], decided: Mapping[str, Any]) -> Set[str]:
-        return {key for key, value in decided.items() if value.get("decision") == "applied" and known.get(key) != value}
+        def what(decision: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+            return {k: v for k, v in (decision or {}).items() if k not in ("at", "carried")}
+
+        # Only noted after a stop how far it got: it is not a new one.
+        return {key for key, value in decided.items() if value.get("decision") == "applied" and known.get(key) != value
+                and not ("carried" in value and what(known.get(key)) == what(value))}
 
     def _look(self, left: Mapping[int, Refusal], without: FrozenSet[str], known: Optional[Mapping[str, Any]],
               upstream: Mapping[str, Mapping[int, RawCard]], records: Mapping[int, Any], check: Check) -> Findings:
@@ -849,7 +919,7 @@ class CatalogRepair:
                 reasons[key] = ("used", verdict.targets, "purchases or other files refer to it, and two codes have the same inner id")
             elif verdict.state == FIX:
                 found.corrections[key] = verdict.targets[0]
-            elif verdict.state == ASK and (use.copies or use.ids & used):  # what nobody owns needs no answer
+            elif verdict.state == ASK and not verdict.topic.startswith("version:") and (use.copies or use.ids & used):  # what nobody owns needs no answer
                 reasons[key] = (verdict.topic, verdict.targets, verdict.reason)
         if failed:  # the next look is without them
             found.refused = failed
@@ -860,7 +930,8 @@ class CatalogRepair:
                 copies[card.card_id] += sum(v.total_quantity for v in card.variants)
         values = self._owned_values(upstream, records, found, copies)
         asked = self._find_homes(loaded, found, lists, upstream, records, copies)
-        asked += self._mismatches(loaded, found, lists, uses, reasons, used)
+        self._heed(loaded, found, uses, reasons, used)
+        chosen = {*found.corrections, *found.homes}
         many = self._too_many(found, uses, values)
         while True:
             after, held, moves = {}, set(), []
@@ -868,7 +939,7 @@ class CatalogRepair:
             for filename, collection in loaded.items():
                 check()
                 after[filename] = collection.working_copy()
-                done, not_done, moved = correct_collection(after[filename], found.corrections, found.always, alone, decided, found.right, left, failed, found.homes, found.spoken)
+                done, not_done, moved = correct_collection(after[filename], found.corrections, found.always, alone, decided, found.right, left, failed, found.homes, found.spoken, found.answered, filename)
                 moves += [(filename, move) for move in moved]
                 found.collections[filename] = done
                 held |= not_done
@@ -901,7 +972,7 @@ class CatalogRepair:
                 "id": printing_id(*key), "topic": topic, "card_id": key[0], "name": uses[key].name, "language": None, "field": None,
                 "current": {"set_code": key[1], "rarity": key[2]}, "proposed": None, "copies": uses[key].copies, "reason": reason,
                 "options": [{"set_code": code, "rarity": rarity} for code, rarity in targets]})
-        found.questions += many + asked
+        found.questions += many + asked + self._about_copies(after, found, lists, {*reasons, *chosen})
         for card_id, refusal in sorted(left.items()):
             change_id = entry_id("left", card_id)
             if change_id not in decided:
@@ -998,41 +1069,71 @@ class CatalogRepair:
         return list(questions.values())
 
     @staticmethod
-    def _mismatches(loaded: Mapping[str, Collection], found: Findings, lists: Lists, uses: Mapping[Key, Use], reasons: Mapping[Key, Any],
-                    used: Set[str]) -> List[Dict[str, Any]]:
-        """Copies in a language that their set code is not for. Nobody but the owner can see which of the two is wrong."""
-        copies: Dict[Tuple[Key, str], int] = Counter()
-        for collection in loaded.values():
-            for card in collection.cards:
-                for variant in card.variants:
-                    for entry in variant.entries:
-                        copies[(card.card_id, variant.set_code, variant.rarity), entry.language] += entry.quantity
-        questions = []
-        for (key, language), count in sorted(copies.items(), key=str):
-            if key[0] in found.left or key in found.corrections or key in found.homes or key in reasons:
+    def _heed(loaded: Mapping[str, Collection], found: Findings, uses: Mapping[Key, Use], reasons: Mapping[Key, Any], used: Set[str]) -> None:
+        """The answers about copies (:meth:`_about_copies`). Each counts once, and only for the stacks that the person saw."""
+        stacks = _stacks(loaded)
+        for change, decision in sorted(found.decided.items()):
+            if decision.get("decision") != "applied" or "about" not in decision or decision.get("done"):
                 continue
-            mismatch = catalog_faults.language_mismatch(lists, *key, language)
+            found.heeded[change] = decision
+            *place, language = decision["about"]
+            key: Key = (place[0], place[1], place[2])
+            now_ = stacks.get((key, language)) or Counter()
+            seen = Counter(tuple(stack) for stack in decision["stacks"] if stack[0] not in decision.get("carried", ()))
+            seen = Counter({stack: now_[stack] for stack, count in seen.items() if 0 < now_[stack] <= count})
+            if not seen or key[0] in found.left or key in found.corrections or key in found.homes or key in reasons:
+                continue
+            said = Said(change, (decision["to"][0], decision["to"][1]), decision.get("language") or language, seen)
+            if seen == now_ and uses[key].languages == {language} and said.language == language:  # purchases and scans follow
+                found.corrections[key], found.answered[key] = said.target, said
+                found.always.add(key)
+            elif not uses[key].ids & used:
+                found.spoken.setdefault((key, language), []).append(said)
+
+    @staticmethod
+    def _about_copies(after: Mapping[str, Collection], found: Findings, lists: Lists, others: Container[Key]) -> List[Dict[str, Any]]:
+        """Copies in a language that their set code is not for, and codes of old sets that no list has. Nobody but the owner
+        can see what is right. ``after``: the collections as they will be; ``others``: printings that wait for something else."""
+        kept: Dict[Tuple[Key, str], List[str]] = defaultdict(list)
+        for change, decision in sorted(found.decided.items()):
+            if decision.get("decision") in ("dismissed", "undone") and "about" in decision:
+                *place, language = decision["about"]
+                kept[(place[0], place[1], place[2]), language].append(change)
+        stacks, names = _stacks(after), {card.card_id: card.name for collection in after.values() for card in collection.cards}
+        spoken, ids = defaultdict(set), defaultdict(set)  # type: Dict[Key, Set[str]], Dict[Key, Set[str]]
+        for (key, language), now_ in stacks.items():
+            spoken[key].add(language)
+            ids[key] |= {stack[1] for stack in now_}
+        questions = []
+        for key, language in sorted({*stacks, *kept}, key=str):
+            rest = Counter(stacks.get((key, language)) or {})
+            for change in kept[key, language]:
+                decision = found.decided[change]
+                still = [list(s) for s in [*_still((s for s in decision["stacks"] if s[0] in after), rest), *(s for s in decision["stacks"] if s[0] not in after)]]
+                if sorted(still, key=str) != sorted(decision["stacks"], key=str):  # what is gone is not kept if it comes again
+                    found.notes[change] = decision, {**decision, "stacks": still}
+            rest = +rest
+            if not rest or key[0] in found.left or key in others:
+                continue
+            verdict = found.verdicts.get(key, Verdict(FINE))
+            is_version = verdict.topic.startswith("version:")
+            mismatch = (language, list(verdict.targets)) if is_version else catalog_faults.language_mismatch(lists, *key, language)
             if mismatch is None:
                 continue
-            change = entry_id("language", *key, language)
-            is_all, is_named = uses[key].languages == {language}, bool(uses[key].ids & used)
-            if decision := found.decided.get(change):
-                target, said = tuple(decision.get("to") or key[1:]), decision.get("language") or language
-                if decision.get("decision") == "applied" and is_all and said == language:  # purchases and scans follow
-                    found.corrections[key] = target
-                    found.always.add(key)
-                elif decision.get("decision") == "applied" and not is_named:
-                    found.spoken[key, language] = change, target, said
-                continue
+            is_all, is_named = spoken[key] == {language} and rest == stacks[key, language], bool(ids[key] & found.used)
             # A part of the copies, or their language alone, is nothing that a purchase could follow here.
             options: List[Dict[str, Any]] = [{"set_code": code, "rarity": rarity, "language": language} for code, rarity in mismatch[1] if is_all or not is_named]
-            options += [{"set_code": key[1], "rarity": key[2], "language": mismatch[0]}] if not is_named else []
+            options += [{"set_code": key[1], "rarity": key[2], "language": mismatch[0]}] if not is_named and not is_version else []
             if options:
-                topic, reason = _pattern(key, language, mismatch, options, (key[0], key[1].upper(), language) in found.by_hand.languages)
+                topic, reason = (verdict.topic, verdict.reason) if is_version else _pattern(
+                    key, language, mismatch, options, (key[0], key[1].upper(), language) in found.by_hand.languages)
+                seen = [list(stack) for stack in sorted(rest.elements())]
+                # The id names what the person sees, so an answer never counts for something else.
                 questions.append({
-                    "id": change, "topic": topic, "suggested": topic != "language", "card_id": key[0], "name": uses[key].name, "language": None, "field": None,
-                    "current": {"set_code": key[1], "rarity": key[2], "language": language}, "proposed": None, "copies": count, "options": options,
-                    "reason": reason})
+                    "id": entry_id("copies", *key, language, topic, json.dumps([seen, options], sort_keys=True)), "topic": topic,
+                    "suggested": topic != "language" and not is_version, "card_id": key[0], "name": names[key[0]], "language": None, "field": None,
+                    "current": {"set_code": key[1], "rarity": key[2], "language": language}, "proposed": None, "copies": _copies(rest), "options": options,
+                    "reason": reason, "about": [*key, language], "stacks": seen})
         return questions
 
     def _named_by_number(self) -> Set[int]:
@@ -1186,7 +1287,7 @@ class CatalogRepair:
         found = await self._prepare(languages, upstream, records, frozenset(without), known)
         waits = bool(without) or known is not None and bool(self._later(known, await io_bound(lambda: self.store.review()["decided"])))
         record = {"id": str(uuid.uuid4()), "at": iso(now()), "order": time.time_ns(), "state": "started", "files": {}, "changes": [],
-                  "languages": [], "slips": sorted(found.slips)}
+                  "languages": [], "slips": sorted(found.slips), "answers": sorted(found.heeded)}
         problems: List[str] = []
         if begun:
             await io_bound(begun, record["id"])
@@ -1249,7 +1350,8 @@ class CatalogRepair:
                             problems.append(f"{filename}: {exc}")
         if problems:
             await io_bound(self._settle, record)
-        await to_the_end(self._finish, record, found.questions, state, stamp if all_asked and not problems else None)
+        await to_the_end(self._finish, record, found.questions, state, stamp if all_asked and not problems else None,
+                        {**({} if problems else {i: (d, {**d, "done": True}) for i, d in found.heeded.items()}), **found.notes})
 
     @contextmanager
     def _settled(self, record: Dict[str, Any]) -> Iterator[None]:
@@ -1269,6 +1371,10 @@ class CatalogRepair:
         record["languages"] = [language for language in record["languages"] if language not in gone]
         record["changes"] = [c for c in record["changes"] if c.get("language") not in gone and c.get("collection") not in files]
         folder = os.path.dirname(self._record_path(record["id"]))
+        known = self.store.review()["decided"] if done else {}
+        # An answer that was carried out in one collection still counts for the others, but not once more for this one.
+        self.decide({i: {**known[i], "carried": sorted({*known[i].get("carried", ()), *done})} for i in record.get("answers") or ()
+                     if (known.get(i) or {}).get("decision") == "applied" and not known[i].get("done")})
         if record["languages"] or done:
             try:
                 for language in record["languages"]:
@@ -1355,8 +1461,12 @@ class CatalogRepair:
         return len({c["id"] for c in changes if c["kind"] not in NOT_COUNTED})
 
     def _finish(self, record: Dict[str, Any], questions: List[Dict[str, Any]], state: Dict[str, Any],
-                stamp: Optional[Dict[str, Optional[str]]]) -> None:
+                stamp: Optional[Dict[str, Optional[str]]], notes: Mapping[str, Tuple[Mapping[str, Any], Mapping[str, Any]]] = MappingProxyType({})) -> None:
         last = state.get("last")
+        with lock_for(self.store.path("review")):  # one that somebody took back meanwhile stays taken back
+            decided = self.store.review()["decided"]
+            if notes := {i: now_ for i, (was, now_) in notes.items() if decided.get(i) == was}:
+                self.decide(notes)
         self._note_slips(record)
         if record["changes"]:
             record["state"] = "done"
@@ -1545,7 +1655,7 @@ class CatalogRepair:
         def prepare(collection: Optional[Collection]) -> Parts:
             before = totals(collection)
             done, _, moved = correct_collection(collection, found.corrections, found.always, found.alone, found.decided,
-                                                found.right, found.left, None, found.homes, found.spoken)
+                                                found.right, found.left, None, found.homes, found.spoken, found.answered, filename)
             moves = Moves(m.beside(found.stacks.get((m.card_id, m.old_id), ())) for m in moved)
             if totals(collection) != before:
                 raise RepairRefused(f"copies or cost of {filename} would change")
@@ -1574,23 +1684,29 @@ class CatalogRepair:
 
     # questions ---------------------------------------------------------------------
 
+    def _undone(self, changes: Iterable[str]) -> None:
+        """They are not made again. An answer about copies stays with the stacks it was about."""
+        known = self.store.review()["decided"]
+        self.decide({i: {**{k: v for k, v in (known.get(i) or {}).items() if k in ("about", "stacks")}, "decision": "undone"} for i in changes})
+
     def decide(self, decisions: Mapping[str, Mapping[str, Any]]) -> None:
         self.store.record_decisions(decisions, iso(now()))
 
     @staticmethod
     def groups(state: Mapping[str, Any]) -> List[Dict[str, Any]]:
-        """One question per kind of fault, the one with the most copies first."""
+        """One question per kind of fault, the one with the most copies first, and last the quiet ones."""
         found: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         for question in state.get("questions") or ():
             found[question["topic"]].append(question)
         return sorted(({"topic": topic, "title": catalog_faults.title_of(topic), "copies": sum(q["copies"] for q in entries),
+                        "quiet": catalog_faults.is_quiet(topic),
                         "entries": sorted(entries, key=lambda q: (-q["copies"], q["name"], q["id"]))} for topic, entries in found.items()),
-                      key=lambda g: (-g["copies"], g["topic"]))
+                      key=lambda g: (g["quiet"], -g["copies"], g["topic"]))
 
     def open_groups(self, state: Mapping[str, Any]) -> List[Dict[str, Any]]:
         """Without what is decided already and waits for the next check."""
         decided = self.store.review()["decided"]
-        return self.groups({"questions": [q for q in state.get("questions") or () if q["id"] not in decided]})
+        return self.groups({"questions": [q for q in state.get("questions") or () if _is_open(q, decided)]})
 
     def status(self) -> Dict[str, Any]:
         state = self.state()
@@ -1600,10 +1716,12 @@ class CatalogRepair:
         """What the answers decide, what they cannot, and the questions that are decided. ``fix`` or ``keep`` a whole
         topic or single entries; an entry with several options needs a ``choice``."""
         questions = [q for group in self.open_groups(self.state()) for q in group["entries"]]  # with a suggestion the first option needs no choice
+        decided = self.store.review()["decided"]
         decisions: Dict[str, Dict[str, Any]] = {}
         skipped = []
         for answer in answers:
             ids = set(answer.get("ids") or ())
+            skipped += [{"id": i, "reason": CHANGED} for i in sorted(ids - {q["id"] for q in questions} - decided.keys())]
             for question in questions:
                 if question["topic"] != answer["topic"] or ids and question["id"] not in ids:
                     continue
@@ -1618,6 +1736,8 @@ class CatalogRepair:
                                                  **({"language": chosen["language"]} if chosen.get("language") else {})}
                 else:
                     skipped.append({"id": question["id"], "reason": "choose one of the options"})
+                if question["id"] in decisions and "about" in question:
+                    decisions[question["id"]].update(about=question["about"], stacks=question["stacks"])
         return decisions, skipped, [q for q in questions if q["id"] in decisions]
 
     async def carry_out(self, decisions: Mapping[str, Mapping[str, Any]], begun: Optional[Callable[[str], None]] = None,
@@ -1636,8 +1756,11 @@ class CatalogRepair:
                 with without_collector():
                     languages = [lang for lang in self.service.database_languages() if await io_bound(self.service._is_migrated, lang)]
                     await self._run(languages, without={*waiting, *(decisions if again else ())})
+                    skipped = [] if again else await io_bound(self._changed_since, decisions)
+                    decisions = {i: d for i, d in decisions.items() if i not in skipped}
                     await io_bound(self.decide, decisions)
-                    return {"corrected": (await self._run(languages, begun=begun, without=waiting))["corrected"], "waiting": False}
+                    return {"corrected": (await self._run(languages, begun=begun, without=waiting))["corrected"] if decisions else 0, "waiting": False,
+                            "skipped": [{"id": i, "reason": CHANGED} for i in skipped]}
             finally:
                 self._busy.release()
         except Exception as exc:
@@ -1647,11 +1770,31 @@ class CatalogRepair:
             logger.info("The answers are saved and applied with the next check: %s", exc)
             return {"corrected": 0, "waiting": True}
 
+    def _changed_since(self, decisions: Mapping[str, Mapping[str, Any]]) -> List[str]:
+        """Answers about copies of which not one is as the person saw it, or that a purchase names together with others.
+        Right after a look at everything."""
+        now_: Dict[str, Set[Stack]] = defaultdict(set)
+        for question in self.state().get("questions") or ():
+            if "about" in question:
+                now_[json.dumps(question["about"])] |= set(map(tuple, question["stacks"]))
+        used: Optional[Set[str]] = None
+        found = []
+        for change, decision in decisions.items():
+            if "about" not in decision or decision["decision"] != "applied":
+                continue
+            there, seen = now_[json.dumps(decision["about"])], set(map(tuple, decision["stacks"]))
+            if there != seen and there & seen:
+                used = self._references() if used is None else used
+            if not there & seen or there != seen and {stack[1] for stack in there} & (used or set()):
+                found.append(change)
+        return found
+
     async def answer(self, answers: Iterable[Mapping[str, Any]]) -> Dict[str, Any]:
         """:meth:`chosen` and :meth:`carry_out` in one; without a way back (:class:`CatalogAnswers` has it)."""
         decisions, skipped, questions = await io_bound(self.chosen, answers)
         done = await self.carry_out(decisions) if decisions else {"corrected": 0, "waiting": False}
-        return {"answered": len(questions), "skipped": skipped, **done}
+        skipped += done.pop("skipped", [])
+        return {**done, "answered": len({q["id"] for q in questions} - {one["id"] for one in skipped}), "skipped": skipped}
 
     def ask_again(self, questions: Iterable[Mapping[str, Any]]) -> None:
         """After an answer was taken back. The next run looks at everything again."""
@@ -1822,8 +1965,7 @@ class CatalogRepair:
                     break
                 stay |= missed
             # The next run must not bring back what is taken away now. A collection's part notes that itself.
-            self.decide({c["id"]: {"decision": "undone"} for c in record["changes"]
-                         if c.get("language") == language and str(c["card_id"]) in back})
+            self._undone(c["id"] for c in record["changes"] if c.get("language") == language and str(c["card_id"]) in back)
             if changed:
                 service.overlay.save(doc, summary=f"Undo {NAME.lower()} ({language})")
                 files = record["files"].get(overlay_path)

@@ -48795,7 +48795,7 @@
               }
             ],
             "title": "Card Questions",
-            "description": "Open questions about the card database, by the kind of an update or the topic of a correction"
+            "description": "Open questions about the card database, by the kind of an update or the topic of a correction; without the quiet ones"
           },
           "to_claim": {
             "anyOf": [
@@ -63266,6 +63266,11 @@
             "type": "string",
             "title": "Title"
           },
+          "quiet": {
+            "type": "boolean",
+            "title": "Quiet",
+            "description": "Can wait for good: nothing reminds of it, and Home does not count it"
+          },
           "copies": {
             "type": "integer",
             "title": "Copies"
@@ -63282,6 +63287,7 @@
         "required": [
           "topic",
           "title",
+          "quiet",
           "copies",
           "entries"
         ],

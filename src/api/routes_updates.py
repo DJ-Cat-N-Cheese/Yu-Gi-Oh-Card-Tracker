@@ -398,6 +398,7 @@ class RepairQuestion(BaseModel):
 
     topic: str
     title: str
+    quiet: bool = Field(description="Can wait for good: nothing reminds of it, and Home does not count it")
     copies: int
     entries: List[RepairEntry]
 
