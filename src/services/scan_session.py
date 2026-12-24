@@ -62,6 +62,7 @@ UNAVAILABLE_SECONDS = 30.0  # then look again whether the scanner works
 CAMERA_SECONDS = 60.0  # a device that sent nothing for so long no longer holds the camera
 KEPT_UNDO, KEPT_RESULTS, KEPT_GONE, KEPT_FINISHED_CARDS, KEPT_LAID = 50, 500, 5000, 300, 100
 KEPT_SHOWN = 300
+KEPT_COUNTS = 10  # earlier counts of slots that late cards may still belong to
 MAX_KEPT = 20  # of those that wait for the accurate reader; more are listed as not read at once
 BETTER_SECONDS, BETTER_AGAIN = 600.0, 5.0  # so long a chosen picture waits for the accurate reader, and so often that one is asked for
 BLURRED_TRIES = 3  # pictures of one card that are read before those of the next, as long as nothing can be seen on them
@@ -147,6 +148,7 @@ class ScanItem(BaseModel):
     laid_clearly: bool = False  # its device saw it being put down on the card before
     unseen: bool = False  # it was laid down, and nothing could be read on it yet
     slot_due: bool = False  # it gets the next free slot as soon as it is known to be a card of its own
+    slot_shown: Optional[Tuple[int, int]] = None  # page and slot that stood on the page when it was laid down
     derived: Tuple[str, ...] = ()  # of ``certain``: not printed on the card, but it follows from what was read
     codes: Tuple[str, ...] = ()
     rarities: Tuple[str, ...] = ()
@@ -260,6 +262,29 @@ class AutoSlot(BaseModel):
     slot: int = Field(1, ge=1)
     slots_per_page: int = Field(9, ge=1, le=100)
 
+    @property
+    def at(self) -> Tuple[int, int]:
+        return self.page, self.slot
+
+    def following(self) -> "AutoSlot":
+        full = self.slot >= self.slots_per_page
+        return self.model_copy(update={"page": self.page + full, "slot": 1 if full else self.slot + 1})
+
+
+class SlotCount(BaseModel):
+    """Slots that were counted on from ``start`` until a person chose another storage, page or slot. A card that was laid
+    down before that, and is read after it, still gets the slot after the last one of this count."""
+
+    model_config = {"frozen": True}
+
+    storage: Optional[str]
+    start: Tuple[int, int]
+    next: AutoSlot
+    left: Tuple[int, int]  # from here on it gave slots to such late cards since the last choice
+
+    def has(self, at: Tuple[int, int]) -> bool:
+        return self.start <= at <= self.next.at
+
 
 Reader = Literal["automatic", "accurate", "fast", "doctr"]
 
@@ -355,6 +380,8 @@ class SessionState(BaseModel):
     older_held: bool = False  # after a damaged file: cards of the older pages are taken over only if a person says so
     kept_files: List[str] = Field(default_factory=list)  # pictures of a session that could not be read
     hide_scans: Dict[str, List[str]] = Field(default_factory=dict)  # undone save -> its cards, whose kept scans are still to be hidden
+    slot_start: Tuple[int, int] = (1, 1)  # where the count of ``settings.auto_slot`` began
+    slots_left: List[SlotCount] = Field(default_factory=list)  # the counts before it, the newest last
 
 
 def _in_storages(document: Any, names: Container[str], file: str, is_target: bool, path: str = "") -> Iterator[Tuple[str, Dict[str, Any]]]:
@@ -717,22 +744,59 @@ class _Draft:
 
     def next_position(self) -> Optional[str]:
         """The slot for a card that was just put down."""
-        slot = self.state.settings.auto_slot
+        settings = self.state.settings
+        slot = settings.auto_slot
         if not slot.enabled:
             return None
-        full = slot.slot >= slot.slots_per_page
-        following = slot.model_copy(update={"page": slot.page + full, "slot": 1 if full else slot.slot + 1})
-        self.set_settings(self.state.settings.model_copy(update={"auto_slot": following}))
+        self.set_settings(settings.model_copy(update={"auto_slot": self._after(slot, settings.defaults.storage)}))
         return f"P{slot.page}-S{slot.slot}"
+
+    def _after(self, slot: AutoSlot, storage: Optional[str]) -> AutoSlot:
+        """The next one of a count. What an earlier count gave to late cards meanwhile is not free."""
+        slot = slot.following()
+        while any(count.storage == storage and count.left <= slot.at < count.next.at for count in self.state.slots_left):
+            slot = slot.following()
+        return slot
+
+    def slot_chosen(self, before: SessionSettings) -> None:
+        """A person chose another storage, page or slot: a new count begins. Cards laid down before may still come."""
+        now, old = self.state.settings, before.auto_slot
+        if (before.defaults.storage, old) == (now.defaults.storage, now.auto_slot):
+            return
+        counts = [count.model_copy(update={"left": count.next.at}) for count in self.state.slots_left]
+        if old.enabled:
+            counts.append(SlotCount(storage=before.defaults.storage, start=self.state.slot_start, next=old, left=old.at))
+        self.state.slots_left = counts[-KEPT_COUNTS:]
+        self.state.slot_start = now.auto_slot.at
 
     def place(self, capture: Capture) -> Dict[str, Any]:
         """Condition and place of a new card: what stood on the page when its picture was taken. It may be read much later,
         when the next cards already go somewhere else; then it gets no slot of theirs."""
         place = {**_place_now(self.state.settings), **capture.meta.get("place", {})}
-        return {"created_at": capture.received_at, "condition": place["condition"], "storage": place["storage"], "position": self.position(place["storage"]) if place["slot"] else None}
+        return {"created_at": capture.received_at, "condition": place["condition"], "storage": place["storage"], "position": self.position(place["storage"], _slot_shown(place)) if place["slot"] else None}
 
-    def position(self, storage: Optional[str]) -> Optional[str]:
-        return self.next_position() if storage == self.state.settings.defaults.storage else None
+    def position(self, storage: Optional[str], shown: Optional[Tuple[int, int]] = None) -> Optional[str]:
+        """``shown``: the slot that stood on the page when the card was laid down. It says which count the card belongs to;
+        cards laid down quickly all saw the same slot, and get one after the other."""
+        settings, counts = self.state.settings, self.state.slots_left
+        at = next((i for i in reversed(range(len(counts) + 1)) if shown and self._has(i, storage, shown)), len(counts))
+        while at < len(counts):
+            slot = counts[at].next
+            newer = next((i for i in reversed(range(at + 1, len(counts) + 1)) if self._has(i, storage, slot.at)), None)
+            if newer is None:
+                self.touched = True
+                self.state.slots_left = [*counts[:at], counts[at].model_copy(update={"next": self._after(slot, storage)}), *counts[at + 1:]]
+                return f"P{slot.page}-S{slot.slot}"
+            at = newer  # it has come as far as where the newer count began
+        return self.next_position() if storage == settings.defaults.storage else None
+
+    def _has(self, index: int, storage: Optional[str], at: Tuple[int, int]) -> bool:
+        """Whether a count gave this slot or gives it next; the one after ``slots_left`` is that of the settings."""
+        settings = self.state.settings
+        if index < len(self.state.slots_left):
+            count = self.state.slots_left[index]
+            return count.storage == storage and count.has(at)
+        return settings.auto_slot.enabled and settings.defaults.storage == storage and self.state.slot_start <= at <= settings.auto_slot.at
 
     def lay_down(self, capture: Capture) -> None:
         """The page saw a card being put down. Its entry stands there before anything is read, in the order of putting down."""
@@ -740,13 +804,19 @@ class _Draft:
         if item_id in self.state.items or item_id in self.state.gone or item_id in self.state.joined:
             return
         place = {**_place_now(self.state.settings), **capture.meta["place"]}
-        self.add(item_id, order=capture.order, state="reading", question="card", unseen=True, slot_due=bool(place["slot"]),
+        self.add(item_id, order=capture.order, state="reading", question="card", unseen=True, slot_due=bool(place["slot"]), slot_shown=_slot_shown(place),
                  condition=place["condition"], storage=place["storage"], device=capture.meta["device"], laid_at=capture.meta.get("at"),
                  laid_clearly=capture.meta.get("began") == "laid")
 
 
 def _place_now(settings: SessionSettings) -> Dict[str, Any]:
     return {"condition": settings.defaults.condition, "storage": settings.defaults.storage, "slot": settings.auto_slot.enabled}
+
+
+def _slot_shown(place: Mapping[str, Any]) -> Optional[Tuple[int, int]]:
+    """Not known from a page of an earlier version: there it only says that slots are given."""
+    slot = place["slot"]
+    return (slot["page"], slot["slot"]) if isinstance(slot, dict) else None
 
 
 def summary_name(item: ScanItem) -> str:
@@ -1079,7 +1149,7 @@ class ScanSession:
             before_write()
             named = SessionState.model_validate(document)
             draft.touched = True
-            for name in ("settings", "undo", "captures", "results", "last_seen", "new_printings"):
+            for name in ("settings", "undo", "captures", "results", "last_seen", "new_printings", "slots_left"):
                 setattr(draft.state, name, getattr(named, name))
             for item in list(draft.state.items.values()):
                 now = named.items[item.id]
@@ -1666,8 +1736,8 @@ class ScanSession:
             return {}
         for one in sorted(draft.state.items.values(), key=lambda one: one.order):
             if one.order < item.order and one.slot_due and one.state in ("reading", "needs_review"):
-                draft.follow_scanner(one, slot_due=False, position=one.position or draft.position(one.storage))
-        return {"slot_due": False, "position": item.position or draft.position(item.storage)}
+                draft.follow_scanner(one, slot_due=False, position=one.position or draft.position(one.storage, one.slot_shown))
+        return {"slot_due": False, "position": item.position or draft.position(item.storage, item.slot_shown)}
 
     @staticmethod
     def _join_brief(draft: _Draft, item: ScanItem) -> None:
@@ -1844,7 +1914,9 @@ class ScanSession:
                 now["same_for_all"]["mixed_editions"] = False
             elif same.get("mixed_editions"):
                 now["same_for_all"]["first_edition"] = None
+            before = draft.state.settings
             draft.set_settings(SessionSettings.model_validate(now))
+            draft.slot_chosen(before)
             if draft.state.settings.paused:
                 self._settle_in(draft)
             return draft.state.settings
@@ -1928,6 +2000,7 @@ class ScanSession:
                 self._for_better.clear()
                 slot = draft.state.settings.auto_slot.model_copy(update={"page": 1, "slot": 1})
                 draft.set_settings(draft.state.settings.model_copy(update={"auto_slot": slot, "same_for_all": SameForAll(), "not_from": []}))
+                draft.state.slots_left, draft.state.slot_start = [], slot.at
             self._errand(self.core.clear)
             return ready, self._mine.step_id
 

@@ -20,7 +20,7 @@ export interface CaptureMeta {
   /** Laid down while this device was scanning: taken also after a pause, or when another device scans by now. */
   camera?: "held";
   /** Where the page says new cards go. */
-  place?: { condition: Schemas["ScanDefaults"]["condition"]; storage: string | null };
+  place?: { condition: Schemas["ScanDefaults"]["condition"]; storage: string | null; slot?: { page: number; slot: number } | null };
   at?: number;
   rotation: Rotation;
   /** The running recording for the scanner tests, and the page's clock. */

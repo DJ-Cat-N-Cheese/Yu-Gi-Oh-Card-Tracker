@@ -14,6 +14,7 @@ import { asking, chosen, noLongerWaiting, type Settings, type SettingsChange, wi
 import { withoutRegion } from "../../data/setCodes";
 import { sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
+import type { CaptureMeta } from "./capture";
 import { editionWord } from "./list";
 
 type Schemas = components["schemas"];
@@ -27,17 +28,19 @@ export const printingsQuery = (card: number) => queryOptions({
 /** Settings on their way to the server, from everywhere on the page. One after the other, so that the last choice wins. */
 let saving: Promise<unknown> = Promise.resolve();
 let refused = 0;
-export type NewPlace = Pick<Settings["defaults"], "condition" | "storage">;
+export type NewPlace = NonNullable<CaptureMeta["place"]>;
 /**
  * Where a card goes that is scanned at this moment: what the page shows. A picture waits for this before it is sent, so
  * that no card goes to the old place while the new one is being saved, or to one that the server refuses.
  */
 export async function placeOfNewCard(client: QueryClient): Promise<NewPlace | undefined> {
-  const defaults = client.getQueryData(sessionQuery.queryKey)?.settings.defaults;
+  const settings = client.getQueryData(sessionQuery.queryKey)?.settings;
   const before = refused;
   await saving;
   if (refused !== before) return placeOfNewCard(client); // what is shown now may still be on its way
-  return defaults && { condition: defaults.condition, storage: defaults.storage };
+  if (!settings) return undefined;
+  const { defaults: { condition, storage }, auto_slot: { enabled, page, slot } } = settings;
+  return { condition, storage, slot: enabled ? { page, slot } : null };
 }
 
 /** Saves settings at once and shows them before the answer. If the server refuses, the page shows the true ones again. */

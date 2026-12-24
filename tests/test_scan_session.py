@@ -2,6 +2,7 @@
 
 import json
 import os
+import random
 import sys
 from collections import deque
 from types import ModuleType, SimpleNamespace
@@ -1168,3 +1169,75 @@ def test_the_camera_keeps_the_line_of_a_card_while_the_accurate_reader_is_prepar
     assert (one(scanner).state, one(scanner).question, scanner.session.state.captures) == ("needs_review", "card", {})
     scanner.scan(nothing, placement="2")  # the page saw no card in this one: nothing got lost
     assert len(scanner.items()) == 1 and not scanner.session.state.captures
+
+
+def _slots(scanner):
+    return [(item.storage, item.position) for item in scanner.items()]
+
+
+def _shown(slot, page=1, storage=None):
+    return {"condition": "Near Mint", "storage": storage, "slot": slot and {"page": page, "slot": slot}}
+
+
+@pytest.mark.parametrize("card", [True, False])
+def test_a_slot_chosen_after_a_card_was_laid_down_is_for_the_next_card(scanner, card):
+    """Its picture was still on the way (SS1-02). Two laid down quickly saw the same slot and still get two."""
+    session = scanner.session
+    session.update_settings({"auto_slot": {"enabled": True, "slot": 2}})
+    scanner.send(placement="1", card=card, place=_shown(2))
+    session.update_settings({"auto_slot": {"slot": 6}})
+    scanner.send(placement="2", card=card, place=_shown(2))
+    scanner.send(placement="3", card=card, place=_shown(6))
+    scanner.start()  # also after a restart
+    scanner.engine.answers += [shows(seen(name)) for name in "abcd"]
+    scanner.send(placement="4", card=card, place=_shown(6))
+    scanner.work()
+    assert [position for _, position in _slots(scanner)] == ["P1-S2", "P1-S3", "P1-S6", "P1-S7"]
+    assert scanner.session.state.settings.auto_slot.slot == 8
+
+
+def test_late_cards_never_get_a_slot_that_another_count_gives(scanner):
+    session = scanner.session
+    session.update_settings({"auto_slot": {"enabled": True, "slot": 8}})
+    session.update_settings({"auto_slot": {"page": 2, "slot": 1}})
+    names = iter("abcdefghijkl")
+    for number, shown in enumerate([(1, 2), (8, 1), (8, 1), (8, 1), (1, 2)]):  # the third late one comes to where the new count began
+        scanner.scan(shows(seen(next(names))), placement=f"x{number}", place=_shown(*shown))
+    assert [position for _, position in _slots(scanner)] == ["P2-S1", "P1-S8", "P1-S9", "P2-S2", "P2-S3"]
+    session.update_settings({"auto_slot": {"page": 1, "slot": 6}})  # counts towards a slot a late card took
+    session.update_settings({"auto_slot": {"page": 1, "slot": 4}})
+    for number, shown in enumerate([6, 4, 4, 4]):
+        scanner.scan(shows(seen(next(names))), placement=f"y{number}", place=_shown(shown))
+    assert [position for _, position in _slots(scanner)][5:] == ["P1-S6", "P1-S4", "P1-S5", "P1-S7"]
+
+
+def test_a_late_card_keeps_storage_and_slot_and_one_laid_down_without_slots_gets_none(scanner):
+    session = scanner.session
+    session.update_settings({"defaults": {"storage": "Old"}})
+    scanner.engine.answers += [shows(seen(name)) for name in "abc"]
+    scanner.send(placement="1", place=_shown(None, storage="Old"))
+    session.update_settings({"auto_slot": {"enabled": True, "slot": 3}})
+    scanner.send(placement="2", place=_shown(3, storage="Old"))
+    session.update_settings({"defaults": {"storage": "New"}, "auto_slot": {"slot": 1}})
+    session.rename_storages("any.json", {"Old": "Older"}, True)
+    scanner.send(placement="3", place=_shown(1, storage="New"))
+    scanner.work()
+    assert _slots(scanner) == [("Older", None), ("Older", "P1-S3"), ("New", "P1-S1")]
+
+
+def test_random_choices_and_late_pictures_never_give_one_slot_twice(scanner):
+    """Two devices show what they last heard; choices only go forward, so every slot may be given once."""
+    chance, session = random.Random(5), scanner.session
+    session.update_settings({"auto_slot": {"enabled": True}})
+    heard = [(1, 1), (1, 1)]
+    for number in range(150):
+        now = session.state.settings.auto_slot
+        for device in (0, 1):
+            if chance.random() < 0.4:
+                heard[device] = now.at
+        if chance.random() < 0.15:
+            session.update_settings({"auto_slot": {"page": now.page + 1, "slot": chance.randint(1, 9)}})
+        page, slot = chance.choice(heard)
+        scanner.scan(shows(seen(f"r{number}")), placement=f"r{number}", place=_shown(slot, page))
+    given = [position for _, position in _slots(scanner)]
+    assert len(given) == 150 and None not in given and len(set(given)) == 150

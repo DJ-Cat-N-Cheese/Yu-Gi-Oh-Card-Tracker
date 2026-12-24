@@ -327,7 +327,7 @@ async def send_capture(request: Request) -> m.CaptureAnswer:
     if about.trigger == "file":
         fields["file"] = True  # no other picture of the card follows
     if about.place:
-        fields["place"] = about.place.model_dump()  # its null is an answer: no storage
+        fields["place"] = about.place.model_dump(exclude_unset=True)  # its null is an answer: no storage, no slot
     return m.CaptureAnswer(**await _io_bound(_submit, about, data, fields))
 
 

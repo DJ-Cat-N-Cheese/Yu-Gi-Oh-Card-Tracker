@@ -234,9 +234,16 @@ class CameraRequest(Strict):
     take_over: bool = Field(False, description="Also if another device is scanning")
 
 
+class ShownSlot(Strict):
+    page: int = Field(..., ge=1, le=10000)
+    slot: int = Field(..., ge=1, le=100)
+
+
 class CapturePlace(Strict):
     condition: Condition
     storage: Optional[Place]
+    slot: Optional[ShownSlot] = Field(None, description="The next free slot as the page showed it; null: none is given. If other cards got it "
+                                                        "meanwhile, the card gets the one after them. Left out: the next one when it is read")
 
 
 class CaptureMeta(Strict):

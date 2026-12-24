@@ -122,7 +122,7 @@ test("a picture after a refused choice waits for those made after it too", async
   saveSettings(client, { defaults: { condition: "Played" } });
   await answered("no");
   await answered("no");
-  expect(await place).toEqual({ condition: "Near Mint", storage: null });
+  expect(await place).toEqual({ condition: "Near Mint", storage: null, slot: null });
 });
 
 test("a slow answer does not take back what another device chose since", async () => {
@@ -148,4 +148,13 @@ test("a session that starts anew with a smaller revision is shown", async () => 
   await answered("yes");
   await settled();
   expect(shown()).toMatchObject({ revision: 3, settings: { defaults: { storage: "Blue", condition: "Played" } } });
+});
+
+test("a picture says which slot the page showed when it was taken, not one chosen since", async () => {
+  saveSettings(client, { auto_slot: { enabled: true, slot: 2 } });
+  const place = placeOfNewCard(client);
+  saveSettings(client, { auto_slot: { slot: 6 } });
+  await answered("yes");
+  await answered("yes");
+  expect(await place).toEqual({ condition: "Near Mint", storage: null, slot: { page: 1, slot: 2 } });
 });
