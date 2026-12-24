@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
@@ -46,6 +47,23 @@ class Leg(NamedTuple):
     names: FileNames
     since: datetime
     moved: Dict[str, str]  # where the next collection got the stacks of this one; empty: there is none
+
+
+def _own_millisecond() -> datetime:
+    """A moment after everything that is in the history, and before everything that comes. The history counts in
+    milliseconds, so a finer time, or one that is shared, does not say which was first: the copies could not be followed."""
+    def now() -> datetime:
+        moment = datetime.now(timezone.utc)
+        return moment.replace(microsecond=moment.microsecond // 1000 * 1000)
+
+    def next_after(moment: datetime) -> datetime:
+        while (later := now()) == moment:
+            time.sleep(0.0002)
+        return later
+
+    own = next_after(now())
+    next_after(own)
+    return own
 
 
 def shown(filename: str) -> str:
@@ -87,7 +105,7 @@ class CollectionMerges:
         """``sources``: for each old file where its stacks are in ``filename``; ``storages``: those of it that have another
         name there. Call it under the locks of all of them."""
         revision = self.store.collection_revision
-        record = {"id": uuid.uuid4().hex, "at": datetime.now(timezone.utc).isoformat(), "file": filename, "revision": revision(filename),
+        record = {"id": uuid.uuid4().hex, "at": _own_millisecond().isoformat(timespec="milliseconds"), "file": filename, "revision": revision(filename),
                   "sources": [{"file": name, "was": name, "revision": revision(name), "moved": dict(moved), "storages": dict(storages.get(name, {})), "gone": None, "content": None}
                               for name, moved in sources.items()]}
         self._write(record)
