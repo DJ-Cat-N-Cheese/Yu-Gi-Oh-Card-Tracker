@@ -106,7 +106,7 @@ def test_a_picture_brings_the_slot_its_page_showed(app):
     app.client.patch(f"{API}/scan/session", json={"auto_slot": {"enabled": True, "slot": 2}})
     app.client.patch(f"{API}/scan/session", json={"auto_slot": {"slot": 6}})
     for number, place in enumerate([{**at, "slot": {"page": 1, "slot": 2}}, at, {**at, "slot": None}]):
-        assert send(app.client, name=f"p{number}", placement=f"{number}", place=place).json()["accepted"]
+        assert send(app.client, name=f"p{number}", placement=f"{number}", began="laid", place=place).json()["accepted"]
     app.scanner.work()
     assert [app.scanner.session.item(name).position for name in "abc"] == ["P1-S2", "P1-S6", None]
 

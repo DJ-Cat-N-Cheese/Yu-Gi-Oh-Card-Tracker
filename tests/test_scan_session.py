@@ -1184,13 +1184,13 @@ def test_a_slot_chosen_after_a_card_was_laid_down_is_for_the_next_card(scanner, 
     """Its picture was still on the way (SS1-02). Two laid down quickly saw the same slot and still get two."""
     session = scanner.session
     session.update_settings({"auto_slot": {"enabled": True, "slot": 2}})
-    scanner.send(placement="1", card=card, place=_shown(2))
+    scanner.send(placement="1", card=card, began="laid", place=_shown(2))
     session.update_settings({"auto_slot": {"slot": 6}})
-    scanner.send(placement="2", card=card, place=_shown(2))
-    scanner.send(placement="3", card=card, place=_shown(6))
+    scanner.send(placement="2", card=card, began="laid", place=_shown(2))
+    scanner.send(placement="3", card=card, began="laid", place=_shown(6))
     scanner.start()  # also after a restart
     scanner.engine.answers += [shows(seen(name)) for name in "abcd"]
-    scanner.send(placement="4", card=card, place=_shown(6))
+    scanner.send(placement="4", card=card, began="laid", place=_shown(6))
     scanner.work()
     assert [position for _, position in _slots(scanner)] == ["P1-S2", "P1-S3", "P1-S6", "P1-S7"]
     assert scanner.session.state.settings.auto_slot.slot == 8
@@ -1202,12 +1202,12 @@ def test_late_cards_never_get_a_slot_that_another_count_gives(scanner):
     session.update_settings({"auto_slot": {"page": 2, "slot": 1}})
     names = iter("abcdefghijkl")
     for number, shown in enumerate([(1, 2), (8, 1), (8, 1), (8, 1), (1, 2)]):  # the third late one comes to where the new count began
-        scanner.scan(shows(seen(next(names))), placement=f"x{number}", place=_shown(*shown))
+        scanner.scan(shows(seen(next(names))), placement=f"x{number}", began="laid", place=_shown(*shown))
     assert [position for _, position in _slots(scanner)] == ["P2-S1", "P1-S8", "P1-S9", "P2-S2", "P2-S3"]
     session.update_settings({"auto_slot": {"page": 1, "slot": 6}})  # counts towards a slot a late card took
     session.update_settings({"auto_slot": {"page": 1, "slot": 4}})
     for number, shown in enumerate([6, 4, 4, 4]):
-        scanner.scan(shows(seen(next(names))), placement=f"y{number}", place=_shown(shown))
+        scanner.scan(shows(seen(next(names))), placement=f"y{number}", began="laid", place=_shown(shown))
     assert [position for _, position in _slots(scanner)][5:] == ["P1-S6", "P1-S4", "P1-S5", "P1-S7"]
 
 
@@ -1215,12 +1215,12 @@ def test_a_late_card_keeps_storage_and_slot_and_one_laid_down_without_slots_gets
     session = scanner.session
     session.update_settings({"defaults": {"storage": "Old"}})
     scanner.engine.answers += [shows(seen(name)) for name in "abc"]
-    scanner.send(placement="1", place=_shown(None, storage="Old"))
+    scanner.send(placement="1", began="laid", place=_shown(None, storage="Old"))
     session.update_settings({"auto_slot": {"enabled": True, "slot": 3}})
-    scanner.send(placement="2", place=_shown(3, storage="Old"))
+    scanner.send(placement="2", began="laid", place=_shown(3, storage="Old"))
     session.update_settings({"defaults": {"storage": "New"}, "auto_slot": {"slot": 1}})
     session.rename_storages("any.json", {"Old": "Older"}, True)
-    scanner.send(placement="3", place=_shown(1, storage="New"))
+    scanner.send(placement="3", began="laid", place=_shown(1, storage="New"))
     scanner.work()
     assert _slots(scanner) == [("Older", None), ("Older", "P1-S3"), ("New", "P1-S1")]
 
@@ -1238,6 +1238,6 @@ def test_random_choices_and_late_pictures_never_give_one_slot_twice(scanner):
         if chance.random() < 0.15:
             session.update_settings({"auto_slot": {"page": now.page + 1, "slot": chance.randint(1, 9)}})
         page, slot = chance.choice(heard)
-        scanner.scan(shows(seen(f"r{number}")), placement=f"r{number}", place=_shown(slot, page))
+        scanner.scan(shows(seen(f"r{number}")), placement=f"r{number}", began="laid", place=_shown(slot, page))
     given = [position for _, position in _slots(scanner)]
     assert len(given) == 150 and None not in given and len(set(given)) == 150
