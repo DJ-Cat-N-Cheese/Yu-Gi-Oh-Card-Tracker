@@ -1,8 +1,8 @@
 import "./NowAfter.css";
 
-import { cardPicture } from "../data/addresses";
 import { BeforeAfter } from "./BeforeAfter";
 import { changedPart } from "./changedPart";
+import { CatalogPicture } from "./CatalogPicture";
 
 /** Artworks by their numbers, or in words if they are not known. */
 export interface Pictures {
@@ -79,7 +79,7 @@ function Side({ value, parts }: { value: string | Pictures; parts: readonly [str
 }
 
 
-const SmallCard = ({ id }: { id: number }) => <img src={cardPicture(id)} alt="" loading="lazy" decoding="async" />;
+const SmallCard = ({ id }: { id: number }) => <CatalogPicture image={id} loading="lazy" decoding="async" />;
 
 function Choice({ chosen, of }: { chosen: readonly number[]; of: number }) {
   return (

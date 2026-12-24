@@ -7,6 +7,7 @@ import { ButtonLink } from "../../ui/Button";
 import { changedDay, deckAddress, folderName, playAddress, type Summary } from "./data";
 import type { DeckItem } from "./deckList";
 import { missingCost, verdict } from "./rules";
+import { CatalogPicture } from "../../ui/CatalogPicture";
 
 export interface DeckRowProps {
   deck: DeckItem;
@@ -82,7 +83,7 @@ function About({ deck, summary, tiles }: { deck: DeckItem; summary: Summary; til
       {!tiles && (
         <ul className="decks-deck-keys" aria-label="Key cards">
           {keys.map(({ card_id: id, image_id: image, name }) => (
-            <li key={image}><Link to={cardAddress(id)} aria-label={name ?? `Card ${id}`} data-tip={name ?? `Card ${id}`}><img src={cardPicture(image)} alt="" loading="lazy" /></Link></li>
+            <li key={image}><Link to={cardAddress(id)} aria-label={name ?? `Card ${id}`} data-tip={name ?? `Card ${id}`}><CatalogPicture image={image} loading="lazy" /></Link></li>
           ))}
         </ul>
       )}

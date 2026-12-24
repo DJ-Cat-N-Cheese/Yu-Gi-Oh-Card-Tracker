@@ -440,6 +440,23 @@ test("an own price, a deck and a correction are sent as entered", async ({ page 
   await expectAccessible(page, "[role=dialog]");
 });
 
+test("an artwork that no source has a picture of shows the usual sign, not a broken picture", async ({ page }) => {
+  await start(page);
+  await page.route(`**/api/v1/card-pictures/${CARD}*`, async (route) => {
+    const answer = await route.fetch();
+    const pictures = (await answer.json()) as { catalog: { picture_id: number }[] };
+    await route.fulfill({ response: answer, json: { ...pictures, catalog: [...pictures.catalog, { ...pictures.catalog[0], picture_id: 1001 }] } });
+  });
+  await page.route("**/media/cards/1001*", (route) => route.fulfill({ status: 404 }));
+  await page.goto(`/cards/${CARD}`);
+  const artworks = page.getByRole("region", { name: "Artworks" });
+  const missing = artworks.getByRole("button", { name: /^Artwork 2/ }).locator("img");
+  await expect(missing).toHaveClass(/no-picture/);
+  await expect.poll(() => missing.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+  await expect(artworks.getByRole("button", { name: /^Artwork 1/ }).locator("img")).not.toHaveClass(/no-picture/);
+  if (process.env["SHOTS"]) await artworks.screenshot({ path: `${process.env["SHOTS"]}/artworks-${page.viewportSize()!.width}.png` });
+});
+
 test("an artwork that the card has already can be given to another printing", async ({ page }) => {
   await start(page);
   // The card of the test catalog has one artwork; here it has two.

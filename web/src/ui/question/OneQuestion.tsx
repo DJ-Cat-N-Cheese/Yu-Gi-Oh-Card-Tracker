@@ -3,7 +3,6 @@ import "./question.css";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
-import { cardPicture } from "../../data/addresses";
 import type { Library } from "../../data/library";
 import { onCard } from "../../data/setCodes";
 import { useOpenLibrary } from "../../data/openLibrary";
@@ -28,6 +27,7 @@ import { Traits } from "./Traits";
 import type { EditionForAll } from "./useQuestion";
 import { otherName, picturesOf, type Scanned } from "./pictures";
 import { ScannedPicture } from "./ScannedPicture";
+import { CatalogPicture } from "../CatalogPicture";
 
 const FIRST = 6;
 const UNREAD_FIRST = 12; // no code was read, so the order says little
@@ -205,7 +205,7 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onN
         <ul className={artworks.length > 0 || details.question === "artwork" ? "review-choices review-choices--large" : "review-choices"} aria-label="What it could be">
           {artworks.length > 0 ? artworks.map((image, index) => (
             <li key={image} {...pointing(image)}>
-              <PictureButton name={`Artwork ${index + 1}`} onOpen={() => setLooked(image)}><img src={cardPicture(image)} alt="" /></PictureButton><b>Artwork {index + 1}</b>
+              <PictureButton name={`Artwork ${index + 1}`} onOpen={() => setLooked(image)}><CatalogPicture image={image} /></PictureButton><b>Artwork {index + 1}</b>
               <Button small busy={answer.busy} onClick={() => choose(chosen!.printing!, image)}>This one <span className="sr">Artwork {index + 1}</span>{index < 9 && <kbd>{index + 1}</kbd>}</Button>
             </li>
           )) : shown.map((one, index) => {
@@ -215,7 +215,7 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onN
             const name = inWindow && details.question !== "artwork" ? one.rarity : nameOf({ ...one, set_code: one.code }, choices.map((each) => ({ ...each, set_code: each.code })));
             return (
               <li key={one.id} className={one.id === printing?.id ? "review-chosen" : ""} {...pointing(image)}>
-                {image === null ? <span className="review-none"><Icon name="cards" /></span> : isLargeChoice ? <PictureButton name={`${name}, ${one.code}`} onOpen={() => setLooked(image)}><img src={cardPicture(image)} alt="" /></PictureButton> : <img src={cardPicture(image)} alt="" />}
+                {image === null ? <span className="review-none"><Icon name="cards" /></span> : isLargeChoice ? <PictureButton name={`${name}, ${one.code}`} onOpen={() => setLooked(image)}><CatalogPicture image={image} /></PictureButton> : <CatalogPicture image={image} />}
                 <b>{name}</b>
                 <span className="review-printing">{one.code} {rarity && <RarityStamp rarity={rarity} />}</span>
                 {one.source === "region" && <small>Known from another language</small>}
