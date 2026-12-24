@@ -1312,8 +1312,8 @@ def test_a_late_card_and_a_storage_chosen_there_and_back_give_no_slot_twice(scan
     assert [position for _, position in _slots(scanner)] == ["P1-S4", "P1-S5", "P1-S6"]
 
 
-def test_clear_starts_the_slots_anew_whatever_was_typed_before(scanner):
-    """Delete all does the same (SS2-01)."""
+@pytest.mark.parametrize("how", ["clear", "delete_all"])
+def test_an_emptied_list_starts_the_slots_anew_whatever_was_typed_before(scanner, how):
     session = scanner.session
     session.update_settings({"auto_slot": {"enabled": True}})
     names = iter("abcdefg")
@@ -1326,13 +1326,13 @@ def test_clear_starts_the_slots_anew_whatever_was_typed_before(scanner):
     lay()
     session.update_settings({"auto_slot": {"page": 1, "slot": 6}})
     lay()
-    session.clear()
+    getattr(session, how)()
     assert _next(session) == (1, 1)
     seen_on_page = []
     for _ in range(4):
         seen_on_page.append("P{}-S{}".format(*_next(session)))
         lay()
-    assert seen_on_page == [position for _, position in _slots(scanner)] == ["P1-S1", "P1-S2", "P1-S3", "P1-S4"]
+    assert seen_on_page == [item.position for item in scanner.items("ready")] == ["P1-S1", "P1-S2", "P1-S3", "P1-S4"]
 
 
 def test_slots_of_saved_cards_are_taken_in_their_collection_only(scanner):

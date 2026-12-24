@@ -751,7 +751,7 @@ class _Draft:
                     del self.state.hidden[read.id]
                     self.state.joined = [name for name in self.state.joined if name != read.id]
                     has_slot = bool(read.position) or read.slot_due
-                    self.state.items[read.id] = read.model_copy(update={"position": self.position(read.storage) if has_slot else None, "slot_due": False, "state": "needs_review", "question": "possible_copy", "copy_of": line.id, "asked": True,
+                    self.state.items[read.id] = read.model_copy(update={"position": self.position(read.storage, read.slot_shown) if has_slot else None, "slot_due": False, "state": "needs_review", "question": "possible_copy", "copy_of": line.id, "asked": True,
                                                                         "revision": read.revision + 1, "changed_at": self.now})
 
     def put_capture(self, capture: Capture) -> None:
@@ -1851,8 +1851,8 @@ class ScanSession:
         meta = {"device": laid.device, "at": laid.at, "began": laid.began} if laid else capture.meta if capture else {}
         place = capture and {**_place_now(draft.state.settings), **capture.meta.get("place", {})}
         read = ScanItem(**{"id": card.id, "order": laid.order if laid else capture.order if capture else draft.state.order, "created_at": draft.now, "changed_at": draft.now,
-                           **({name: getattr(old, name) for name in ("order", "created_at", "condition", "storage", "position", "slot_due", "laid_at", "laid_clearly", "device")} if old else
-                              {**({"condition": place["condition"], "storage": place["storage"], "slot_due": bool(place["slot"])} if place else {}), "device": meta.get("device"), "laid_at": meta.get("at"), "laid_clearly": meta.get("began") == "laid"}),
+                           **({name: getattr(old, name) for name in ("order", "created_at", "condition", "storage", "position", "slot_due", "slot_shown", "laid_at", "laid_clearly", "device")} if old else
+                              {**({"condition": place["condition"], "storage": place["storage"], "slot_due": bool(place["slot"]), "slot_shown": _slot_shown(place)} if place else {}), "device": meta.get("device"), "laid_at": meta.get("at"), "laid_clearly": meta.get("began") == "laid"}),
                            **fields})
         if marked:
             is_done = marked.state in ("saved", "removed") or marked.leaving or marked.id in busy
