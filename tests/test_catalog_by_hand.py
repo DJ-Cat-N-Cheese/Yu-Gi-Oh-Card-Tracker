@@ -1,0 +1,371 @@
+"""What a person entered by hand is asked about, never written over; copies that are stored with the wrong card go to the right one."""
+
+import json
+import time
+
+import pytest
+
+import src.services.catalog_updates as cu
+from src.core.audit import audit
+from src.core.changelog_manager import ChangelogManager
+from src.core.utils import generate_variant_id
+from src.services import catalog_faults, catalog_migration, catalog_repair
+from src.services.catalog_by_hand import ByHand
+from src.services.catalog_repair import CatalogRepair, RepairRefused
+from src.services.price_history import PriceHistoryStore
+from src.services.review_queue import ReviewQueueService
+from tests import test_catalog_repair_ledger as ledger_tests
+from tests.test_catalog_auto import _add as _add_printing
+from tests.test_catalog_auto import _changed, _shop, env  # noqa: F401 (fixtures)
+from tests.test_catalog_base import run
+from tests.test_catalog_repair import _add, _lists, _overlay, _printings, _regions, _stack, _update_only, world  # noqa: F401 (fixtures)
+
+WRONG, RIGHT = ("GAM-EN070", "Secret Rare"), ("GAM-EN070", "Prismatic Secret Rare")
+
+
+def _data(printing, card=1):
+    return {"card_id": card, "name": "First Dragon", "set_code": printing[0], "rarity": printing[1], "variant_id": "v", "image_id": card}
+
+
+def _sources(world, voices=3):  # noqa: F811
+    """Yugipedia and TCGplayer, and with 3 YGOPRODeck too, have only the right rarity."""
+    if voices == 3:
+        world.web.cards["en"] = _changed(c1=_add_printing("Gamma", *RIGHT))
+    _lists(world, (RIGHT[0], "EN", [RIGHT[1]]))
+    _shop(world, (RIGHT[0], "First Dragon", RIGHT[1]))
+    world.own(_stack(*WRONG, 2, language="EN"))
+
+
+def _entered(world, how, printing=WRONG):  # noqa: F811
+    log = world.operations.changelog
+    if how == "added":
+        log.log_change("Main.json", "ADD", _data(printing), 2)
+    elif how == "in the card database":
+        with audit.batch("Add card variant"):
+            audit.record("card", 1, "update", before={"card_sets": {}}, after={"card_sets": {"v": {"set_code": printing[0], "set_rarity": printing[1]}}},
+                         metadata={"language": "en"})
+    elif how == "in the old scan page":
+        log.log_change("scan_temp", "ADD", _data((printing[0], "Rare")), 1)
+        log.log_change("scan_temp", "REMOVE", _data((printing[0], "Rare")), 1)
+        log.log_change("scan_temp", "ADD", _data(printing), 1)
+    elif how == "in the scan page":
+        audit.record("scan_session", "session", "change", before={"a": _data((printing[0], "Rare"))}, after={"a": _data(printing)}, source="scan")
+    elif how == "typed":
+        op = _add(*printing)
+        _overlay(world, 1, variants={"v": {**op, "data": {**op["data"], "set_name": "Custom Set"}}})
+        catalog_migration.write_report(catalog_migration.report_path("db", "en"), {"items": {"field_edits": [], "variant_adds": [
+            {"card_id": 1, "set_code": printing[0], "set_rarity": printing[1]}]}})
+    elif how == "scanned":
+        log.log_batch_change("Main.json", "Batch Add from Scan", [{"action": "ADD", "quantity": 2, "card_data": _data(printing)}])
+    elif how == "moved":
+        log.log_batch_change("Main.json", "Moved First Dragon", [{"action": "REMOVE", "quantity": 2, "card_data": _data(printing)},
+                                                                 {"action": "ADD", "quantity": 2, "card_data": _data(printing)}])
+    elif how == "refreshed":
+        with audit.batch("Card database refresh"):
+            audit.record("card", 1, "update", before={"card_sets": {}}, after={"card_sets": {"v": {"set_code": printing[0], "set_rarity": printing[1]}}})
+
+
+BY_HAND = ("added", "in the card database", "in the old scan page", "in the scan page", "typed")
+
+
+@pytest.mark.parametrize("how", [*BY_HAND, "scanned", "moved", "refreshed", "not at all"])
+def test_what_somebody_entered_is_asked_once_with_what_each_source_has(world, how):  # noqa: F811
+    _sources(world, voices=2)
+    _entered(world, how)
+    world.go()
+    if how not in BY_HAND:
+        assert world.topics() == {} and world.owned() == {(*RIGHT, 2)}
+        return
+    assert world.owned() == {(*WRONG, 2)} and list(world.topics()) == ["by_hand"]
+    (question,) = world.repair.status()["groups"][0]["entries"]
+    assert "you entered this" in question["reason"]
+    assert "Yugipedia: Prismatic Secret Rare; YGOPRODeck: not listed; TCGplayer: Prismatic Secret Rare" in question["reason"]
+    run(world.repair.answer([{"topic": "by_hand", "decision": "keep"}]))
+    world.go()
+    assert world.topics() == {} and world.owned() == {(*WRONG, 2)}
+
+
+def test_the_answer_corrects_it(world):  # noqa: F811
+    _sources(world, voices=2)
+    _entered(world, "added")
+    world.go()
+    run(world.repair.answer([{"topic": "by_hand", "decision": "fix"}]))
+    assert world.topics() == {} and world.owned() == {(*RIGHT, 2)}
+
+
+def test_an_entry_that_one_source_has_stays(world):  # noqa: F811
+    """Two sources call it a common; the third one has the short print too."""
+    mine = ("GAM-G050", "Short Print")
+    world.web.cards["en"] = _changed(c1=lambda c: [_add_printing("Gamma", mine[0], r)(c) for r in ("Common", "Short Print")])
+    _lists(world, (mine[0], "DE", ["Common"]))
+    _shop(world, (mine[0], "First Dragon", "Common"))
+    world.own(_stack(*mine, 1))
+    _entered(world, "added", mine)
+    world.go()
+    assert world.owned() == {(*mine, 1)}
+
+
+@pytest.mark.parametrize("again", ["undone", "entered again"])
+def test_a_slip_that_all_three_sources_contradict_is_corrected_until_the_person_insists(world, again, monkeypatch):  # noqa: F811
+    _sources(world)
+    _entered(world, "added")
+    world.go()
+    assert world.topics() == {} and world.owned() == {(*RIGHT, 2)}
+    (last,) = world.repair.repairs()
+    (change,) = [c for c in world.repair.detail(last["id"])["changes"] if c["kind"] == "owned"]
+    assert (change["before"], change["after"], change["copies"]) == ([*WRONG], [*RIGHT], 2)
+    world.go()
+    assert len(world.repair.repairs()) == 1
+    if again == "undone":
+        assert run(world.repair.undo(last["id"]))["kept"] == []
+    else:
+        world.own(_stack(*WRONG, 2, language="EN"))
+        real = time.time_ns
+        with monkeypatch.context() as later:
+            later.setattr(time, "time_ns", lambda: real() + 60 * 10**9)
+            _entered(world, "added")
+    for _ in range(2):
+        world.go()
+        assert world.topics() == {} and world.owned() == {(*WRONG, 2)}
+
+
+def test_a_code_that_no_scanner_wrote_is_asked_unless_all_three_agree(world):  # noqa: F811
+    _lists(world, *_regions((50, 51)))
+    world.own(_stack("GAM-IN050", "Super Rare", 1, language="EN"), _stack("GAM-G051", "Super Rare", 1))
+    world.go()
+    assert world.owned() == {("GAM-IN050", "Super Rare", 1), ("GAM-DE051", "Super Rare", 1)} and list(world.topics()) == ["by_hand"]
+    world.web.cards["en"] = _changed(c1=_add_printing("Gamma", "GAM-EN050", "Super Rare"))
+    _shop(world, ("GAM-EN050", "First Dragon", "Super Rare"))
+    world.go()
+    assert ("GAM-EN050", "Super Rare", 1) in world.owned() and world.topics() == {}
+
+
+def test_a_history_that_cannot_be_read_stops_the_repair(world, monkeypatch):  # noqa: F811
+    _sources(world, voices=2)
+    _entered(world, "added")
+    _update_only(world, monkeypatch)
+    real = open
+
+    def broken(name, *args, **kwargs):
+        if str(name).endswith("Main.json.log"):
+            raise OSError(24, "Too many open files")
+        return real(name, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("builtins.open", broken)
+        with pytest.raises(OSError):
+            run(world.repair.run(["en"]))
+    assert world.owned() == {(*WRONG, 2)}
+
+
+def test_a_level_that_somebody_typed_stays():
+    link = {"type": "Link Monster", "level": None, "linkval": 2}, {"kind": "monster", "link": True, "linkval": 2}
+    assert catalog_faults.judge_field("level", 2, *link, "en").state == "fix"
+    assert catalog_faults.judge_field("level", 2, *link, "en", False, True).state == "fine"
+
+
+# limits ------------------------------------------------------------------------------
+
+
+def _old_values(world, **cards):  # noqa: F811
+    """Local values that an earlier import wrote: ``c1={"race": "Fiend"}``."""
+    rows = []
+    for key, fields in cards.items():
+        number = int(key[1:])
+        _overlay(world, number, fields=dict(fields))
+        rows.append({"card_id": number, "fields": {name: {"local": value, "upstream": "x"} for name, value in fields.items()}})
+    catalog_migration.write_report(catalog_migration.report_path("db", "en"), {"items": {"variant_adds": [], "field_edits": rows}})
+
+
+def _yugipedia(monkeypatch, **more):
+    """What it says about the cards: ``c1={"names": {"en": "First Dragon"}}``."""
+    async def cards(_, ids):
+        return {i: {"kind": "monster", "names": {}, **more[f"c{i}"]} for i in ids if f"c{i}" in more}
+
+    monkeypatch.setattr("src.services.yugipedia_sets.cards", cards)
+
+
+def _view(world):  # noqa: F811
+    return {card.id: card for card in run(world.service.load_card_database("en"))}
+
+
+def test_names_of_owned_cards_count_towards_the_limit(world, monkeypatch):  # noqa: F811
+    right = world.web.cards["en"][0]["name"]
+    _yugipedia(monkeypatch, c1={"names": {"en": right}})
+    _old_values(world, c1={"name": "Dragon the First"})
+    _lists(world, *_regions((50,)))
+    world.own(_stack("GAM-DE050", "Super Rare", 1))
+    monkeypatch.setattr(catalog_repair, "OWNED_AT_MOST", 0)
+    world.go()
+    (question,) = world.repair.status()["groups"][0]["entries"]
+    assert question["topic"] == "many" and "name of card 1" in question["reason"] and _view(world)[1].name == "Dragon the First"
+    run(world.repair.answer([{"topic": "many", "decision": "fix"}]))
+    assert _view(world)[1].name == right and world.topics() == {}
+
+
+# another card ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def swapped(world, monkeypatch):  # noqa: F811
+    """Cards 1 and 2 have each other's names; the copies of the second one are stored with the first."""
+    names = world.names = [card["name"] for card in world.web.cards["en"][:2]]
+    _yugipedia(monkeypatch, c1={"names": {"en": names[0]}}, c2={"names": {"en": names[1]}})
+    _old_values(world, c1={"name": names[1]}, c2={"name": names[0]})
+    _lists(world, *[(f"GAM-{region}{number:03}", region, ["Super Rare"], name) for name, number in zip(names, (50, 60)) for region in ("EN", "DE")])
+
+    def own(*stacks, called=1):
+        world.own(*stacks)
+        path = world.tmp / "data" / "collections" / "Main.json"
+        document = json.loads(path.read_text())
+        for card in document["cards"]:
+            card["name"] = names[called]
+        path.write_text(json.dumps(document))
+
+    world.own_named = own
+    world.cards = lambda: {(c.card_id, c.name, v.set_code, v.image_id, v.variant_id == generate_variant_id(c.card_id, v.set_code, v.rarity, v.image_id)):
+                           sum(e.quantity for e in v.entries) for c in world.persistence.load_collection("Main.json").cards for v in c.variants}
+    return world
+
+
+def test_copies_go_to_the_card_that_their_code_and_name_say(swapped, monkeypatch):
+    swapped.own_named(_stack("GAM-DE060", "Super Rare", 3), _stack("GAM-DE060", "Super Rare", 1, storage_location=None))
+    _update_only(swapped, monkeypatch)
+    before, start = swapped.cards(), swapped.files()
+    assert before == {(1, swapped.names[1], "GAM-DE060", 1, True): 4}
+    run(swapped.repair.run(["en"]))
+    assert swapped.cards() == {(2, swapped.names[1], "GAM-DE060", 2, True): 4} and swapped.topics() == {}
+    assert [_view(swapped)[n].name for n in (1, 2)] == swapped.names
+    (last,) = swapped.repair.repairs()
+    (change,) = [c for c in swapped.repair.detail(last["id"])["changes"] if c["kind"] == "owned"]
+    assert (change["before"], change["after"], change["copies"]) == ({"card": 1}, {"card": 2}, 4)
+    cu.write_json(swapped.store.path("repair"), {**swapped.repair.state(), "stamp": None})
+    assert run(swapped.repair.run(["en"]))["corrected"] == 0
+    assert run(swapped.repair.undo(last["id"]))["kept"] == [] and swapped.files() == start
+    run(swapped.repair.run(["en"]))
+    assert swapped.cards() == before and _view(swapped)[1].name == swapped.names[1] and swapped.topics() == {}
+
+
+def test_a_stop_between_the_names_and_the_copies_is_made_good(swapped, monkeypatch):
+    swapped.own_named(_stack("GAM-DE060", "Super Rare", 3))
+    _update_only(swapped, monkeypatch)
+    with monkeypatch.context() as patch:
+        patch.setattr(swapped.repair, "_collection", lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+        patch.setattr(swapped.repair, "_settle", lambda _: None)
+        with pytest.raises(KeyboardInterrupt):
+            run(swapped.repair.run(["en"]))
+    assert _view(swapped)[1].name == swapped.names[0] and [c for c, *_ in swapped.cards()] == [1]
+    swapped.updates.repair = again = CatalogRepair(swapped.updates, swapped.persistence, swapped.operations)
+    run(again.run(["en"]))
+    assert swapped.cards() == {(2, swapped.names[1], "GAM-DE060", 2, True): 3}
+
+
+@pytest.mark.parametrize("why, code", [("a code of the other card", "GAM-DE050"), ("a code on no list", "GAM-DE099"), ("a deck", "GAM-DE060")])
+@pytest.mark.parametrize("answer", ["keep", "fix"])
+def test_a_card_never_becomes_another_one_without_a_question(swapped, why, code, answer):
+    swapped.own_named(_stack(code, "Super Rare", 3))
+    if why == "a deck":
+        folder = swapped.tmp / "data" / "decks"
+        folder.mkdir(exist_ok=True)
+        (folder / "One.ydk").write_text("#main\n1\n#extra\n!side\n")
+    swapped.go()
+    owned = swapped.cards()
+    assert list(owned.values()) == [3] and [c for c, *_ in owned] == [1] and _view(swapped)[1].name == swapped.names[1]
+    (question,) = swapped.repair.status()["groups"][0]["entries"]
+    assert (question["topic"], question["current"], question["proposed"], question["copies"]) == ("name", swapped.names[1], swapped.names[0], 3)
+    run(swapped.repair.answer([{"topic": "name", "decision": answer}]))
+    swapped.go()
+    assert swapped.topics() == {} and _view(swapped)[1].name == swapped.names[answer == "keep"]
+    if answer == "keep":
+        assert swapped.cards() == owned
+
+
+def test_copies_that_would_join_others_with_another_price_are_asked(swapped):
+    swapped.own_named(_stack("GAM-DE060", "Super Rare", 3), _stack("GAM-DE060", "Super Rare", 1, card=2, image=2, purchase_price=9))
+    swapped.go()
+    assert sorted(swapped.cards().values()) == [1, 3] and "stacks" in swapped.topics()
+    run(swapped.repair.answer([{"topic": "stacks", "decision": "fix"}]))
+    assert swapped.cards() == {(2, swapped.names[1], "GAM-DE060", 2, True): 4}
+
+
+# a stop --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("through", ["the next update", "the next repair", "the list"])
+@pytest.mark.parametrize("fails", ["killed", "no space"])
+def test_a_stop_between_local_edits_and_cards_is_mended(world, monkeypatch, through, fails):  # noqa: F811
+    """The local value is gone already, the wrong one is still in the cards: nobody could find it later."""
+    monkeypatch.setitem(world.web.cards["en"][0], "race", "Dragon")
+    _update_only(world, monkeypatch)
+    path = world.service._get_db_file("en")
+    with open(path, encoding="utf-8") as handle:
+        base = json.load(handle)
+    theirs, base[0]["race"] = "Dragon", "Fiend"
+    world.service._save_json_file(path, base)
+    _old_values(world, c1={"race": "Fiend"})
+    _yugipedia(monkeypatch, c1={"race": theirs})
+    real = world.service._save_json_file
+
+    def stop(where, *args):
+        if "card_db" in str(where):
+            raise KeyboardInterrupt if fails == "killed" else OSError(28, "No space left on device")
+        return real(where, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.service, "_save_json_file", stop)
+        if fails == "killed":
+            patch.setattr(world.repair, "_settle", lambda _: None)
+        with pytest.raises((KeyboardInterrupt, OSError)):
+            run(world.repair.run(["en"]))
+        if fails == "no space":  # still full: nothing goes on before it is mended
+            with pytest.raises(RepairRefused, match="interrupted"):
+                run(world.repair.run(["en"]))
+    world.service._cards_cache.clear()
+    assert "1" not in world.service.overlay.load()["languages"]["en"]["cards"] and _view(world)[1].race == "Fiend"
+    if through == "the next update":
+        world.go()
+    elif through == "the next repair":
+        run(world.repair.run(["en"]))
+    else:
+        assert world.repair.repairs()[0]["corrected"] == 1
+    world.service._cards_cache.clear()
+    assert _view(world)[1].race == theirs
+    (last,) = world.repair.repairs()
+    assert run(world.repair.undo(last["id"]))["kept"] == [] and _view(world)[1].race == "Fiend"
+
+
+def test_an_empty_history_has_nothing(tmp_path):
+    audit.set_directory(str(tmp_path / "audit"))
+    try:
+        assert ByHand().read(ChangelogManager(str(tmp_path)), ["Main.json"], []).printings == {}
+    finally:
+        audit.set_directory(None)
+
+
+@pytest.mark.parametrize("undone", [False, True])
+def test_what_names_a_copy_goes_to_the_right_card_with_it(swapped, monkeypatch, undone):
+    """Its purchase, its prices and the scans that wait, and back again with the undo."""
+    old, new = (generate_variant_id(n, "GAM-DE060", "Super Rare", n) for n in (1, 2))
+    swapped.own_named(_stack("GAM-DE060", "Super Rare", 3))
+    _update_only(swapped, monkeypatch)
+    shop = ledger_tests.start(swapped)
+    ledger_tests.deal(shop, vid=old, code="GAM-DE060")
+    prices = PriceHistoryStore(str(shop.data / "prices" / "price_history.json"), "none", "none")
+    prices.add_points([{"source": "manual", "currency": "EUR", "price": 2.0, "observed_at": "2026-11-01", "subject": {"kind": "variant", "card_id": 1, "variant_id": old}}])
+    waiting = ReviewQueueService(str(shop.data / "review_queue.json"))
+    waiting.enqueue_scan_result({"card_id": 1, "name": swapped.names[1], "set_code": "GAM-DE060", "rarity": "Super Rare", "image_id": 1, "variant_id": old, "ambiguity_flag": True,
+                                 "candidates": [{"card_id": 1, "name": swapped.names[1], "set_code": "GAM-DE060", "rarity": "Super Rare", "variant_id": old, "score": 90}]})
+    waiting.save()
+
+    def named():
+        (lot,) = [lot for lot in shop.ledger.book().lots.values() if lot.remaining]
+        (series,) = prices.series().values()
+        row = waiting.list_items()[0]
+        return (lot.item.key, lot.remaining), (series["subject"]["card_id"], series["subject"]["variant_id"]), (row.candidates[0].card_id, row.candidates[0].variant_id)
+
+    before = named()
+    assert before == ((f"1/{old}", 3), ("1", old), (1, old))
+    run(shop.repair.run(["en"]))
+    assert named() == ((f"2/{new}", 3), ("2", new), (2, new)) and list(swapped.cards()) == [(2, swapped.names[1], "GAM-DE060", 2, True)]
+    if undone:
+        assert run(shop.repair.undo(shop.repair.repairs()[0]["id"]))["kept"] == [] and named() == before

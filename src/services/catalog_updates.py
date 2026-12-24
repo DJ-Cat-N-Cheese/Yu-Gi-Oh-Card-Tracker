@@ -243,6 +243,7 @@ class CatalogUpdates:
         """The daily job. Downloads only what changed, then updates every language on disk."""
         service = self.service
         await self.answers.resume()  # an update must not build on half an answer
+        await io_bound(self.repair.mend)  # nor on half a correction
         if not service.database_languages():
             await service.load_card_database("en")  # first start: the full download
         languages = sorted(service.database_languages(), key=lambda lang: (lang != "en", lang))
@@ -316,6 +317,7 @@ class CatalogUpdates:
     async def repair_now(self) -> Dict[str, Any]:
         """Correct what is wrong with what is here, without asking any source for an update."""
         await self.answers.resume()
+        await io_bound(self.repair.mend)
         waiting = await self.answers.carry_waiting()
         languages = sorted(self.service.database_languages(), key=lambda lang: (lang != "en", lang))
         return await self.repair.run(languages, without=waiting, again=True)

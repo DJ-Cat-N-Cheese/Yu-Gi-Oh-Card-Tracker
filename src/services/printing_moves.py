@@ -47,6 +47,18 @@ class Move:
     old_code: str
     old_rarity: str
     others: Tuple[Tuple[str, str], ...] = ()  # code and rarity of other stacks that had the same inner id
+    to_card: Optional[int] = None  # another card, if it was stored with the wrong one; then its picture is another too
+    old_image: Optional[int] = None
+    new_image: Optional[int] = None
+
+    @property
+    def home(self) -> int:
+        """The card it belongs to now."""
+        return self.to_card or self.card_id
+
+    def back(self) -> "Move":
+        return Move(self.home, self.new_id, self.old_id, self.old_code, self.old_rarity, self.set_code, self.rarity,
+                    to_card=self.card_id if self.to_card else None, old_image=self.new_image, new_image=self.old_image)
 
     def beside(self, stacks: Iterable[Tuple[str, str]]) -> "Move":
         """``stacks``: code and rarity of every stack with the old inner id."""
@@ -64,7 +76,7 @@ class Moves:
         self._ids = {(m.card_id, m.old_id): m for m in self.all}
         self._codes: Dict[Tuple[int, str], List[Move]] = {}
         for move in self.all:
-            if move.old_code != move.set_code:
+            if move.old_code != move.set_code or move.to_card:
                 self._codes.setdefault((move.card_id, move.old_code.upper()), []).append(move)
 
     def __bool__(self) -> bool:
@@ -89,7 +101,7 @@ class Moves:
         except (TypeError, ValueError):
             return None
         found = [m for m in found if not rarity or m.old_rarity.lower() == rarity.lower()]
-        return found[0] if len({m.set_code for m in found}) == 1 else None
+        return found[0] if len({(m.set_code, m.home) for m in found}) == 1 else None
 
     def by_link(self, key: str) -> Optional[str]:
         """The new key of a product link (``CardRef.key``). It names card, code, rarity and perhaps picture, no inner id."""
@@ -97,9 +109,9 @@ class Moves:
             card_id, code, rarity, image = key.removeprefix("card:").split("|")
         except ValueError:
             return None  # a sealed product
-        new = {(m.set_code.upper(), rarities.key(m.rarity)) for m in self.all
-               if (str(m.card_id), m.old_code.upper(), rarities.key(m.old_rarity)) == (card_id, code, rarity)} - {(code, rarity)}
-        return "|".join((f"card:{card_id}", *new.pop(), image)) if len(new) == 1 else None
+        new = {(str(m.home), m.set_code.upper(), rarities.key(m.rarity), str(m.new_image or "") if m.to_card and image else image) for m in self.all
+               if (str(m.card_id), m.old_code.upper(), rarities.key(m.old_rarity)) == (card_id, code, rarity)} - {(card_id, code, rarity, image)}
+        return f"card:{'|'.join(new.pop())}" if len(new) == 1 else None
 
     def without(self, printings: Container[Tuple[Any, Any]]) -> "Moves":
         return Moves((m for m in self.all if (m.card_id, m.old_id) not in printings), self.undoes, self.repair)
@@ -107,7 +119,7 @@ class Moves:
     def backwards(self, at: str) -> "Moves":
         """What an undo of the repair, which ran ``at``, does. Where several printings became one, only the record can say
         which it was (:func:`names_before`)."""
-        return Moves((Move(m.card_id, m.new_id, m.old_id, m.old_code, m.old_rarity, m.set_code, m.rarity) for m in self.all), at, self)
+        return Moves((m.back() for m in self.all), at, self)
 
     def sure(self) -> "Moves":
         """Without those of which nobody can say which printing it was."""
@@ -122,9 +134,12 @@ class Moves:
         if move is not None:
             new = {"variant_id": move.new_id if node.get("variant_id") else node.get("variant_id"),
                    "set_code": move.set_code, "rarity": move.rarity, "set_rarity": move.rarity}
+            if move.to_card:
+                new["card_id"] = str(move.to_card) if isinstance(node.get("card_id"), str) else move.to_card
+                new.update({name: move.new_image for name in ("image_id", "card_image_id") if node.get(name) == move.old_image})
         key = node.get("key")
         if isinstance(key, str) and "/" in key and (item := _of(self.by_id(*key.split("/", 1)), node)):
-            new["key"] = f"{item.card_id}/{item.new_id}"
+            new["key"] = f"{item.home}/{item.new_id}"
             label, info = node.get("label"), node.get("info") if isinstance(node.get("info"), dict) else {}
             named = next((c for c in (info.get("set_code"), item.old_code) if c and isinstance(label, str) and label.endswith(c)), None)
             if named:
@@ -183,7 +198,7 @@ def names_before(record: Any, undone: Iterable[Moves], value_at: Callable[[str],
     for moves in sorted(undone, key=lambda one: datetime.fromisoformat(str(one.undoes)), reverse=True):
         if touched & {(str(m.card_id), m.old_id) for m in moves.all}:
             repairs.insert(0, moves)
-            touched |= {(str(m.card_id), m.new_id) for m in moves.all}
+            touched |= {(str(m.home), m.new_id) for m in moves.all}
     if not repairs:
         return Moves(())
     earlier = value_at(str(repairs[0].undoes))
@@ -193,7 +208,9 @@ def names_before(record: Any, undone: Iterable[Moves], value_at: Callable[[str],
     for moves in repairs:
         assert moves.repair is not None
         moves.repair.apply(renamed)
-    names = {(str(m.card_id), name) for moves in repairs for m in moves.all for name in (m.old_id, m.new_id)}
+    names = {name for moves in repairs for m in moves.all for name in ((str(m.card_id), m.old_id), (str(m.home), m.new_id))}
+    images = {name: image for moves in repairs for m in moves.all if m.to_card for name, image in (
+        ((str(m.card_id), m.old_id), m.old_image), ((str(m.home), m.new_id), m.new_image))}
 
     def copies(value: Any) -> Dict[Any, int]:
         out: Dict[Any, int] = Counter()
@@ -213,7 +230,8 @@ def names_before(record: Any, undone: Iterable[Moves], value_at: Callable[[str],
             if (old, old_code, old_rarity) != (new, code, rarity):
                 if len(sources) > 1:
                     return None
-                back.append(Move(int(new[0]), new[1], old[1], old_code, old_rarity, code, rarity))
+                back.append(Move(int(new[0]), new[1], old[1], old_code, old_rarity, code, rarity, to_card=int(old[0]) if old[0] != new[0] else None,
+                                 old_image=images.get(new), new_image=images.get(old)))
     return Moves(back)
 
 
@@ -250,11 +268,13 @@ def put_back(document: Any, places: Iterable[Place]) -> bool:
 # the ledger --------------------------------------------------------------------------------
 
 
-def _bare(node: Any) -> Any:
-    """A record without the names of printings: what must be the same before and after."""
+def _bare(node: Any, card: bool = False) -> Any:
+    """A record without the names of printings: what must be the same before and after. ``card``: also without the card,
+    for copies that were stored with the wrong one."""
     if isinstance(node, dict):
-        return {k: _bare(v) for k, v in node.items() if k not in ("variant_id", "set_code", "rarity", "key", "label", "revision")}
-    return [_bare(item) for item in node] if isinstance(node, list) else node
+        return {k: _bare(v, card) for k, v in node.items() if k not in ("variant_id", "set_code", "rarity", "key", "label", "revision",
+                                                                            *(("card_id", "image_id", "card_image_id") if card else ()))}
+    return [_bare(item, card) for item in node] if isinstance(node, list) else node
 
 
 def ledger_changes(ledger: LedgerService, moves: Moves) -> Dict[Tuple[str, str], Dict[str, Any]]:
@@ -267,7 +287,11 @@ def ledger_changes(ledger: LedgerService, moves: Moves) -> Dict[Tuple[str, str],
     for key, record in ledger.journal.records.items():
         new = copy.deepcopy(record)
         if moves.apply(new):
-            if _bare(new) != _bare(record):
+            if any(move.to_card and move.new_id in str(new) for move in moves.all):
+                same = _bare(new, card=True) == _bare(record, card=True)
+            else:
+                same = _bare(new) == _bare(record)
+            if not same:
                 raise ValueError(f"the ledger entry {key[1]} would change in more than the name of its card")
             if isinstance(new.get("revision"), int):
                 new["revision"] += 1  # a page that is open notices
@@ -396,7 +420,7 @@ def _links_follow(links: Dict[str, Any], moves: Moves, remember: Callable[[Dict[
         if not there:
             card_id, _, variant_id = str(link.get("item") or "").removeprefix("card:").partition("/")
             move = moves.by_id(card_id, variant_id)
-            links[new_key] = {**link, "item": f"card:{card_id}/{move.new_id}"} if move else link
+            links[new_key] = {**link, "item": f"card:{move.home}/{move.new_id}"} if move else link
     if kept:
         remember(kept)
     return bool(kept)

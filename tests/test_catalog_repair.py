@@ -259,10 +259,10 @@ def _faulty(world):
     """One of each kind."""
     _lists(world, *_regions((50, 51, 52)), ("GAM-DE053", "DE", ["Ultra Rare"]), ("GAM-EN053", "EN", ["Ultra Rare"]), ("GAM-FR053", "FR", ["Ultra Rare"]),
            ("GAM-DE054", "DE", ["Gold Rare"]), ("GAM-EN054", "EN", ["Gold Rare"]), ("GAM-FR054", "FR", ["Gold Rare"]))
-    _overlay(world, 1, variants={"scanned": _add("GAM-G050"), "mine": _add("GAM-X999", "Common")})
+    _overlay(world, 1, variants={"scanned": _add("GAM-G050", origin="scan"), "mine": _add("GAM-X999", "Common")})
     world.own(_stack("GAM-G050", "Super Rare", 2, storage_position="P1"), _stack("GAM-G050", "Super Rare", 1, storage_location=None),
               _stack("GAM-DE050", "Super Rare", 3), _stack("GAM-DE053", "New", 4), _stack("GAM-DE054", "Common", 5),
-              _stack("GAM-DE051", "Super Rare", 1, vid="old-1"), _stack("GAM-DE051", "Super Rare", 1, vid="old-2", language="FR"),
+              _stack("GAM-DE051", "Super Rare", 1, vid="old-1"), _stack("GAM-DE051", "Super Rare", 1, vid="old-2", storage_location="Other"),
               _stack("GAM-X999", "Common", 1))
 
 
@@ -398,7 +398,7 @@ def test_undo_keeps_what_was_changed_since(world):
 def test_codes_with_letters_that_are_no_region_stay(world):
     """IOC-SE1 and TAMA-IN051 are on the English lists; they are neither Spanish nor Italian."""
     _lists(world, *_regions((1, 51)), ("GAM-SE1", "EN", ["Super Rare"]), ("GAM-IN051", "EN", ["Super Rare"]))
-    world.own(_stack("GAM-SE1", "Super Rare", 2, language="EN"), _stack("GAM-IN051", "Super Rare", 1, language="DE"))
+    world.own(_stack("GAM-SE1", "Super Rare", 2, language="EN"), _stack("GAM-IN051", "Super Rare", 1, language="EN"))
     world.go()
     assert world.owned() == {("GAM-SE1", "Super Rare", 2), ("GAM-IN051", "Super Rare", 1)} and not world.topics()
 
@@ -700,7 +700,7 @@ def test_undo_leaves_a_printing_that_is_used_since_and_can_be_repeated(world, mo
     world.own(_stack("GAM-DE050", "Super Rare", 1))
     _update_only(world, monkeypatch)
     start = world.files()
-    _overlay(world, 1, variants={"mine": _add("GAM-G052")})
+    _overlay(world, 1, variants={"mine": _add("GAM-G052", origin="scan")})
     run(world.repair.run(["en"]))
     new = _printings(world)[("GAM-DE052", "Super Rare")]
     world.own(_stack("GAM-DE052", "Super Rare", 1, vid=new), name="Other.json")
@@ -719,7 +719,7 @@ def test_undo_leaves_a_printing_that_is_used_since_and_can_be_repeated(world, mo
 
 def test_undo_leaves_local_edits_that_were_changed_since(world):
     _lists(world, *_regions((50, 51, 52)))
-    _overlay(world, 1, variants={"mine": _add("GAM-G052")})
+    _overlay(world, 1, variants={"mine": _add("GAM-G052", origin="scan")})
     world.go()
     _overlay(world, 1, variants={"mine": _add("GAM-DE051")})
     last = world.repair.repairs()[0]
@@ -1118,7 +1118,7 @@ def test_a_rarity_that_two_sources_contradict_goes_if_nothing_uses_it(world, mon
     _shop(world, *[(code, CARD, "Super Rare") for code in codes])
     world.go()
     assert ("GAM-EN070", "Secret Rare") in _printings(world)  # so many at once: the lists are wrong
-    monkeypatch.setattr(catalog_repair, "WRONG_AT_MOST", 1)
+    monkeypatch.setattr(catalog_repair, "WRONG_AT_MOST", 3)
     cu.write_json(world.store.path("repair"), {**world.repair.state(), "stamp": None})
     before = world.files()
     run(world.repair.run(["en"]))
@@ -1178,8 +1178,8 @@ def test_a_proposal_of_review_that_is_no_rarity_does_not_keep_it(world):
     assert {r for c, r in _printings(world) if c == "GAM-EN070"} == {"Rare"}
 
 
-def _many(world, monkeypatch, at_least=3):
-    monkeypatch.setattr(catalog_repair, "MANY_AT_LEAST", at_least)
+def _many(world, monkeypatch, at_most=3):
+    monkeypatch.setattr(catalog_repair, "OWNED_AT_MOST", at_most)
     _lists(world, *_regions(range(50, 54)))
     world.own(*[_stack(f"GAM-G05{n}", "Super Rare", 2) for n in range(4)], _stack("GAM-DE050", "super rare", 1, storage_location=None))
 
@@ -1200,11 +1200,18 @@ def test_very_many_corrections_at_once_are_one_question(world, monkeypatch):
     assert world.topics() == {} and ("GAM-G050", "Super Rare", 2) in world.owned()
 
 
-def test_the_limit_grows_with_the_collection(world, monkeypatch):
-    monkeypatch.setattr(catalog_repair, "MANY_SHARE", 1)
-    _many(world, monkeypatch, 0)
+def test_the_limits_do_not_grow_with_the_collection(world):
+    """25 corrections of what is owned, whatever the size of the collection; the next one makes it a question."""
+    assert catalog_repair.OWNED_AT_MOST == 25 and catalog_repair.WRONG_AT_MOST <= 300
+    numbers = range(100, 126)
+    _lists(world, *_regions(numbers), *_regions((50,)))
+    good = [_stack("GAM-DE050", "Super Rare", 1, storage_position=f"P{n}") for n in range(900)]
+    world.own(*good, *[_stack(f"GAM-G{n}", "Super Rare") for n in numbers])
     world.go()
-    assert world.topics() == {} and "GAM-DE053" in {code for code, *_ in world.owned()}
+    assert list(world.topics()) == ["many"] and not {f"GAM-DE{n}" for n in numbers} & {code for code, *_ in world.owned()}
+    world.own(*good, *[_stack(f"GAM-G{n}", "Super Rare") for n in numbers[1:]])
+    run(world.repair.run(["en"]))
+    assert world.topics() == {} and {f"GAM-DE{n}" for n in numbers[1:]} <= {code for code, *_ in world.owned()}
 
 
 def test_repair_now_needs_no_source(world, monkeypatch):
@@ -1224,4 +1231,5 @@ def test_repair_now_needs_no_source(world, monkeypatch):
     assert done["corrected"] == 1 and ("GAM-DE052", "Super Rare", 1) in world.owned() and world.web.calls == []
     assert api.post(f"/api/v1/updates/catalog/repairs/{done['repair']}/undo").json()["kept"] == []
     with world.repair._busy:
-        assert api.post("/api/v1/updates/catalog/repair").status_code == 409
+        refused = api.post("/api/v1/updates/catalog/repair")
+    assert refused.status_code == 409 and refused.json()["detail"] == "The catalog is being checked at the moment. Try again in a few minutes"

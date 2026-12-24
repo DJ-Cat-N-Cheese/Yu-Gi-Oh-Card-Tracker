@@ -28,6 +28,7 @@ REGIONS = {"EN": ("EN", "NA", "EU", "AU"), "DE": ("DE",), "FR": ("FR", "FC"), "I
 # Asian and European English, Asian and other prints: real codes that the lists here do not have.
 OTHER_LETTERS = {"A", "C", "E", "J", "K", "AE", "AU", "EU", "NA", "FC", "ES", "ZH", "SE"} | OTHER_REGIONS - {"DE", "FR", "IT", "SP", "PT"}
 CODE = re.compile(r"[A-Z0-9]+-([A-Z]*)(\d+)([A-Z]*)")
+VOICES = {"yugipedia": "Yugipedia", "ygoprodeck": "YGOPRODeck", SHOP: "TCGplayer"}
 TOPICS = {
     "stock": "Common or Short Print",
     "secret": "Kind of Secret Rare",
@@ -36,6 +37,7 @@ TOPICS = {
     "code": "Set code is not on the list of this set",
     "stacks": "Correcting would join two stacks with different details",
     "left": "Could not be corrected automatically",
+    "by_hand": "Entered by hand, but the lists have something else",
     "used": "Two codes share one inner id that purchases or other files use",
     "name": "Card names",
     "text": "Card texts",
@@ -64,6 +66,12 @@ def printing_id(card_id: int, set_code: str, rarity: str) -> str:
 def _letters(code: str) -> Optional[Tuple[str, int, str]]:
     match = CODE.fullmatch(code)
     return (match[1], int(match[2]), match[3]) if match else None
+
+
+def letters(set_code: str) -> Optional[str]:
+    """Those between the hyphen and the number: ``DE`` in ``GAM-DE050``. None if it is no usual code."""
+    parts = _letters((set_code or "").strip().upper())
+    return parts[0] if parts else None
 
 
 class Lists:
@@ -136,6 +144,16 @@ def judge(lists: Lists, card_id: int, set_code: str, rarity: str, languages: Ite
     if code in lists.of(prefix_of(code)):
         return Verdict(UNKNOWN)  # the sources give this code to another card, or do not agree on one
     return _judge_code(lists, card_id, code, rarity, set(languages))
+
+
+def all_against(lists: Lists, card_id: int, set_code: str, rarity: str, target: Target) -> bool:
+    """Whether an entry by hand is certainly a slip: no source has it, and all three have exactly the same one thing instead."""
+    mine, name = lists.item(card_id, (set_code or "").strip().upper()), rarities.find(rarity)
+    there = lists.item(card_id, target[0])
+    if there is None or name is None or mine and sources_of(mine, name.name):
+        return False
+    names = {*there["rarities"], *(there.get("shop") or {}).get(SHOP, ())}
+    return all({n for n in names if voice in sources_of(there, n)} == {target[1]} for voice in VOICES)
 
 
 def right_name(rarity: str, listed: Set[str], known: Set[str]) -> Optional[str]:
@@ -265,12 +283,12 @@ def _kinds(*texts: Any) -> Set[str]:
 
 
 def judge_field(name: str, mine: Any, upstream: Mapping[str, Any], yugipedia: Optional[Mapping[str, Any]],
-                language: str, is_import: bool = False) -> Verdict:
+                language: str, is_import: bool = False, by_hand: bool = False) -> Verdict:
     """A value of a card in the local edits against both sources. What the owner typed stays. ``is_import``: it was in
     the database before local edits were kept apart, so it came with an earlier import; it goes if both sources
-    contradict it."""
+    contradict it. ``by_hand``: the history says that somebody typed it."""
     theirs = upstream.get(name)
-    if yugipedia is None or mine == theirs or theirs in (None, "", []) and name != "level":
+    if by_hand or yugipedia is None or mine == theirs or theirs in (None, "", []) and name != "level":
         return Verdict(FINE)
     agreed = "both sources agree on another value"
     other = FIX if is_import else FINE

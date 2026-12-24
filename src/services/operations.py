@@ -767,7 +767,7 @@ class Operations:
         with lock_for(os.path.join(self.directory, ".lock")):
             self._refresh_log()
             repairs = {row["id"] for row in self._index.values() if _moves(row) is not None}
-        op = self.ledger.entered_since(repair["at"], {(str(m.card_id), m.new_id) for m in moves.all}, repairs, printings)
+        op = self.ledger.entered_since(repair["at"], {(str(m.home), m.new_id) for m in moves.all}, repairs, printings)
         return op and f"a purchase or sale of a corrected card was entered since ({op.summary or op.name}); undo that first"
 
     def undo(self, operation_id: str, *, filename: Optional[str] = None, request_id: Optional[str] = None) -> Done:

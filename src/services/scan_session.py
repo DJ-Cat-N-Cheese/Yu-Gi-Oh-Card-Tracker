@@ -1044,7 +1044,7 @@ class ScanSession:
         only the file has to change."""
         if self._state is None:
             return False
-        self._rename(edit, before_write, ("set_code", "rarity", "variant_id"))
+        self._rename(edit, before_write, ("card_id", "set_code", "rarity", "image_id", "variant_id"))
         return True
 
     def rename_storages(self, file: str, renamed: Mapping[str, str], is_target: bool, only: Optional[Mapping[str, Sequence[str]]] = None) -> None:

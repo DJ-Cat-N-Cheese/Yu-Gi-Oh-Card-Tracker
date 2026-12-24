@@ -396,6 +396,14 @@ class CollectionEditor:
             variant.variant_id, variant.set_code, variant.rarity = new_id, set_code, rarity
             return True
 
+        if not CollectionEditor._join(variant, target, join):
+            return False
+        card.variants.remove(variant)
+        return True
+
+    @staticmethod
+    def _join(variant: CollectionVariant, target: CollectionVariant, join: str) -> bool:
+        """Put all stacks of ``variant`` into ``target``; ``join`` as in :meth:`correct_printing`."""
         def details(entry: CollectionEntry) -> tuple:
             return entry.purchase_price or 0, entry.priced_quantity, entry.purchase_date, entry.market_value or 0, entry.scanned_at
 
@@ -406,8 +414,31 @@ class CollectionEditor:
                 return False
         for entry in list(variant.entries):
             CollectionEditor.place_entry(target, entry)
-        card.variants.remove(variant)
         return True
+
+    @staticmethod
+    def move_to_card(collection: Collection, card_id: int, variant_id: str, to_card: int, name: str, new_id: str,
+                     image_id: Optional[int], *, join: str = "equal") -> Optional[str]:
+        """A printing that was stored with the wrong card goes to the right one, with every stack as it is. ``join`` is as in
+        :meth:`correct_printing`. Returns the id it has there: that of the same printing, if the card has it already.
+        None, with nothing changed, if ``join`` forbids it."""
+        card = next(c for c in collection.cards if c.card_id == card_id)
+        variant = next(v for v in card.variants if v.variant_id == variant_id)
+        there = next((c for c in collection.cards if c.card_id == to_card), None)
+        target = next((v for v in there.variants if v.variant_id == new_id or (v.set_code, v.rarity, v.image_id) == (
+            variant.set_code, variant.rarity, image_id)), None) if there else None
+        if target is not None and not CollectionEditor._join(variant, target, join):
+            return None
+        card.variants.remove(variant)
+        if target is None:
+            variant.variant_id, variant.image_id = new_id, image_id
+            if there is None:
+                there = CollectionCard(card_id=to_card, name=name, variants=[])
+                collection.cards.insert(collection.cards.index(card), there)
+            there.variants.append(variant)
+        if not card.variants:
+            collection.cards.remove(card)
+        return target.variant_id if target else new_id
 
     @staticmethod
     def update_stack(
