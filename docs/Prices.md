@@ -43,29 +43,34 @@ worth less and a first edition often more.
 ## Which product is which printing
 
 Cardmarket's files name the card but not the rarity. If a card has as many products as rarities in a set, the app works
-out which is which:
+out which is which. It does so from product numbers and prices; Cardmarket does not document any of it. The lowest
+product number of a card is taken as its V.1, the next as its V.2.
 
-1. **One order for the whole set.** Cardmarket enters a set rarity by rarity or card by card, always with the rarities in
-   the same order. The prices of all cards together show that order: a rarity that is dearer in the US is dearer at
-   Cardmarket too. For two rarities it counts as known if at least 95 % of the clear cases agree and there are enough of
-   them, or if the many small differences add up to a clear sign and at most one card, or 5 %, speaks against it.
+1. **One order for the whole set.** Most cards of a set have their rarities in the same order, but it differs from set
+   to set and no rarity always has the same V number. The prices of all cards together show the order: a rarity that is
+   dearer in the US is dearer at Cardmarket too. For two rarities it counts as known if at least 95 % of the clear cases
+   agree and there are enough of them, or if the many small differences add up to a clear sign and at most one card, or
+   5 %, speaks against it.
 2. **A stated version** decides what the prices leave open, for example two rarities that cost the same: a typed-in page
    address that names number and rarity (`...-V2-Ultra-Rare`), or a product that a person kept for one card. It says
-   something only about rarities that its own card has. One card settles two rarities for the whole set if it shows the
-   usual order. If it shows another one, it counts for itself until a second card agrees. If statements contradict each
-   other, they decide nothing for the set, and the window with the versions says so. An assistant's choice counts only
-   for its own printing.
-3. **Exceptions stay out.** A card gets nothing from its set if its own prices say otherwise, if one of its products was
+   something only about rarities that its own card has. One card alone counts for itself. Two rarities are settled for
+   the whole set when two different cards show the same order, the second one by a statement or by clear prices, and no
+   card shows another one. If statements contradict each other, the window with the versions says so. An assistant's
+   choice counts only for its own printing.
+3. **Exceptions stay out.** Known ones are versions that were added later, a second artwork, and products that are no
+   version of the set. A card gets nothing from its set if its own prices say otherwise, if one of its products was
    added to the list at another place than those of the other cards, or if TCGplayer has other rarities for its number.
-   Then only its own prices can prove a version, and only if they are clear. If each version costs at least three times
-   as much as the next cheaper one, on both markets, and 1 or more, that counts even against the order of the set.
+   Its own clear prices prove a version only if a second card of the set shows the same order and none another one. But
+   if each version costs at least three times as much as the next cheaper one, on both markets, and 1 or more, that
+   counts even against the order of the set.
 4. **A Short Print is a Common**, only printed less often. If a card has two products for these two, one is another
    print, and it stays open.
 
 What cannot be proven stays open: the app shows the **range of the versions it can still be** (often two instead of
-seven), counts the **lowest**, and says "version not confirmed". In newer sets the likeliest one is offered first.
+seven), counts the **lowest**, and says "version not confirmed". The possible versions are listed by product number. One
+is only called the likeliest if there is evidence for it; at the moment no rule for that exists.
 More products than rarities (old sets with several prints, two artworks under one number) always stay open. On one real
-catalog 65 % of the printings had exactly one product, 17 % were proven this way, 14 % stayed open and 3 % had no
+catalog 65 % of the printings had exactly one product, 16 % were proven this way, 16 % stayed open and 3 % had no
 product. Compared with versions that people had read from Cardmarket's own pages, none of the proven links was wrong. Of
 clear price differences that had been held back, 1 in 56 pointed the other way on average, more in Battle Packs, Speed
 Duel and Hidden Arsenal than in other sets. That includes real differences between the two markets.
@@ -79,8 +84,8 @@ in the history, and `DELETE` takes it back.
 
 The card page links to the printing at Cardmarket. A page typed in for the printing (`cardmarket_url`) comes first, then
 its one certain product. If it is not certain, the page offers the possible versions with their prices, and the right one
-can be kept, which is the same as `PUT /prices/links`. After that the app says for how many other cards of the set the
-choice counts too. Without any product it is a search for the name. The app
+can be kept, which is the same as `PUT /prices/links`. After that the app says whether the choice counts for
+this card only or for how many other cards of the set too. Without any product it is a search for the name. The app
 itself never opens these addresses. They are made in one place, `src/services/market_links.py`.
 
 For a certain product the link is its normal page, `.../Singles/<set>/<card>` or `.../<card>-V2-Ultra-Rare`, made from

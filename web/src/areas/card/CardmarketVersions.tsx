@@ -25,10 +25,9 @@ const state = (item: string, stated: Stated, once?: Record<"Idempotency-Key", st
 type Candidate = Schemas["LinkCandidate"];
 
 /** What keeping a version means for the rest of its set. */
-function keptWords({ settles }: Candidate, all: Candidate[]): string {
+function keptWords({ settles }: Candidate): string {
   if (settles) return `Version kept, also for ${settles} other ${settles === 1 ? "card" : "cards"} of this set. The prices follow later`;
-  if (all.some((one) => one.settles)) return "Version kept for this card only, until another card of the set agrees. The price follows later";
-  return "Version kept. The price follows later";
+  return "Version kept, for this card only. The price follows later";
 }
 
 interface Choice {
@@ -94,7 +93,7 @@ function Versions({ library, printing, link, onClose }: Omit<VersionsProps, "ope
   }
   return (
     <>
-      <p>It is not certain which of these is {words}. Look at them on Cardmarket, then keep the right one.</p>
+      <p>It is not known which of these is {words}. Look at them on Cardmarket, then keep the right one.</p>
       {disputed && <p>Versions chosen for this set contradict each other.</p>}
       <List label="Versions">
         {candidates.map(({ cardmarket_product: product, amount, currency, url }, place) => (
@@ -105,7 +104,7 @@ function Versions({ library, printing, link, onClose }: Omit<VersionsProps, "ope
             actions={(
               <>
                 <Away to={url} name={`Look at product ${product}`}>Look</Away>
-                <Button small aria-label={`Keep product ${product}`} onClick={() => keep.run({ item, stated: { cardmarket: product, tcgplayer: before?.tcgplayer ?? null, source: "manual" }, before, said: keptWords(candidates[place]!, candidates) })}>Keep</Button>
+                <Button small aria-label={`Keep product ${product}`} onClick={() => keep.run({ item, stated: { cardmarket: product, tcgplayer: before?.tcgplayer ?? null, source: "manual" }, before, said: keptWords(candidates[place]!) })}>Keep</Button>
               </>
             )}
           />

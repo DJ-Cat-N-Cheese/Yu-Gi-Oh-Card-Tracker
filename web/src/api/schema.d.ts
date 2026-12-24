@@ -17376,12 +17376,12 @@ export interface components {
             tcgplayer_product: number | null;
             /**
              * Candidates
-             * @description Not certain: those that are possible
+             * @description Not certain: those that are possible, by product number unless one is likeliest
              */
             candidates: components["schemas"]["LinkCandidate"][];
             /**
              * Likeliest
-             * @description Not certain, but the first candidate is the likeliest
+             * @description Not certain, but there is evidence that the first candidate is the likeliest
              */
             likeliest: boolean;
             /**

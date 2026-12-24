@@ -2,6 +2,8 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from src.services import market_links as ml
 from src.services.catalog_overlay import source_names
 
@@ -112,9 +114,10 @@ def test_a_stated_version_decides_what_prices_leave_open():
     sets, products, europe, us = in_blocks(prices={"Super Rare": 2.0, "Ultra Rare": 2.0, "Secret Rare": 30.0})
     page = "https://www.cardmarket.com/en/YuGiOh/Products/Singles/Invented-Set/Test-Card-C-V{}-{}"
     links = links_of(sets, products, europe, us)
-    assert links[7, "INV-EN007", "Ultra Rare"] == ml.Link((700_107, 700_007), ml.OPEN, True)  # a newer set: the usual order is likeliest
+    assert links[7, "INV-EN007", "Ultra Rare"] == ml.Link((700_007, 700_107), ml.OPEN)  # by number, none is likelier
     typed = ml.typed_versions([page.format(2, "Ultra-Rare"), page.format(1, "Unknown"), None, "https://shop.example/x"])
     assert typed == {("invented-set", "testcardc", 2, "Ultra Rare")}
+    typed |= ml.typed_versions([page.replace("Card-C", "Card-F").format(1, "Super-Rare")])  # a second card
     assert links_of(sets, products, europe, us, versions=typed)[7, "INV-EN007", "Super Rare"] == ml.Link((700_007,), ml.ORDERED)
     kept = {(n, f"INV-EN{n:03}", "Ultra Rare"): 700_000 + n for n in (2, 4)}  # somebody found the other order, on two cards
     links = links_of(sets, products, europe, us, recorded=kept)
@@ -145,6 +148,7 @@ def test_a_stated_version_in_the_middle_needs_one_side_to_be_known():  # ML1-02
     assert links[2, "INV-EN002", "Ultra Rare"] == ml.Link((700_102,), ml.ORDERED)  # its own printing
     assert not any(link.confirmed for p, link in links.items() if p[0] != 2)
     sets, products, europe, us = in_blocks(prices=TIED)  # here the Secret Rare is known to come after it
+    middle |= ml.typed_versions([PAGE.format("E", 2, "Ultra-Rare")])
     assert all(link.confirmed for link in links_of(sets, products, europe, us, versions=middle).values())
 
 
@@ -160,18 +164,50 @@ def test_very_clear_prices_of_a_card_are_an_order_of_their_own():  # ML1-03
     assert not links_of(sets, products, europe, us, american={"INV-EN003": {"Rare"}})[3, "INV-EN003", "Secret Rare"].confirmed
 
 
-def test_one_card_against_the_usual_order_counts_for_itself_until_a_second_one_agrees():  # ML1-04
+@pytest.mark.parametrize("first, second", [("Super Rare", "Ultra Rare"), ("Ultra Rare", "Super Rare")])
+def test_one_card_counts_for_itself_until_a_second_one_agrees(first, second):  # ML1-04, whichever order is stated
     sets, products, europe, us = in_blocks(prices=TIED)
     of = lambda n, rarity: (n, f"INV-EN{n:03}", rarity)  # noqa: E731
     before = links_of(sets, products, europe, us)
-    assert before[of(7, "Super Rare")].products == (700_007, 700_107) and before[of(7, "Super Rare")].settles == (11, 0)
-    one = links_of(sets, products, europe, us, recorded={of(2, "Ultra Rare"): 700_002})
-    assert one[of(2, "Ultra Rare")] == ml.Link((700_002,), ml.ORDERED) and one[of(2, "Super Rare")].products == (700_102,)
-    assert one[of(7, "Super Rare")] == before[of(7, "Super Rare")] and one[of(7, "Super Rare")].settles == (0, 10)  # the second one would
+    assert before[of(7, first)].products == before[of(7, second)].products == (700_007, 700_107) and before[of(7, first)].settles == (0, 0)
+    one = links_of(sets, products, europe, us, recorded={of(2, first): 700_002})
+    assert one[of(2, first)] == ml.Link((700_002,), ml.ORDERED) and one[of(2, second)].products == (700_102,)
+    assert one[of(7, first)] == before[of(7, first)] and one[of(7, first)].settles == (10, 0)  # a second one would settle the rest
     assert one[of(2, "Secret Rare")].confirmed and not any(link.disputed for link in one.values())
-    two = links_of(sets, products, europe, us, recorded={of(n, "Ultra Rare"): 700_000 + n for n in (2, 4)})
-    assert two[of(7, "Super Rare")] == ml.Link((700_107,), ml.ORDERED)
-    # Two against each other are seen, and so is one against what the prices show.
+    two = links_of(sets, products, europe, us, recorded={of(n, first): 700_000 + n for n in (2, 4)})
+    assert two[of(7, first)] == ml.Link((700_007,), ml.ORDERED) and two[of(7, second)] == ml.Link((700_107,), ml.ORDERED)
+    # The second one can also show it by its own clear prices, but not the same card twice.
+    europe[700_004], us[of(4, first)] = 0.5, 0.5
+    assert links_of(sets, products, europe, us, recorded={of(2, first): 700_002})[of(7, first)] == ml.Link((700_007,), ml.ORDERED)
+    assert not links_of(sets, products, europe, us, recorded={of(4, first): 700_004})[of(7, first)].confirmed
+
+
+def test_the_start_of_the_search_proves_and_suggests_nothing(monkeypatch):
+    priced, tied = in_blocks(), in_blocks(prices=TIED)
+    stated = {(2, "INV-EN002", "Ultra Rare"): 700_002}
+    found = lambda: [links_of(*priced), links_of(*tied), links_of(*tied, recorded=stated)]  # noqa: E731
+    usual = found()
+    assert usual[1][7, "INV-EN007", "Ultra Rare"].products == (700_007, 700_107)  # by number
+    monkeypatch.setattr(ml, "ORDER", ml.ORDER[::-1])
+    assert found() == usual
+
+
+@pytest.mark.parametrize("dearer, cheaper", [("Super Rare", "Ultra Rare"), ("Ultra Rare", "Super Rare")])
+def test_the_prices_of_one_card_do_not_confirm_where_the_search_started(dearer, cheaper):
+    sets, products, europe, us = in_blocks(prices=TIED)
+    us[5, "INV-EN005", dearer], us[5, "INV-EN005", cheaper] = 5.0, 2.0
+    for second, confirmed in ((False, False), (True, True)):
+        for card_number in (5, 6) if second else (5,):
+            us[card_number, f"INV-EN{card_number:03}", dearer], us[card_number, f"INV-EN{card_number:03}", cheaper] = 5.0, 2.0
+            europe[700_100 + card_number], europe[700_000 + card_number] = 5.0, 2.0
+        links = links_of(sets, products, europe, us)
+        assert links[5, "INV-EN005", dearer].confirmed is confirmed and links[5, "INV-EN005", "Secret Rare"].confirmed
+    assert links[5, "INV-EN005", dearer].products == (700_105,)
+
+
+def test_statements_against_each_other_or_the_prices_are_said():  # ML1-04
+    sets, products, europe, us = in_blocks(prices=TIED)
+    of = lambda n, rarity: (n, f"INV-EN{n:03}", rarity)  # noqa: E731
     typed = ml.typed_versions([PAGE.format("D", 2, "Ultra-Rare")])
     links = links_of(sets, products, europe, us, versions=typed, recorded={of(2, "Ultra Rare"): 700_002})
     assert links[of(7, "Super Rare")].disputed and not links[of(7, "Super Rare")].confirmed and not links[of(7, "Secret Rare")].disputed
@@ -183,7 +219,7 @@ def test_short_prints_are_no_version_of_their_own():  # ML1-05
     catalog = [card(n, f"Test Card {chr(65 + n)}", *(("Invented Set", f"INV-EN{n:03}", r) for r in ("Common", "Short Print"))) for n in range(8)]
     products = [{"idProduct": 700_000 + 10 * n + i, "idExpansion": 5, "name": f"Test Card {chr(65 + n)}"} for n in range(8) for i in range(2)]
     links = links_of(ml.sets_of(catalog), products, {}, {}, recorded={(1, "INV-EN001", "Common"): 700_010})
-    assert {(link.method, link.guess, len(link.products)) for link in links.values()} == {(ml.OPEN, False, 2)}
+    assert {(link.method, len(link.products)) for link in links.values()} == {(ml.OPEN, 2)}
 
 
 def test_tcgplayers_own_names_for_rarities():
@@ -271,7 +307,6 @@ def test_a_card_whose_prices_contradict_the_order_is_never_linked():  # C1-12
     assert links[7, "INV-EN007", "Super Rare"] == ml.Link((700,), ml.ORDERED)  # this one is clear
     for rarity in ("Ultra Rare", "Secret Rare"):
         assert set(links[7, "INV-EN007", rarity].products) == {701, 702} and links[7, "INV-EN007", rarity].method == ml.OPEN
-        assert not links[7, "INV-EN007", rarity].guess
     assert links[6, "INV-EN006", "Secret Rare"].confirmed
     # Two artworks under one code and rarity are two products for one printing: the range, not the first one.
     twice = [card(1, "Twin", ("Art Set", "ART-EN001", "Rare"), ("Art Set", "ART-EN001", "Rare"))]

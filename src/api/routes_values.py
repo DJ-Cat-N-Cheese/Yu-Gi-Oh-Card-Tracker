@@ -132,8 +132,8 @@ class ProductLink(BaseModel):
     method: Optional[str] = Field(description="exact, price order, recorded or unconfirmed; null: no product known")
     confirmed: bool
     tcgplayer_product: Optional[int]
-    candidates: List[LinkCandidate] = Field(description="Not certain: those that are possible")
-    likeliest: bool = Field(description="Not certain, but the first candidate is the likeliest")
+    candidates: List[LinkCandidate] = Field(description="Not certain: those that are possible, by product number unless one is likeliest")
+    likeliest: bool = Field(description="Not certain, but there is evidence that the first candidate is the likeliest")
     disputed: bool = Field(False, description="Versions that people stated contradict each other, or the prices of the set")
     cardmarket_url: Optional[str] = Field(description="Page of exactly this item: typed in by hand, or of its one certain product. "
                                                       "null: not certain which, see candidates")

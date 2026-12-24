@@ -42,7 +42,7 @@ from src.services.sources import SourceStore, iso, now, read_original, write_ato
 
 logger = logging.getLogger(__name__)
 
-LINKS_VERSION = 3
+LINKS_VERSION = 4
 CURRENT_VERSION = 2
 LISTED = ("products", "idProduct", "name", "idExpansion", "categoryName")
 PRICE_AGE = 7  # a collected price is used for this many days when a later day is missing

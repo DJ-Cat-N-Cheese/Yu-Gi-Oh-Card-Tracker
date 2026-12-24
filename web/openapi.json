@@ -60292,12 +60292,12 @@
             },
             "type": "array",
             "title": "Candidates",
-            "description": "Not certain: those that are possible"
+            "description": "Not certain: those that are possible, by product number unless one is likeliest"
           },
           "likeliest": {
             "type": "boolean",
             "title": "Likeliest",
-            "description": "Not certain, but the first candidate is the likeliest"
+            "description": "Not certain, but there is evidence that the first candidate is the likeliest"
           },
           "disputed": {
             "type": "boolean",

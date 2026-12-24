@@ -167,16 +167,18 @@ def test_a_stated_link_wins_is_audited_and_can_be_taken_back(world):
     assert [a[2] for a, _ in entries] == ["create", "delete"] and entries[1][1]["before"]["cardmarket"] == 3003
 
 
-def test_one_version_that_a_person_kept_shows_the_order_of_the_whole_set(world):
+def test_versions_that_a_person_kept_on_two_cards_show_the_order_of_the_whole_set(world):
     run(world)
-    item, others = "card:3/secret3", [CardRef(n, f"MIX-EN{n:03}", "Secret Rare") for n in range(1, CARDS + 1) if n != 3]
-    mine = world.api.get("/api/v1/prices/links", params={"item": item}).json()
-    assert [c["settles"] for c in mine["candidates"]] == [0, CARDS - 1] and not mine["disputed"]
-    for source, method in (("agent:tester", "unconfirmed"), ("manual", "price order")):
-        world.api.put("/api/v1/prices/links", json={"item": item, "cardmarket_product": 3003, "source": source})
+    others = [CardRef(n, f"MIX-EN{n:03}", "Secret Rare") for n in range(1, CARDS + 1) if n not in (3, 6)]
+    settles = lambda item: [c["settles"] for c in world.api.get("/api/v1/prices/links", params={"item": item}).json()["candidates"]]  # noqa: E731
+    assert settles("card:6/secret6") == [0, 0]  # one card alone says nothing about the others
+    for card, source, method in ((3, "manual", "unconfirmed"), (6, "agent:tester", "unconfirmed"), (6, "manual", "price order")):
+        world.api.put("/api/v1/prices/links", json={"item": f"card:{card}/secret{card}", "cardmarket_product": 3000 + card, "source": source})
         run(world)
         assert {world.book.products(ref).link.method for ref in others} == {method}
-    assert [v.price.value for v in world.book.values(others)] == [50.0] * (CARDS - 1)
+        if card == 3:
+            assert settles("card:6/secret6") == [0, CARDS - 2]
+    assert [v.price.value for v in world.book.values(others)] == [50.0] * (CARDS - 2)
     # Another card the other way round: said for both, and nothing is proven any more.
     world.api.put("/api/v1/prices/links", json={"item": "card:4/secret4", "cardmarket_product": 2004, "source": "manual"})
     run(world)
