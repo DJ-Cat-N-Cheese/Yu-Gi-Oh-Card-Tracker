@@ -108,7 +108,7 @@ test("tabs, filters and pages", async ({ page }) => {
   await page.keyboard.press("ArrowRight");
   await expect(page.locator("[role=tabpanel]:not([inert])")).toHaveText("Nine printings");
   await page.getByRole("button", { name: "Rarity" }).click();
-  await expect(page.getByRole("button", { name: "Rarity: Quarter Century Secret Rare (QCScR)" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Rarity: Quarter Century Secret Rare" })).toBeVisible();
   await page.getByRole("button", { name: "Clear rarity" }).click();
   await expect(page.getByRole("button", { name: "Clear rarity" })).toHaveCount(0);
   const number = page.getByRole("textbox", { name: "Page, 1 to 24" });

@@ -1,4 +1,4 @@
-import type { Library } from "../library";
+import { type Library, rarityName } from "../library";
 
 /** Limits; an open side is undefined, so 0 is a limit like any other. */
 export interface Range {
@@ -208,9 +208,7 @@ export function filterOptions(library: Library): Record<(typeof LISTS)[number], 
     sets: library.sets
       .map(({ id, name, code }) => ({ value: id, label: name, hint: code }))
       .toSorted((a, b) => a.label.localeCompare(b.label, "en", { numeric: true })),
-    rarities: rarities.map(({ label, short, known }) =>
-      known ? { value: label, label: `${label} (${short})`, hint: short } : { value: label, label: `${label} (not a known rarity)` },
-    ),
+    rarities: rarities.map((rarity) => ({ value: rarity.label, label: rarity.known ? rarityName(rarity) : `${rarity.label} (not a known rarity)`, hint: `${rarity.short} ${rarity.tiny}` })),
     languages: named(vocabulary.languages, library.languages),
     conditions: vocabulary.conditions.map(({ id, label, short }) => ({ value: id, label: `${label} (${short})`, hint: short })),
     storages: [{ value: "", label: "In no storage" }, ...library.storages.map(({ name }) => ({ value: name, label: name }))],

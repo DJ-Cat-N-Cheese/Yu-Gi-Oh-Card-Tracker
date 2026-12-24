@@ -201,6 +201,8 @@ def test_vocabulary_writes_everything_out(app):
     rarities = {entry["id"]: entry for entry in body["rarities"]}
     assert rarities["Secret Rare"]["label"] == "Secret Rare" and rarities["Secret Rare"]["short"] == "ScR"
     assert rarities["Starlight Rare"]["short"] == "StR"
+    platinum = rarities["Platinum Secret Rare"]
+    assert (platinum["short"], platinum["badge"], platinum["tiny"]) == ("PS", "Platinum Secret", "PlScR")
     shorts = [entry["short"] for entry in body["rarities"]]
     assert len(shorts) == len(set(shorts))
     assert [entry["id"] for entry in body["conditions"]][:2] == ["Mint", "Near Mint"]

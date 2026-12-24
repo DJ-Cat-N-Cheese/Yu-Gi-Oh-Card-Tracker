@@ -17811,6 +17811,16 @@ export interface components {
              */
             short: string;
             /**
+             * Badge
+             * @description What a badge says: short words, or one of C, R, SR, UR and ScR
+             */
+            badge: string;
+            /**
+             * Tiny
+             * @description The same for places too small for words
+             */
+            tiny: string;
+            /**
              * Aliases
              * @description Other spellings of the same rarity; case never matters
              */

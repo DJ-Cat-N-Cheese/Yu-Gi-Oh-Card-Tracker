@@ -14,7 +14,7 @@ export function ItemPrinting({ item, library }: { item: Item; library: Library |
   return (
     <span className="scan-printing">
       <span>{item.set_code ?? (item.state === "reading" ? "Being read" : "No set code yet")}</span>
-      {rarity && <><span className="scan-stamp"><RarityStamp rarity={rarity} /></span><span className="scan-rarity">{rarity.label}</span></>}
+      {rarity && <>{" "}<span className="scan-stamp"><RarityStamp rarity={rarity} room="wraps" /></span><span className="scan-rarity">{rarity.label}</span></>}
     </span>
   );
 }

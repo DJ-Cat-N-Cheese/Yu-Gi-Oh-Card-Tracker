@@ -342,7 +342,7 @@ Whole tables as columns, for clients that keep a copy:
 - `GET /app/catalog/{version}/printings`
 - `GET /app/catalog/{version}/texts?language=`
 - `GET /app/prices/{version}`
-- `GET /app/vocabulary` (names and short forms of rarities, conditions, languages)
+- `GET /app/vocabulary` (names and short forms of rarities, conditions, languages; for a rarity also `badge` and `tiny`, which is what the app shows)
 - `GET /collections/{f}/compact` (every stack; send `If-None-Match` to get `304` if nothing changed). An old version answers `404` with code `version_changed`; then ask for the manifest again.
 - `GET /app/search?q=` finds cards in spite of typing errors.
 - `GET/PATCH /preferences`: the last choices of the web app; `choices` holds small ones by page and name (`storages.sort`), `null` forgets one. `former_collections` and `replaced_collection` are kept by the server: if the open collection is deleted, the last one before it is open on every device, otherwise the first by name

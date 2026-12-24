@@ -89,7 +89,7 @@ function StripWords({ library, picture, scan, named }: { library: Library; pictu
   return (
     <>
       <small>{code}</small>
-      <small>{flag} {rarity && <RarityStamp rarity={rarity} />}</small>
+      <small>{flag} {rarity && <RarityStamp rarity={rarity} room="tiny" />}</small>
       <small>{scan ? departed(scan) ?? scanDay(scan) : "Real"}</small>
     </>
   );

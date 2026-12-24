@@ -325,3 +325,21 @@ test("type, race and level: a column of the list, on tiles only by choice, and r
   await expectAccessible(page);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/facts-list-${test.info().project.name}.png` });
 });
+
+test("a rarity is said in words where they fit, on a phone's small picture in the form of Yugipedia", async ({ page }) => {
+  await start(page, "Rarities", [{ ...WIZARD, card_id: 1005, set_code: "DS15-EN005", rarity: "Starlight Rare" }, WIZARD]);
+  const rare = tiles(page).filter({ hasText: "DS15-EN005" });
+  await expect(rare.locator(".meta")).toContainText("€");
+  // Which of the two is to be seen: the words lie on the short form, or fell out of the line.
+  const seen = () => rare.locator(".stamp-fits").evaluate((box) => {
+    const { left, top } = box.getBoundingClientRect();
+    return document.elementFromPoint(left + 8, top + 8)?.textContent;
+  });
+  await expect.poll(seen).toBe(isPhone(page) ? "StR" : "Starlight");
+  await expect(rare.locator(".stamp-fits")).toHaveAttribute("data-tip", "Starlight Rare");
+  await expect(rare.locator(".stamp-fits .sr")).toHaveText("Starlight Rare");
+  await expect(tiles(page).filter({ hasText: "DS18-EN024" }).locator(".stamp > [aria-hidden]")).toHaveText("C");
+  await choose(page, "What is shown", "List");
+  await expect(lines(page).locator(".stamp > [aria-hidden]").filter({ hasText: "Starlight" })).toBeVisible();
+  await expectNoSidewaysScroll(page);
+});

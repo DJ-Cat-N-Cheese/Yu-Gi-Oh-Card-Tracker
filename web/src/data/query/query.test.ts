@@ -452,7 +452,7 @@ describe("the panel", () => {
   test("[F1, F2] every known rarity and language is offered, written out", () => {
     const options = filterOptions(testLibrary(CARDS, [own(1, "SD1-EN001", "New", { language: "KR" })]));
     expect(options.rarities.map((option) => option.label)).toEqual([
-      "Prismatic Secret Rare (PScR)", "Secret Rare (ScR)", "Ultra Rare (UR)", "Super Rare (SR)", "Starfoil Rare (SFR)", "Rare (R)", "Common (C)",
+      "Prismatic Secret Rare", "Secret Rare (ScR)", "Ultra Rare (UR)", "Super Rare (SR)", "Starfoil Rare", "Rare (R)", "Common (C)",
       "New (not a known rarity)",
     ]);
     expect(options.languages.map((option) => option.label)).toEqual(["English", "German", "Japanese", "KR"]);

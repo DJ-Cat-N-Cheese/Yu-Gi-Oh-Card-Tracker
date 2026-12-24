@@ -106,7 +106,7 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
       {facts && <span className="tile-facts">{facts}</span>}
       <span className={isOneLine ? "meta meta--one" : "meta"}>
         {count === 0 && <span className="sr">Not owned</span>}
-        {rarity ? <RarityStamp rarity={rarity} /> : isOneLine && <>{flags}{ownScans}</>}
+        {rarity ? <RarityStamp rarity={rarity} room="fits" /> : isOneLine && <>{flags}{ownScans}</>}
         {showPrice && <Price price={price} narrow />}
       </span>
       {!isOneLine && (code || flags || ownScans) && <span className="code">{flags}{code && <span>{code}</span>}{ownScans}</span>}

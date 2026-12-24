@@ -118,9 +118,9 @@ const PART_FROM = 3;
 const INSIDE_FROM = 5;
 /** The rarity with this name. Without one, every rarity in which a word begins like it, `sec`, or has a longer part of it, `light`. */
 function raritiesFor(rarities: Library["rarities"], query: string): Set<number> {
-  const which = (test: (label: string, short: string) => boolean) =>
-    rarities.flatMap(({ label, short, known }, rarity) => (known && test(fold(label), fold(short)) ? [rarity] : []));
-  const exact = which((label, short) => label === query || (short.length > 2 && short === query));
+  const which = (test: (label: string, shorts: string[]) => boolean) =>
+    rarities.flatMap(({ label, short, tiny, known }, rarity) => (known && test(fold(label), [fold(short), fold(tiny)]) ? [rarity] : []));
+  const exact = which((label, shorts) => label === query || (query.length > 2 && shorts.includes(query)));
   return new Set(exact.length > 0 || query.length < PART_FROM ? exact : which((label) => (query.length >= INSIDE_FROM && !query.includes(" ") ? label.includes(query) : ` ${label}`.includes(` ${query}`))));
 }
 

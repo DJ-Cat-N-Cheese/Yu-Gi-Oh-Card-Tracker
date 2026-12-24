@@ -782,7 +782,7 @@ test("nothing beside the picture is wider than its column, on a narrow phone and
     // To see, not only to hear: a search is not the page of this printing.
     await expect(beside.locator(".card-shop .icon--search")).toHaveCount(name.startsWith("Search") ? 1 : 0);
     const stamp = beside.locator(".card-gallery-price .stamp > [aria-hidden]");
-    await stamp.evaluate((element) => (element.textContent = "ExScPR-GR"));
+    await stamp.evaluate((element) => (element.textContent = "Duel Terminal Normal Rare"));
     for (const width of [390, 360]) {
       await page.setViewportSize({ width, height: 844 });
       for (const larger of [1, 1.5]) {

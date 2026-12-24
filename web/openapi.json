@@ -61514,6 +61514,16 @@
             "title": "Short",
             "description": "The usual short form, for narrow places"
           },
+          "badge": {
+            "type": "string",
+            "title": "Badge",
+            "description": "What a badge says: short words, or one of C, R, SR, UR and ScR"
+          },
+          "tiny": {
+            "type": "string",
+            "title": "Tiny",
+            "description": "The same for places too small for words"
+          },
           "aliases": {
             "items": {
               "type": "string"
@@ -61528,6 +61538,8 @@
           "id",
           "label",
           "short",
+          "badge",
+          "tiny",
           "aliases"
         ],
         "title": "RarityTerm"

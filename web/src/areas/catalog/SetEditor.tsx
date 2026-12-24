@@ -5,7 +5,7 @@ import { useNavigate } from "react-router";
 import { api, take } from "../../api/client";
 import { setAddress } from "../../data/addresses";
 import { useChange } from "../../data/change";
-import type { CardSet, Library } from "../../data/library";
+import { type CardSet, type Library, rarityName } from "../../data/library";
 import { longDate } from "../../data/money";
 import { dayOfSet } from "../../data/query/sets";
 import { sayDone } from "../../data/undo";
@@ -18,7 +18,6 @@ import { Fold } from "../../ui/Fold";
 import { Icon } from "../../ui/Icon";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
-import { rarityName } from "../../ui/Rarity";
 import { Thumb } from "../../ui/Row";
 import { type SetTask, SetWindow } from "../../ui/SetWindows";
 
