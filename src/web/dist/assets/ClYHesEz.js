@@ -1,0 +1,1 @@
+import{ln as e,tt as t}from"./5545QjhW.js";var n=e(),r=`M14 4h6v6M20 4l-9 9M18 14v6H4V6h6`;function i({to:e,name:i,isSearch:a=!1,children:o}){return(0,n.jsxs)(`a`,{className:`btn btn--small`,href:e,target:`_blank`,rel:`noopener noreferrer`,"aria-label":i,children:[o,(0,n.jsx)(t,{name:a?`search`:r})]})}export{i as t};

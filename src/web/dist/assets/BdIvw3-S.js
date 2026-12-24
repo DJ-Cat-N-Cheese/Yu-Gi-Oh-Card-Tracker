@@ -1,0 +1,1 @@
+import{ln as e}from"./5545QjhW.js";var t=e();function n({title:e,open:n=!1,children:r}){return(0,t.jsxs)(`details`,{className:`fold`,open:n,children:[(0,t.jsx)(`summary`,{children:e}),(0,t.jsx)(`div`,{children:r})]})}export{n as t};
