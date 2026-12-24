@@ -1,1 +1,0 @@
-import{ln as e,tt as t}from"./5545QjhW.js";var n=e(),r={plain:`info`,good:`check`,warn:`warning`,bad:`warning`};function i({kind:e=`plain`,action:i,children:a}){return(0,n.jsxs)(`div`,{className:e===`plain`?`note`:`note note--${e}`,children:[(0,n.jsx)(t,{name:r[e]}),(0,n.jsx)(`div`,{children:a}),i]})}export{i as t};
