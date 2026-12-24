@@ -5,6 +5,8 @@ import { fakeCamera } from "../scan/fakeCamera";
 import { copiesIn, emptySession, expect, scanned, test } from "../scan/session";
 import { dialog, noSealed, opened, openingsNow, product, productsNow } from "./helpers";
 
+declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
+
 const undo = (page: Page) => page.getByRole("region", { name: "Messages" }).getByRole("button", { name: "Undo", exact: true }).first();
 const field = (page: Page, name: string) => dialog(page).getByRole("textbox", { name, exact: true });
 const lostNote = (page: Page) => page.getByRole("alert").filter({ hasText: "Trying again is safe" });
@@ -338,6 +340,21 @@ test("a printing that is only English asks for the language of a German copy", a
   await dialog(page).getByRole("button", { name: "Save" }).click();
   await expect(dialog(page)).toHaveCount(0);
   await expect.poll(async () => [(await pull()).item.info.set_code, (await pull()).item.facets["language"]]).toEqual(["OLD-001", "EN"]);
+});
+
+test("the name of an old storage can be read beside its buttons, also on a phone", async ({ page }) => {
+  const name = `Azure Display Box from the attic ${page.viewportSize()!.width}`;
+  await change(page, "POST", `/collections/${encodeURIComponent(file)}/storage`, { name, type: "Sealed Product", set_code: "DS22" });
+  await page.goto("/sealed");
+  const line = page.getByRole("list", { name: "Storages of the old kind" }).getByRole("listitem").filter({ hasText: name });
+  const title = line.locator(".txt b");
+  await expect(title).toHaveText(name);
+  expect(await title.evaluate((element) => element.scrollHeight <= element.clientHeight + 1)).toBe(true); // nothing is cut off
+  expect(await title.evaluate((element) => element.clientWidth)).toBeGreaterThan(200);
+  await expectNoSidewaysScroll(page);
+  if (process.env["SHOTS"]) await line.screenshot({ path: `${process.env["SHOTS"]}/old-${page.viewportSize()!.width}.png` });
+  await line.getByRole("button", { name: /^Keep as storage/ }).click();
+  await expect(line).toHaveCount(0);
 });
 
 test("each old storage has its own answer: kept as a storage, or moved to Sealed", async ({ page }) => {

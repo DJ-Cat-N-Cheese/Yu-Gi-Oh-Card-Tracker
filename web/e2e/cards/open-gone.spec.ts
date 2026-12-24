@@ -1,6 +1,6 @@
 import { type Browser, expect, type Page } from "@playwright/test";
 
-import { alone, CHOICE, test, WAITS } from "../lock";
+import { aloneWithChoice, test, WAITS } from "../lock";
 import { change, makeCollection, openSignedIn, ownCollection, signIn, silent } from "../app/helpers";
 import { copiesIn as saved, emptySession, scanned, test as withSession } from "../scan/session";
 import { noSealed, opened, openingsNow } from "../sealed/helpers";
@@ -278,7 +278,7 @@ for (const what of ["something was saved", "a form was opened"] as const) {
 
 // Here, because it needs the real choices of the server too.
 /** The scan session first, then the choice, in every test: so none waits for another one that waits for it. */
-const scanTest = withSession.extend<{ choice: void }>({ choice: [({ page, alone: session }, use) => alone(page, CHOICE, () => use(session)), WAITS] });
+const scanTest = withSession.extend<{ choice: void }>({ choice: [({ page, alone: session }, use) => aloneWithChoice(page, () => use(session)), WAITS] });
 
 async function otherDevice(browser: Browser): Promise<Page> {
   const page = await (await browser.newContext({ baseURL: test.info().project.use.baseURL! })).newPage();

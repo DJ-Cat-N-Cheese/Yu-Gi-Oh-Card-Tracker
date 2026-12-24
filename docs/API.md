@@ -212,7 +212,7 @@ A `set_code` without letters that neither the catalog nor the collection has, bu
 - `GET/PATCH/DELETE /collections/{f}/cards/{card_id}`
 - `PATCH /collections/{f}/entries` (`{entry, changes, copies, printing}`: condition, language, edition, storage, position, quantity, purchase price/date, market value; merges into a matching stack; `copies` changes only so many of the stack; `printing` (`set_code`, `rarity`, `image_id`) corrects the printing: cost, dates and links of scans stay, and the purchase in the ledger goes along, for exactly these copies; its `undo_id` then names an operation, not a change of the file. Not in one batch with `set`, `remove` or a new `quantity`)
 - `POST /collections/{f}/entries/move` (`{entry, to_storage, to_position, quantity}`)
-- `POST /collections/{f}/batch` (`add`/`set`/`remove`/`edit`/`move`, up to 10,000, all or nothing, one history operation; to change picked copies, one `edit` per stack with `changes`, `copies` for a part of the stack, `expected_quantity` in `entry`, and for another language `printing` with the set code of that language; `new_storage` is made first and undone with it)
+- `POST /collections/{f}/batch` (`add`/`set`/`remove`/`edit`/`move`, up to 10,000, all or nothing, one history operation; to change picked copies, one `edit` per stack with `changes`, `copies` for a part of the stack, `expected_quantity` in `entry`, and for another language `printing` with the set code of that language; `new_storage` is made first and undone with it; `of_change`, an earlier `undo_id`: refused with `409` if another collection has the name now)
 - `GET /collections/{f}/last-changes` (when each card and printing was changed last)
 
 ### Storage
@@ -342,7 +342,7 @@ Whole tables as columns, for clients that keep a copy:
 - `GET /app/catalog/{version}/printings`
 - `GET /app/catalog/{version}/texts?language=`
 - `GET /app/prices/{version}`
-- `GET /app/vocabulary` (names and short forms of rarities, conditions, languages)
+- `GET /app/vocabulary` (names and short forms of rarities, conditions, languages; for a rarity also `badge` and `tiny`, which is what the app shows)
 - `GET /collections/{f}/compact` (every stack; send `If-None-Match` to get `304` if nothing changed). An old version answers `404` with code `version_changed`; then ask for the manifest again.
 - `GET /app/search?q=` finds cards in spite of typing errors.
 - `GET/PATCH /preferences`: the last choices of the web app; `choices` holds small ones by page and name (`storages.sort`), `null` forgets one. `former_collections` and `replaced_collection` are kept by the server: if the open collection is deleted, the last one before it is open on every device, otherwise the first by name

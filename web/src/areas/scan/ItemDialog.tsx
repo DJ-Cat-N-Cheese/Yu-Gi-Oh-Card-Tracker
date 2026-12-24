@@ -10,7 +10,6 @@ import type { Library } from "../../data/library";
 import { cardsOf, type Item, itemsQuery, mine, sayStep, sessionQuery, useStep, useUndoHere } from "../../data/scan";
 import { codeOnCard, knownCodes, onCard } from "../../data/setCodes";
 import { Button, ButtonLink } from "../../ui/Button";
-import { cardPicture } from "../../data/addresses";
 import { Artworks } from "../../ui/Artworks";
 import { Dialog } from "../../ui/Dialog";
 import { CheckBox, Select, SetCodeField } from "../../ui/Field";
@@ -31,6 +30,7 @@ import { useSetCode } from "../../ui/useReadField";
 import { printingsQuery, seen, useItemsChange } from "./data";
 import { isByScanner, isReadLater } from "./late";
 import { PositionFields, usePosition } from "./PositionFields";
+import { CatalogPicture } from "../../ui/CatalogPicture";
 
 type Schemas = components["schemas"];
 type Condition = Schemas["ScanItemsBatch"]["condition"];
@@ -307,7 +307,7 @@ function Compare({ item, artwork }: { item: Item; artwork: number | null }) {
         <figcaption>Your card</figcaption>
       </figure>
       <figure>
-        {artwork === null ? <span className="scan-no-picture"><Icon name="cards" /></span> : <PictureButton name="Catalog picture" onOpen={show("Catalog")}><img src={cardPicture(artwork)} alt="The card in the catalog" /></PictureButton>}
+        {artwork === null ? <span className="scan-no-picture"><Icon name="cards" /></span> : <PictureButton name="Catalog picture" onOpen={show("Catalog")}><CatalogPicture image={artwork} alt="The card in the catalog" /></PictureButton>}
         <figcaption>Catalog</figcaption>
       </figure>
     </div>

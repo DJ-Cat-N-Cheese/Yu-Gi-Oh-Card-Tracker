@@ -168,6 +168,19 @@ def test_batch_is_all_or_nothing_and_one_correlated_change(client, env):
     assert client.post("/api/v1/collections/main.json/batch", json={"operations": []}).status_code == 422
 
 
+def test_a_batch_for_the_collection_of_an_earlier_change_never_lands_in_another_one(env, client):
+    _seed(env)
+    path, add = "/api/v1/collections/{}.json/batch?response=summary", {"op": "add", "card_id": 1, "set_code": "LOB-001", "rarity": "Ultra Rare", "quantity": 1}
+    change = client.post(path.format("main"), json={"operations": [add]}).json()["undo_id"]
+    common.changelog_manager.undo_change("main.json", int(change.split("#")[1]))
+    assert client.post(path.format("main"), json={"operations": [add], "of_change": change}).status_code == 200  # also if it was undone
+    assert client.post("/api/v1/collections/main.json/rename", json={"new_name": "Kept"}).status_code == 200
+    assert client.post("/api/v1/collections", json={"name": "main"}).status_code == 201
+    refused = client.post(path.format("main"), json={"operations": [add], "of_change": change})
+    assert refused.status_code == 409 and env.pm.load_collection("main.json").cards == []
+    assert client.post(path.format("Kept"), json={"operations": [add], "of_change": change}).status_code == 200
+
+
 def test_adds_need_an_existing_storage_location(client, env):
     """R1-05 / D2: copies only go into a storage location that exists; 422 names it."""
     _seed(env)

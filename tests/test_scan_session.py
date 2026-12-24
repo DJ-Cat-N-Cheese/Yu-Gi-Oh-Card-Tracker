@@ -1049,3 +1049,122 @@ def test_the_scan_lab_hears_of_every_picture_and_can_change_the_pace(tmp_path, m
     assert (used["used"], used["reason"], used["card"], used["measured"]["sharpness"]) == (True, None, seen("a").name, 88)
     assert [limit["name"] for limit in lab_scanner.limits()] == ["SLOW"]
     assert lab_scanner.change("SLOW", 4) and pace == [{"SLOW": 4.0}]
+
+
+# ---------------------------------------------------------------- pictures of which no second one follows
+NO_CARD = [frame(None, accepted=False, reason="no_card", more=True)]
+
+
+def no_name(meta):
+    """Text was read, but no name. The core shows such a card only when a second picture agrees."""
+    return [frame(meta.item or "somewhere", more=True)]
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+    return now
+
+
+def reader(scanner, accurate, simple=True):
+    scanner.session.core._start()
+    scanner.engine.prepare = lambda: scanner.engine.told.append(("prepare",))
+    scanner.engine.details = lambda: {"status": "ready", "message": None, "reader": "test", "simple": simple, "accurate": accurate}
+
+
+@pytest.mark.parametrize("nothing", [NO_CARD, no_name])
+def test_a_chosen_picture_waits_for_the_accurate_reader(clock, scanner, nothing):
+    reader(scanner, "preparing")
+    scanner.scan(nothing, file=True, placement="file.1")
+    (waiting,) = scanner.session.state.captures.values()
+    assert (waiting.state, waiting.problem) == ("waiting", "reader_preparing")
+    assert not scanner.session.step()  # not at once
+    clock[0] += module.BETTER_AGAIN
+    scanner.work()
+    assert (len(scanner.engine.metas), scanner.engine.told[-1], scanner.session.counts()["waiting_pictures"]) == (1, ("prepare",), 1)
+    scanner.scan(shows(seen("b", card_id=2)), placement="1")  # others are read meanwhile
+    reader(scanner, "ready", simple=False)
+    scanner.engine.answers = [shows(seen())]
+    clock[0] += module.BETTER_AGAIN
+    scanner.work()
+    assert [item.id for item in scanner.items("ready")] == ["b", "a"] and not scanner.session.state.captures
+
+
+def test_it_waits_also_over_a_restart_but_not_for_ever(clock, scanner):
+    reader(scanner, "preparing")
+    scanner.scan(no_name, file=True, placement="file.1")
+    scanner.start()
+    reader(scanner, "preparing")
+    scanner.engine.answers = [no_name, no_name]
+    scanner.work()
+    assert scanner.session.counts()["waiting_pictures"] == 1
+    clock[0] += module.BETTER_SECONDS
+    scanner.work()
+    (unread,) = scanner.session.state.captures.values()
+    assert (unread.state, unread.problem) == ("unread", "not_named")
+
+
+def test_only_some_wait_and_they_do_not_stop_the_camera(clock, scanner, monkeypatch):
+    monkeypatch.setattr(module, "MAX_KEPT", 3)
+    monkeypatch.setattr(module, "MAX_WAITING", 3)
+    reader(scanner, "preparing")
+    for number in range(4):
+        scanner.scan(no_name, file=True, placement=f"file.{number}")
+    assert [(one.state, one.problem) for one in scanner.session.state.captures.values()] == [("waiting", "reader_preparing")] * 3 + [("unread", "not_named")]
+    scanner.scan(shows(seen("b", card_id=2)), placement="1")  # the queue is free
+    clock[0] += module.BETTER_AGAIN
+    scanner.work()
+    assert scanner.engine.told.count(("prepare",)) == 1  # not once for each picture
+    kept = [one.id for one in scanner.session.state.captures.values() if one.state == "waiting"]
+    scanner.session.discard_capture(kept[0])
+    clock[0] += module.BETTER_AGAIN
+    scanner.work()
+    assert list(scanner.session._for_better) == kept[1:]
+
+
+def test_the_card_of_a_kept_picture_does_not_turn_up_in_the_next_list(clock, scanner):
+    reader(scanner, "preparing")
+    scanner.scan(no_name, file=True, placement="file.1")
+    scanner.session.clear()
+    reader(scanner, "ready", simple=False)
+    clock[0] += module.BETTER_AGAIN
+    scanner.work()
+    (unread,) = scanner.session.state.captures.values()
+    assert (unread.state, unread.problem, scanner.items()) == ("unread", "reader_preparing", [])
+    scanner.session.try_again(unread.id)
+    scanner.engine.answers = [shows(seen())]
+    scanner.work()
+    assert one(scanner).state == "ready" and not scanner.session.state.captures
+
+
+@pytest.mark.parametrize("accurate, nothing, problem", [("ready", NO_CARD, "no_card"), ("space", no_name, "not_named"), (None, no_name, "not_named")])
+@pytest.mark.parametrize("meta", [{"file": True, "placement": "file.1"}, {"card": True}])
+def test_a_picture_that_stands_alone_never_ends_in_silence(scanner, accurate, nothing, problem, meta):
+    reader(scanner, accurate, simple=accurate == "space")
+    scanner.scan(nothing, **meta)
+    (unread,) = scanner.session.state.captures.values()
+    assert (unread.state, unread.problem) == ("unread", problem)
+    scanner.session.try_again(unread.id)
+    scanner.engine.answers = [shows(seen())]
+    scanner.work()
+    assert one(scanner).state == "ready" and not scanner.session.state.captures
+
+
+def test_a_second_reader_can_name_the_card_of_a_kept_picture(clock, scanner):
+    reader(scanner, "preparing")
+    scanner.scan(no_name, file=True, placement="file.1")
+    (kept,) = scanner.session.state.captures.values()
+    scanner.session.core.on_item(scan_core._card(seen(kept.meta["item"])))
+    scanner.work()
+    assert (one(scanner).state, scanner.session.has_frame(one(scanner)), scanner.session.state.captures) == ("ready", True, {})
+
+
+@pytest.mark.parametrize("nothing", [NO_CARD, no_name])
+def test_the_camera_keeps_the_line_of_a_card_while_the_accurate_reader_is_prepared(scanner, nothing):
+    reader(scanner, "preparing")
+    scanner.scan(nothing, placement="1", card=True)
+    scanner.session.settle()
+    assert (one(scanner).state, one(scanner).question, scanner.session.state.captures) == ("needs_review", "card", {})
+    scanner.scan(nothing, placement="2")  # the page saw no card in this one: nothing got lost
+    assert len(scanner.items()) == 1 and not scanner.session.state.captures

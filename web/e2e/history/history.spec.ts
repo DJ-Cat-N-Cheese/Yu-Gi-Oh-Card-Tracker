@@ -42,6 +42,17 @@ test("shows what happened, and undoes it", async ({ page }) => {
   await expect(days(page).getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Moved 2/ }) })).toContainText("Undone, ");
 });
 
+test("the number behind the pictures of an undone entry can be read", async ({ page }) => {
+  const file = await ownCollection(page, "Undone", [], []);
+  const answer = await page.request.post(`/api/v1${path(file)}/batch?response=summary`, { headers: { "X-OpenYuGi-Client": "web" }, data: { operations: Array.from({ length: 30 }, (_, at) => ({ op: "add", not_in_catalog: true, ...copy(at + 1) })) } });
+  await change(page, "POST", "/undo", { operation_id: ((await answer.json()) as { undo_id: string }).undo_id });
+  await openSignedIn(page, "/history");
+  const entry = days(page).getByRole("listitem").filter({ has: page.getByRole("button", { name: "Added 30 cards" }) }).filter({ hasText: "Undone, " });
+  await expect(entry.first()).toContainText(/\+\d+/);
+  await expectAccessible(page);
+  await shot(page, "history-undone");
+});
+
 test("the window says what came, went, moved and changed, copy by copy", async ({ page }) => {
   const file = await ownCollection(page, "Copies", [], ["Box", "Binder"]);
   const { quantity: _, ...first } = copy(1, 3, "Box");

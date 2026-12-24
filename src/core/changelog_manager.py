@@ -162,6 +162,12 @@ class ChangelogManager:
 
         return history
 
+    def has_change(self, collection_name: str, undo_id: str) -> bool:
+        """Whether the collection has this change, also if it was undone. Its number is never given twice, so a
+        collection that took the name of another one does not have it. ``undo_id``: as in the answer to a change."""
+        number = undo_id.rpartition("#")[2]
+        return any(undo_id == entry.get('operation_id') or number == str(entry.get('id')) for entry in self.load_raw_history(collection_name))
+
     def last_changes(self, collection_name: str) -> Dict[str, Dict[Any, float]]:
         """When each card and each printing (by ``variant_id``) was changed last, without what was undone."""
         cards: Dict[Any, float] = {}

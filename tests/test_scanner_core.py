@@ -1144,6 +1144,18 @@ def test_a_picture_the_reader_missed_leaves_the_card_open_and_counts_nothing(slo
     assert session._table.evidence.reads == {"TSTA-EN001": 1}
 
 
+@pytest.mark.parametrize("read", [[], [line("vmbxqz", 300, 300), line("kkwpfh", 300, 700), line("zzgrw", 300, 1000)]])
+def test_the_same_picture_can_be_read_by_a_better_reader_if_no_card_was_named(table, read):
+    """As the simple reader of macOS sees a card that lies upside down: no text, or such that says nothing."""
+    session, reader, cards = table
+    reader.whole = reader.lower = read
+    first = session.add_frame(photo(cards[10000001]), FrameMeta("x", placement="1", item="own"))
+    assert not items(first) and first[0].accepted == bool(read)
+    reader.show(*A)
+    named = items(session.add_frame(photo(cards[10000001]), FrameMeta("x", placement="1", item="own")))[-1]
+    assert (named.id, named.name) == ("own", A[0])
+
+
 def test_a_reader_that_stumbles_once_costs_nothing(slow):
     session, reader, cards = slow
     calls = iter([True])

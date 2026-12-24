@@ -7624,6 +7624,11 @@ export interface components {
              * @description Shown in the undo log
              */
             description?: string | null;
+            /**
+             * Of Change
+             * @description An earlier `undo_id` of this collection. Refused with 409 if the collection does not have that change: it was renamed, and another one has its name
+             */
+            of_change?: string | null;
             /** @description Made before the operations. One undo takes back all of it; the storage only if it is empty then */
             new_storage?: components["schemas"]["StorageCreateRequest"] | null;
         };
@@ -17819,6 +17824,16 @@ export interface components {
              * @description The usual short form, for narrow places
              */
             short: string;
+            /**
+             * Badge
+             * @description What a badge says: short words, or one of C, R, SR, UR and ScR
+             */
+            badge: string;
+            /**
+             * Tiny
+             * @description The same for places too small for words
+             */
+            tiny: string;
             /**
              * Aliases
              * @description Other spellings of the same rarity; case never matters

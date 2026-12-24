@@ -244,6 +244,24 @@ test("without a live camera, pictures work as files", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Review 1 card" })).toBeVisible();
 });
 
+test("a chosen picture in which nothing is seen is kept and says so, also while the exact reader is being prepared", async ({ page }) => {
+  await emptySession(page, "Nothing seen");
+  await fakeCamera(page, { none: true });
+  await page.goto("/scan");
+  await page.getByLabel("Pictures of cards").first().setInputFiles([await pictureFile(page, 74, "blurry")]);
+  await expect(page.getByText("1 picture could not be read.")).toBeVisible();
+  await page.getByRole("button", { name: "Look" }).click();
+  await expect(page.getByRole("dialog", { name: "Pictures that could not be read" }).getByRole("listitem")).toContainText("blurry");
+  // The server keeps it for the exact reader; see tests/test_scan_session.py.
+  await page.route("**/api/v1/scan/session?*", async (route) => {
+    const session = (await (await route.fetch()).json()) as { pictures: object[] };
+    await route.fulfill({ json: { ...session, pictures: session.pictures.map((one) => ({ ...one, state: "waiting", problem: "reader_preparing" })) } });
+  });
+  await page.goto("/scan");
+  await expect(page.getByText("1 picture will be read again")).toBeVisible();
+  await expectNoSidewaysScroll(page);
+});
+
 test("another browser shows a scanned card without a reload", async ({ page, browser }) => {
   await emptySession(page, "Two browsers");
   const other = await (await browser.newContext()).newPage();

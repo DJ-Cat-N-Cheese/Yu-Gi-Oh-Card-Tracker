@@ -5,7 +5,6 @@ import { useNavigate } from "react-router";
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
-import { cardPicture } from "../../data/addresses";
 import { type Once, useChange } from "../../data/change";
 import { useFormStart } from "../../data/formStart";
 import { Button } from "../../ui/Button";
@@ -22,6 +21,7 @@ import { Segmented } from "../../ui/Segmented";
 import { cardsCounted, type CountFrom, type Deck, deckAddress, deckName, decksCounted, type DeckSource, folderName, foldersQuery, importPreviewQuery, otherPlaces, type Place } from "./data";
 import { flatFolders, NO_FOLDER } from "./deckList";
 import { rememberOwn } from "./ownChanges";
+import { CatalogPicture } from "../../ui/CatalogPicture";
 
 type Preview = components["schemas"]["DeckImportPreview"];
 
@@ -371,7 +371,7 @@ export function DetailsDialog({ deck, details, known, onClose }: { deck: Place; 
         <button type="button" className="decks-cover decks-cover--auto" aria-pressed={cover === null} onClick={() => set((before) => ({ ...before, cover: null }))}>Automatic</button>
         {(all ? details.covers : details.covers.slice(0, FIRST_COVERS)).map(({ image, name }) => (
           <button key={image} type="button" className="decks-cover" aria-label={name} data-tip={name} aria-pressed={cover === image} onClick={() => set((before) => ({ ...before, cover: image }))}>
-            <img src={cardPicture(image)} alt="" loading="lazy" />
+            <CatalogPicture image={image} loading="lazy" />
           </button>
         ))}
         {!all && details.covers.length > FIRST_COVERS && <Button look="quiet" small onClick={() => setAll(true)}>More</Button>}

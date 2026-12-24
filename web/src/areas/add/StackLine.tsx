@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 
 import { cardAddress } from "../../data/addresses";
 import { copyWords } from "../../data/copies";
-import { type CopyTraits, entryOf, type Library, printingName, type Rarity, traitsOf } from "../../data/library";
+import { type CopyTraits, entryOf, type Library, printingName, type Rarity, rarityNamed, traitsOf } from "../../data/library";
 import type { PictureOverview } from "../../data/query/pictures";
 import { useQuantity } from "../../data/quantity";
 import { rowPicture } from "../../data/rowPicture";
@@ -120,7 +120,7 @@ export function GoneLine({ library, overview, was: { kind }, out, onBack }: { li
       to={cardAddress(kind.card_id, printing < 0 ? undefined : printingName(library, printing))}
       tip={words}
       before={<Thumb picture={address} />}
-      detail={<span className="add-line"><Facts code={kind.set_code} rarity={library.rarities.find(({ label }) => label === kind.rarity) ?? { label: kind.rarity, short: kind.rarity, known: false }} traits={traits} /></span>}
+      detail={<span className="add-line"><Facts code={kind.set_code} rarity={library.rarities.find(({ label }) => label === kind.rarity) ?? rarityNamed(kind.rarity)} traits={traits} /></span>}
       actions={<span className="add-line-end"><Stepper label={`Removed of ${words}`} value={out} min={out} max={0} isChange onChange={onBack} /></span>}
     />
   );

@@ -10,7 +10,7 @@ import { messageOf } from "../api/errors";
 import type { Job } from "../data/jobs";
 import { cardAddress, cardPicture } from "../data/addresses";
 import { type CopySummary, copyWords, stacksOfCard, stacksOfPrinting, summarise } from "../data/copies";
-import { type CopyTraits, entryOf, groupOf, idOfPrinting, type Library, traitsOf } from "../data/library";
+import { type CopyTraits, entryOf, groupOf, idOfPrinting, type Library, rarityName, traitsOf } from "../data/library";
 import { useChange } from "../data/change";
 import { takeChange, useCollectionChange } from "../data/collectionChange";
 import { dayNumber, dayOf, type PriceValue, today } from "../data/money";
@@ -44,7 +44,7 @@ import { Pager } from "../ui/Pager";
 import { Price, PriceTotal } from "../ui/Price";
 import { Progress } from "../ui/Progress";
 import { type Range, RangeField } from "../ui/RangeField";
-import { RarityStamp, rarityName } from "../ui/Rarity";
+import { RarityStamp } from "../ui/Rarity";
 import { List, Row, Thumb } from "../ui/Row";
 import { say } from "../ui/say";
 import { Segmented } from "../ui/Segmented";
@@ -61,7 +61,7 @@ type Schemas = components["schemas"];
 
 const LONG_NAME = "Magicians' Souls of the Forgotten Sky Temple Archfiend-Synchro-Fusion-Pendulum-Dragon Summoned by the Unbreakable Spirit";
 const picture = (number: number) => `/media/cards/${1000 + number}`;
-const RARITIES = [["Common", "C"], ["Rare", "R"], ["Super Rare", "SR"], ["Ultra Rare", "UR"], ["Quarter Century Secret Rare", "QCScR"]].map(([label, short]) => ({ label: label!, short: short!, known: true }));
+const RARITIES = [["Common", "C"], ["Rare", "R"], ["Super Rare", "SR"], ["Ultra Rare", "UR"], ["Quarter Century Secret Rare", "QCScR", "Quarter Century"]].map(([label, short, badge]) => ({ label: label!, short: short!, badge: badge ?? short!, tiny: short!, known: true }));
 const eur = (amount: number, state: PriceValue["state"] = "normal", date?: string): PriceValue => ({ amount, currency: "EUR", state, date: date ?? null });
 const PRICES: [string, PriceValue | undefined][] = [
   ["Normal", eur(12.4)], ["Sources differ", eur(12.4, "medium")], ["Uncertain", eur(12.4, "low")], ["Cheapest offer", eur(12.4, "offer_only")], ["Of the card", eur(12.4, "card")],
@@ -371,7 +371,7 @@ function Choices() {
       <Segmented label="Long words" value="a" onChange={() => undefined} options={[{ value: "a", label: "Everything in the collection" }, { value: "b", label: "Only what is for sale" }, { value: "c", label: "Only what is missing" }]} />
       <Chips label="Filters">
         <Chip on={foil} onChange={setFoil}>First edition</Chip>
-        <FilterChip label="Rarity" value={rarity} onOpen={() => setRarity("Quarter Century Secret Rare (QCScR)")} onClear={() => setRarity(undefined)} />
+        <FilterChip label="Rarity" value={rarity} onOpen={() => setRarity("Quarter Century Secret Rare")} onClear={() => setRarity(undefined)} />
       </Chips>
       <RadioList label="Language" value={language} onChange={setLanguage} options={[{ value: "en", label: "English" }, { value: "de", label: "German" }]} />
       <Tabs label="Card" value={tab} onChange={setTab} tabs={[{ value: "one", label: "Your copies", content: "Three copies" }, { value: "two", label: "All printings", content: "Nine printings" }, { value: "three", label: "Rulings and text", content: "The text" }]} />

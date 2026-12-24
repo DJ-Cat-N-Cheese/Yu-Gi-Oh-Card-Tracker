@@ -110,7 +110,7 @@ function whereOf(client: QueryClient, changes: readonly string[]): string {
 
 /** As `sayDone`, for what is not in a collection: `send` takes it back. With an `offer` the message stays until
  * somebody decides. `undone`: what to say afterwards, if `text` is long or no longer true then. */
-export function sayWithUndo(client: QueryClient, text: string, refreshes: readonly QueryArea[], send: (once: Once) => Promise<unknown>, offer?: { label: string; run: () => void }, undone: string | (() => string) = text): void {
+export function sayWithUndo(client: QueryClient, text: string, refreshes: readonly QueryArea[], send: (once: Once) => Promise<unknown>, offer?: { label: string; run: () => void }, undone: string | (() => string) = text): number {
   const once: Once = { "Idempotency-Key": newKey() }; // the same for every try
   let running = false;
   const undo = () => {
@@ -134,6 +134,7 @@ export function sayWithUndo(client: QueryClient, text: string, refreshes: readon
   };
   const message = say(text, { undo, ...(offer && { stays: true, action: offer, also: { label: "Undo", run: undo } }) });
   addUndo(undo);
+  return message;
 }
 
 /**
@@ -214,14 +215,15 @@ function undoOnce(client: QueryClient, changes: readonly string[], text?: string
   return () => void run();
 }
 
-/** Takes back `changes` as a part of something else, so without a word unless it fails. True once the page shows it. `onStale`: this one had been taken back before, so nothing came of it now. */
-export const takeBackNow = (client: QueryClient, changes: readonly string[], onStale?: (id: string) => void): Promise<boolean> => undoing(client, changes, undefined, undefined, true, onStale)();
+/** Takes back `changes` as a part of something else, so without a word unless it fails. True once the page shows it. `onStale`: this one had been taken back before, so nothing came of it now. `onRefused`: the server cannot undo it and nothing was changed; then nothing is said here. */
+export const takeBackNow = (client: QueryClient, changes: readonly string[], onStale?: (id: string) => void, onRefused?: () => void): Promise<boolean> => undoing(client, changes, undefined, undefined, true, onStale, onRefused)();
 
-function undoing(client: QueryClient, changes: readonly string[], text?: string, onStart?: () => void, isPart = false, onStale?: (id: string) => void): () => Promise<boolean> {
+function undoing(client: QueryClient, changes: readonly string[], text?: string, onStart?: () => void, isPart = false, onStale?: (id: string) => void, onRefused?: () => void): () => Promise<boolean> {
   const tries = new Tries<string>();
   const waiting = [...changes];
   let running = false;
   let kept = 0;
+  let isLost = false; // whoever waited for the first answer has gone on
   let back: string | undefined;
   const run = async (): Promise<boolean> => {
     if (running) return false;
@@ -258,6 +260,10 @@ function undoing(client: QueryClient, changes: readonly string[], text?: string,
       back = done.back;
     } catch (error) {
       const code = error instanceof ApiError ? error.code : undefined;
+      if (onRefused && !isLost && (code === "conflict" || code === "not_found")) {
+        onRefused();
+        return false;
+      }
       if (code === "conflict") {
         // The number of a change stands behind "#"; anything else is more than cards, and the server says what is in the way.
         const why = id.includes("#") ? CHANGED_SINCE : (error as ApiError).message;
@@ -267,6 +273,7 @@ function undoing(client: QueryClient, changes: readonly string[], text?: string,
       }
       if (code !== "already_done" && code !== "already_undone") {
         const problem = tries.failed(attempt, error);
+        isLost = true;
         say(problem.saved === "unknown" ? problem.text : problem.text.replace("Not saved", "Not undone"), { bad: true, ...(!problem.look && { action: { label: "Try again", run: undo } }) });
         return false;
       }

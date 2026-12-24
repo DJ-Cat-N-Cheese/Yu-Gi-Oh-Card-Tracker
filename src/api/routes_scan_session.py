@@ -324,6 +324,8 @@ async def send_capture(request: Request) -> m.CaptureAnswer:
         raise ApiError(422, str(error), "invalid_picture", field="frame") from None
     fields = about.model_dump(exclude={"capture_id", "device_id", "trigger", "place", "recording", "browser_ms"}, exclude_none=True)
     fields["auto"] = about.trigger == "auto"  # nobody asked for this picture, so it can be left out when the card is clear
+    if about.trigger == "file":
+        fields["file"] = True  # no other picture of the card follows
     if about.place:
         fields["place"] = about.place.model_dump()  # its null is an answer: no storage
     return m.CaptureAnswer(**await _io_bound(_submit, about, data, fields))

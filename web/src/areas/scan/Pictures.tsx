@@ -13,11 +13,14 @@ import { useNow } from "./useNow";
 
 const picturesOf = (count: number): string => `${count} ${count === 1 ? "picture" : "pictures"}`;
 
+const PROBLEMS: Record<string, string> = { no_card: "no card found", blurry: "blurry", not_named: "card not recognized", reader_preparing: "the exact reader was not ready" };
+
 /** What the session has to say about its pictures and its file. Nothing while all is well. */
 export function Pictures({ session: { pictures, counts, notice, asks_about_older: older } }: { session: ScanSession }) {
   const [open, setOpen] = useState(false);
   const decide = useOlderCards();
   const unread = pictures.filter(({ state }) => state === "unread");
+  const later = pictures.filter(({ state, problem }) => state === "waiting" && problem === "reader_preparing").length;
   return (
     <>
       {unread.length > 0 && (
@@ -25,6 +28,7 @@ export function Pictures({ session: { pictures, counts, notice, asks_about_older
           <b>{picturesOf(unread.length)} could not be read.</b> No card was added for {unread.length === 1 ? "it" : "them"}.
         </Note>
       )}
+      {later > 0 && <Note><b>{picturesOf(later)} will be read again</b> once the exact reader is ready.</Note>}
       {counts.pictures_missing > 0 && (
         <Note kind="warn"><b>The cards are saved, but {picturesOf(counts.pictures_missing)} of them could not be stored.</b>{counts.pictures_due > 0 && " This is tried again by itself."}</Note>
       )}
@@ -55,7 +59,7 @@ export function PictureList({ pictures }: { pictures: ScanSession["pictures"] })
       <List label="Pictures">
         {pictures.map(({ capture_id: id, picture_url: picture, problem, state, received_at: at }, index) => (
           <Row
-            key={id} title={`Picture ${index + 1}`} detail={[ago(at, now), problem].filter(Boolean).join(", ")}
+            key={id} title={`Picture ${index + 1}`} detail={[ago(at, now), problem && (PROBLEMS[problem] ?? "not readable")].filter(Boolean).join(", ")}
             before={<a href={picture} target="_blank" rel="noreferrer" aria-label={`Picture ${index + 1}, large`}><img className="scan-unread" src={picture} alt="" loading="lazy" /></a>}
             actions={
               <span className="scan-row-actions">

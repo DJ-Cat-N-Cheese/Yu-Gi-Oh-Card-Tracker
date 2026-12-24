@@ -1,6 +1,6 @@
 import { useDeferredValue, useMemo, useState } from "react";
 
-import { cardAddress, cardPicture } from "../../data/addresses";
+import { cardAddress } from "../../data/addresses";
 import { type Limits, limitWord } from "../../data/banLists";
 import { useServerHits } from "../../data/catalog";
 import { useChoice } from "../../data/choice";
@@ -19,6 +19,7 @@ import { Price } from "../../ui/Price";
 import { RangeField } from "../../ui/RangeField";
 import { hinted } from "./cardFacts";
 import { type Cards, copies, type Look, type Section } from "./deck";
+import { CatalogPicture } from "../../ui/CatalogPicture";
 
 const FIRST = 40;
 const SORTED_BY: SortKey[] = ["name", "attack", "defense", "level", "newest", "price", "copies", "set_code"];
@@ -118,7 +119,7 @@ export function AddCards({ library, cards, look, limits, locked, counting, searc
           const points = limits.points?.(image);
           const inside = (lift: Record<string, unknown>) => (
             <>
-              <span className="decks-grab" {...hinted(image)} {...lift} tabIndex={-1}><img src={cardPicture(image)} alt="" loading="lazy" draggable={false} /></span>
+              <span className="decks-grab" {...hinted(image)} {...lift} tabIndex={-1}><CatalogPicture image={image} loading="lazy" draggable={false} /></span>
               <span className="decks-found-text" {...hinted(image)}>
                 <Link to={cardAddress(library.cards.id[card]!)}>{name}</Link>
                 <small>
@@ -133,7 +134,7 @@ export function AddCards({ library, cards, look, limits, locked, counting, searc
             </>
           );
           return drag
-            ? <BoardCard key={image} id={`add:${image}`} name={name} picture={<img className="decks-lifted" src={cardPicture(image)} alt="" />}>{inside}</BoardCard>
+            ? <BoardCard key={image} id={`add:${image}`} name={name} picture={<CatalogPicture className="decks-lifted" image={image} />}>{inside}</BoardCard>
             : <li key={image}>{inside({})}</li>;
         })}
       </ul>

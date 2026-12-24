@@ -781,6 +781,8 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> A
     reprints = any(op.op == "edit" and op.printing for op in request.operations)
 
     def mutate(collection: Collection) -> ops.OperationResult:
+        if request.of_change and not changelog_manager.has_change(_safe_filename(filename), request.of_change):
+            raise ops.OperationError("This is another collection now, the one before was renamed or deleted", status=409)
         if reprints and any(op.op in ("set", "remove") or op.op == "edit" and op.changes.quantity is not None for op in request.operations):
             raise ops.OperationError("Correct a printing in a step of its own, not together with copies that go")
         operations = []

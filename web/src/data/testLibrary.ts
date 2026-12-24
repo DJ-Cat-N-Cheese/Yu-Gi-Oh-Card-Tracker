@@ -56,19 +56,19 @@ class Words {
   orNull = (word: string | undefined): number | null => (word === undefined ? null : this.number(word));
 }
 
-const RARITIES: [string, string, string[]?][] = [
-  ["Prismatic Secret Rare", "PScR"],
+const RARITIES: [string, string, string[]?, string?][] = [
+  ["Prismatic Secret Rare", "PScR", [], "Prismatic Secret"],
   ["Secret Rare", "ScR"],
   ["Ultra Rare", "UR"],
   ["Super Rare", "SR"],
-  ["Starfoil Rare", "SFR", ["Starfoil"]],
+  ["Starfoil Rare", "SFR", ["Starfoil"], "Starfoil"],
   ["Rare", "R"],
   ["Common", "C"],
 ];
 
 export const VOCABULARY: Schemas["Vocabulary"] = {
   version: "v",
-  rarities: RARITIES.map(([label, short, aliases = []]) => ({ id: label, label, short, aliases })),
+  rarities: RARITIES.map(([label, short, aliases = [], badge = short]) => ({ id: label, label, short, badge, tiny: short, aliases })),
   conditions: [
     { id: "Near Mint", label: "Near Mint", short: "NM" },
     { id: "Played", label: "Played", short: "PL" },
