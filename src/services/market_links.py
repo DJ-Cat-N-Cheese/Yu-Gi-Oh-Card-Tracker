@@ -11,7 +11,7 @@ Neither source names both sides, so the link is worked out and says how sure it 
   stated: a typed-in page address names number and rarity ("-V2-Ultra-Rare"), a recorded link a product.
 * A link counts as proven (``price order``) when the version is told apart from every other one of the card, by the set
   or by clear prices of the card itself. A card whose own prices or whose place in the list speak against the order of
-  the set gets nothing from the set.
+  the set gets nothing from the set; very clear prices give it an order of its own.
 * An unconfirmed link keeps the products it can still be, the likeliest first if there is one.
 
 A link the owner or an assistant recorded wins over all of this. TCGplayer names number and rarity, so
@@ -24,7 +24,7 @@ import math
 import re
 import unicodedata
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from itertools import combinations, islice
 from types import MappingProxyType
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
@@ -44,6 +44,8 @@ CLEAR_GAP = 2.0  # a price gap in the US that shows an order
 SAME_PRICE = 1.5  # versions this close may be confused without harm
 VOTES, AGREEMENT = 5, 0.95  # cards of a set that show the order of two rarities, and how many of them must agree
 VERSIONED = 610_000  # from this product on versions carry number and rarity in their address; an older set has "-V-1"
+OWN_GAP = 3.0  # between all versions of a card, in the US and at Cardmarket: then its prices alone say which is which
+WORTH = 1.0  # and the dearer one costs at least this much: differences of a few cents turn from month to month
 EVIDENCE = 4.0  # how clearly the prices of a whole set must speak for the order of two rarities (see _strength)
 NEIGHBOURS = 2  # listed products on each side that show whether a version stands where the set has this rarity
 FOREIGN = re.compile(r"\((?:[^)]*\b)?(korean|japanese|ocg|asian|chinese)\b[^)]*\)", re.I)
@@ -56,6 +58,8 @@ TCG_NAMES = {"Collector's Rare": "Prismatic Collector's Rare", "Ultimate Rare": 
              "Duel Terminal Ultra Parallel Rare": "Duel Terminal Technology Ultra Rare"}
 
 Printing = Tuple[int, str, str]  # card id, set code, rarity
+
+SAME_VERSION = {"Short Print": "Common", "Super Short Print": "Common"}  # printed less often, but the same version
 
 SHOP = "https://www.cardmarket.com/en/YuGiOh/Products"  # only given to people as a link, the app never opens it
 
@@ -146,11 +150,15 @@ def name_key(name: str) -> str:
 
 @dataclass(frozen=True)
 class Link:
-    """``products``: the product, or for an unconfirmed link all that are possible. ``guess``: the first is the likeliest."""
+    """``products``: the product, or for an unconfirmed link all that are possible. ``guess``: the first is the likeliest.
+    ``settles``: for each of them, how many other cards of the set get fewer possible products if a person keeps it.
+    ``disputed``: what people stated contradicts each other, or what is known of the set."""
 
     products: Tuple[int, ...]
     method: str
     guess: bool = False
+    settles: Tuple[int, ...] = field(default=(), compare=False)
+    disputed: bool = field(default=False, compare=False)
 
     @property
     def confirmed(self) -> bool:
@@ -257,11 +265,38 @@ class _Card:
     products: List[int]  # in the order Cardmarket entered them
     us: Mapping[str, float]
     regular: bool  # its products stand where the set has these versions, and its rarities are not in doubt
+    doubtful: bool  # see _doubtful
     stated: Mapping[str, int]  # rarity -> place in ``products``
 
 
 def _line(order: Sequence[str], card: _Card) -> List[str]:
     return [r for r in order if r in card.printings]
+
+
+def _fits(line: Sequence[str], card: _Card) -> bool:
+    return all(line[place] == rarity for rarity, place in card.stated.items())
+
+
+def _shown(card: _Card, known: Set[Tuple[str, str]]) -> Set[Tuple[str, str]]:
+    """The pairs of its own rarities, first one first, that the stated versions of a card prove. The first version stands
+    before all others; one in the middle only says something once it is known which ones stand on one side of it. Nothing,
+    if it contradicts what is ``known``."""
+    found: Set[Tuple[str, str]] = set()
+    if len(set(card.stated.values())) < len(card.stated):
+        return found
+    for rarity, place in card.stated.items():
+        others = {r for r in card.printings if r != rarity}
+        before = {r for r in others if (r, rarity) in known or card.stated.get(r, place) < place}
+        after = {r for r in others if (rarity, r) in known or card.stated.get(r, place) > place}
+        room = len(others) - place
+        if before & after or len(before) > place or len(after) > room:
+            return set()
+        if len(before) == place:
+            after = others - before
+        elif len(after) == room:
+            before = others - after
+        found.update({(r, rarity) for r in before}, {(rarity, r) for r in after})
+    return found
 
 
 def _set_order(cards: Sequence[_Card], europe: Prices) -> Tuple[List[str], Votes]:
@@ -273,19 +308,20 @@ def _set_order(cards: Sequence[_Card], europe: Prices) -> Tuple[List[str], Votes
         wrong = 0
         for card in cards:
             line, products, us = _line(order, card), card.products, card.us
-            wrong += sum(line[place] != rarity for rarity, place in card.stated.items())
+            wrong += not _fits(line, card)
             for (i, a), (j, b) in combinations(enumerate(line), 2):
                 here, there = _gap(europe.get(products[i]), europe.get(products[j]), SAME_PRICE), _gap(us.get(a), us.get(b), CLEAR_GAP)
                 if here and there:
                     votes[a, b][here != there] += 1
         return wrong, votes
 
+    stated = Counter(pair for card in cards for pair in _shown(card, set()))
+
     def against(order: Sequence[str], counted: Tuple[int, Votes]) -> int:
-        """What speaks against an order: cards whose prices show another one, and every pair that stands the other way
-        round than usual, so that a single card does not turn it. A statement counts like two cards: enough where prices
-        say nothing, while one wrong click changes no set in which they do."""
-        usual = [names.index(r) for r in order]
-        return 2 * counted[0] + sum(v[1] for v in counted[1].values()) + sum(a > b for a, b in combinations(usual, 2))
+        """What speaks against an order: cards whose prices or stated versions show another one, and every pair that
+        stands the other way round than usual, so that a single card never turns it. Two cards on which it was stated do."""
+        turned = sum(names.index(a) > names.index(b) and stated[a, b] < 2 for a, b in combinations(order, 2))
+        return counted[0] + sum(v[1] for v in counted[1].values()) + turned
 
     order, counted = names, count(names)
     for _ in range(len(names) ** 2):  # move one rarity as long as that explains more
@@ -318,20 +354,52 @@ def _strength(cards: Sequence[_Card], order: Sequence[str], europe: Prices) -> D
     return {pair: sum(values) / (math.sqrt(sum(v * v for v in values)) or 1.0) for pair, values in found.items()}
 
 
-def _decided(cards: Sequence[_Card], order: Sequence[str], votes: Votes, europe: Prices) -> Set[Tuple[str, str]]:
-    """The pairs of rarities whose order is certain for the whole set."""
+def _steady(votes: Votes, pair: Tuple[str, str]) -> bool:
+    agree, against = votes.get(pair, (0, 0))
+    return agree >= AGREEMENT * (agree + against)
+
+
+def _by_prices(cards: Sequence[_Card], order: Sequence[str], votes: Votes, europe: Prices) -> Set[Tuple[str, str]]:
+    """The pairs of rarities whose order the prices prove for the whole set."""
     strength, sure = _strength(cards, order, europe), set()
-    fits: Dict[str, bool] = {}
-    for card in cards:
-        line = _line(order, card)
-        for rarity, place in card.stated.items():
-            fits[rarity] = fits.get(rarity, True) and line[place] == rarity
     for pair in combinations(order, 2):
-        (agree, against), shown = votes.get(pair, (0, 0)), strength.get(pair, 0.0)
-        steady = agree >= AGREEMENT * (agree + against)
-        if (steady or against == 1) and shown >= EVIDENCE or steady and (agree >= VOTES and shown > 0 or any(fits.get(r) for r in pair)):
+        (agree, against), shown, steady = votes.get(pair, (0, 0)), strength.get(pair, 0.0), _steady(votes, pair)
+        if (steady or against == 1) and shown >= EVIDENCE or steady and agree >= VOTES and shown > 0:
             sure.add(pair)
     return sure
+
+
+def _by_statements(cards: Sequence[_Card], order: Sequence[str], votes: Votes, known: Set[Tuple[str, str]]) -> Tuple[Set[Tuple[str, str]], Set[Tuple[str, str]]]:
+    """``known`` and the pairs that stated versions prove for the whole set, and those on which statements contradict each
+    other. One card is enough for the usual order, any other needs a second one, stated or by its prices."""
+    stated, sure = [card for card in cards if card.stated], set(known)
+    while True:
+        shown = Counter(pair for card in stated for pair in _shown(card, sure))
+        more = {(a, b) for a, b in combinations(order, 2) if (a, b) not in sure and shown[a, b] and not shown[b, a] and _steady(votes, (a, b))
+                and (_rank(a) < _rank(b) or shown[a, b] > 1 or votes.get((a, b), (0, 0))[0] > 1)}
+        if not more:
+            return sure, {pair for pair in shown if shown[pair[::-1]]}
+        sure |= more
+
+
+def _card_line(card: _Card, order: Sequence[str], europe: Prices) -> List[str]:
+    """The rarities of a card in the order of its products: that of its set, but what was stated for the card itself or
+    what its very clear prices show comes first."""
+    line = _line(order, card)
+    if _fits(line, card) or len(set(card.stated.values())) < len(card.stated):
+        return _own_line(card, europe) or line
+    rest, at = (r for r in line if r not in card.stated), {place: r for r, place in card.stated.items()}
+    return _own_line(card, europe) or [at.get(place) or next(rest) for place in range(len(line))]
+
+
+def _own_line(card: _Card, europe: Prices) -> Optional[List[str]]:
+    """The only order that the card's own prices allow, if they are so clear."""
+    names, products = sorted(card.printings, key=lambda r: card.us.get(r) or 0), sorted(card.products, key=lambda p: europe.get(p) or 0)
+    us, eu = [card.us.get(r) or 0 for r in names], [europe.get(p) or 0 for p in products]
+    if card.doubtful or any(b < WORTH or not _gap(a, b, OWN_GAP) for prices in (us, eu) for a, b in zip(prices, prices[1:])):
+        return None
+    line = [names[products.index(p)] for p in card.products]
+    return line if _fits(line, card) else None
 
 
 def _regular(products: Sequence[int], listing: Sequence[int], at: Mapping[int, int], owner: Mapping[int, Tuple[str, int]],
@@ -358,7 +426,7 @@ def cardmarket_links(sets: Mapping[Tuple[str, str], Mapping[str, Mapping[str, Li
                      versions: Iterable[Tuple[str, str, int, str]] = (),
                      american: Mapping[str, Set[str]] = MappingProxyType({})) -> Dict[Printing, Link]:
     """``europe``: price by Cardmarket product, ``us``: price by printing, both only used to check an order.
-    ``recorded``: products somebody stated, ``versions``: see :func:`typed_versions`, ``american``: the rarities TCGplayer
+    ``recorded``: products people stated, ``versions``: see :func:`typed_versions`, ``american``: the rarities TCGplayer
     has for a number."""
     listed: Dict[int, Dict[str, List[int]]] = defaultdict(lambda: defaultdict(list))
     for product in products:
@@ -378,7 +446,7 @@ def cardmarket_links(sets: Mapping[Tuple[str, str], Mapping[str, Mapping[str, Li
                 links.update((p, Link((found[0],), EXACT)) for p in printings)
                 continue
             links.update((p, Link(tuple(found), OPEN)) for p in printings)
-            if len(possible) == 1 and len(found) == len(by_rarity) and not any(rarities.is_junk(r) for r in by_rarity):
+            if len(possible) == 1 and len(found) == len(by_rarity) == len(_plain(by_rarity)) and not any(rarities.is_junk(r) for r in by_rarity):
                 groups.append((card, by_rarity, found))
         if groups:
             links.update(_ordered(groups, cards, listed[possible[0]], typed, slug(key[0]).lower(), europe, us, recorded, american))
@@ -394,7 +462,8 @@ def _ordered(groups: Sequence[Tuple[str, Mapping[str, List[Printing]], List[int]
         prices = {r: next((us[p] for p in group if us.get(p)), 0.0) for r, group in by_rarity.items()}
         stated = {r: n - 1 for n, r in typed.get((set_slug, card), ()) if r in by_rarity and 0 < n <= len(found)}
         stated.update({r: found.index(recorded[p]) for r, group in by_rarity.items() for p in group if recorded.get(p) in found})
-        return _Card(by_rarity, found, prices, regular and not _doubtful(by_rarity, american), stated)
+        doubtful = _doubtful(by_rarity, american)
+        return _Card(by_rarity, found, prices, regular and not doubtful, doubtful, stated)
 
     order, _ = _set_order([read(*group, True) for group in groups], europe)
     listing = sorted(p for found in listed.values() for p in found)
@@ -404,34 +473,98 @@ def _ordered(groups: Sequence[Tuple[str, Mapping[str, List[Printing]], List[int]
     rarity_at.update({listed[card][0]: next(iter(by_rarity)) for card, by_rarity in cards.items()
                       if len(by_rarity) == 1 and len(listed.get(card, ())) == 1})
     ready = [read(*group, _regular(group[2], listing, at, owner, rarity_at)) for group in groups]
-    order, votes = _set_order(ready, europe)
-    sure = _decided(ready, order, votes, europe)
+    now = _settled(ready, europe)
+    extra: Dict[Any, List[int]] = {}
+    contrary = Counter(pair for card in ready for pair in _shown(card, now.sure) if now.order.index(pair[0]) > now.order.index(pair[1]))
+    contrary.update({(b, a): against for (a, b), (_, against) in now.votes.items() if against})
+
+    def settles(at_card: int, rarity: str, product: int) -> int:
+        """How many other cards of the set get fewer possible versions if a person keeps this product for this rarity."""
+        card = ready[at_card]
+        place = card.products.index(product)
+        line = _line(now.order, card)
+        # Only worked out for the first one of cards that are alike; for the others it can differ by a card.
+        same = (tuple(line), tuple(sorted(card.stated.items())), rarity, place)
+        if same not in extra:
+            kept = [*ready[:at_card], replace(card, stated={**card.stated, rarity: place}), *ready[at_card + 1:]]
+            if line[place] == rarity:  # the order stays, only more of it may be certain
+                sure = _by_statements(kept, now.order, now.votes, now.by_prices)[0]
+                after = [_open_pairs(c, line, sure, europe) for c, line in zip(ready, now.lines)]
+            elif any(contrary[pair] for pair in _shown(kept[at_card], now.sure)):  # it can be the second card against the order
+                then = _settled(kept, europe)
+                after = then.open
+                after[at_card] = _open_pairs(card, _card_line(card, then.order, europe), then.sure, europe)  # as if it were another card
+            else:
+                after = now.open
+            extra[same] = [i for i, pairs in enumerate(after) if len(pairs) < len(now.open[i])]
+        return len(extra[same]) - (at_card in extra[same])
+
     links: Dict[Printing, Link] = {}
-    for card in ready:
-        line = _line(order, card)
-        pairs = {(i, j): _told_apart(card, line, i, j, europe) for i, j in combinations(range(len(line)), 2)}
-        trusted = card.regular and False not in pairs.values() and all(line[place] == r for r, place in card.stated.items())
-        open_pairs = [(i, j) for (i, j), own in pairs.items() if not (own or (trusted and own is None and (line[i], line[j]) in sure))]
+    for number, (card, line, open_pairs) in enumerate(zip(ready, now.lines, now.open)):
         group_of = list(range(len(line)))  # versions that cannot be told apart, also through a third one
         for i, j in open_pairs:
             old, new = group_of[j], group_of[i]
             group_of = [new if g == old else g for g in group_of]
+        fits = _fits(_line(now.order, card), card)
+        disputed = {r for pair in combinations(line, 2) if pair in now.disputed for r in pair}
+        if not fits and (not _shown(card, now.sure) or any(_told_apart(card, line, i, j, europe) is False for i, j in combinations(range(len(line)), 2))):
+            disputed = set(line)
         for i, rarity in enumerate(line):
             others = [card.products[j] for j in range(len(line)) if group_of[j] == group_of[i] and j != i]
-            guess = bool(others) and trusted and card.products[0] >= VERSIONED  # the usual order was only seen in newer sets
+            guess = bool(others) and _trusted(card, line, now.sure, europe) and card.products[0] >= VERSIONED  # the usual order was only seen in newer sets
             found = (card.products[i], *others) if guess or not others else tuple(sorted((card.products[i], *others)))
-            links.update((p, Link(found, OPEN if others else ORDERED, guess)) for p in card.printings[rarity])
+            link = Link(found, OPEN if others else ORDERED, guess, tuple(settles(number, rarity, p) for p in found) if others else (),
+                        rarity in disputed and (bool(others) or not fits))
+            links.update((p, link) for p in card.printings[rarity])
     return links
+
+
+@dataclass(frozen=True)
+class _Settled:
+    order: List[str]
+    votes: Votes
+    by_prices: Set[Tuple[str, str]]
+    sure: Set[Tuple[str, str]]
+    disputed: Set[Tuple[str, str]]
+    lines: List[List[str]]  # of every card: its rarities in the order of its products
+    open: List[List[Tuple[int, int]]]  # of every card: the places in this line that cannot be told apart
+
+
+def _settled(cards: Sequence[_Card], europe: Prices) -> _Settled:
+    order, votes = _set_order(cards, europe)
+    by_prices = _by_prices(cards, order, votes, europe)
+    sure, disputed = _by_statements(cards, order, votes, by_prices)
+    lines = [_card_line(card, order, europe) for card in cards]
+    return _Settled(order, votes, by_prices, sure, disputed, lines, [_open_pairs(c, line, sure, europe) for c, line in zip(cards, lines)])
+
+
+def _trusted(card: _Card, line: Sequence[str], sure: Set[Tuple[str, str]], europe: Prices) -> bool:
+    """Whether nothing about the card itself speaks against what is known of its set."""
+    return card.regular and _fits(line, card) and all(
+        (line[j], line[i]) not in sure and _told_apart(card, line, i, j, europe) is not False for i, j in combinations(range(len(line)), 2))
+
+
+def _open_pairs(card: _Card, line: Sequence[str], sure: Set[Tuple[str, str]], europe: Prices) -> List[Tuple[int, int]]:
+    trusted, stated = _trusted(card, line, sure, europe), {r for r, place in card.stated.items() if line[place] == r}
+
+    def known(i: int, j: int) -> bool:
+        own = _told_apart(card, line, i, j, europe)
+        return bool(own) or own is None and (line[i] in stated or line[j] in stated or trusted and (line[i], line[j]) in sure)
+
+    return [(i, j) for i, j in combinations(range(len(line)), 2) if not known(i, j)]
+
+
+def _plain(names: Iterable[str]) -> Set[str]:
+    return {SAME_VERSION.get(n, n) for n in names}
 
 
 def _doubtful(by_rarity: Mapping[str, List[Printing]], american: Mapping[str, Set[str]]) -> bool:
     """TCGplayer knows other rarities for the same number: then one of the two lists is wrong, and counting is no proof."""
-    plain = lambda names: {"Common" if n in ("Short Print", "Super Short Print") else n for n in names}  # noqa: E731
     mine: Dict[str, Set[str]] = defaultdict(set)
     for rarity, group in by_rarity.items():
         for _, code, _ in group:
             mine[code.upper()].add(rarity)
-    return any(code in american and plain(american[code]) != plain(names) for code, names in mine.items())
+    return any(code in american and _plain(american[code]) != _plain(names) for code, names in mine.items())
 
 
 def _told_apart(card: _Card, line: Sequence[str], i: int, j: int, europe: Prices) -> Optional[bool]:
