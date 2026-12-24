@@ -1136,7 +1136,9 @@ class ScanSession:
             self._nudges += 1
             return table
         placed = self._start(meta)
-        placed.laid, placed.below = meta.began == "laid", table.id
+        placed.laid = meta.began == "laid"
+        if None in (meta.at, table.since) or meta.at >= table.since:     # otherwise it lay there before that card, and was read later
+            placed.below = table.id
         return placed
 
     def _rename(self, table, meta) -> None:

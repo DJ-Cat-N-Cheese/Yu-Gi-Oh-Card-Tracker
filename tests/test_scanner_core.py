@@ -2959,6 +2959,14 @@ def test_a_card_laid_on_another_one_asks_about_the_one_before_whichever_is_read_
     assert [one.shown.repeats for one in session._known.values()] == [None, None, "laid-1"]
 
 
+def test_what_was_read_first_but_laid_down_later_did_not_lie_below(table):
+    """Then it is no copy that was laid on the same card: it may be the same one, moved."""
+    session, reader, cards = table
+    after = items(lay(session, reader, cards, A, "2", "ab", device="p", at=10., covered=.9))[-1]
+    before = items(lay(session, reader, cards, A, "1", "cd", device="p", at=0., covered=.9, began="laid"))[-1]
+    assert before.repeats == after.id
+
+
 @pytest.mark.parametrize("late", [False, True])
 def test_a_copy_that_was_seen_being_laid_down_counts_also_if_the_one_below_is_read_later(table, late):
     session, reader, cards = table
