@@ -122,7 +122,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(read_only=True)
     async def info_whoami() -> Dict[str, Any]:
-        """Who the API key is (name, scope) and which optional OpenYuGi features this server offers."""
+        """Name and scope of the API key, and which optional features this server offers."""
         me = (await call("GET", "/auth/me")).data
         routes = await api.routes()
         features = {
@@ -146,8 +146,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         method: Annotated[str, Field(description="HTTP method, e.g. POST")],
         path: Annotated[str, Field(description="Route template, e.g. /prices/points or /api/v1/prices/points")],
     ) -> Dict[str, Any]:
-        """The OpenAPI description (parameters, body schema) of one OpenYuGi API route. Use it to build
-        the `body` of tools that take a free-form body (prices, purchases)."""
+        """Parameters and body schema of one API route, for tools that take a free-form body."""
         return await api.describe(method, path)
 
     # ------------------------------------------------------------------ catalog (read)
@@ -161,7 +160,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         race: Optional[str] = None,
         limit: Annotated[int, Field(ge=1, le=200)] = 20,
     ) -> Dict[str, Any]:
-        """Search all cards OpenYuGi knows. Brief matches; catalog_get_card has the printings (set codes, rarities, variant ids)."""
+        """Search all known cards. Brief matches; catalog_get_card has the printings."""
         if not any((name, archetype, type, attribute, race)):
             raise ToolError("Give at least one filter (name, archetype, type, attribute or race)")
         cards = (await call("GET", "/db/cards", params={"name": name, "archetype": archetype, "type": type,
@@ -264,8 +263,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         cardmarket_url: Optional[str] = None,
         language: LANGUAGE = "en",
     ) -> Dict[str, Any]:
-        """Change a printing's set code, rarity, artwork or Cardmarket link (admin key). Refused (409)
-        if it would duplicate another printing of the card."""
+        """Change a printing's set code, rarity, artwork or Cardmarket link (admin key). Refused if the card has that printing already."""
         body = {"set_code": set_code, "set_rarity": set_rarity, "image_id": image_id, "cardmarket_url": cardmarket_url}
         body = {k: v for k, v in body.items() if v is not None}
         if not body:
@@ -295,7 +293,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(needs=("POST", "/db/sets/{prefix}/rarities", CATALOG))
     async def catalog_add_set_rarity(prefix: str, rarity: str, language: LANGUAGE = "en") -> Dict[str, Any]:
-        """Add a rarity to every card of a set (admin key), e.g. Quarter Century Secret Rare. No single undo: only card by card."""
+        """Add a rarity to every card of a set (admin key). No single undo: only card by card."""
         r = await call("POST", f"/db/sets/{seg(prefix)}/rarities", json={"rarity": rarity}, params={"language": language})
         return changed(r, f"Added {rarity} to set {prefix}", count=r.data.get("count"))
 
@@ -308,8 +306,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
     @tool(needs=("POST", "/db/update/check", CATALOG))  # writes the cache and report, not the catalog
     async def catalog_update_check(refresh: bool = False, max_requests: Optional[int] = None,
                                    wait: bool = True) -> Dict[str, Any]:
-        """Card database update, step 1 (admin key; changes nothing): compare with Yugipedia and YGOPRODeck (cached;
-        refresh downloads again) and report counts per category."""
+        """Card database update, step 1 (admin key; changes nothing): counts per category of what differs from Yugipedia and YGOPRODeck (cached; refresh downloads again)."""
         body: Dict[str, Any] = {"refresh": refresh, "wait": wait}
         if max_requests is not None:
             body["max_requests"] = max_requests
@@ -319,8 +316,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
     async def catalog_update_items(category: Optional[str] = None, language: Optional[LANGUAGE] = None,
                                    kind: Literal["items", "conflicts", "unreleased", "local"] = "items",
                                    limit: int = 50, offset: int = 0) -> Dict[str, Any]:
-        """Items of the last catalog_update_check: proposed changes with all values and flags, conflicts, unreleased cards, or
-        local edits Yugipedia disagrees with."""
+        """What the last catalog_update_check found: changes with values and flags, conflicts, unreleased cards, or local edits
+        that differ from Yugipedia."""
         params: Dict[str, Any] = {"kind": kind, "limit": limit, "offset": offset}
         if category:
             params["category"] = category
@@ -388,14 +385,14 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(read_only=True, needs=("GET", "/banlists", CATALOG))
     async def catalog_banlists(name: Annotated[Optional[str], Field(description="Banlist name; omit to list them")] = None) -> Dict[str, Any]:
-        """List banlists, or get one (card id -> status)."""
+        """All banlists, or one (card id -> status)."""
         return (await call("GET", f"/banlists/{seg(name)}" if name else "/banlists")).data
 
     # ------------------------------------------------------------------ collections
 
     @tool(read_only=True)
     async def collection_list() -> Dict[str, Any]:
-        """Collection files (use the file name, e.g. main.json, in the other tools)."""
+        """Collection files; the other tools take the file name."""
         return (await call("GET", "/collections")).data
 
     @tool(read_only=True)
@@ -555,7 +552,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(read_only=True)
     async def storage_list(collection: COLLECTION) -> Dict[str, Any]:
-        """Storage locations (boxes, binders, ...) of a collection with card counts."""
+        """Boxes and binders of a collection with card counts."""
         return (await call("GET", f"/collections/{seg(collection)}/storage")).data
 
     @tool()
@@ -580,7 +577,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         limit: Annotated[int, Field(ge=1, le=500)] = 200,
         offset: Annotated[int, Field(ge=0)] = 0,
     ) -> Dict[str, Any]:
-        """Decks with folder, size, tags and (with a collection) ownership percentage."""
+        """Decks with folder, size, tags and (with a collection) owned percentage."""
         decks = (await call("GET", "/decks", params={"q": query or None, "folder": folder, "collection": collection})).data
         return decks if offset == 0 and len(decks) <= limit else page(decks, "decks", limit, offset)
 
@@ -652,12 +649,12 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(read_only=True)
     async def deck_ownership(name: str, collection: COLLECTION, folder: FOLDER = "main") -> Dict[str, Any]:
-        """Which cards of a deck the collection owns and which are missing."""
+        """Which cards of a deck are owned and which are missing."""
         return (await call("GET", f"/decks/{seg(name)}/ownership", params={"collection": collection, "folder": folder})).data
 
     @tool(read_only=True, needs=("GET", "/decks/{filename}/suggestions", "deck suggestions"))
     async def deck_suggestions(name: str, folder: FOLDER = "main") -> Dict[str, Any]:
-        """Suggestions stored for a deck, and whether the person applied or dismissed them."""
+        """Suggestions for a deck, and whether they were applied or dismissed."""
         return (await call("GET", f"/decks/{seg(name)}/suggestions", params={"folder": folder})).data
 
     @tool(needs=("POST", "/decks/{filename}/suggestions", "deck suggestions"))
@@ -670,8 +667,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         revision: Annotated[Optional[str], Field(description="revision from deck_get, so nothing is suggested for an older deck")] = None,
         folder: FOLDER = "main",
     ) -> Dict[str, Any]:
-        """Suggest changes to a deck. Prefer this to deck_save: the deck stays as it is, and the person sees every
-        suggestion with its reason in the app and applies or dismisses it. Plain text, short reasons."""
+        """Suggest changes to a deck. Prefer this to deck_save: the deck stays as it is; the person
+        applies or dismisses each one in the app. Plain text, short reasons."""
         body = {"asked": asked, "suggestions": suggestions, "revision": revision}
         r = await call("POST", f"/decks/{seg(name)}/suggestions", json={k: v for k, v in body.items() if v is not None},
                        params={"folder": folder})
@@ -691,8 +688,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         limit: Annotated[int, Field(ge=1, le=1000)] = 200,
         offset: Annotated[int, Field(ge=0)] = 0,
     ) -> Dict[str, Any]:
-        """Which cards a collection owns, and how many copies no other deck uses (every saved deck counts as built).
-        To build with owned cards."""
+        """Owned cards and how many copies no other deck uses (every saved deck counts as built)."""
         return (await call("GET", "/deck-copies", params={
             "collection": collection, "q": query or None, "archetype": archetype or None, "type": type or None, "card_id": card_ids or None,
             "deck": for_deck, "folder": folder, "only_free": str(only_free).lower(), "limit": limit, "offset": offset})).data
@@ -725,7 +721,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(read_only=True, needs=("GET", "/deck-proposals", "proposed decks"))
     async def deck_proposals() -> Dict[str, Any]:
-        """New decks that were proposed, and whether the person made a deck of them or dismissed them."""
+        """Proposed new decks, and whether they were accepted or dismissed."""
         return (await call("GET", "/deck-proposals")).data
 
     @tool(needs=("POST", "/deck-proposals", "proposed decks"))
@@ -737,8 +733,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         side: List[int] = [],
         asked: Annotated[str, Field(description="What the person asked for, in their words")] = "",
     ) -> Dict[str, Any]:
-        """Propose a whole new deck. Prefer this to deck_create: it is a draft that the person sees in the app and makes a
-        deck of, or dismisses."""
+        """Propose a whole new deck. Prefer this to deck_create: the person makes a deck of the draft in the app, or dismisses it."""
         r = await call("POST", "/deck-proposals", json={"name": name, "reason": reason, "asked": asked, "main": main, "extra": extra, "side": side})
         return changed(r, f"Proposed the deck {name}. It is a draft until the person takes it", proposals=[
             {k: one[k] for k in ("id", "name", "state")} for one in r.data["proposals"]], undo="the person dismisses it in the app")
@@ -759,7 +754,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         limit: Annotated[int, Field(ge=1, le=500)] = 20,
         offset: Annotated[int, Field(ge=0)] = 0,
     ) -> Dict[str, Any]:
-        """Search the audit history (newest first): who changed what, when, from where."""
+        """The history, newest first: who changed what, when, from where."""
         params = {"entity_type": entity_type, "entity_id": entity_id, "actor": actor, "source": source,
                   "action": action, "since": since, "until": until, "q": q, "correlation_id": correlation_id,
                   "limit": limit, "offset": offset}
@@ -772,7 +767,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(read_only=True)
     async def history_status() -> Dict[str, Any]:
-        """Health of the history log (pending writes, storage used)."""
+        """The history log: pending writes, storage used."""
         return (await call("GET", "/history/status")).data
 
     # ------------------------------------------------------------------ settings and keys (admin)
@@ -874,7 +869,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(read_only=True, needs=("GET", "/purchases", PURCHASES))
     async def purchases_list(params: Annotated[Optional[Dict[str, Any]], Field(description="Filters; see info_describe_route('GET', '/purchases')")] = None) -> Dict[str, Any]:
-        """List recorded purchases (orders with seller, date, items and totals)."""
+        """Recorded orders with seller, date, items and totals."""
         return (await call("GET", "/purchases", params=params or {})).data
 
     # ------------------------------------------------------------------ ledger, sealed products, openings, undo (#671)
@@ -947,8 +942,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         collection: Annotated[Optional[str], Field(description="File the cards go into; default: the one chosen when the order was imported")] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Confirm that ordered copies arrived. The cards of an imported order go into its collection with that, in one step
-        that can be undone; `collection` in the answer says which; without it only the order changed."""
+        """Confirm that ordered copies arrived. The cards of an imported order go into its collection in the same step;
+        `collection` in the answer says which; without it only the order changed."""
         order = (await call("GET", f"/ledger/transactions/{seg(transaction_id)}")).data
         chosen = (line["link"].get("into") for line in order["lines"] if lines is None or lines.get(line["id"]))
         into = collection or next((name for name in chosen if name), None)
@@ -966,8 +961,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         collections: Annotated[Optional[List[str]], Field(description="Collection files to count; default: all")] = None,
         limit: Annotated[int, Field(ge=1, le=500)] = 50,
     ) -> Dict[str, Any]:
-        """Profit and loss: spent, earned, held and the result. Values are estimates; say so, and pass on the `notes` and
-        what is unknown. `overlaps`: two files hold the same stacks, so values may be doubled; tell the user."""
+        """Profit and loss: spent, earned, held and the result. Tell the user that values are estimates, the `notes`,
+        what is unknown, and `overlaps` (two files hold the same stacks: values may be doubled)."""
         return (await call("GET", "/ledger/results", params={"group_by": group_by, "from": since, "to": until, "q": query, "limit": limit,
                                                              "collection": collections})).data
 
@@ -1029,7 +1024,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         status: Literal["running", "finished", "all"] = "running",
         limit: Annotated[int, Field(ge=1, le=200)] = 30, offset: Annotated[int, Field(ge=0)] = 0,
     ) -> Dict[str, Any]:
-        """Opened boxes, decks and packs with progress, cost and result, and the one that scans go into."""
+        """Opened products with progress, cost and result, and the one that scans go into."""
         found = (await call("GET", "/openings", params={"status": status})).data["openings"]
         target = ("GET", "/api/v1/openings/scan-target") in await api.routes()
         into = (await call("GET", "/openings/scan-target")).data["opening_id"] if target else None
@@ -1039,7 +1034,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
     async def opening_get(
         opening_id: str, limit: Annotated[int, Field(ge=1, le=500)] = 60, offset: Annotated[int, Field(ge=0)] = 0,
     ) -> Dict[str, Any]:
-        """One opened product with its cards (`pulls`, in pages), their pack, cost and value, and cards still to be decided."""
+        """One opened product with its cards (`pulls`, in pages), their pack, cost and value, and what is undecided."""
         data = (await call("GET", f"/openings/{seg(opening_id)}")).data
         cards = page(data["pulls"], "pulls", limit, offset)
         return {**data, "pulls": cards.pop("pulls"), "pulls_total": cards.pop("total"), **cards}
@@ -1080,8 +1075,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         changes: Annotated[Dict[str, Any], Field(description="card (the right printing), or value (EUR on opening day), or market_value: true")],
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Correct the printing or value of a recorded card. A copy the scan put into the collection is corrected with it.
-        In `card`, leave out condition, language and first_edition to keep them as the copy is now."""
+        """Correct the printing or value of a recorded card. The copy the scan put into the collection follows.
+        In `card`, condition, language and first_edition left out stay as they are."""
         r = await call("PATCH", f"/openings/cards/{seg(pull_id)}", json=changes, request_id=request_id)
         return changed(r, f"Corrected card {pull_id}")
 
@@ -1092,7 +1087,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         pack: Optional[int] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Correct which opened product or pack cards came from. The collection stays as it is."""
+        """Correct from which opened product or pack cards came. The collection stays."""
         r = await call("POST", "/openings/cards/move", json={"cards": cards, "opening_id": opening_id, "pack": pack}, request_id=request_id)
         return changed(r, f"Moved {len(cards)} cards")
 
@@ -1155,8 +1150,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         rotation: Literal[0, 90, 180, 270] = 0,
         max_candidates: Annotated[int, Field(ge=1, le=20)] = 5,
     ) -> Dict[str, Any]:
-        """Identify the card on a photo. Returns ranked candidates and a scan_id; nothing is added. Confirm the
-        printing with the user when unsure, then call scan_commit."""
+        """Identify the card on a photo. Returns ranked candidates and a scan_id; adds nothing. If unsure,
+        ask the user for the printing, then call scan_commit."""
         try:
             base64.b64decode(image_base64, validate=True)
         except (binascii.Error, ValueError):
@@ -1176,6 +1171,38 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         r = await call("POST", f"/scan/{seg(scan_id)}/commit", json=choice, request_id=request_id)
         collection = r.data.get("collection") if isinstance(r.data, dict) else None
         return changed(r, "Added the scanned card", collection=_collection_summary(collection) if collection else None)
+
+    @tool(destructive=True, foreign=True, needs=("DELETE", "/scan/session", SCAN))
+    async def scan_session(
+        action: Literal["list", "remove", "delete_all", "undo"],
+        items: Annotated[Optional[List[Dict[str, Any]]], Field(description="For remove: [{id, revision}] from list")] = None,
+        undo_id: Optional[str] = None,
+        limit: Annotated[int, Field(ge=1, le=500)] = 100,
+        offset: Annotated[int, Field(ge=0)] = 0,
+    ) -> Dict[str, Any]:
+        """DESTRUCTIVE except list: the scan list of the app, cards with state and open question. delete_all takes open
+        questions and waiting pictures too. Saved cards stay in the collection. Ask the user first."""
+        if action == "list":
+            data = (await call("GET", "/scan/items", params={"filed": True, "limit": limit, "offset": offset})).data
+            shown = ("id", "revision", "state", "question", "open", "name", "set_code", "rarity", "language", "first_edition", "condition", "storage", "quantity", "collection")
+            out = {"total": data["total"], "cards": [{k: row[k] for k in shown if row.get(k) not in (None, [])} for row in data["items"]]}
+            return {**out, "next_offset": offset + limit} if offset + limit < data["total"] else out
+        if action == "undo":
+            if not undo_id:
+                raise ToolError("undo needs the undo_id of the change")
+            r = await call("POST", "/scan/session/undo", json={"id": undo_id})
+            return changed(r, "Took back the change of the scan list", undo="none; the cards are in the list again")
+        if action == "remove":
+            if not items:
+                raise ToolError("remove needs items; delete_all takes every card")
+            r = await call("POST", "/scan/items/batch", json={"action": "remove", "items": [{k: item.get(k) for k in ("id", "revision")} for item in items]})
+            count, left = r.data["changed"], None
+        else:
+            r = await call("DELETE", "/scan/session", params={"everything": True})
+            count, left = r.data["removed"], r.data["in_review"]
+        step = r.data["undo_id"]
+        return changed(r, f"Took {count} cards off the scan list", questions_left=left, undo_id=step,
+                       undo=f"scan_session(action='undo', undo_id='{step}') brings them back" if step else "nothing to undo")
 
     # ------------------------------------------------------------------ images (feature-detected, #621)
 
@@ -1213,7 +1240,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(read_only=True, needs=("GET", "/images/sync", IMAGES))
     async def images_sync_status() -> Dict[str, Any]:
-        """Whether an image sync is running, and the last sync report (admin key)."""
+        """Whether an image sync runs, and its last report (admin key)."""
         data = (await call("GET", "/images/sync")).data or {}
         return {"running": data.get("running"), "status": data.get("status"), "report": _sync_summary(data.get("report"))}
 
