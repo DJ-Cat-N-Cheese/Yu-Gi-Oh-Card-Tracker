@@ -487,3 +487,38 @@ test("a set without known sealed products asks for none, and a failed answer say
   await expect(list.locator(".row").first()).toContainText("€74.50");
   await expect(list).not.toContainText("could not be loaded.");
 });
+
+const spread = (one: number[]) => Math.max(...one) - Math.min(...one);
+const light = ([red, green, blue]: number[]) => red! * .3 + green! * .59 + blue! * .11;
+
+test("a card that is not owned is grey and half as bright, without a filter that makes every frame slow", async ({ page }) => {
+  const { code } = await start(page);
+  await page.goto(`/sets/${code}`);
+  await page.locator(".tile--missing .art:has(img)").first().evaluate((element) => element.setAttribute("data-looked-at", ""));
+  const art = page.locator("[data-looked-at]");
+  await art.scrollIntoViewIfNeeded();
+  await expect.poll(() => art.locator("img").evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+  await page.mouse.move(2, 2);
+  /** The mean colour of the middle of the picture, as the screen shows it. */
+  const colour = async () => {
+    const box = (await art.boundingBox())!;
+    const shot = (await page.screenshot({ clip: { x: box.x + box.width * .3, y: box.y + box.height * .3, width: box.width * .4, height: box.height * .3 }, animations: "disabled" })).toString("base64");
+    return page.evaluate(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d")!;
+      canvas.drawImage(image, 0, 0);
+      const all = canvas.getImageData(0, 0, image.width, image.height).data;
+      return [0, 1, 2].map((part) => all.reduce((sum, value, at) => (at % 4 === part ? sum + value : sum), 0) / (all.length / 4));
+    }, shot);
+  };
+  const grey = await colour();
+  await art.evaluate((element) => element.closest(".tile")!.classList.remove("tile--missing"));
+  const owned = await colour();
+  expect(spread(owned)).toBeGreaterThan(8); // it has a colour to lose
+  expect(spread(grey)).toBeLessThan(3);
+  expect(light(grey) / light(owned)).toBeCloseTo(.5, 1);
+  await art.evaluate((element) => element.closest(".tile")!.classList.add("tile--missing"));
+  expect(await art.evaluate((element) => [element, ...element.querySelectorAll("*")].map((one) => getComputedStyle(one).filter))).not.toContainEqual(expect.stringContaining("("));
+});

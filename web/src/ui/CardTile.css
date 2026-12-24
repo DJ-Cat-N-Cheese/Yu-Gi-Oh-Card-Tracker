@@ -38,7 +38,12 @@ button.tile-open { width: 100%; padding: 0; border: 0; background: none; font: i
 .tile-add { position: absolute; right: -14px; top: -15px; z-index: 1; display: grid; place-items: center; width: 44px; height: 44px; color: var(--ink); }
 .tile-add .icon { box-sizing: content-box; width: 13px; height: 13px; padding: 6px; border-radius: 50%; background: var(--up3); box-shadow: 0 0 0 3px var(--bg); }
 @media (hover: hover) { .tile-add:hover .icon { background: var(--act); color: var(--on); } }
-.tile--missing .art { filter: grayscale(1) brightness(.5); }
+/* Grey and half as bright. `filter: grayscale(1) brightness(.5)` looks the same, but Safari's engine then needs three to four
+   times as long for each frame of a page of cards where no graphics card helps. */
+.tile--missing .art { isolation: isolate; }
+.tile--missing .art::before, .tile--missing .art::after { content: ""; position: absolute; inset: 0; forced-color-adjust: none; print-color-adjust: exact; }
+.tile--missing .art::before { background: rgb(0 0 0 / .5); }
+.tile--missing .art::after { background: #808080; mix-blend-mode: saturation; }
 .tile .name {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 11px;
   color: var(--ink); font-size: var(--t-ui); font-weight: var(--w-strong); line-height: 1.25; overflow-wrap: anywhere;

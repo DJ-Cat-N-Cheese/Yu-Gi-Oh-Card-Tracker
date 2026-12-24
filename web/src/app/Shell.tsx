@@ -14,6 +14,7 @@ import { pressEarly } from "../ui/guest/early";
 import { Logo } from "../ui/Logo";
 import { loadOverlays, useOverlays } from "../ui/overlays/load";
 import { usePageTitle } from "../ui/pageTitle";
+import { styled } from "../ui/styled";
 import { CollectionChooser } from "./CollectionChooser";
 import { whenQuiet } from "./idle";
 import { AREAS, DOCUMENTATION_URL, type Here, isAt, MORE, whereIs } from "./nav";
@@ -22,8 +23,8 @@ import { signInPage } from "./signIn";
 import { useWayBack, type WayBack } from "./wayBack";
 
 /** Only for a new installation, so nobody else loads it. */
-const DefaultPassword = lazy(() => import("./DefaultPassword"));
-const StartNotes = lazy(() => import("./StartNotes"));
+const DefaultPassword = lazy(() => styled(import("./DefaultPassword")));
+const StartNotes = lazy(() => styled(import("./StartNotes")));
 const afterStart = loadLater(() => import("./AfterStart"));
 
 export function Shell() {
