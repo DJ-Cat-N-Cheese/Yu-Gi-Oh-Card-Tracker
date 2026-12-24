@@ -408,6 +408,7 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/prices/value?item=card:1/x", "read"),
     ("GET", "/api/v1/prices/links?item=card:1/x", "read"),
     ("PUT", "/api/v1/prices/links", "write"),
+    ("POST", "/api/v1/prices/links/undo", "write"),
     ("DELETE", "/api/v1/prices/links?item=card:1/x", "write"),
     ("GET", "/api/v1/prices/current", "read"),
     ("GET", "/api/v1/prices/current/{version}", "read"),
