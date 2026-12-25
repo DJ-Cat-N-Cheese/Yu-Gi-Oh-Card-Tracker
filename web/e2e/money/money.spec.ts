@@ -3,7 +3,7 @@ import { expect as plain, type Locator, type Page, type Request, type Route } fr
 import type { components } from "../../src/api/schema";
 import { expectAccessible, expectNoSidewaysScroll, later, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
-import { entriesOf, entryOf, line, list, message, ownName, product, record, row, send } from "./helpers";
+import { chooseKind, entriesOf, entryOf, line, list, message, ownName, product, record, row, send } from "./helpers";
 
 type Schemas = components["schemas"];
 /** All tests share one server. */
@@ -18,11 +18,7 @@ async function chooseCard(window: Locator, page: Page, { name, code, rarity }: C
   await page.getByRole("option", { name, exact: true }).click();
   await window.getByLabel("Printing").selectOption({ label: `${code}, ${rarity}` });
 }
-/** A forced click goes where the radio is at that moment: in WebKit the window may still be opening (as in sealed.spec.ts). */
-const kind = async (window: Locator, name: string) => {
-  await window.page().evaluate(() => Promise.all(document.getAnimations().filter((one) => one.effect?.getComputedTiming().endTime !== Infinity).map((one) => one.finished.catch(() => undefined))));
-  await window.getByRole("radio", { name, exact: true }).check({ force: true });
-};
+const kind = chooseKind;
 
 /**
  * Cards of the demo catalog that only one test buys and sells. The ledger is shared and two tests run at once: with a
