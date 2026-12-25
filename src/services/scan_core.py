@@ -240,7 +240,10 @@ class ScanCore:
 
     def readers(self) -> List[str]:
         """The text readers a person can choose here. Empty: this scanner core chooses by itself only."""
-        engine = self._engine or (_engine_type() if self._make_engine is None and installed() else None)
+        try:
+            engine = self._engine or (_engine_type() if self._make_engine is None and installed() else None)
+        except ImportError:  # the core is there, its packages are not (an installation without the scanner's extras)
+            return []
         return list(engine.readers()) if hasattr(engine, "readers") else []
 
     def _use_reader(self, engine: Any) -> None:
