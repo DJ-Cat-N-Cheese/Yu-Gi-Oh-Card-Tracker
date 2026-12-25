@@ -23,7 +23,7 @@ import shutil
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import IO, Any, AsyncIterator, Awaitable, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
+from typing import IO, Any, AsyncIterator, Awaitable, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 from src.core.audit import audit
 from src.core.file_locks import lock_for

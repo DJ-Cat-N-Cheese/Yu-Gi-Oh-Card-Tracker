@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 from contextvars import ContextVar
-from typing import Any, Callable, Dict, List, Literal, Optional, TypeVar, Union
+from typing import Any, Callable, Dict, List, Literal, Optional, Sequence, TypeVar, Union
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
