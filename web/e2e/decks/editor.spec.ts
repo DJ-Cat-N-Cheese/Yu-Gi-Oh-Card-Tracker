@@ -131,11 +131,13 @@ test("a filter takes several values", async ({ page }) => {
   await page.getByRole("button", { name: "Owned", exact: true }).click();
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   const filters = page.getByRole("dialog", { name: "Filters" });
-  for (const kind of ["Spell", "Trap"]) {
+  const chosen = filters.getByRole("group", { name: /chosen/ }).getByRole("button");
+  for (const [index, kind] of ["Spell", "Trap"].entries()) {
     await filters.getByRole("combobox").first().click();
-    await page.getByRole("option", { name: kind }).first().click();
+    await page.getByRole("option", { name: kind, exact: true }).first().click();
+    await expect(chosen).toHaveCount(index + 1); // the list is drawn again after each choice: the next one waits for it
   }
-  await expect(filters.getByRole("group", { name: /chosen/ }).getByRole("button")).toHaveCount(2);
+  await expect(chosen).toHaveCount(2);
   const both = Number((await filters.getByRole("button", { name: /^Show / }).innerText()).replace(/\D/g, ""));
   await expectAccessible(page, "[role=dialog]");
   await shot(page, "editor-filters");

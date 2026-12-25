@@ -502,7 +502,8 @@ test("the card text starts in the language of the settings", async ({ page }) =>
     const manifest = (await answer.json()) as { catalog: object };
     await route.fulfill({ response: answer, json: { ...manifest, catalog: { ...manifest.catalog, languages: ["en", "de"] } } });
   });
-  await page.route(/\/app\/catalog\/[^/]+\/texts/, (route) => route.fulfill({ json: { text: Array.from({ length: 100 }, () => route.request().url().includes("de") ? "Ein Text" : "A text"), name: [] } }));
+  // By the language asked for: the address also holds the catalog's version, a hash that can contain "de" itself.
+  await page.route(/\/app\/catalog\/[^/]+\/texts/, (route) => route.fulfill({ json: { text: Array.from({ length: 100 }, () => new URL(route.request().url()).searchParams.get("language") === "de" ? "Ein Text" : "A text"), name: [] } }));
   await page.goto(`/cards/${CARD}?tab=text`);
   await expect(page.getByRole("tabpanel", { name: "Card text" })).toContainText("Ein Text");
   await page.getByRole("radio", { name: "English" }).check();
