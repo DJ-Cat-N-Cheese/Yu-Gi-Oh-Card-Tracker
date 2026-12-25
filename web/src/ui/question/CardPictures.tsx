@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
 
-import { cardPicture } from "../../data/addresses";
 import type { Item } from "../../data/scan";
 import { Icon } from "../Icon";
 import { PictureButton, useShowPicture } from "../PictureWindow";
 import { otherAlt, otherName, picturesOf, type Scanned } from "./pictures";
 import { ScannedPicture } from "./ScannedPicture";
+import { CatalogPicture } from "../CatalogPicture";
 
 interface CardPicturesProps {
   item: Scanned & Pick<Item, "name">;
@@ -32,7 +32,7 @@ export function CardPictures({ item, before, image, children }: CardPicturesProp
       {/* Whether it is the same card again is decided between these two, so they stand side by side. */}
       {before && <figure><ScannedPicture address={earlier} name={other} alt={otherAlt(item, before)} onOpen={show(other)} icon="cards" /><figcaption>{other}</figcaption></figure>}
       <figure>
-        {image === null ? <span className="review-none"><Icon name="cards" /></span> : <PictureButton name="Catalog picture" onOpen={show("Catalog")}><img src={cardPicture(image)} alt="The card in the catalog" /></PictureButton>}
+        {image === null ? <span className="review-none"><Icon name="cards" /></span> : <PictureButton name="Catalog picture" onOpen={show("Catalog")}><CatalogPicture image={image} alt="The card in the catalog" /></PictureButton>}
         <figcaption>Catalog</figcaption>
       </figure>
       {children}

@@ -595,6 +595,20 @@ def test_totals_and_stated_links_recorded_since_survive_a_restore(instance, tmp_
     assert (instance / "sources" / "tcgplayer_products.json.gz").read_text() == "list"
 
 
+@pytest.mark.parametrize("mode", ["replace", "merge"])
+@pytest.mark.parametrize("marked", ["here", "bundle"])
+def test_a_product_that_came_with_a_correction_stays_marked_after_a_restore(instance, tmp_path, mode, marked):
+    links = instance / "prices" / "recorded_links.json"
+    plain = {"cardmarket": 1, "source": "manual", "recorded_at": "2026-12-10T10:00:00Z"}
+    moved = {**plain, "moved": True}
+    _put(links, {"schema_version": 1, "links": {"a": plain if marked == "here" else moved}})
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance))
+    _put(links, {"schema_version": 1, "links": {"a": moved if marked == "here" else plain}})
+    bs.restore_bundle(str(bundle), str(instance), mode=mode)
+    assert json.loads(links.read_text())["links"] == {"a": moved}
+
+
 @pytest.mark.parametrize("damaged", ["here", "bundle"])
 def test_a_damaged_total_file_never_replaces_a_good_one(instance, tmp_path, damaged):
     totals = instance / "prices" / "collection_totals.json"
@@ -631,7 +645,7 @@ def test_a_joined_file_of_the_wrong_shape_is_treated_like_a_cut_off_one(instance
 def test_bundles_leave_out_what_can_be_built_again(instance, tmp_path):
     """C1-13. The recorded days travel, and months of the series whose daily files are gone."""
     prices = instance / "prices"
-    for name in ("raw/cardmarket/2026-12-20.json.gz", "rates.json", "links.json.gz", "current.json.gz", "values_state.json",
+    for name in ("raw/cardmarket/2026-12-20.json.gz", "rates.json", "links.json.gz", "product_links.json.gz", "current.json.gz", "values_state.json",
                  "series/cardmarket/2026-12/00.gz", "series/cardmarket/2026-12/days.json",
                  "series/cardmarket/2026-01/00.gz", "series/cardmarket/2026-01/thinned.json"):
         _write(str(prices / name), "{}")

@@ -271,6 +271,24 @@ test("without a live camera, pictures work as files", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Review 1 card" })).toBeVisible();
 });
 
+test("a chosen picture in which nothing is seen is kept and says so, also while the exact reader is being prepared", async ({ page }) => {
+  await emptySession(page, "Nothing seen");
+  await fakeCamera(page, { none: true });
+  await page.goto("/scan");
+  await page.getByLabel("Pictures of cards").first().setInputFiles([await pictureFile(page, 74, "blurry")]);
+  await expect(page.getByText("1 picture could not be read.")).toBeVisible();
+  await page.getByRole("button", { name: "Look" }).click();
+  await expect(page.getByRole("dialog", { name: "Pictures that could not be read" }).getByRole("listitem")).toContainText("blurry");
+  // The server keeps it for the exact reader; see tests/test_scan_session.py.
+  await page.route("**/api/v1/scan/session?*", async (route) => {
+    const session = (await (await route.fetch()).json()) as { pictures: object[] };
+    await route.fulfill({ json: { ...session, pictures: session.pictures.map((one) => ({ ...one, state: "waiting", problem: "reader_preparing" })) } });
+  });
+  await page.goto("/scan");
+  await expect(page.getByText("1 picture will be read again")).toBeVisible();
+  await expectNoSidewaysScroll(page);
+});
+
 test("another browser shows a scanned card without a reload", async ({ page, browser }) => {
   await emptySession(page, "Two browsers");
   const other = await (await browser.newContext()).newPage();
@@ -650,6 +668,62 @@ test("page and slot of the next card stand on the page, and those of each card i
   await lay(page, 60);
   await expect(recent(page).first()).toContainText("page 1, slot 9");
   await expect(page.locator(".scan-new")).toContainText("page 2, slot 1");
+});
+
+test("a slot typed while earlier settings are still being saved stays, and the next card goes there", async ({ page }) => {
+  await emptySession(page, "Slow slots", ["Blue"]);
+  let answered = 0;
+  await page.route("**/api/v1/scan/session?*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    const response = await route.fetch();
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await route.fulfill({ response });
+    answered++;
+  });
+  await page.goto("/scan");
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New cards" });
+  const slot = dialog.getByLabel("Slot", { exact: true });
+  await dialog.getByLabel("Storage").selectOption("Blue");
+  await dialog.getByLabel("Condition").selectOption("Played");
+  await dialog.getByLabel("Language", { exact: true }).selectOption("DE");
+  await dialog.getByRole("switch", { name: /Fill the next free slot/ }).click();
+  await slot.fill("9");
+  await expect.poll(() => answered).toBe(4);
+  await expect(slot).toBeFocused();
+  await expect(slot).toHaveValue("9");
+  await slot.press("Tab");
+  await dialog.getByLabel("Page", { exact: true }).fill("3");
+  await expect.poll(() => answered).toBe(5);
+  await expect(dialog.getByLabel("Page", { exact: true })).toHaveValue("3");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(page.locator(".scan-new")).toContainText("Blue page 3, slot 9");
+  await startScanningAgain(page);
+  await expect(line(page)).toHaveText("Ready, place a card");
+  await lay(page, 60);
+  await expect(recent(page).first()).toContainText("page 3, slot 9");
+  expect(await items(page)).toMatchObject([{ storage: "Blue", condition: "Played" }]);
+});
+
+test("a typed slot that a card has moves on to the next free one, and the next card goes where the page says", async ({ page }) => {
+  await emptySession(page, "Taken slots", ["Blue"]);
+  await change(page, "PATCH", "/scan/session", { defaults: { storage: "Blue" }, auto_slot: { enabled: true, page: 1, slot: 2 } });
+  await startScanning(page);
+  await lay(page, 60);
+  await expect(recent(page).first()).toContainText("page 1, slot 2");
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New cards" });
+  const slot = dialog.getByLabel("Slot", { exact: true });
+  await expect(slot).toHaveValue("3");
+  await slot.fill("2");
+  await slot.press("Tab");
+  await expect(messages(page)).toContainText("Page 1, slot 2 is taken. Next free: page 1, slot 3");
+  await expect(slot).toHaveValue("3");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(page.locator(".scan-new")).toContainText("Blue page 1, slot 3");
+  await lay(page, 61);
+  await expect(recent(page)).toHaveCount(2);
+  await expect(recent(page).first()).toContainText("page 1, slot 3");
 });
 
 test("a reload keeps the page's own camera", async ({ page }) => {

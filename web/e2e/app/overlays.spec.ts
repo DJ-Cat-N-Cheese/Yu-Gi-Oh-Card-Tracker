@@ -309,3 +309,38 @@ test.describe("before the part has arrived", () => {
     await expect(page.locator(".waiting")).toHaveCount(0);
   });
 });
+
+/** Safari uses no style sheet that has come while another one is still on its way: the window stood below the page without any style, and then flew in from the corner. */
+for (const end of ["comes", "is lost"]) test(`a window never shows without its styles while other styles are on their way, and one ${end}`, async ({ page }) => {
+  const waiting: (() => void)[] = [];
+  const isAsked = page.waitForRequest(/\/assets\/QuickSearchList-.*\.css/);
+  await page.route(/\/assets\/QuickSearchList-.*\.css/, async (route) => {
+    await new Promise<void>((go) => waiting.push(go));
+    await (end === "comes" ? route.continue() : route.abort());
+  });
+  await page.route(/\/assets\/overlays-.*\.css/, async (route) => {
+    await isAsked;
+    await route.continue();
+  });
+  await page.addInitScript(() => {
+    const seen = new Set<string>();
+    Object.assign(window, { seenPlaces: seen });
+    const look = () => {
+      requestAnimationFrame(look);
+      const window = document.querySelector("[role=dialog]");
+      if (window) seen.add(`${getComputedStyle(window).position}, ${Math.round(window.getBoundingClientRect().x)} from the left`);
+    };
+    requestAnimationFrame(look);
+  });
+  const hasCome = page.waitForResponse(/\/assets\/overlays-.*\.css/);
+  await open(page);
+  await press(page, "Move cards");
+  await hasCome;
+  await expect(page.getByRole("dialog", { name: "Move 3 cards" })).toBeVisible(); // and it does not wait for the other one
+  await page.waitForTimeout(500);
+  expect(waiting).toHaveLength(1);
+  for (const go of waiting) go();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => [...(window as unknown as { seenPlaces: Set<string> }).seenPlaces])).toEqual([expect.stringMatching(isPhone(page) ? /^relative, 0 / : /^fixed, /)]);
+  await expect.poll(() => page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0); // the copy is gone
+});

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import { NOT_HERE, recordingType } from "../../data/recorder";
 import { labQuery, type ScanSession } from "../../data/scan";
@@ -74,24 +74,35 @@ export function NextSlot({ slot, onChange }: { slot: Settings["auto_slot"]; onCh
       />
       {slot.enabled && (
         <div className="scan-slots">
-          <Count key={`page ${slot.page}`} label="Page" value={slot.page} most={10_000} onChange={(page) => onChange({ auto_slot: { page } })} />
-          <Count key={`slot ${slot.slot}`} label="Slot" value={slot.slot} most={slot.slots_per_page} onChange={(next) => onChange({ auto_slot: { slot: next } })} />
-          <Count key={`size ${slot.slots_per_page}`} label="Slots a page" value={slot.slots_per_page} most={100} onChange={(size) => onChange({ auto_slot: { slots_per_page: size, ...(slot.slot > size && { slot: 1 }) } })} />
+          <Count label="Page" value={slot.page} most={10_000} onChange={(page) => onChange({ auto_slot: { page, slot: slot.slot } })} />
+          <Count label="Slot" value={slot.slot} most={slot.slots_per_page} onChange={(next) => onChange({ auto_slot: { page: slot.page, slot: next } })} />
+          <Count label="Slots a page" value={slot.slots_per_page} most={100} onChange={(size) => onChange({ auto_slot: { slots_per_page: size, ...(slot.slot > size && { slot: 1 }) } })} />
         </div>
       )}
     </>
   );
 }
 
+/** Shows `value`, also when it changes, but never replaces what somebody is typing. */
 function Count({ label, value, most, onChange }: { label: string; value: number; most: number; onChange: (value: number) => void }) {
   const field = useField(`${value}`, (text) => (/^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= most ? undefined : `Enter 1 to ${most}`));
-  const { onBlur, ...props } = field.props;
+  const [shown, setShown] = useState(value);
+  const [isTyping, setTyping] = useState(false);
+  if (shown !== value && !isTyping) {
+    setShown(value);
+    field.set(`${value}`);
+  }
   return (
     <TextField
-      label={label} inputMode="numeric" autoComplete="off" {...props}
+      label={label} inputMode="numeric" autoComplete="off" {...field.props}
+      onChange={(event) => {
+        setTyping(true);
+        field.props.onChange(event);
+      }}
       onBlur={() => {
-        onBlur();
-        if (field.problem === undefined && Number(field.value) !== value) onChange(Number(field.value));
+        field.props.onBlur();
+        setTyping(false);
+        if (isTyping && field.problem === undefined && Number(field.value) !== value) onChange(Number(field.value));
       }}
     />
   );

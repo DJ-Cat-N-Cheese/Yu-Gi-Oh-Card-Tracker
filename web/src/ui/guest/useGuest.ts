@@ -4,6 +4,7 @@ import { useLocation } from "react-router";
 import { today } from "../../data/money";
 import { usePreferences } from "../../data/preferences";
 import { isSomethingOpen } from "../back";
+import { styled } from "../styled";
 import { called, decide, keepDiary, readDiary, shortKey } from "./calendar";
 import { earlyPress, WAIT_MS } from "./early";
 
@@ -11,7 +12,7 @@ import { earlyPress, WAIT_MS } from "./early";
    readers, out of the tab order, never over text. `guest: false` in the preferences keeps it away. */
 
 const load = () => import("./cardmadillo.js").then(async (guest) => {
-  await import("./cardmadillo.css");
+  await styled(import("./cardmadillo.css"));
   return guest;
 });
 const AFTER_MS = 10_000;

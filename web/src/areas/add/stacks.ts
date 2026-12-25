@@ -1,4 +1,5 @@
-import { type CopyTraits, entryOf, groupOf, isLimited, type Library, traitsOf } from "../../data/library";
+import { keyOf } from "../../data/collectionChange";
+import { type CopyTraits, groupOf, isLimited, type Library, traitsOf } from "../../data/library";
 import type { Filter } from "../../data/query/filter";
 import type { components } from "../../api/schema";
 import { type AddOperation, type NewCopies, stacksInAllLanguages } from "./copies";
@@ -41,14 +42,34 @@ export const kindOf = ({ card_id, set_code, rarity, image_id, language, conditio
 export const kindOfAnswer = ({ card_id, set_code, rarity, image_id, language, condition, first_edition, storage_location, storage_position }: Schemas["CollectionStack"]): Kind =>
   ({ card_id, set_code, rarity, image_id: image_id ?? null, language, condition: condition as Entry["condition"], first_edition, storage_location: storage_location ?? null, storage_position: storage_position ?? null });
 
-export function kindOfStack(library: Library, stack: number): Kind {
-  const { printings, rarities, collection } = library;
-  const { card_id, language, condition, first_edition, storage_location, storage_position } = entryOf(library, stack);
-  const printing = library.stacks.printing[stack]!;
+type Collection = Schemas["CompactCollection"];
+function kindOfRow({ entries, rarities, conditions, languages, storages }: Collection, row: number): Kind {
+  const storage = entries.storage[row] ?? null;
   return {
-    card_id, set_code: library.stacks.code[stack]!, rarity: collection!.rarities[collection!.entries.rarity[stack]!] ?? rarities[printings.rarity[printing]!]!.label,
-    image_id: collection!.entries.image_id[stack] ?? null, language: language!, condition: condition!, first_edition: first_edition!, storage_location: storage_location ?? null, storage_position: storage_position ?? null,
+    card_id: entries.card_id[row]!, set_code: entries.set_code[row]!, rarity: rarities[entries.rarity[row]!]!, image_id: entries.image_id[row] ?? null, language: languages[entries.language[row]!]!,
+    condition: conditions[entries.condition[row]!] as Kind["condition"], first_edition: entries.first_edition[row]!, storage_location: storage === null ? null : storages[storage]!.name, storage_position: entries.position[row] ?? null,
   };
+}
+export const kindOfStack = ({ collection }: Library, stack: number): Kind => kindOfRow(collection!, stack);
+
+/** All loaded copies of this kind. */
+export const copiesOfKind = (collection: Collection, kind: Kind): number =>
+  collection.entries.quantity.reduce((sum, copies, row) => (collection.entries.card_id[row] === kind.card_id && isSame(kindOfRow(collection, row), kind) ? sum + copies : sum), 0);
+
+/**
+ * How many copies more or fewer are loaded than the page shows. An answer is loaded a moment before it is drawn, and its change is no
+ * longer on its way then: without this a press in between would see one copy too few or too many.
+ */
+export function notDrawn(drawn: Collection | undefined, loaded: Collection | undefined): Coming[] {
+  if (!drawn || !loaded || drawn === loaded) return [];
+  const all = new Map<string, Coming>();
+  for (const [collection, sign] of [[loaded, 1], [drawn, -1]] as const) {
+    collection.entries.quantity.forEach((copies, row) => {
+      const key = keyOf(collection, row);
+      all.set(key, { kind: all.get(key)?.kind ?? kindOfRow(collection, row), copies: (all.get(key)?.copies ?? 0) + sign * copies });
+    });
+  }
+  return [...all.values()].filter(({ copies }) => copies !== 0);
 }
 
 export function traitsOfKind({ vocabulary }: Library, { language, condition, first_edition: firstEdition, storage_location: storage, storage_position: position, set_code }: Kind): CopyTraits {

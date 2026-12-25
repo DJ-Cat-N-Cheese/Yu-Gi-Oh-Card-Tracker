@@ -2,6 +2,7 @@
 
 import json
 import os
+import random
 import sys
 from collections import deque
 from types import ModuleType, SimpleNamespace
@@ -1127,3 +1128,263 @@ def test_the_scan_lab_hears_of_every_picture_and_can_change_the_pace(tmp_path, m
     assert (used["used"], used["reason"], used["card"], used["measured"]["sharpness"]) == (True, None, seen("a").name, 88)
     assert [limit["name"] for limit in lab_scanner.limits()] == ["SLOW"]
     assert lab_scanner.change("SLOW", 4) and pace == [{"SLOW": 4.0}]
+
+
+# ---------------------------------------------------------------- pictures of which no second one follows
+NO_CARD = [frame(None, accepted=False, reason="no_card", more=True)]
+
+
+def no_name(meta):
+    """Text was read, but no name. The core shows such a card only when a second picture agrees."""
+    return [frame(meta.item or "somewhere", more=True)]
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+    return now
+
+
+def reader(scanner, accurate, simple=True):
+    scanner.session.core._start()
+    scanner.engine.prepare = lambda: scanner.engine.told.append(("prepare",))
+    scanner.engine.details = lambda: {"status": "ready", "message": None, "reader": "test", "simple": simple, "accurate": accurate}
+
+
+@pytest.mark.parametrize("nothing", [NO_CARD, no_name])
+def test_a_chosen_picture_waits_for_the_accurate_reader(clock, scanner, nothing):
+    reader(scanner, "preparing")
+    scanner.scan(nothing, file=True, placement="file.1")
+    (waiting,) = scanner.session.state.captures.values()
+    assert (waiting.state, waiting.problem) == ("waiting", "reader_preparing")
+    assert not scanner.session.step()  # not at once
+    clock[0] += module.BETTER_AGAIN
+    scanner.work()
+    assert (len(scanner.engine.metas), scanner.engine.told[-1], scanner.session.counts()["waiting_pictures"]) == (1, ("prepare",), 1)
+    scanner.scan(shows(seen("b", card_id=2)), placement="1")  # others are read meanwhile
+    reader(scanner, "ready", simple=False)
+    scanner.engine.answers = [shows(seen())]
+    clock[0] += module.BETTER_AGAIN
+    scanner.work()
+    assert [item.id for item in scanner.items("ready")] == ["b", "a"] and not scanner.session.state.captures
+
+
+def test_it_waits_also_over_a_restart_but_not_for_ever(clock, scanner):
+    reader(scanner, "preparing")
+    scanner.scan(no_name, file=True, placement="file.1")
+    scanner.start()
+    reader(scanner, "preparing")
+    scanner.engine.answers = [no_name, no_name]
+    scanner.work()
+    assert scanner.session.counts()["waiting_pictures"] == 1
+    clock[0] += module.BETTER_SECONDS
+    scanner.work()
+    (unread,) = scanner.session.state.captures.values()
+    assert (unread.state, unread.problem) == ("unread", "not_named")
+
+
+def test_only_some_wait_and_they_do_not_stop_the_camera(clock, scanner, monkeypatch):
+    monkeypatch.setattr(module, "MAX_KEPT", 3)
+    monkeypatch.setattr(module, "MAX_WAITING", 3)
+    reader(scanner, "preparing")
+    for number in range(4):
+        scanner.scan(no_name, file=True, placement=f"file.{number}")
+    assert [(one.state, one.problem) for one in scanner.session.state.captures.values()] == [("waiting", "reader_preparing")] * 3 + [("unread", "not_named")]
+    scanner.scan(shows(seen("b", card_id=2)), placement="1")  # the queue is free
+    clock[0] += module.BETTER_AGAIN
+    scanner.work()
+    assert scanner.engine.told.count(("prepare",)) == 1  # not once for each picture
+    kept = [one.id for one in scanner.session.state.captures.values() if one.state == "waiting"]
+    scanner.session.discard_capture(kept[0])
+    clock[0] += module.BETTER_AGAIN
+    scanner.work()
+    assert list(scanner.session._for_better) == kept[1:]
+
+
+def test_the_card_of_a_kept_picture_does_not_turn_up_in_the_next_list(clock, scanner):
+    reader(scanner, "preparing")
+    scanner.scan(no_name, file=True, placement="file.1")
+    scanner.session.clear()
+    reader(scanner, "ready", simple=False)
+    clock[0] += module.BETTER_AGAIN
+    scanner.work()
+    (unread,) = scanner.session.state.captures.values()
+    assert (unread.state, unread.problem, scanner.items()) == ("unread", "reader_preparing", [])
+    scanner.session.try_again(unread.id)
+    scanner.engine.answers = [shows(seen())]
+    scanner.work()
+    assert one(scanner).state == "ready" and not scanner.session.state.captures
+
+
+@pytest.mark.parametrize("accurate, nothing, problem", [("ready", NO_CARD, "no_card"), ("space", no_name, "not_named"), (None, no_name, "not_named")])
+@pytest.mark.parametrize("meta", [{"file": True, "placement": "file.1"}, {"card": True}])
+def test_a_picture_that_stands_alone_never_ends_in_silence(scanner, accurate, nothing, problem, meta):
+    reader(scanner, accurate, simple=accurate == "space")
+    scanner.scan(nothing, **meta)
+    (unread,) = scanner.session.state.captures.values()
+    assert (unread.state, unread.problem) == ("unread", problem)
+    scanner.session.try_again(unread.id)
+    scanner.engine.answers = [shows(seen())]
+    scanner.work()
+    assert one(scanner).state == "ready" and not scanner.session.state.captures
+
+
+def test_a_second_reader_can_name_the_card_of_a_kept_picture(clock, scanner):
+    reader(scanner, "preparing")
+    scanner.scan(no_name, file=True, placement="file.1")
+    (kept,) = scanner.session.state.captures.values()
+    scanner.session.core.on_item(scan_core._card(seen(kept.meta["item"])))
+    scanner.work()
+    assert (one(scanner).state, scanner.session.has_frame(one(scanner)), scanner.session.state.captures) == ("ready", True, {})
+
+
+@pytest.mark.parametrize("nothing", [NO_CARD, no_name])
+def test_the_camera_keeps_the_line_of_a_card_while_the_accurate_reader_is_prepared(scanner, nothing):
+    reader(scanner, "preparing")
+    scanner.scan(nothing, placement="1", card=True)
+    scanner.session.settle()
+    assert (one(scanner).state, one(scanner).question, scanner.session.state.captures) == ("needs_review", "card", {})
+    scanner.scan(nothing, placement="2")  # the page saw no card in this one: nothing got lost
+    assert len(scanner.items()) == 1 and not scanner.session.state.captures
+
+
+def _slots(scanner):
+    return [(item.storage, item.position) for item in scanner.items()]
+
+
+def _shown(slot, page=1, storage=None):
+    return {"condition": "Near Mint", "storage": storage, "slot": slot and {"page": page, "slot": slot}}
+
+
+@pytest.mark.parametrize("card", [True, False])
+def test_a_slot_chosen_after_a_card_was_laid_down_is_for_the_next_card(scanner, card):
+    """Its picture was still on the way (SS1-02). Two laid down quickly saw the same slot and still get two."""
+    session = scanner.session
+    session.update_settings({"auto_slot": {"enabled": True, "slot": 2}})
+    scanner.send(placement="1", card=card, began="laid", place=_shown(2))
+    session.update_settings({"auto_slot": {"slot": 6}})
+    scanner.send(placement="2", card=card, began="laid", place=_shown(2))
+    scanner.send(placement="3", card=card, began="laid", place=_shown(6))
+    scanner.start()  # also after a restart
+    scanner.engine.answers += [shows(seen(name)) for name in "abcd"]
+    scanner.send(placement="4", card=card, began="laid", place=_shown(6))
+    scanner.work()
+    assert [position for _, position in _slots(scanner)] == ["P1-S2", "P1-S3", "P1-S6", "P1-S7"]
+    assert scanner.session.state.settings.auto_slot.slot == 8
+
+
+def _next(session):
+    slot = session.state.settings.auto_slot
+    return slot.page, slot.slot
+
+
+def test_a_typed_slot_that_a_card_has_moves_on_at_once(scanner):
+    """So the page shows the slot that the next card gets. Undo gives the slot of its card back."""
+    session = scanner.session
+    session.update_settings({"auto_slot": {"enabled": True, "slot": 2}})
+    for name in "abc":
+        scanner.scan(shows(seen(name)), placement=name, began="laid", place=_shown(_next(session)[1]))
+    session.update_settings({"auto_slot": {"page": 1, "slot": 1}})
+    assert _next(session) == (1, 1)
+    session.update_settings({"auto_slot": {"page": 1, "slot": 3}})
+    assert _next(session) == (1, 5)
+    scanner.scan(shows(seen("d")), placement="d", began="laid", place=_shown(3))  # the page did not know it yet
+    assert session.item("d").position == "P1-S5" and _next(session) == (1, 6)
+    session.undo()
+    assert _next(session) == (1, 5)
+    session.edit(["c"], {"position": "P1-S5"})
+    assert _next(session) == (1, 6)
+
+
+def test_a_late_card_and_a_storage_chosen_there_and_back_give_no_slot_twice(scanner):
+    session = scanner.session
+    session.update_settings({"defaults": {"storage": "Box"}, "auto_slot": {"enabled": True, "slot": 4}})
+    scanner.send(placement="1", card=True, began="laid", place=_shown(4, storage="Box"))
+    scanner.send(placement="2", card=True, began="laid", place=_shown(4, storage="Box"))
+    session.update_settings({"defaults": {"storage": "Other"}})
+    scanner.engine.answers += [shows(seen("a")), shows(seen("b"))]
+    scanner.work()
+    assert _next(session) == (1, 4)  # there it is free
+    session.update_settings({"defaults": {"storage": "Box"}})
+    assert _next(session) == (1, 6)
+    scanner.scan(shows(seen("c")), placement="3", began="laid", place=_shown(6, storage="Box"))
+    assert [position for _, position in _slots(scanner)] == ["P1-S4", "P1-S5", "P1-S6"]
+
+
+@pytest.mark.parametrize("how", ["clear", "delete_all"])
+def test_an_emptied_list_starts_the_slots_anew_whatever_was_typed_before(scanner, how):
+    session = scanner.session
+    session.update_settings({"auto_slot": {"enabled": True}})
+    names = iter("abcdefg")
+
+    def lay():
+        name = next(names)
+        scanner.scan(shows(seen(name)), placement=name, began="laid", place=_shown(_next(session)[1], _next(session)[0]))
+
+    lay()
+    lay()
+    session.update_settings({"auto_slot": {"page": 1, "slot": 6}})
+    lay()
+    getattr(session, how)()
+    assert _next(session) == (1, 1)
+    seen_on_page = []
+    for _ in range(4):
+        seen_on_page.append("P{}-S{}".format(*_next(session)))
+        lay()
+    assert seen_on_page == [item.position for item in scanner.items("ready")] == ["P1-S1", "P1-S2", "P1-S3", "P1-S4"]
+
+
+def test_slots_of_saved_cards_are_taken_in_their_collection_only(scanner):
+    session = scanner.session
+    session.update_settings({"collection": "main.json", "auto_slot": {"enabled": True}})
+    scanner.scan(shows(seen("a")), placement="1", began="laid", place=_shown(1))
+    session.mark_saved(["a"], "op", "main.json")
+    session.update_settings({"auto_slot": {"page": 1, "slot": 1}})
+    assert _next(session) == (1, 2)
+    session.update_settings({"collection": "other.json", "auto_slot": {"page": 1, "slot": 1}})
+    assert _next(session) == (1, 1)
+
+
+def test_a_late_card_keeps_storage_and_slot_and_one_laid_down_without_slots_gets_none(scanner):
+    session = scanner.session
+    session.update_settings({"defaults": {"storage": "Old"}})
+    scanner.engine.answers += [shows(seen(name)) for name in "abc"]
+    scanner.send(placement="1", began="laid", place=_shown(None, storage="Old"))
+    session.update_settings({"auto_slot": {"enabled": True, "slot": 3}})
+    scanner.send(placement="2", began="laid", place=_shown(3, storage="Old"))
+    session.update_settings({"defaults": {"storage": "New"}, "auto_slot": {"slot": 1}})
+    session.rename_storages("any.json", {"Old": "Older"}, True)
+    scanner.send(placement="3", began="laid", place=_shown(1, storage="New"))
+    scanner.work()
+    assert _slots(scanner) == [("Older", None), ("Older", "P1-S3"), ("New", "P1-S1")]
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_random_choices_and_late_pictures_never_give_one_slot_twice(scanner, seed):
+    """Two devices show what they last heard, and type forward and back; cards are removed, and storages chosen."""
+    chance, session = random.Random(seed), scanner.session
+    session.update_settings({"auto_slot": {"enabled": True}})
+
+    def heard():
+        return _shown(_next(session)[1], _next(session)[0], session.state.settings.defaults.storage)
+
+    shown, late = [heard(), heard()], []
+    for number in range(80):
+        for device in (0, 1):
+            if chance.random() < 0.4:
+                shown[device] = heard()
+        if chance.random() < 0.2:
+            session.update_settings({"auto_slot": {"page": chance.randint(1, 3), "slot": chance.randint(1, 9)}})
+        if chance.random() < 0.1:
+            session.update_settings({"defaults": {"storage": chance.choice([None, "Box"])}})
+        if chance.random() < 0.1 and scanner.items("ready"):
+            session.remove([chance.choice(scanner.items("ready")).id])
+        late.append((number, chance.choice(shown)))
+        while late and chance.random() < 0.6:
+            name, place = late.pop(chance.randrange(len(late)))
+            scanner.scan(shows(seen(f"r{name}")), placement=f"r{name}", began="laid", place=place)
+            lines = [(item.storage, item.position) for item in scanner.items("ready")]
+            assert None not in [position for _, position in lines] and len(set(lines)) == len(lines)
+            now = session.state.settings
+            assert (now.defaults.storage, now.auto_slot.position) not in lines  # what the page shows is free

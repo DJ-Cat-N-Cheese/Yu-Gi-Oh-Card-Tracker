@@ -1,11 +1,15 @@
 """Scanned cards go to the product that is being opened: each once, in its pack, or asked about."""
 
+import itertools
+import time
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from src.api import common
 from src.core.models import Collection, StorageDefinition
 from src.core import persistence
-from src.services import scanning
+from src.services import scan_session, scanning
 from src.services.preferences import where_cards_go
 from src.services.collection_editor import CollectionEditor
 from src.services.collection_merges import CollectionMerges
@@ -20,7 +24,7 @@ from src.services.scan_session import PARTS, SessionError
 from src.services.sealed.openings import Assignment
 from src.services.sealed.products import FixedCard, ProductInput
 from tests.ledger_helpers import card as tde_card, world  # noqa: F401
-from tests.scan_helpers import Scanner, card, catalog, seen, shows, value
+from tests.scan_helpers import Scanner, card, catalog, frame, seen, shows, value
 from tests.web_helpers import WEB, server  # noqa: F401
 
 
@@ -136,6 +140,26 @@ def test_a_box_opened_later_does_not_take_cards_that_lay_in_the_list(box, monkey
     monkeypatch.setattr(type(box.filer), "_running", lambda self: {opening: tx.model_copy(update={"created_at": "2999-01-01T00:00:00Z"})})
     box.desk.work()
     assert states(box) == {"before": ("ready", None)} and packs(box, opening) == {}
+
+
+def test_a_picture_that_waited_for_the_accurate_reader_does_not_go_into_a_box_opened_meanwhile(box, monkeypatch):
+    scanner, now = box.desk, [1000.0]
+    monkeypatch.setattr(scan_session.time, "monotonic", lambda: now[0])
+    scanner.session.core._start()
+    scanner.engine.details = lambda: {"status": "ready", "message": None, "reader": "test", "simple": True, "accurate": "preparing"}
+    scanner.scan(lambda meta: [frame(meta.item or "somewhere", more=True)], file=True, placement="file.1")
+    time.sleep(0.01)
+    opening = box.running_box()
+    tx = box.view(opening).transaction.model_copy(update={"created_at": scan_session._iso()})
+    monkeypatch.setattr(type(box.filer), "_running", lambda self: {opening: tx})
+    scanner.engine.details = lambda: {"status": "ready", "message": None, "reader": "test", "simple": False, "accurate": "ready"}
+    time.sleep(0.01)
+    scanner.engine.answers = [tde("a")]
+    now[0] += scan_session.BETTER_AGAIN
+    scanner.work()
+    assert states(box) == {"a": ("ready", None)} and packs(box, opening) == {} and copies(box) == 0
+    scanner.scan(tde("later", 2))  # and the next card does
+    assert packs(box, opening) == {"later": 1}
 
 
 def test_two_boxes_that_fit_are_asked_about_and_nothing_is_saved_before(box):
@@ -715,6 +739,44 @@ def test_no_equal_card_is_taken_out_instead_whatever_had_its_name(box, monkeypat
     assert in_file(box, "last.json") == both[:1] and packs(box, opening) == {}
     undo_last(box)
     assert sorted(in_file(box, "last.json")) == both and packs(box, opening) == {"a": 1}
+
+
+@pytest.fixture
+def one_millisecond(monkeypatch):
+    """Everything happens within the same millisecond, unless the app or the test goes on to the next one."""
+    start, calls = datetime.now(timezone.utc).replace(microsecond=0), itertools.count()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return start.astimezone(tz) + timedelta(microseconds=next(calls))
+
+    for module in ("src.core.audit", "src.services.operations", "src.services.collection_merges"):
+        monkeypatch.setattr(f"{module}.datetime", Clock)
+    return lambda: [next(calls) for _ in range(1000)]
+
+
+@pytest.mark.parametrize("way", ["merged twice", "merged twice by an earlier version"])
+def test_the_history_tells_what_was_before_a_merge_and_what_after_however_fast_it_was(box, monkeypatch, one_millisecond, way):
+    """It counts in milliseconds. If a merge has the same one as the deletion after it, nobody finds the copy any more."""
+    test_no_equal_card_is_taken_out_instead_whatever_had_its_name(box, monkeypatch, way)
+
+
+def test_a_change_right_after_a_merge_does_not_let_an_equal_card_be_taken_out(box, monkeypatch, one_millisecond):
+    monkeypatch.setattr("src.core.changelog_manager.changelog_manager", box.operations.changelog)
+    box.running_box()
+    box.session.update_settings({"defaults": {"storage": "Box A"}})
+    box.desk.scan(tde("a", 1))
+    moved = {}
+    box.store.save_collection(CollectionMerger.merge(Collection(name="none"), box.store.load_collection("main.json"), name="all", moved=({}, moved)), "all.json")
+    merges = CollectionMerges(box.store)
+    merge_id = merges.add("all.json", {"main.json": moved})
+    rename_storage(box, "all.json", "Box A", "Box B")
+    equal_card(box, "all.json", "Box A")
+    one_millisecond()
+    merges.delete_sources(merge_id)
+    box.filer.take_out("a", box.session.item("a").revision)
+    assert in_file(box, "all.json") == [("TDE-EN001", "Box A", 1)]
 
 
 def test_a_card_can_be_taken_out_if_its_storage_was_renamed_after_the_merge(box, monkeypatch):

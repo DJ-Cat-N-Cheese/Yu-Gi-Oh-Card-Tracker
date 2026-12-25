@@ -1,5 +1,13 @@
 /* Rarity: metal colours as on the cards, always with letters */
-.stamp { display: inline-block; flex: none; padding: 3px 5px; border-radius: 4px; background: #a9a4b3; color: var(--on-ink); font-size: var(--t-micro); font-weight: 750; line-height: 1; }
+/* In one line, below what stands before it if need be. Only a column that is narrower than the words breaks them. */
+.stamp { display: inline-block; flex: none; max-width: 100%; padding: 3px 5px; border-radius: 4px; background: #a9a4b3; color: var(--on-ink); font-size: var(--t-micro); font-weight: 750; line-height: 1; white-space: normal; }
+.stamp--wraps { flex-shrink: 1; min-width: 0; vertical-align: middle; }
+/* The words lie on the tiny form. If they do not fit, they fall into a second line, which is cut off. */
+.stamp-fits { position: relative; display: grid; flex: 1 1 0; justify-items: start; }
+.stamp-fits > * { grid-area: 1 / 1; }
+.stamp-fits .stamp { max-width: none; white-space: nowrap; }
+.stamp-words { display: flex; flex-wrap: wrap; align-content: start; width: 0; min-width: 100%; height: 100%; overflow: hidden; }
+.stamp-words::before { content: ""; width: 0; height: 100%; }
 .stamp--R { background: #cfd3da; }
 .stamp--SR { background: linear-gradient(100deg, #a9bccd, #f1f7fc 45%, #92a7ba); }
 .stamp--UR { background: linear-gradient(100deg, #d9b04c, #fff0b8 45%, #c8993a); }

@@ -16,8 +16,9 @@ from __future__ import annotations
 import os
 import re
 from collections import defaultdict
-from typing import Any, Container, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Container, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
+from src.core import rarities as names_of_rarities
 from src.core.file_locks import lock_for
 from src.core.work_done import note_saved
 from src.services import catalog_sets
@@ -29,11 +30,19 @@ CATALOG_DIR = os.path.join("data", "catalog")
 SCHEMA_VERSION = 1
 CONFIRMED, ONE_SOURCE, CONFLICT = "confirmed", "one source", "conflict"
 SAFE_PREFIX = re.compile(r"^[A-Z0-9]{1,12}$")
+SHOP = "tcgplayer"
+SAME_CARD_STOCK = {"common", "short print", "super short print"}  # sources differ on which commons are short prints
+OTHER_NAME = "has another card name in the catalog"
+# TCGplayer's own names. The two prismatic ones are what the others call by the short name, see :func:`_shop_says`.
+SHOP_NAMES = {"Duel Terminal Technology Common": "Duel Terminal Normal Parallel Rare",
+              "Duel Terminal Technology Ultra Rare": "Duel Terminal Ultra Parallel Rare"}
+PRISMATIC = {"Prismatic Collector's Rare": "Collector's Rare", "Prismatic Ultimate Rare": "Ultimate Rare"}
+Products = Mapping[str, Sequence[Tuple[str, Optional[str]]]]  # set code -> (name, rarity) of what a shop sells
 
 
 def card_key(name: Optional[str]) -> str:
     """Card names compared across sources: ``Purrely (card)`` is Purrely, quotes and case do not matter."""
-    text = re.sub(r"\s*\((card|original|arkana|anime|tcg|ocg)\)$", "", (name or "").strip(), flags=re.I)
+    text = re.sub(r"\s*\((card|original|arkana|anime|tcg|ocg|alternate password)\)$", "", (name or "").strip(), flags=re.I)
     return re.sub(r"[^\w]+", "", text.replace("’", "'").casefold())
 
 
@@ -47,7 +56,8 @@ class CardIndex:
             self.names[card["id"]] = card["name"]
             by_name[card_key(card["name"])].add(card["id"])
             for s in card.get("card_sets") or []:
-                if s.get("set_code"):
+                # A code without a real rarity is a slip too often to say whose it is.
+                if s.get("set_code") and not names_of_rarities.is_junk(s.get("set_rarity")):
                     by_code[s["set_code"].upper()].add(card["id"])
         self.by_code, self.by_name = by_code, by_name
 
@@ -65,17 +75,25 @@ class CardIndex:
         if named:
             return None, "several cards have this name"
         if len(coded) == 1 and code:
-            return None, f"{code} has another card name in the catalog"
+            return None, f"{code} {OTHER_NAME}"
         return None, "card not in the catalog"
 
 
-def _sources(ygo: Mapping[str, List[Dict[str, Any]]], rows: Iterable[Row], index: CardIndex,
+def _sources(ygo: Mapping[str, List[Dict[str, Any]]], rows: Sequence[Row], index: CardIndex,
              ) -> Dict[str, Dict[str, Any]]:
     codes: Dict[str, Dict[str, Any]] = {}
+    in_lists = {card_key(row.card) for row in rows}
+
+    def renamed(code: str) -> Optional[int]:
+        """The card of a code whose name in the list no card has. It is the same card under another name, unless the list
+        has the name we know somewhere else."""
+        cards = index.by_code.get(code) or set()
+        card_id = next(iter(cards)) if len(cards) == 1 else None
+        return card_id if card_id is not None and card_key(index.names[card_id]) not in in_lists else None
 
     def entry(code: str, region: str) -> Dict[str, Any]:
         return codes.setdefault(code, {"cards": set(), "problems": set(), "region": region, "rarities": {},
-                                       "artworks": None, "released": None, "name": None})
+                                       "artworks": None, "art": {}, "released": None, "name": None, "names": set()})
 
     def add(item: Dict[str, Any], rarity: str, source: str, set_name: str) -> None:
         found = item["rarities"].setdefault(rarity, {"sources": set(), "sets": set()})
@@ -93,7 +111,10 @@ def _sources(ygo: Mapping[str, List[Dict[str, Any]]], rows: Iterable[Row], index
         if not row.code:
             continue
         item = entry(row.code, row.region)
+        item["names"].add(row.card)
         card_id, problem = index.find(row.code, row.card)
+        if card_id is None and problem == f"{row.code} {OTHER_NAME}":
+            card_id = renamed(row.code)
         if card_id is None:
             item["problems"].add(problem)
         else:
@@ -105,6 +126,7 @@ def _sources(ygo: Mapping[str, List[Dict[str, Any]]], rows: Iterable[Row], index
             item["released"] = min(filter(None, (item["released"], row.released)))
         arts[row.code] += bool(row.other_art)
         item["artworks"] = max(item["artworks"] or 0, row.arts or 0) or None
+        item["art"].setdefault("stated" if row.arts else "other" if row.other_art else "plain", set()).update(row.rarities)
     for code, extra in arts.items():
         if extra and not codes[code]["artworks"]:
             codes[code]["artworks"] = 1 + extra
@@ -122,11 +144,50 @@ def region_of(code: str) -> str:
     return found if found in OTHER_REGIONS else "EN"
 
 
+def _shop_says(products: Sequence[Tuple[str, Optional[str]]], names: Iterable[Optional[str]], listed: Container[str]) -> Dict[str, Any]:
+    """The rarities in which TCGplayer sells a code. ``whole``: every product with this code is this card in a rarity that
+    we know, so what is missing there is not sold. A product with another name counts for nothing."""
+    keys, found, whole = {card_key(name) for name in names if name}, set(), True
+    for name, rarity in products:
+        known = names_of_rarities.find(SHOP_NAMES.get(rarity or "", rarity))
+        if known is None or card_key(name.partition(" (")[0]) not in keys:
+            whole = False
+        else:
+            found.add(PRISMATIC[known.name] if known.name in PRISMATIC and known.name not in listed else known.name)
+    return {SHOP: sorted(found), "whole": whole} if found else {}
+
+
+def sources_of(item: Mapping[str, Any], rarity: str) -> Set[str]:
+    """Who lists this rarity for a code at present. TCGplayer calls every short print a common, so it says nothing there."""
+    found = item["rarities"].get(rarity) or {}
+    shop = {SHOP} if rarity in (item.get("shop") or {}).get(SHOP, ()) else set()
+    return shop | (set() if found.get("gone") else set(found.get("sources") or ()))
+
+
+def is_wrong(item: Mapping[str, Any], rarity: str) -> bool:
+    """Whether a rarity is a slip: two sources know the code, agree on another rarity and lack this one, and at most one
+    has it. Never for a kind of common, because sources differ on those and it is the same card."""
+    def stock(name: str) -> str:
+        return "Common" if name.lower() in SAME_CARD_STOCK else name
+
+    if rarity.lower() in SAME_CARD_STOCK and any(name.lower() in SAME_CARD_STOCK for name in item["rarities"]) or len(sources_of(item, rarity)) > 1:
+        return False
+    says: Dict[str, Set[str]] = defaultdict(set)
+    for name in {*item["rarities"], *(item.get("shop") or {}).get(SHOP, ())}:
+        for source in sources_of(item, name):
+            says[source].add(stock(name))
+    if not (item.get("shop") or {}).get("whole"):
+        says.pop(SHOP, None)
+    against = [found for found in says.values() if stock(rarity) not in found]
+    return len(against) > 1 and bool(set.intersection(*against))
+
+
 def build(ygo: Mapping[str, List[Dict[str, Any]]], rows: Iterable[Row], index: CardIndex,
-          today: str) -> Dict[str, Dict[str, Any]]:
-    """Per set code what the sources say together. ``ygo`` maps a code to ``{card_id, rarity, set_name}`` rows."""
+          today: str, products: Products = {}) -> Dict[str, Dict[str, Any]]:
+    """Per set code what the sources say together. ``ygo`` maps a code to ``{card_id, rarity, set_name}`` rows, ``products``
+    is TCGplayer's list: a third voice on what the two others say, it never brings in anything by itself."""
     result = {}
-    for code, item in _sources(ygo, rows, index).items():
+    for code, item in _sources(ygo, list(rows), index).items():
         by_source = defaultdict(set)
         for rarity, found in item["rarities"].items():
             for source in found["sources"]:
@@ -147,6 +208,11 @@ def build(ygo: Mapping[str, List[Dict[str, Any]]], rows: Iterable[Row], index: C
             "artworks": item["artworks"], "released": item["released"],
             "problems": sorted(item["problems"]) + (["several cards share this code"] if len(item["cards"]) > 1 else []),
         }
+        if "other" in item["art"] or "stated" in item["art"]:
+            result[code]["art"] = {kind: sorted(found) for kind, found in sorted(item["art"].items())}
+        shop = _shop_says(products.get(code) or (), {*item["names"], item["name"]}, item["rarities"])
+        if shop:
+            result[code]["shop"] = shop
     return result
 
 
@@ -204,8 +270,8 @@ class PrintingStore:
         return (read_json(self.prefix_path(prefix)) or {}).get("codes") or {}
 
     def save(self, codes: Mapping[str, Mapping[str, Any]]) -> int:
-        """Merge what is known about whole sets: a code or source that is no longer listed stays, first-seen dates are kept. Returns the
-        number of files written."""
+        """Merge what is known about whole sets: a code or source that is no longer listed stays, first-seen dates are kept. A
+        rarity that the code does not have any more is marked as ``gone``. Returns the number of files written."""
         grouped: Dict[str, Dict[str, Any]] = defaultdict(dict)
         for code, value in codes.items():
             prefix = catalog_sets.prefix_of(code)
@@ -219,7 +285,7 @@ class PrintingStore:
                 merged = dict(stored)
                 for code, value in new.items():
                     old = (stored.get(code) or {}).get("rarities") or {}
-                    rarities = dict(old)
+                    rarities = {rarity: {**found, "gone": True} for rarity, found in old.items()}
                     for rarity, found in value["rarities"].items():
                         seen = (old.get(rarity) or {}).get("sources") or {}
                         rarities[rarity] = {**found, "sources": {s: seen.get(s, d) for s, d in found["sources"].items()}}
@@ -269,7 +335,7 @@ class PrintingStore:
         for language in sorted(languages, key=lambda one: (one != "en", one)):  # the English name, if there is one
             for item in languages[language]:
                 why = item.get("why", "no_rarity")  # a file from before there were other reasons
-                which = (language, item["field"]) if why == "own_change" else (item["set_code"], item["rarity"])
+                which = (language, item["field"]) if item.get("field") else (item["set_code"], item.get("rarity"))
                 found.setdefault((why, item["card_id"], *which), {**item, "why": why})
         for item in self.announced():
             found.setdefault(("announced", item["card_id"], item["set_code"], item["rarity"]), {**item, "why": "announced"})

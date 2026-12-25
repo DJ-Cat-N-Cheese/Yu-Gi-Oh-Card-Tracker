@@ -234,9 +234,16 @@ class CameraRequest(Strict):
     take_over: bool = Field(False, description="Also if another device is scanning")
 
 
+class ShownSlot(Strict):
+    page: int = Field(..., ge=1, le=10000)
+    slot: int = Field(..., ge=1, le=100)
+
+
 class CapturePlace(Strict):
     condition: Condition
     storage: Optional[Place]
+    slot: Optional[ShownSlot] = Field(None, description="The slot that the page showed; null: none is given. If a card of the session has it by "
+                                                        "now, the next free one is given. Left out: the slot of the settings when it is read")
 
 
 class CaptureMeta(Strict):
@@ -245,7 +252,7 @@ class CaptureMeta(Strict):
     capture_id: CaptureId = Field(..., description="Sent again with the same id, it is one picture")
     device_id: DeviceId
     sequence: int = Field(0, ge=0)
-    trigger: Optional[Literal["auto", "button", "file"]] = None
+    trigger: Optional[Literal["auto", "button", "file"]] = Field(None, description="file: chosen by a person. If no card comes of it, it stays as unread")
     force: bool = Field(False, description="The user says: this is one more copy")
     camera: Optional[Literal["holds", "held"]] = Field(None, description="holds: this device scans now. held: it did when the card was laid down. "
                                                                          "Either way the picture is taken, also after a pause or when another device "

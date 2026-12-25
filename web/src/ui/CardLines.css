@@ -8,11 +8,11 @@
 .lines-end .price { min-width: 74px; text-align: right; }
 @media (min-width: 1100px) {
   .lines-list .txt:has(.lines-cells) { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 2fr); align-items: center; gap: 18px; }
-  .lines-cells { display: grid; grid-template-columns: 170px minmax(110px, 1fr) minmax(0, 1.5fr); margin: 0; }
+  .lines-cells { display: grid; grid-template-columns: 210px minmax(110px, 1fr) minmax(0, 1.5fr); margin: 0; }
   .lines-facts { grid-column: 1 / -1; order: 1; }
 }
 @media (min-width: 1400px) {
-  .lines-cells:has(.lines-facts) { grid-template-columns: 150px minmax(0, 1.5fr) minmax(60px, .5fr) minmax(0, 1.2fr); }
+  .lines-cells:has(.lines-facts) { grid-template-columns: 210px minmax(0, 1.5fr) minmax(60px, .5fr) minmax(0, 1.2fr); }
   .lines-cells:not(:has(.lines-code)) { grid-template-columns: minmax(0, 1.5fr) minmax(110px, 1fr) minmax(0, 1.5fr); }
   .lines-cells .lines-facts { grid-column: auto; order: 0; }
 }

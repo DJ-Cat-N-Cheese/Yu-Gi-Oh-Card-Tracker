@@ -4,15 +4,16 @@
 what was changed, what the owner should look at, and what is only announced. The rules:
 
 * Nothing is ever removed, and an existing printing keeps its id, code, rarity and artwork.
-* A new printing needs a rarity the app knows, a release date that has passed, and no disagreement between the
-  sources. The same goes for a new card, which needs at least one such printing.
-* Texts follow the source only where the catalog still holds what the source said before. Names and stats also
-  need Yugipedia's agreement. Everything else goes to the review list and is applied when Yugipedia agrees later.
-* A printing that one source lists and the other does not know comes in with ``one_source``. A regional rarity that the
-  English code does not have needs a complete list for that region.
+* A new printing needs a rarity the app knows and a release date that has passed. The same goes for a new card, which
+  needs at least one such printing.
+* Where the sources differ, two of three win (TCGplayer's product list is the third voice). One against one: what a
+  source has on top of all that the other one lists comes in with ``one_source``; if they contradict each other, what
+  the catalog has stays, and an empty place gets what Yugipedia says.
+* A regional rarity that the English code does not have needs a complete list for that region.
+* Texts and types follow YGOPRODeck, names and stats only when Yugipedia agrees; until then they wait.
 * A new number with the name and a set code of a card the source dropped is a question, not a second card.
-* A code with several artworks is a question: the sources say how many, not which picture belongs to it.
-* What the owner added, edited or deleted is left alone.
+* A code with several artworks gets the pictures that can only be the right ones, else none.
+* What the owner added, edited or deleted is left alone. What is not taken over is listed with the reason.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from src.core import rarities
 from src.core.utils import generate_variant_id
 from src.services import catalog_printings
 from src.services.catalog_base import Packed, Texts
-from src.services.catalog_printings import CONFLICT, CardIndex, Known
+from src.services.catalog_printings import CONFLICT, OTHER_NAME, SAME_CARD_STOCK, SHOP, CardIndex, Known, Products, is_wrong, sources_of
 from src.services.catalog_sets import name_key, prefix_of
 from src.services.catalog_update import STAT_FIELDS, _eq, _proposed, normalize_rarity
 from src.services.yugipedia_sets import ENGLISH_REGIONS, Row
@@ -36,6 +37,9 @@ from src.services.yugipedia_sets import ENGLISH_REGIONS, Row
 RawCard = Dict[str, Any]
 CARD_FIELDS = ("name", "type", "frameType", "desc", "typeline", "race", "atk", "def", "level", "scale", "linkval",
                "linkmarkers", "attribute", "archetype")
+
+
+Pictures = List[Tuple[int, str, int]]  # card, rarity, picture
 
 
 @dataclass
@@ -54,6 +58,7 @@ class Inputs:
     decided: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)  # by id: changes the owner undid, dismissed or accepted
     waiting: Mapping[Tuple[int, str], Any] = field(default_factory=dict)  # (card, field) -> open value that only lacked Yugipedia's word
     complete: Callable[[str, str], bool] = lambda prefix, region: False  # whether Yugipedia's list of a set for a region has every number
+    english: Optional[Mapping[str, Pictures]] = None  # :func:`pictures_of` the English catalog, for the other languages
     check: Callable[[], None] = lambda: None  # raises when the app stops
 
 
@@ -70,7 +75,7 @@ class Plan:
     def counts(self) -> Dict[str, int]:
         kinds = Counter(c["kind"] for c in self.changes)
         return {"cards": kinds["card"], "printings": kinds["printing"], "fields": kinds["field"],
-                "prices": self.prices, "review": len(self.review), "announced": len(self.announced)}
+                "prices": self.prices, "review": sum(not is_waiting(i) for i in self.review), "announced": len(self.announced)}
 
 
 def _review_id(*parts: Any) -> str:
@@ -80,7 +85,36 @@ def _review_id(*parts: Any) -> str:
 MANY = "many_changes"
 SOURCE_NAMES = {"yugipedia": "Yugipedia", "ygoprodeck": "YGOPRODeck"}
 UNCONFIRMED = "Yugipedia does not confirm the new value"
-SAME_CARD_STOCK = {"common", "short print", "super short print"}  # sources differ on which commons are short prints
+
+
+def is_waiting(item: Mapping[str, Any]) -> bool:
+    """A value that is taken over as soon as Yugipedia confirms it: noted, but no question."""
+    return item["kind"] == "field" and item.get("reason") == UNCONFIRMED
+
+
+def pictures_of(cards: Iterable[RawCard]) -> Dict[str, Pictures]:
+    """The codes of a catalog that have several artworks, with the picture of each printing."""
+    found: Dict[str, Pictures] = {}
+    for card in cards:
+        if len(card.get("card_images") or ()) < 2:
+            continue
+        by_code: Dict[str, Pictures] = defaultdict(list)
+        for s in card.get("card_sets") or []:
+            rarity = normalize_rarity(s.get("set_rarity"))
+            if s.get("set_code") and rarity:
+                by_code[s["set_code"].strip().upper()].append((card["id"], rarity, s.get("card_image_id") or _first_image(card)))
+        found.update({code: rows for code, rows in by_code.items() if len({picture for *_, picture in rows}) > 1})
+    return found
+
+
+def _first_image(card: Mapping[str, Any]) -> Optional[int]:
+    images = card.get("card_images") or []
+    return images[0]["id"] if images else None
+
+
+def others_than(item: Mapping[str, Any], rarity: str) -> List[str]:
+    """The rarities of a code that the sources against this one list."""
+    return sorted(r for r in {*item["rarities"], *(item.get("shop") or {}).get(SHOP, ())} if len(sources_of(item, r)) > 1 and r != rarity)
 
 
 def news(new: RawCard, old: Optional[RawCard], keys: Sequence[str]) -> List[str]:
@@ -89,7 +123,8 @@ def news(new: RawCard, old: Optional[RawCard], keys: Sequence[str]) -> List[str]
 
 
 def facts(cards: Iterable[RawCard], rows: Iterable[Row], today: str,
-          keep: Callable[[Dict[str, Dict[str, Any]]], Any] = lambda _: None, wanted: Set[str] = frozenset()) -> Known:
+          keep: Callable[[Dict[str, Dict[str, Any]]], Any] = lambda _: None, wanted: Set[str] = frozenset(),
+          products: Products = {}) -> Known:
     """What the sources say per set code. ``cards`` is the English download: Yugipedia rows use English names.
     ``keep`` gets everything, also regional codes, one set prefix after the other; the answer has the English codes
     and the regional ones in ``wanted``, those that a catalog holds."""
@@ -115,7 +150,7 @@ def facts(cards: Iterable[RawCard], rows: Iterable[Row], today: str,
         listed: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         for code, card_id, rarity, set_name in map(waiting.__getitem__, ours):
             listed[code].append({"card_id": card_id, "rarity": rarity, "set_name": set_name})
-        codes = catalog_printings.build(listed, [Row(*waiting[n]) for n in theirs], index, today)
+        codes = catalog_printings.build(listed, [Row(*waiting[n]) for n in theirs], index, today, products)
         keep(codes)
         known.add(codes, wanted)
     return known
@@ -150,10 +185,13 @@ class _Planner:
     def change(self, kind: str, card_id: int, **extra: Any) -> bool:
         """Note a change; False when the owner has undone or dismissed exactly this one before."""
         change_id = self._id(kind, card_id, extra)
-        if change_id in self.i.decided:
+        if change_id in self.i.decided or self._id(kind, card_id, extra, "") in self.i.decided:
             return False
         self.result.changes.append({"id": change_id, "kind": kind, "card_id": card_id, **extra})
         return True
+
+    def leave_out(self, card: RawCard, reason: str, **facts: Any) -> None:
+        self.result.left_out.append({"why": "not_confirmed", "card_id": card["id"], "name": card["name"], "reason": reason, **facts})
 
     def _id(self, kind: str, card_id: int, facts: Mapping[str, Any], language: Optional[str] = None) -> str:
         return _review_id(self.i.language if language is None else language, kind, card_id,
@@ -163,9 +201,7 @@ class _Planner:
 
     def _listed_by_yugipedia(self) -> Dict[int, List[Tuple[str, str, str]]]:
         found: Dict[int, List[Tuple[str, str, str]]] = defaultdict(list)
-        self.on_lists: Dict[str, Set[str]] = defaultdict(set)  # set prefix -> sources that list something of it
         for code, item in self.i.codes.items():
-            self.on_lists[prefix_of(code)].update(source for seen in item["rarities"].values() for source in seen["sources"])
             # A regional code is only completed where this catalog has it; it never brings new ones in.
             if item["card_id"] is not None and (item["region"] in ENGLISH_REGIONS or code in self.codes):
                 found[item["card_id"]] += [(code, rarity, seen["sets"][0]) for rarity, seen in item["rarities"].items()
@@ -186,7 +222,7 @@ class _Planner:
         return found
 
     def _verdict(self, printing: Mapping[str, Any], have: Mapping[str, Set[str]]) -> Tuple[str, str]:
-        """("add" | "review" | "announced", reason) for a printing the catalog does not have."""
+        """("add" | "leave" | "announced", reason) for a printing the catalog does not have."""
         code, rarity = printing["set_code"].upper(), printing["set_rarity"]
         seen = self.i.codes.get(code) or {}
         found = (seen.get("rarities") or {}).get(rarity) or {}
@@ -194,31 +230,25 @@ class _Planner:
         if released and released > self.i.today:
             return "announced", f"released {released}"
         if seen.get("problems"):
-            return "review", seen["problems"][0]
-        if found.get("status") == CONFLICT:
-            other = sorted(r for r, f in seen["rarities"].items() if set(f["sources"]) != set(found["sources"]))
-            source = "Yugipedia" if "yugipedia" in found["sources"] else "YGOPRODeck"
-            return "review", f"only {source} lists this rarity; the other source lists {', '.join(other) or 'none'}"
+            return "leave", seen["problems"][0]
         if not released:
-            return "review", "release date unknown"
-        listed = {r.lower() for r in seen.get("rarities") or {}}
-        # Only a real rarity contradicts: old downloads also hold "New" or "2" here, which says nothing.
-        extra = sorted(r for r in have.get(code, set()) - listed if normalize_rarity(r))
-        if extra:
-            return "review", f"the catalog has this code as {', '.join(extra)}, which no source lists"
+            return "leave", "release date unknown"
+        if found and is_wrong(seen, rarity):
+            return "leave", f"two sources list only {', '.join(others_than(seen, rarity))}"
+        if found.get("status") == CONFLICT and len(sources_of(seen, rarity)) == 1:
+            source = next(iter(found["sources"]))
+            theirs = {r for r, f in seen["rarities"].items() if set(f["sources"]) - {source}}
+            mine = {r for r, f in seen["rarities"].items() if source in f["sources"]}
+            if theirs - mine and (source != "yugipedia" or any(normalize_rarity(r) for r in have.get(code, ()))):
+                return "leave", f"only {SOURCE_NAMES[source]} lists this rarity; the other source lists {', '.join(sorted(theirs))}"
         regional = REGIONAL_CODE.fullmatch(code)
         if regional and "ygoprodeck" not in (found.get("sources") or ()):
             english = (self.i.codes.get(f"{regional[1]}-EN{regional[2]}") or {}).get("rarities") or {}
             if rarity not in english and not self.i.complete(prefix_of(code), seen["region"]):
-                return "review", "only the list for this region has this rarity, and that list is not complete"
+                return "leave", "only the list for this region has this rarity, and that list is not complete"
         return "add", ""
 
-    def _image(self, card: RawCard) -> Optional[int]:
-        images = card.get("card_images") or []
-        return images[0]["id"] if images else None
-
-    def _new_printings(self, card: RawCard, candidates: Mapping[Tuple[str, str], Dict[str, Any]],
-                       new_card: bool = False) -> List[Dict[str, Any]]:
+    def _new_printings(self, card: RawCard, candidates: Mapping[Tuple[str, str], Dict[str, Any]]) -> List[Dict[str, Any]]:
         card_id = card["id"]
         have: Dict[str, Set[str]] = defaultdict(set)
         there = [*(card.get("card_sets") or []), *((self.view.get(card_id) or {}).get("card_sets") or [])]
@@ -230,52 +260,44 @@ class _Planner:
             if rarity_key in have.get(code, ()) or (
                     rarity_key in SAME_CARD_STOCK and have.get(code, set()) & SAME_CARD_STOCK):
                 continue
+            if rarity_key in SAME_CARD_STOCK and self._other_common(code, printing["set_rarity"]):
+                continue
             verdict, reason = self._verdict(printing, have)
             facts = {"set_code": printing["set_code"], "set_name": printing["set_name"], "rarity": printing["set_rarity"]}
             if verdict == "announced":
                 self.result.announced.append({"language": self.i.language, "card_id": card_id, "name": card["name"],
                                               "reason": reason, "released": reason.split()[-1], **facts})
                 continue
-            image = printing.get("card_image_id") or self._image(card)
+            image = printing.get("card_image_id") or _first_image(card)
             variant_id = generate_variant_id(card_id, printing["set_code"], printing["set_rarity"], image, printing["set_name"])
             if verdict == "add" and variant_id in taken:
-                verdict, reason = "review", "its id is taken by another printing"
-            if verdict == "review":
-                if new_card:  # once the card is there, the next run asks about them
-                    self.result.left_out.append({"why": "not_confirmed", "card_id": card_id, "name": card["name"], "reason": reason, **facts})
-                else:
-                    self.review("printing", card_id, card["name"], reason, image_id=image, **facts)
+                verdict, reason = "leave", "its id is taken by another printing"
+            if verdict == "leave":
+                self.leave_out(card, reason, **facts)
                 continue
             taken.add(variant_id)
-            sources = ((self.i.codes.get(code) or {}).get("rarities") or {}).get(printing["set_rarity"], {}).get("sources") or ()
+            sources = self._sources(code, printing["set_rarity"])
             mark = {"one_source": next(iter(sources))} if len(sources) == 1 else {}
             added.append({**printing, "variant_id": variant_id, "card_image_id": image, **mark})
         return added
 
+    def _other_common(self, code: str, rarity: str) -> bool:
+        """Whether Yugipedia calls the same card another kind of common: a new code gets one of the names, not both."""
+        found = (self.i.codes.get(code) or {}).get("rarities") or {}
+        kinds = {r: set(f["sources"]) for r, f in found.items() if r.lower() in SAME_CARD_STOCK}
+        return "yugipedia" not in kinds.get(rarity, {"yugipedia"}) and any("yugipedia" in s for s in kinds.values())
+
+    def _sources(self, code: str, rarity: str) -> Set[str]:
+        item = self.i.codes.get(code)
+        return sources_of(item, rarity) if item else set()
+
     def _one_source(self, card: RawCard) -> RawCard:
-        """Printings that came from one source: the mark goes when the other one lists them too. If that one contradicts,
-        or the first does not list them any more, it is a question."""
-        sets, changed = [], False
-        for s in card.get("card_sets") or []:
-            source, code = s.get("one_source"), (s.get("set_code") or "").upper()
-            if source:
-                item = self.i.codes.get(code) or {}
-                listed = item.get("rarities") or {}
-                found = listed.get(s["set_rarity"]) or {}
-                others = sorted(r for r, f in listed.items() if set(f["sources"]) - {source})
-                name = SOURCE_NAMES.get(source, source)
-                reason = ""
-                if len(found.get("sources") or ()) > 1:
-                    s, changed = {k: v for k, v in s.items() if k != "one_source"}, True
-                elif found and others:
-                    reason = f"only {name} lists this rarity; the other source lists {', '.join(others)}"
-                elif not found and source in self.on_lists.get(prefix_of(code), ()):  # else the list itself is missing
-                    reason = f"{name} does not list it any more"
-                if reason:
-                    self.review("unlisted", card["id"], card["name"], reason, set_code=s["set_code"], set_name=s["set_name"],
-                                rarity=s["set_rarity"], variant_id=s["variant_id"])
-            sets.append(s)
-        return {**card, "card_sets": sets} if changed else card
+        """Printings that came from one source: the mark goes when another one lists them too. A row that nobody lists any
+        more stays: it was on a list once, and ``catalog_repair`` takes out what is shown to be wrong."""
+        sets = [{k: v for k, v in s.items() if k != "one_source"}
+                if s.get("one_source") and len(self._sources((s.get("set_code") or "").upper(), s["set_rarity"])) > 1 else s
+                for s in card.get("card_sets") or []]
+        return {**card, "card_sets": sets} if sets != (card.get("card_sets") or []) else card
 
     def _renumbered(self) -> Dict[int, int]:
         """New numbers of cards the catalog has under a number the source does not know any more, by name and set code.
@@ -331,29 +353,19 @@ class _Planner:
             if not open_ and (old is None or old.get(key) == proposed):
                 continue  # an old difference, not news: the reviewed update lists those
             facts = {"field": key, "current": current, "proposed": proposed}
-            if key in local:
+            if key in local or proposed in (None, "", []):  # a value that the source lost is no better one
                 continue
-            if not open_ and old.get(key) != current:
-                self.review("field", card_id, card["name"], "the catalog holds neither the old nor the new value", **facts)
-                continue
-            if proposed in (None, "", []):
-                self.review("field", card_id, card["name"], "the source no longer has a value", **facts)
-                continue
-            if key == "desc":
-                changed[key] = proposed
-            elif key == "name":
+            if key == "name":
                 confirmed = ((yp or {}).get("names") or {}).get(language)
-                if confirmed and confirmed.strip() == proposed.strip():
-                    changed[key] = proposed
-                else:
-                    self.review("field", card_id, card["name"], UNCONFIRMED, **facts)
-            elif key in STAT_FIELDS:
-                if yp and _eq(key, _proposed(key, current, proposed, yp)[0], proposed) and _eq(key, yp.get(key), proposed):
-                    changed[key] = proposed
-                else:
-                    self.review("field", card_id, card["name"], UNCONFIRMED, **facts)
+                is_right = bool(confirmed) and confirmed.strip() == proposed.strip()
+            elif key in STAT_FIELDS and key != "archetype":
+                is_right = bool(yp) and _eq(key, _proposed(key, current, proposed, yp)[0], proposed) and _eq(key, yp.get(key), proposed)
             else:
-                self.review("field", card_id, card["name"], "only YGOPRODeck says so", **facts)
+                is_right = True  # only YGOPRODeck has these, or has them in this form
+            if is_right:
+                changed[key] = proposed
+            else:
+                self.review("field", card_id, card["name"], UNCONFIRMED, **facts)
         return changed
 
     # run -----------------------------------------------------------------
@@ -374,7 +386,7 @@ class _Planner:
             if (self.overlay_cards.get(str(card_id)) or {}).get("deleted"):
                 continue
             new = i.ygo.get(card_id)
-            added = self._new_printings({**new, "card_sets": []}, self._candidates(card_id, new), new_card=True)
+            added = self._new_printings({**new, "card_sets": []}, self._candidates(card_id, new))
             if added and self.change("card", card_id, name=new["name"], printings=len(added)):
                 result.base.append({**new, "card_sets": added})
         self._unlisted_rows()
@@ -404,7 +416,11 @@ class _Planner:
             rarity=s["set_rarity"], set_name=s["set_name"])]
         if added:
             updated = {**updated, "card_sets": list(updated.get("card_sets") or []) + added}
-        self._artworks(updated)
+        pictured = [s for s in self._artworks(updated) if self.change(
+            "printing", card_id, name=card["name"], variant_id=s["variant_id"], set_code=s["set_code"],
+            rarity=s["set_rarity"], set_name=s["set_name"], proposed=s["card_image_id"])]
+        if pictured:
+            updated = {**updated, "card_sets": updated["card_sets"] + pictured}
         self._doubts(updated)
         return updated
 
@@ -428,24 +444,57 @@ class _Planner:
                 self.result.doubts[code] = {"kind": "incomplete", "missing": sorted(missing),
                                             "compared_with": "Yugipedia" if listed else english, **facts}
 
-    def _artworks(self, card: RawCard) -> None:
-        """Codes that were printed with more artworks than the catalog has for them."""
+    def _artworks(self, card: RawCard) -> List[RawCard]:
+        """The further printings of codes that were printed with more artworks than the catalog has for them."""
         images = [image["id"] for image in card.get("card_images") or []]
-        if len(images) < 2:
-            return
+        if len(images) < 2 or not card.get("card_sets"):
+            return []
         by_code: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
-        for s in [*(card.get("card_sets") or []), *((self.view.get(card["id"]) or {}).get("card_sets") or [])]:
-            by_code[(s.get("set_code") or "").upper()].append(s)
+        for s in [*card["card_sets"], *((self.view.get(card["id"]) or {}).get("card_sets") or [])]:
+            by_code[(s.get("set_code") or "").strip().upper()].append(s)
+        added = []
         for code, printings in sorted(by_code.items()):
             item = self.i.codes.get(code) or {}
-            if item.get("region") not in ENGLISH_REGIONS or item.get("card_id") != card["id"] or (item.get("artworks") or 0) < 2:
+            count = item.get("artworks") or 0
+            if item.get("region") not in ENGLISH_REGIONS or item.get("card_id") != card["id"] or count < 2:
                 continue
-            have = {s.get("card_image_id") or images[0] for s in printings}
-            if len(have) < item["artworks"] and set(images) - have:
-                self.review("artwork", card["id"], card["name"], f"this code has {item['artworks']} artworks", set_code=code,
-                            set_name=printings[0].get("set_name"), artworks=item["artworks"],
-                            current_images=[i for i in images if i in have], image_ids=[i for i in images if i not in have],
-                            rarities=sorted({normalize_rarity(s.get("set_rarity")) for s in printings} - {None}))
+            there = {(normalize_rarity(s.get("set_rarity")), s.get("card_image_id") or images[0]) for s in printings}
+            have = {picture for _, picture in there}
+            if len(have) >= count or not set(images) - have or self._id("artwork", card["id"], {"set_code": code}, "") in self.i.decided:
+                continue
+            real = {rarity for rarity, _ in there if rarity}
+            pairs = self._pictures(card["id"], code, item, images, have, real)
+            if pairs is None:
+                self.leave_out(card, f"printed with {count} artworks; the sources do not say which pictures", set_code=code,
+                               set_name=printings[0].get("set_name"), rarity=None)
+            for rarity, picture in sorted(set(pairs or ()) - there, key=lambda pair: (images.index(pair[1]), pair[0])):
+                like = next((s for s in printings if normalize_rarity(s.get("set_rarity")) == rarity), printings[0])
+                added.append({"set_name": like["set_name"], "set_code": like["set_code"], "set_rarity": rarity, "card_image_id": picture,
+                              "variant_id": generate_variant_id(card["id"], like["set_code"], rarity, picture, like["set_name"])})
+        taken = {s.get("variant_id") for found in by_code.values() for s in found}
+        return [s for s in added if s["variant_id"] not in taken]
+
+    def _pictures(self, card_id: int, code: str, item: Mapping[str, Any], images: List[int], have: Set[int],
+                  real: Set[str]) -> Optional[List[Tuple[str, int]]]:
+        """(rarity, picture) of the missing artworks of a code; None if they are not certain. They are if the card has as
+        many pictures as the code has artworks, and one rarity list holds for all missing ones."""
+        english = [(rarity, picture) for number, rarity, picture in (self.i.english or {}).get(code, ()) if number == card_id and picture in images]
+        if len({picture for _, picture in english} | have) >= item["artworks"]:
+            return english  # one decision for all languages
+        if len(images) != item["artworks"]:
+            return None
+        art = item.get("art") or {}
+        missing = [picture for picture in images if picture not in have]
+        if "stated" in art:
+            listed = set(art["stated"])
+        elif images[0] in missing:  # the usual picture, next to the alternate ones
+            listed = set(art.get("plain") or ()) if len(missing) == 1 else set()
+        elif len(images) == 2 or set(art.get("other") or ()) == set(art.get("plain") or art.get("other") or ()):
+            listed = set(art.get("other") or ())
+        else:
+            listed = set()
+        rarities_ = {rarity for rarity in listed if rarity in real or not is_wrong(item, rarity)}
+        return [(rarity, picture) for picture in missing for rarity in sorted(rarities_)] or None
 
     def _refresh(self, card: RawCard, new: RawCard, fields: Mapping[str, Any]) -> RawCard:
         """Fields as decided; prices always; pictures only added."""

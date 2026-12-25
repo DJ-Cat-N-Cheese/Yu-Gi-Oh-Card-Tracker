@@ -47,6 +47,7 @@ A card is ready only if its name, set code, rarity, language and edition are all
 | "Getting text recognition ready" | Wait; it happens once after an update |
 | "A simpler one helps out" | The accurate text reader of macOS does not answer. Scanning goes on with a weaker one, so more cards need your confirmation. It changes back by itself |
 | "More accurate reading needs 18 GB of free disk space" | Make room on the disk. It is looked at again every 30 seconds; nothing is deleted for you |
+| "1 picture will be read again" | The accurate text reader is still being prepared, for example at the first scan. The picture you chose is kept and read by itself later |
 | "The scanner is paused" | Text recognition did not answer three times. It is tried again every minute; no picture is lost |
 | Every card is a question, on Windows or Linux | The text reader there (docTR) is slower, and what it reads of the printing is only proposed. The first scan downloads 165 MB |
 | Fewer sure set codes than before | The small print network may be missing. It is made once in the background and needs `python-doctr[torch]` and an internet connection |

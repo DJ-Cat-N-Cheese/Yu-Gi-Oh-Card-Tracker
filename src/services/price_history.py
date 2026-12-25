@@ -666,7 +666,7 @@ class PriceHistoryStore:
 
     # ------------------------------------------------------------------ corrected printings
     def follow_printings(self, moved: Callable[[Any, Any], Any], remember: Callable[[Dict[str, Any]], None]) -> None:
-        """Prices of printings whose name was corrected go to the new one (``moved(card_id, variant_id).new_id``). A date that
+        """Prices of printings whose name was corrected go to the new one (``moved(card_id, variant_id)``). A date that
         already has a price there keeps it. ``remember`` gets the old series before anything is written."""
         with self._lock, lock_for(self.path):
             doc = copy.deepcopy(self._load())
@@ -676,7 +676,7 @@ class PriceHistoryStore:
                 move = moved(subject["card_id"], subject["variant_id"]) if subject["kind"] == "variant" else None
                 if move is None:
                     continue
-                named = {**subject, "variant_id": move.new_id}
+                named = {**subject, "card_id": str(move.home), "variant_id": move.new_id}
                 new_key = series_key(named, series["source"], series["currency"], series["price_type"], series.get("condition"),
                                      series.get("language"), series.get("first_edition"))
                 target = doc["series"].get(new_key)

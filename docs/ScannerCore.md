@@ -32,7 +32,7 @@ The core, not the page, makes sure that no card is doubled or lost:
 
 | Field | Meaning |
 |---|---|
-| `capture_id`, `sequence` | Identity of the picture. Sent twice by the same `device`, it gets the first answer again and changes nothing |
+| `capture_id`, `sequence` | Identity of the picture. Sent twice by the same `device`, it gets the first answer again and changes nothing. Only if no card was named in it is it read again |
 | `rotation` | Clockwise degrees that make the picture upright (0, 90, 180, 270) |
 | `device` | Random name the page makes up each time it loads. Without it a counter that starts again cannot be told from a late picture, and late pictures become a question instead of improving their card |
 | `placement` | The device's counter. It changes when something covered the card and the picture became still again |

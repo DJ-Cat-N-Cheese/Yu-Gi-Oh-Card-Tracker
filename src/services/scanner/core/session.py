@@ -300,7 +300,10 @@ class ScanSession:
         except (OSError, EOFError) as error:
             logger.warning("Picture not read (%s)", type(error).__name__)
             return self.unread(meta)
-        events = self._answered[key] = self._use(seen, image, meta)
+        events = self._use(seen, image, meta)
+        placed = self._known.get(events[0].item_id)
+        if placed is not None and placed.card is not None:  # else a better reader may see more in the same picture later
+            self._answered[key] = events
         self._ask_second(events[0], seen, image, meta)
         self._ask_helper(events[0], seen, image, meta)
         while len(self._answered) > self.ANSWERS:

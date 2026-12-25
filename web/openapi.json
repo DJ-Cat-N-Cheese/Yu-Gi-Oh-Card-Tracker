@@ -29419,6 +29419,51 @@
             "HTTPBearer": []
           }
         ]
+      },
+      "post": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Repair Catalog Now",
+        "description": "Corrects wrong entries now, with the lists that are here. It also happens by itself after every update. Can take a minute.",
+        "operationId": "repair_catalog_now_api_v1_updates_catalog_repair_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepairRun"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/updates/catalog/repair/answers": {
@@ -30168,6 +30213,63 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/prices/links/undo": {
+      "post": {
+        "tags": [
+          "prices"
+        ],
+        "summary": "Restore Product Link",
+        "description": "Undo the last change of a stated link: the one from before counts again, exactly as it was.",
+        "operationId": "restore_product_link_api_v1_prices_links_undo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductLinkBack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductLink"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/prices/current": {
@@ -34472,6 +34574,19 @@
             "title": "Description",
             "description": "Shown in the undo log"
           },
+          "of_change": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Of Change",
+            "description": "An earlier `undo_id` of this collection. Refused with 409 if the collection does not have that change: it was renamed, and another one has its name"
+          },
           "new_storage": {
             "anyOf": [
               {
@@ -37509,7 +37624,7 @@
               }
             ],
             "title": "Proposed",
-            "description": "Value after"
+            "description": "Value after; of a printing: the picture, if it is a further artwork of a code"
           }
         },
         "type": "object",
@@ -48781,7 +48896,7 @@
               }
             ],
             "title": "Card Questions",
-            "description": "Open questions about the card database, by the kind of an update or the topic of a correction"
+            "description": "Open questions about the card database, by the kind of an update or the topic of a correction; without the quiet ones"
           },
           "to_claim": {
             "anyOf": [
@@ -51949,7 +52064,7 @@
               "no_rarity"
             ],
             "title": "Why",
-            "description": "announced: not released yet. not_confirmed: a printing of a new card that the sources do not agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: the source has something else where the rarity belongs, such as a number"
+            "description": "announced: not released yet. not_confirmed: a printing or its artwork that the sources do not agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: the source has something else where the rarity belongs, such as a number"
           },
           "card_id": {
             "anyOf": [
@@ -52760,6 +52875,12 @@
             "type": "string",
             "title": "Url",
             "description": "Its page at Cardmarket"
+          },
+          "settles": {
+            "type": "integer",
+            "title": "Settles",
+            "description": "About how many other cards of the set get fewer possible versions if a person keeps this one",
+            "default": 0
           }
         },
         "type": "object",
@@ -59709,6 +59830,18 @@
           "rarity": {
             "type": "string",
             "title": "Rarity"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "Of the copies; only where set code and language do not match"
           }
         },
         "type": "object",
@@ -60316,7 +60449,19 @@
               "$ref": "#/components/schemas/LinkCandidate"
             },
             "type": "array",
-            "title": "Candidates"
+            "title": "Candidates",
+            "description": "Not certain: those that are possible, by product number unless one is likeliest"
+          },
+          "likeliest": {
+            "type": "boolean",
+            "title": "Likeliest",
+            "description": "Not certain, but there is evidence that the first candidate is the likeliest"
+          },
+          "disputed": {
+            "type": "boolean",
+            "title": "Disputed",
+            "description": "Versions that people stated contradict each other, or the prices of the set",
+            "default": false
           },
           "cardmarket_url": {
             "anyOf": [
@@ -60340,7 +60485,7 @@
               }
             ],
             "title": "Cardmarket Search",
-            "description": "Search at Cardmarket for the name and the code"
+            "description": "Search at Cardmarket for the name of the card"
           },
           "recorded": {
             "anyOf": [
@@ -60361,11 +60506,39 @@
           "confirmed",
           "tcgplayer_product",
           "candidates",
+          "likeliest",
           "cardmarket_url",
           "cardmarket_search",
           "recorded"
         ],
         "title": "ProductLink"
+      },
+      "ProductLinkBack": {
+        "properties": {
+          "item": {
+            "type": "string",
+            "title": "Item",
+            "description": "card:<card id>/<variant id> or sealed:<product id>"
+          },
+          "recorded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded At",
+            "description": "That of the link to take again; null if there was none"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item"
+        ],
+        "title": "ProductLinkBack"
       },
       "ProductLinkIn": {
         "properties": {
@@ -60429,6 +60602,12 @@
               }
             ],
             "title": "Note"
+          },
+          "chosen": {
+            "type": "boolean",
+            "title": "Chosen",
+            "description": "Somebody chose it for this very printing. Without it, a product that came here with a correction still counts for this printing alone",
+            "default": false
           }
         },
         "type": "object",
@@ -61545,6 +61724,16 @@
             "title": "Short",
             "description": "The usual short form, for narrow places"
           },
+          "badge": {
+            "type": "string",
+            "title": "Badge",
+            "description": "What a badge says: short words, or one of C, R, SR, UR and ScR"
+          },
+          "tiny": {
+            "type": "string",
+            "title": "Tiny",
+            "description": "The same for places too small for words"
+          },
           "aliases": {
             "items": {
               "type": "string"
@@ -61559,6 +61748,8 @@
           "id",
           "label",
           "short",
+          "badge",
+          "tiny",
           "aliases"
         ],
         "title": "RarityTerm"
@@ -62817,7 +63008,7 @@
             },
             "type": "object",
             "title": "Kinds",
-            "description": "Entries per kind: owned, edit, spelling, junk, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected"
+            "description": "Entries per kind: owned, edit, spelling, junk, wrong, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected"
           },
           "undone": {
             "type": "boolean",
@@ -62939,7 +63130,7 @@
               }
             ],
             "title": "Current",
-            "description": "For a printing {set_code, rarity}"
+            "description": "For a printing {set_code, rarity, language}"
           },
           "proposed": {
             "anyOf": [
@@ -62985,6 +63176,12 @@
             "type": "array",
             "title": "Options",
             "description": "Possible corrections of a printing"
+          },
+          "suggested": {
+            "type": "boolean",
+            "title": "Suggested",
+            "description": "The evidence is for the first option; it is taken if an answer names no choice",
+            "default": false
           },
           "wanted": {
             "anyOf": [
@@ -63234,6 +63431,11 @@
             "type": "string",
             "title": "Title"
           },
+          "quiet": {
+            "type": "boolean",
+            "title": "Quiet",
+            "description": "Can wait for good: nothing reminds of it, and Home does not count it"
+          },
           "copies": {
             "type": "integer",
             "title": "Copies"
@@ -63250,6 +63452,7 @@
         "required": [
           "topic",
           "title",
+          "quiet",
           "copies",
           "entries"
         ],
@@ -63282,7 +63485,7 @@
             },
             "type": "object",
             "title": "Kinds",
-            "description": "Entries per kind: owned, edit, spelling, junk, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected"
+            "description": "Entries per kind: owned, edit, spelling, junk, wrong, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected"
           },
           "undone": {
             "type": "boolean",
@@ -63306,6 +63509,38 @@
         ],
         "title": "RepairResult",
         "description": "One automatic correction of existing entries."
+      },
+      "RepairRun": {
+        "properties": {
+          "corrected": {
+            "type": "integer",
+            "title": "Corrected",
+            "description": "Corrected entries"
+          },
+          "questions": {
+            "type": "integer",
+            "title": "Questions",
+            "description": "Kinds of faults that only the owner can decide"
+          },
+          "repair": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repair",
+            "description": "For GET /updates/catalog/repairs/{id} and its undo; null: nothing was wrong"
+          }
+        },
+        "type": "object",
+        "required": [
+          "corrected",
+          "questions"
+        ],
+        "title": "RepairRun"
       },
       "RepairStatus": {
         "properties": {
@@ -72889,6 +73124,12 @@
               }
             ],
             "title": "Recorded At"
+          },
+          "moved": {
+            "type": "boolean",
+            "title": "Moved",
+            "description": "Stated for another rarity or card and came here with a correction: counts for this printing alone, and not at all if its product is certain (method is not recorded)",
+            "default": false
           }
         },
         "type": "object",

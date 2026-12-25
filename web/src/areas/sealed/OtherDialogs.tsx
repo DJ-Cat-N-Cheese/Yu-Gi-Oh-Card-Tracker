@@ -36,7 +36,7 @@ export function OldStorages({ storages, onMove }: { storages: readonly OldStorag
   );
   const several = new Set(storages.map(({ collection }) => collection)).size > 1;
   return (
-    <section className="sealed-section" aria-label="Storages of the old kind">
+    <section className="sealed-section sealed-old" aria-label="Storages of the old kind">
       <NotSavedNote change={keep} />
       {storages.length > 0 && (
         <>

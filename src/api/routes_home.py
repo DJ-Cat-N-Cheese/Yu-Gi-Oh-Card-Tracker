@@ -61,7 +61,7 @@ def _own_changes() -> OwnChangesOpen:
 def _card_questions() -> Dict[str, int]:
     catalog = updates.catalog_updates
     found = Counter(question["kind"] for question in catalog.questions())
-    found.update({group["topic"]: len(group["entries"]) for group in catalog.repair.status()["groups"]})
+    found.update({group["topic"]: len(group["entries"]) for group in catalog.repair.status()["groups"] if not group["quiet"]})
     return dict(found)
 
 

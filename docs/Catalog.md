@@ -42,10 +42,32 @@ does not wait for it, neither at the start nor while it works.
 
 **What goes in by itself**
 
-* a new printing or rarity: its rarity is one the app knows, its set is out, and no source contradicts another;
+* a new printing or rarity: its rarity is one the app knows, its set is out, and the sources allow it (next table);
 * a new card that has at least one such printing;
 * new artworks of a card, prices, and changed card texts;
 * a changed name or stat, once Yugipedia says the same.
+
+**When the sources differ.** Three voices were fetched anyway: YGOPRODeck, Yugipedia's set lists and the product list of TCGplayer
+(only products with the name of the card; it writes "Common" for every short print). Nobody is asked; these fixed rules decide:
+
+| The sources say about a code | The card database |
+| --- | --- |
+| two of them have the rarity | gets it |
+| two know the code, agree on another rarity and lack this one | does not get it. TCGplayer counts against a rarity only if every product of the code has a known rarity |
+| one has a rarity more than the other | gets it, marked with `one_source` |
+| one against one | stays as it is. Where it has nothing for the code yet, Yugipedia's rarity goes in |
+| "Common" against "Short Print" | keeps what it has: it is the same card, and sources differ on the word. A new code gets Yugipedia's word |
+| a regional list has a rarity that the English one lacks | gets it only if the regional list is complete |
+| only TCGplayer has it, or no release date is known | does not get it |
+
+A list may know a card by another name: it is the same card if the code has one card here and the list has our name nowhere in the set.
+
+**Several artworks under one code.** Lists say how many artworks a code has, not which pictures those are. The pictures go in by
+themselves if there is only one way: the card has as many pictures as the code has artworks. The other languages take the
+pictures of the English cards. Otherwise the code keeps the picture it has.
+
+What was not taken over stands under the last update on the Updates page with its reason (`GET /updates/catalog/left-out`). It is looked at
+again with every new list, so it goes in when the sources agree.
 
 **What never happens.** No card or printing is removed or renamed, also when a source drops it. Printing ids stay, so
 collections and decks keep pointing at the right card. A value you edited, a printing you deleted and a card you added
@@ -57,33 +79,29 @@ shows why. A failed or implausible download changes nothing.
 changes or drops known texts, values or printings of more than 2 % of the cards (at least 20), nothing of it is used and there is one
 question (`many_changes`). New cards and sets do not count. Meanwhile the previous version stays in use.
 
-**One source.** Some printings are only listed by Yugipedia. They go in as well, with `one_source: "yugipedia"` on the printing
-(`GET /api/v1/db/cards?one_source=true` lists the cards);
-the mark goes away when a second source lists the same. If the other source then lists another rarity, or Yugipedia
-drops the printing, that is a question (`unlisted`). A rarity that a regional list has and the English list has not goes in by
-itself only if the regional list is complete; otherwise it is a question.
+**One source.** `one_source: "yugipedia"` (or `"ygoprodeck"`) on a printing says that only this source lists it
+(`GET /api/v1/db/cards?one_source=true` lists the cards); the mark goes away when a second source lists the same. A printing that
+its only source drops stays: it was on a list once.
 
 **A new number for a card.** If a "new" card has the name and the set codes of one you have, it is the same card with another
 passcode. It does not become a second card: it is a question (`renumbered`). "Accept" keeps your card with its number and
 gives it the new data; "dismiss" makes two cards.
 
-**Questions.** What the sources disagree on, or do not say, waits for you:
+**Questions.** An update asks only these two:
 
 | Kind | Example | Answer |
 | --- | --- | --- |
-| `printing` | only Yugipedia lists this rarity; or no release date is known | add it, or dismiss |
-| `artwork` | Yugipedia says that a code has two artworks, but not which of the card's pictures they are | choose the pictures, or dismiss |
-| `field` | a name or stat that Yugipedia does not confirm (applied by itself when it does later) | take it over, or dismiss |
 | `many_changes` | a download with far more changes than usual | use it, or dismiss |
 | `renumbered` | a known card under a new number | same card, or dismiss for two cards |
-| `unlisted` | the only source of a printing dropped it, or the other one says something else | take it out (not if a collection has copies), or dismiss |
+
+Questions of earlier versions (`printing`, `artwork`, `field`, `unlisted`) go away with the next update; answers that were given stay.
 
 The page shows for each question every value that would change, as it is now and as it would be after the answer
 (`Set code DS12-E002 → DS12-EN002`), and what happens to your copies. A question is asked once for all languages. An accepted answer is a local edit. A dismissed one does not come back.
 
 **Texts that are no rarity.** Some old printings have "New", "Reprint" or a number where the rarity belongs. When a source
 knows the real one, it takes their place ([repair](#repair-of-existing-entries)). Until then the row stays, without a
-price. `rarities.is_junk` tells them apart; do not offer them as a choice.
+price. `rarities.is_junk` tells them apart. Review and scans never offer them as a choice.
 
 **Regional codes** (`RA03-DE055`) that the card database already has are completed from Yugipedia's list for that region;
 others are not added. `GET /updates/catalog/doubts` lists what is possibly incomplete: codes without a real rarity, and
@@ -99,9 +117,6 @@ card). They do not count as undone, and the undo can be repeated once the reason
 the card database was really written, also after a crash. If the list itself cannot be read, nothing is updated. Before the first
 automatic update the untouched files are copied to `data/catalog/backup/`.
 
-A printing whose "rarity" is a number or a name the app does not know is left out and is no question, because nobody can
-decide it. The Updates page lists these under the last update (`left_out` in `GET /updates/catalog`).
-
 An answer is noted before its first write. If the app stops in the middle, half an answer is taken back and its questions
 are open again. Undo takes back only what that answer changed; other corrections that were waiting are made separately.
 
@@ -113,33 +128,73 @@ damaged, the update stops and says so.
 
 Card databases, local edits and collections from earlier versions can hold wrong entries. The last step of every update
 corrects them (`catalog_repair.py`, rules in `catalog_faults.py`). It does nothing if nothing changed since the last time.
+**Updates → Do it by hand → Repair now** (`POST /updates/catalog/repair`) does the same at once with the lists that are here, without a download.
 
 | By itself | Condition |
 | --- | --- |
-| `SP17-G037` becomes `SP17-DE037`, and other codes with wrong or lost letters | the set's list for the language of the copies is complete, no code of the set is written the old way, and exactly one code there has this card, number and rarity. Where a set has several codes per number (`DE`, `DEG`, `DES`), the rarity decides; it cannot if two of them have it, if none has it, or if the rarity itself is unclear |
+| `SP17-G037` becomes `SP17-DE037`, and other codes with wrong or lost letters | the set's list for the language of the copies is complete, no code of the set is written the old way, and exactly one code there has this card, number and rarity. Where a set has several codes per number (`DE`, `DEG`, `DES`), the rarity decides; it cannot if two of them have it, if none has it, or if the rarity itself is unclear. A lost letter of the deck (`DE012` for `DEI012`) also needs only a complete English list that has the card once |
+| an owned printing gets the rarity of the list | exactly one rarity is possible, and it is certain: two sources have it, or the regional list has it and the English code has the same one. |
+| "Common" becomes "Short Print", or the other way round | both YGOPRODeck and Yugipedia say so for this code or the English one in the same place of the set, and no list of theirs for these codes has the other word. A list that marks no short print anywhere in the set does not count, nor does TCGplayer. Otherwise your copies stay as they are, without a question: it is the same card, and nobody can see it on it |
+| a rarity that two sources contradict goes | nothing uses it, and the code keeps a real one. Rows that you added by hand stay. If more than 200 rows of a card database were wrong, the lists are wrong, and none goes |
 | "New" or "2" becomes the real rarity | the list has exactly one for this code |
 | one spelling per rarity ("Starfoil" is "Starfoil Rare") | a source lists that rarity for the code |
-| rows without a real rarity go, doubled printings become one | the real rarity of the code is known; nothing uses the row, also no purchase, scan or question of Review. Else it goes once nothing uses it any more |
+| rows without a real rarity go, doubled printings become one | the real rarity of the code is known; nothing uses the row, also no purchase, scan or question of Review. Else it goes once nothing uses it any more. The same if the code belongs to another card. A printing that was added locally goes if a source has the same one (code, rarity and artwork) by now; the inner id that you use stays |
+| an owned copy moves to another card | its set code and its stored name both belong to that one card. Purchases, orders, scans that wait and prices follow. A deck or a scan picture that names the old card by its number, or an unclear name, makes it a question |
 | an owned printing that is missing in the card database is added | it is on the list |
 | a link rating stored as level, "Effect Monster" for every type | the marks of an earlier import, and both sources agree on another value |
+| any other local value | it came with an earlier import (the report of the [migration](#one-time-migration) lists it, and the history has no edit by hand), and both sources agree on another value |
 | a local copy of an official card goes | nothing differs |
 
-Everything else is a question, one per kind of fault: "Common or Short Print", other rarities that contradict the list,
-codes with several possible targets, names, texts and values where both sources agree against yours. "Keep mine" answers
-it for good. A rarity that contradicts the list is never replaced without asking.
+**What you entered or changed by hand** (page, API or assistant: printing, rarity, set code or a value of a card) is never changed without a
+question, with one exception: no source supports it, and YGOPRODeck, Yugipedia and TCGplayer all name exactly one and the same other value
+for this card and number. That is corrected, stands in the history with both values, and can be undone. **If you undo it, or enter your value again, it stays**
+and is not asked again. A value of a card that you typed always stays and is no question. The history tells what was entered by hand (`catalog_by_hand.py`); imports, scans and
+fills by the app are not. If the history cannot be read, nothing is corrected. The name of a card and the card a copy belongs to are not covered by the exception.
+
+**What still is a question**, one per kind of fault, and only if your copies, purchases or scans use the printing:
+
+* two or more real printings are possible (codes, rarities), or only one source says that yours is wrong;
+* a change would lose something: two stacks that differ, a card that cannot be corrected without changing something else;
+* set code and language of a copy do not match (`GAM-EN050`, German), and the set has a code for that language. Nothing is changed without your press. Copies with the same
+  pattern are one question with a suggestion, one press for all, and single cards can be taken out:
+  * a German copy with an English code, or one without letters: the German code, if the lists have exactly one German version of the card (`G` or `DE`);
+  * an English copy with a German code: it is German, and the code stays. New copies start as English, so this counts only if nobody chose the language.
+
+  Where the evidence is not clear (two German versions, or a language that somebody chose) the card is a question of its own without a suggestion.
+  Asian prints (`A`) are never offered. **These questions are quiet:** neither Home nor Updates counts them; the card catalog has a link to them.
+  An answer counts once, and only for the copies that were on the page: what is added or changed later, also while the list is open, is a new question.
+  Copies that shall stay as they are can be moved to another place without being asked about again.
+  Old sets with one code for all languages are not asked. A copy that a purchase or another file names is asked only for what those can follow;
+* a code of an old set that no list here has (below), one question for the set;
+* more than 25 corrections of owned cards in one run (`many`): printings, moves to another card, and changed names count one each, whatever the size of the collection.
+  What all three sources back, and other texts and values of owned cards, count apart, with a limit of 100. What is over its limit waits for one answer.
+  A wrong list is more likely than so many faults. The rest of the repair goes on.
+
+"Keep mine" answers it for good. A printing that nobody uses is never a question. A code of another region, of the old form or of a
+possible later printing, for which no list is there, stays as it is without a question.
+
+**Versions of old sets.** Old sets were reprinted, so a card can have several real codes in one language: `PSV-G087` and `PSV-DE087`, or `PSV-087`, `PSV-E087` and
+`PSV-EN087`. None of them is ever corrected to another, joined with it, or given its rarity by itself. A set counts as old if any of its codes, from any source, has
+one letter or none before the number (`AST-047`), so this also holds while a list is missing. If the set has the version of your copy, only not for this card, the copy stays
+as it is. If no list has that version at all and exactly one other code is possible, the copies wait as one question for the set. `G` becomes `DE` by itself only in sets that are not old.
 
 **One card never stops the others.** Everything is tried before anything is written. A card that cannot be corrected without
 losing or changing something else stays as it is in every file and becomes a question; the rest is corrected. With more than
 50 such cards, even if only in one language, the correction itself must be wrong, and nothing is written in any.
 
 **Collections.** Owned copies follow a corrected printing. Number, price, date, condition, language, edition, storage and
-position stay. Two stacks in the same place are only joined if nothing but their number differs; else it is a question.
+position stay. If the right printing is there already, both become one: stacks in the same place are joined if nothing but their number differs, else it is
+a question; all others stay apart. Undo brings both printings back. The same printing under two inner ids becomes one in the same way.
 Where only the inner id differs, the card database takes the id of the collection.
 
 **Purchases and everything else that names the printing** follow (`printing_moves.py`): purchases, sales, openings and products
 in the ledger change together with the collection, as one operation. Import drafts that are not saved yet, the review queue, the
 scanned cards that are not cleared yet, orders of older versions, recorded prices and stated product links follow right after, also after a crash. Only the name changes, never an
 amount, a date or a number of copies; a ledger that is damaged or would not add up stops the correction before anything is written.
+A stated product link also follows a printing that is in no collection. After a correction to another rarity it counts for this
+printing alone (`docs/Prices.md`). If nothing but such a link names the wrong printing and the right one is there already, the
+wrong one goes. A Cardmarket address typed in for the wrong printing goes to the right one; if that has
+another one, it keeps it, and the history names the one that is not used.
 If stacks of two codes have one inner id, a record follows the stack whose code it names.
 Until the next picture sync a corrected printing may show the card's other artwork.
 A question remains if two different codes share one inner id that such a record uses. Undo takes everything back together. If
@@ -151,14 +206,15 @@ purchase, sale or opening: then all collections stay as they are, and the answer
 you entered after the repair is never reset. A purchase or sale of a corrected card that was entered after the repair keeps the repair too: undo that entry first. In the card database what you changed since, and cards with a printing that a collection
 uses since, stay and are listed; the undo can be repeated. If another collection has the right printing under the inner id of the wrong one, it gets the right inner id too, so that all its purchases still find it. A purchase, sale or order that was removed before the repair and is brought back later gets the corrected names, and loses them again if the repair is undone after that; if its cards come back too, both keep the old name until the next repair. Nothing is guessed: an entry that was made after the repair, or whose cards were changed since, or that names several printings which the repair had joined, is not brought back after the repair was undone (409); enter it again. The list of repairs says only what really happened, also after a failed
 write or a crash; a run that corrected nothing and only took over inner ids is not in it. An undone or refused
-correction is not made again. After a crash or with a full disk every file is whole, old or new, and the next run does the rest.
+correction is not made again. After a crash or with a full disk every file is whole, old or new, and the next run does the rest,
+also between `overlay.json` and the card database, which belong together.
 The result does not depend on time or device, so two devices with a shared folder write the same (but for
 `overlay.last-good.info.json` and the former copies `overlay.last-good-<time>.json`).
 
 Entries in `overlay.json` that the app made carry their origin: `"origin": "repair"`, or `"origin": "scan"` with
 `"confirmed": false` until a list has the printing. Your own edits have neither.
 
-**Letters that are no region.** `IOC-SE1` (Special Edition) and `TAMA-IN051` are on the English lists. The app does not read them as
+**Letters that are no region.** Codes such as `IOC-SE1` (Special Edition) are on the English lists. The app does not read `SE` or `IN` as
 Spanish or Italian, and changing the language of a copy leaves such a code as it is. This holds for `S` and `I` before a letter;
 `LDK2-GJ15` stays German.
 

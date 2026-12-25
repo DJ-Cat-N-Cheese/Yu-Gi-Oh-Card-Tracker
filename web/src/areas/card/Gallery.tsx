@@ -2,7 +2,6 @@ import "./gallery.css";
 
 import { type ReactNode, useState } from "react";
 
-import { cardPicture } from "../../data/addresses";
 import { stacksOfCard } from "../../data/copies";
 import { printingOfCatalog, printingOfStack } from "../../data/exactPrinting";
 import { copiesOf, groupOf, type Library, traitsOf } from "../../data/library";
@@ -14,6 +13,7 @@ import { PictureWindow } from "../../ui/PictureWindow";
 import { BigPicture, largeOf, PrintingWords, Strip } from "./PictureParts";
 import { departedOn, pictureId, POOR, scanDate, stackOfScan, useCardPictures } from "./pictures";
 import { ScanViewer } from "./ScanViewer";
+import { CatalogPicture } from "../../ui/CatalogPicture";
 
 export interface GalleryProps {
   library: Library;
@@ -198,7 +198,7 @@ function Artworks({ library, card, images, active, onPick }: { library: Library;
       <div className="card-gallery-artworks">
         {visible.map(({ image, number, owned: mine }) => (
           <button key={image} type="button" aria-pressed={image === active} aria-label={`Artwork ${number}${mine ? "" : ", not owned"}`} data-tip={mine ? undefined : "Not owned"} onClick={() => onPick(image)}>
-            <img src={cardPicture(image)} alt="" loading="lazy" className={mine ? undefined : "card-gallery-missing"} />
+            <CatalogPicture image={image} loading="lazy" className={mine ? undefined : "card-gallery-missing"} />
           </button>
         ))}
       </div>

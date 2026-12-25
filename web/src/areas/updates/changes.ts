@@ -76,7 +76,7 @@ export function linesOfUpdate(changes: readonly Schemas["CatalogChange"][], lang
   return changes.map(({ kind, card_id, name, set_code, rarity, printings, field, current, proposed }, at) => {
     const line = { key: `${at}`, card: card_id, name };
     if (kind === "card") return { ...line, detail: [where, "New card", printings && counted(printings, "printing")].filter(Boolean).join(" · ") };
-    if (kind === "printing") return { ...line, detail: [where, "New", set_code, rarity].filter(Boolean).join(" · ") };
+    if (kind === "printing") return { ...line, detail: [where, proposed ? "New artwork" : "New", set_code, rarity].filter(Boolean).join(" · ") };
     if (kind === "artwork") return { ...line, detail: [where, "New artwork"].filter(Boolean).join(" · ") };
     return { ...line, detail: [where, fieldName(field)].filter(Boolean).join(" · "), before: fieldText(current), after: fieldText(proposed) };
   });
@@ -94,6 +94,6 @@ export function linesOfRepair(changes: readonly Schemas["RepairChange"][]): Chan
     name: name ?? `Card ${card_id}`,
     detail: [copies ? counted(copies, "copy") : "", reason].filter(Boolean).join(" · "),
     before: repairText(before),
-    after: repairText(after),
+    after: after === null ? "removed" : repairText(after),
   }));
 }

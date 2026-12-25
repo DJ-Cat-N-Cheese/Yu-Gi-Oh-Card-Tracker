@@ -3,6 +3,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { onConnectionRestored } from "../api/connection";
 import { reloadPage } from "./reloadPage";
 import { closeMessage, say } from "./say";
+import { styled } from "./styled";
 
 const QUIET_MS = 400;
 const LONG_MS = 10_000;
@@ -38,7 +39,7 @@ export function loadLater<Module>(load: () => Promise<Module>) {
   });
 
   function start(): Promise<void> {
-    loading ??= load().then(
+    loading ??= styled(load()).then(
       (module) => set({ module, failed: false }),
       () => set({ module: undefined, failed: true }),
     );

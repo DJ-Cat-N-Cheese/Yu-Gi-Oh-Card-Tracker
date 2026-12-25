@@ -132,6 +132,7 @@
   .scan-buttons > .btn, .scan-buttons > :last-child { margin: 0; background: var(--up2); color: var(--ink); }
   .scan-buttons > .btn:disabled { background: var(--up); color: var(--mute); }
   .scan-stamp { display: inline; }
+  .scan-printing { display: inline; } /* so that the marks can stand beside the rarity */
   .scan-rarity { display: none; }
 }
 @media (max-width: 699px) {

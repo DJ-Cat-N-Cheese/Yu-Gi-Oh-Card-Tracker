@@ -99,6 +99,18 @@ def test_bad_pictures_are_refused(app, picture, meta, status, code):
     assert not app.scanner.session.state.captures
 
 
+def test_a_picture_brings_the_slot_its_page_showed(app):
+    """An older page names none: then the next one counts, as before."""
+    app.scanner.engine.answers = [shows(seen(name)) for name in "abc"]
+    at = {"condition": "Near Mint", "storage": None}
+    app.client.patch(f"{API}/scan/session", json={"auto_slot": {"enabled": True, "slot": 2}})
+    app.client.patch(f"{API}/scan/session", json={"auto_slot": {"slot": 6}})
+    for number, place in enumerate([{**at, "slot": {"page": 1, "slot": 2}}, at, {**at, "slot": None}]):
+        assert send(app.client, name=f"p{number}", placement=f"{number}", began="laid", place=place).json()["accepted"]
+    app.scanner.work()
+    assert [app.scanner.session.item(name).position for name in "abc"] == ["P1-S2", "P1-S6", None]
+
+
 def test_unread_pictures_can_be_decided(app):
     app.scanner.engine.answers = [EngineError("timeout")] * 3
     send(app.client)

@@ -30,7 +30,7 @@ from src.core.file_locks import lock_for
 from src.core.models import ApiCard
 from src.core.persistence import exclusive_files, persistence
 from src.core.process_lock import LockTimeout, catalog_lock_file
-from src.services import catalog_auto, catalog_base, catalog_faults, catalog_sets, yugipedia_sets
+from src.services import catalog_auto, catalog_base, catalog_faults, catalog_printings, catalog_sets, market_products, yugipedia_sets
 from src.services.catalog_base import Packed, json_items
 from src.services.catalog_overlay import OverlayError
 from src.services.offload import Check, heavy, io_bound, stoppable, turn
@@ -48,7 +48,7 @@ WAIT_FOR_BACKUP = 120.0  # seconds: a backup copies all files that belong togeth
 KEEP_UPDATES = 60  # undo records; older ones are deleted
 EXAMPLES = 5  # of the changes of an unusual download, for its question
 UNUSUAL_SHARE, UNUSUAL_AT_LEAST = 0.02, 20  # of the cards of the last download: see :func:`unusual`
-RULES = 2  # raise it when the rules of catalog_auto change, so that every catalog is looked at again
+RULES = 3  # raise it when the rules of catalog_auto change, so that every catalog is looked at again
 CONFIRM_AT_MOST = 100  # cards per run that Yugipedia is asked about, ten per request
 RawCard = Dict[str, Any]
 
@@ -208,6 +208,7 @@ class CatalogUpdates:
         self._service = service
         self.store = store or PrintingStore()
         self.confirmed: Dict[int, Dict[str, Any]] = {}  # Yugipedia's word on changed cards, during one run
+        self.english: Optional[Dict[str, catalog_auto.Pictures]] = None  # which picture is in which printing there, during one run
         self.repair = CatalogRepair(self)
         self.answers = CatalogAnswers(self)
         self.edits = CatalogEdits(self)
@@ -242,6 +243,7 @@ class CatalogUpdates:
         """The daily job. Downloads only what changed, then updates every language on disk."""
         service = self.service
         await self.answers.resume()  # an update must not build on half an answer
+        await io_bound(self.repair.mend)  # nor on half a correction
         if not service.database_languages():
             await service.load_card_database("en")  # first start: the full download
         languages = sorted(service.database_languages(), key=lambda lang: (lang != "en", lang))
@@ -257,13 +259,15 @@ class CatalogUpdates:
         lists = await io_bound(self._list_stamp)
         released = max((a["released"] for a in await io_bound(self.store.announced)
                         if a.get("released") and a["released"] <= self.today()), default="-")
-        stamp = f"{version}/{lists}/{RULES}/{released}"
+        products, sold = await heavy(self._products)
+        stamp = f"{version}/{lists}/{RULES}/{released}/{sold}"
         waiting = [lang for lang in languages if dry_run or done.get(lang) != stamp]
         result: Dict[str, Any] = {"version": version, "languages": {}}
         problems: List[str] = []
         if waiting:
             facts, coming = None, []  # what the sources say per set code: from the English cards, for every language
             self.confirmed: Dict[int, Dict[str, Any]] = {}
+            self.english = None
             for language in waiting:
                 progress(f"cards ({language})")
                 name = f"ygoprodeck_{language}"
@@ -279,7 +283,7 @@ class CatalogUpdates:
                     new = None  # everything but this download still goes on
                 if facts is None:
                     english = new or previous if language == "en" else await heavy(self._pack_stored, "ygoprodeck_en")
-                    facts, coming = await stoppable(self.facts, english or new or previous, bool(english), not dry_run)
+                    facts, coming = await stoppable(self.facts, english or new or previous, bool(english), not dry_run, products)
                     del english
                 try:
                     result["languages"][language] = await self.apply(language, new or previous, previous, facts, coming, dry_run)
@@ -310,6 +314,14 @@ class CatalogUpdates:
                                for lang, r in result["languages"].items()}
         return result
 
+    async def repair_now(self) -> Dict[str, Any]:
+        """Correct what is wrong with what is here, without asking any source for an update."""
+        await self.answers.resume()
+        await io_bound(self.repair.mend)
+        waiting = await self.answers.carry_waiting()
+        languages = sorted(self.service.database_languages(), key=lambda lang: (lang != "en", lang))
+        return await self.repair.run(languages, without=waiting, again=True)
+
     def _too_different(self, language: str, new: Packed, previous: Optional[Packed], version: str, done: Mapping[str, Any]) -> bool:
         """Whether a download waits for the owner's word because far more changed than usual."""
         examples: List[Dict[str, Any]] = []
@@ -325,6 +337,15 @@ class CatalogUpdates:
             "reason": f"{count} of {len(previous)} cards have another name, text, value or rarity than in the last download, "
                       "or are gone. Usually it is a handful. Nothing of this was taken over."}
         return True
+
+    def _products(self) -> Tuple[catalog_printings.Products, str]:
+        """What TCGplayer sells per set code, as (name, rarity), and a mark that changes with it."""
+        found: Dict[str, List[Tuple[str, Optional[str]]]] = {}
+        for _, _, name, number, rarity in (self.client.store.read(market_products.DOCUMENT) or {}).get("products") or ():
+            if number and "-" in number:
+                found.setdefault(number.strip().upper(), []).append((name, rarity))
+        rows = sorted((code, sorted(map(str, listed))) for code, listed in found.items())
+        return found, hashlib.sha256(json.dumps(rows).encode("utf-8")).hexdigest()[:12] if rows else "-"
 
     def _list_stamp(self) -> str:
         """Changes when a set list or a release date on Yugipedia changed."""
@@ -343,7 +364,7 @@ class CatalogUpdates:
 
     # apply ---------------------------------------------------------------
 
-    def facts(self, cards: Iterable[RawCard], with_lists: bool, save: bool, check: Check) -> Tuple[Known, List[Any]]:
+    def facts(self, cards: Iterable[RawCard], with_lists: bool, save: bool, products: catalog_printings.Products, check: Check) -> Tuple[Known, List[Any]]:
         """What the sources say per set code, and what they announce. Saved for lookups on the way."""
         def keep(codes: Dict[str, Dict[str, Any]]) -> None:
             check()
@@ -358,7 +379,7 @@ class CatalogUpdates:
                     coming.append(row)
                 yield row
 
-        return catalog_auto.facts(cards, rows() if with_lists else (), today, keep, self._regional_codes()), coming
+        return catalog_auto.facts(cards, rows() if with_lists else (), today, keep, self._regional_codes(), products), coming
 
     def _regional_codes(self) -> Set[str]:
         """Codes in the files here that are not English ones, found in the text: no catalog is loaded for this."""
@@ -381,6 +402,11 @@ class CatalogUpdates:
         if not await io_bound(service._is_migrated, language):
             raise UpdateRefused(f"The one-time move of local edits ({language}) is not finished yet")
         records = await self._confirm(language, ygo, previous)
+        if language != "en" and self.english is None and "en" in service.database_languages():
+            async with service._catalog_write("en"):
+                shown = (await heavy(self._now, "en")).view
+            self.english = await heavy(catalog_auto.pictures_of, shown)
+            del shown
         # Planning takes seconds. The owner can edit meanwhile; if so, the plan is made again and edits wait for it.
         async with service._catalog_write(language):
             now_ = await heavy(self._now, language)
@@ -442,7 +468,7 @@ class CatalogUpdates:
 
     def _waiting(self, language: str) -> Dict[Tuple[int, str], Any]:
         return {(i["card_id"], i["field"]): i["proposed"] for i in self.store.review()["items"]
-                if i["language"] == language and i["kind"] == "field" and i["reason"] == catalog_auto.UNCONFIRMED}
+                if i["language"] == language and catalog_auto.is_waiting(i)}
 
     def _plan(self, language: str, ygo: Packed, previous: Optional[Packed], codes: Known, coming: List[Any],
               records: Dict[int, Dict[str, Any]], current: Current, check: Check) -> Prepared:
@@ -459,7 +485,7 @@ class CatalogUpdates:
             language=language, base=clean, view=current.view, overlay=doc, ygo=ygo, previous=previous or Packed(),
             coming=coming, yugipedia_cards=records, set_date=self._set_dates(), today=self.today(), codes=codes,
             decided=self.store.review()["decided"], waiting=self._waiting(language), check=check,
-            complete=catalog_faults.Lists(self.store).complete))
+            complete=catalog_faults.Lists(self.store).complete, english=None if language == "en" else self.english))
         base = normal(plan.base)
         plan.base = Packed()
         check()
@@ -863,7 +889,7 @@ class CatalogUpdates:
         """The review list with one entry per question, whatever number of languages it concerns."""
         found: Dict[str, Dict[str, Any]] = {}
         for item in sorted(self.store.review()["items"], key=lambda i: i["language"] != "en"):
-            if item["kind"] == "rarity":  # from an older version, see ``PrintingStore.left_out``
+            if item["kind"] == "rarity" or catalog_auto.is_waiting(item):  # the first is from an older version
                 continue
             entry = found.setdefault(item["group"], {**item, "id": item["group"], "languages": []})
             entry["languages"].append(item["language"])
