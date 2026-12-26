@@ -128,8 +128,7 @@ test("a rate typed just when the known one comes is the typed one", async ({ pag
   await expect(field).toHaveValue(typed);
 });
 
-test("what is typed takes the place of the known rate, however somebody gets into the field", async ({ page, browserName }) => {
-  test.skip(browserName === "webkit", "Safari moves the cursor once more, about 1 time in 40 after the known rate was selected");
+test("what is typed takes the place of the known rate, however somebody gets into the field", async ({ page }) => {
   const [currency, listed] = own();
   await openRates(page);
   await page.getByRole("button", { name: "Enter a rate" }).click();
@@ -146,6 +145,37 @@ test("what is typed takes the place of the known rate, however somebody gets int
     await page.keyboard.type(typed);
     await expect(field).toHaveValue(typed);
   }
+});
+
+test("typing immediately replaces a listed rate, but an intentional cursor position is kept", async ({ page }) => {
+  const [currency, listed] = own();
+  await openRates(page);
+  await page.getByRole("button", { name: "Enter a rate" }).click();
+  const field = dialog(page).getByLabel(`${currency} for 1 €`);
+  const start = async () => {
+    await dialog(page).getByLabel("Currency").selectOption("GBP");
+    await dialog(page).getByLabel("Currency").selectOption(currency);
+    await dialog(page).getByLabel("Day").fill("5.11.2026");
+    await expect(field).toHaveValue(listed);
+    await field.click();
+  };
+  await start();
+  await page.keyboard.type("12.25");
+  await expect(field).toHaveValue("12.25");
+
+  await start();
+  await page.keyboard.insertText("12.25");
+  await expect(field).toHaveValue("12.25");
+
+  await start();
+  for (const _ of listed) await page.keyboard.press("ArrowRight");
+  await page.keyboard.type("1");
+  await expect(field).toHaveValue(`${listed}1`);
+
+  await start();
+  await field.click();
+  await page.keyboard.type("2");
+  await expect(field).toHaveValue(`${listed}2`);
 });
 
 test("a currency the bank does not have, and what is no rate", async ({ page }) => {
