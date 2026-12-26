@@ -373,7 +373,9 @@ Tests must isolate user data in temporary directories. Mock OpenCV, network requ
 
 ### Build a distributable application
 
-In GitHub Actions, choose **Build Windows Executable**, **Build Linux Executable** or **Build macOS Executable** and select **Run workflow**. Each workflow runs only on request. Download its artifact after the checks pass. These are test builds. The workflows publish no release.
+The three desktop workflows run only in [DJ-Cat-N-Cheese/Yu-Gi-Oh-Card-Tracker](https://github.com/DJ-Cat-N-Cheese/Yu-Gi-Oh-Card-Tracker) on pull requests targeting `main` and pushes to `main`. A new commit cancels an older build of the same pull request. Each build uses the committed web app.
+
+To start one by hand, open Actions in that repository, choose **Build Windows Executable**, **Build Linux Executable** or **Build macOS Executable** and select **Run workflow**. Download the artifact after the checks pass. Pull request artifacts are kept for 3 days, other builds for 14 days. These are test builds. The workflows publish no release.
 
 | Target | Archive inside the artifact | Run from the unpacked `OpenYuGi` folder |
 | --- | --- | --- |

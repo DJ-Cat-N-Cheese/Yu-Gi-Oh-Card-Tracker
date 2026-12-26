@@ -1,25 +1,29 @@
 name: Build macOS Executable
 
 on:
-  # Only by hand until the next big version is ready. Then put these lines back:
-  # push:
-  #   branches:
-  #     - main
-  # pull_request:
-  #   branches:
-  #     - main
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    if: github.repository == 'DJ-Cat-N-Cheese/Yu-Gi-Oh-Card-Tracker'
     runs-on: macos-15
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
@@ -65,3 +69,4 @@ jobs:
           path: OpenYuGi-macOS-arm64.tar.gz
           if-no-files-found: error
           compression-level: 0
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
