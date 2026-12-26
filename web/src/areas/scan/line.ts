@@ -72,6 +72,7 @@ export function cameraLine({ camera, capture, session, problem, latest }: Situat
   }
   if (latest?.state === "ready" || latest?.state === "saved") return { tone: "good", text: `Got it: ${latest.name ?? "card"}` };
   if (capture.placement > 0 && capture.reading && !capture.taken) return { tone: "good", text: "Hold still" };
+  if (capture.taken && capture.waiting && !capture.stuck) return { tone: "good", text: "Sending, keep this tab open. Next card" };
   return { tone: "good", text: capture.taken ? GOT_IT : capture.placement > 0 ? "Place the next card" : "Ready, place a card" };
 }
 

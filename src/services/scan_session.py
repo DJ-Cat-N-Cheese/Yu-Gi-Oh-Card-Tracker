@@ -1743,14 +1743,19 @@ class ScanSession:
         and cleared cards count as well, but not those that are to be new cards."""
         with self.lock:
             last = self.state.last_seen
+            # A placement records the scanner's reading. Review may since have corrected it.
+            chosen = {item.id: item.card_id for item in self.state.items.values()
+                      if item.edited and item.state in ("ready", "saved") and item.card_id}
             if last and last.item_id in self.state.items and self.state.items[last.item_id].taken_again:
                 last = None
+            if last and last.item_id in chosen:
+                last = last.model_copy(update={"card_id": chosen[last.item_id]})
             laid: Dict[str, List[Laid]] = {}
             for one in self.state.laid.values():
                 laid.setdefault(one.item_id, []).append(one)
             cards = [known for item in sorted(self.state.items.values(), key=lambda item: item.order)
                      if item.card_id and item.source == "camera" and not item.taken_again and not (last and item.id == last.item_id)
-                     for known in [Known(item.id, one.card_id or item.card_id, one.device, one.placement) for one in laid.get(item.id, ())] or [Known(item.id, item.card_id)]]
+                     for known in [Known(item.id, chosen.get(item.id) or one.card_id or item.card_id, one.device, one.placement) for one in laid.get(item.id, ())] or [Known(item.id, item.card_id)]]
             if last and last.card_id:  # the last one, and of its placements the last
                 cards = [*cards, *(Known(last.item_id, last.card_id, one.device, one.placement) for one in laid.get(last.item_id, ()) if one.placement != last.placement),
                          Known(last.item_id, last.card_id, last.device, last.placement)]
@@ -2273,7 +2278,9 @@ class ScanSession:
         """A person decided about these cards; the scanner need not follow them any more."""
         with self.lock:
             for item_id in item_ids:
-                self._errand(lambda item_id=item_id: self.core.done_with(item_id, again))
+                item = self.state.items.get(item_id)
+                chosen = item.card_id if item and item.edited and item.state == "ready" and not again else None
+                self._errand(lambda item_id=item_id, chosen=chosen: self.core.done_with(item_id, again, chosen))
 
     # ------------------------------------------------------------------ undo
     def undo_list(self, scope: Optional[Scope] = None, limit: int = 20, device: Optional[str] = None) -> List[Dict[str, Any]]:

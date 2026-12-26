@@ -386,11 +386,11 @@ def test_forgetting_never_waits_for_a_picture(engine, tmp_path):
     reading_one.start()
     time.sleep(.3)
     began = time.monotonic()
-    scanner.forget("item-7")
+    scanner.forget("item-7", card_id=12)
     assert time.monotonic() - began < .1
     (tmp_path / "hang").unlink()
     reading_one.join(20.)
-    assert scanner.add_frame(PICTURE, FrameMeta("c"))[0].item_id == "item-7"
+    assert scanner.add_frame(PICTURE, FrameMeta("c"))[0].item_id == "item-7:12"
 
 
 @pytest.fixture

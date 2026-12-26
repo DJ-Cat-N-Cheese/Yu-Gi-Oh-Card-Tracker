@@ -261,6 +261,24 @@ def test_a_refund_of_the_whole_order_is_shared(imports, order, api):  # noqa: F8
     look(api, {"do": "refund", "amount": "900"}, status=409)
 
 
+def test_refunds_count_only_in_the_month_the_money_came_back(order, api):  # noqa: F811
+    change(api, {"do": "remove", "line": "TLK-EN004", "quantity": 1, "refund": "1.05", "date": "2026-11-30"},
+           {"do": "refund", "amount": "1.00", "date": "2026-11-30"},
+           {"do": "refund", "line": "Test Dragon", "amount": "0.50", "date": "2026-12-01"})
+
+    def back(query):
+        found = ok(api("GET", f"/money/entries?{query}", scope="read"))
+        return next(one["money_back"] for one in found["totals"] if one["currency"] == "EUR")
+
+    assert back("from=2026-11-01&to=2026-11-30") == "2.05"
+    assert back("from=2026-12-01&to=2026-12-31") == "0.50"
+    assert back("from=2026-11-01&to=2026-12-31&limit=1") == "2.55"
+    assert back("to=2026-11-30&type=buy") == "2.05"
+    assert back("to=2026-11-29&q=Kartenhaus%20Nord") == "0.00"
+    assert back("q=Kartenhaus%20Nord&type=buy") == "2.55"
+    assert detail(api, order)["refunded"] == "2.55"
+
+
 def test_an_order_with_links_keeps_them_and_leaves_with_what_came(imports, service, world, api, monkeypatch):  # noqa: F811
     monkeypatch.setattr(common, "persistence_manager", lambda: imports.store)
     move(api)

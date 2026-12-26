@@ -25,6 +25,10 @@ const kind = chooseKind;
  * card of another test an open sale rightly asks, because the copy it named was sold or another one was bought.
  */
 const CARDS = {
+  beforeFirst: { number: 144, name: "Azure Wizard 144", code: "DS10-EN144", rarity: "Common" },
+  beforeSecond: { number: 145, name: "Amber Wizard 145", code: "DS11-EN145", rarity: "Rare" },
+  afterFirst: { number: 146, name: "Silent Wizard 146", code: "DS12-EN146", rarity: "Super Rare" },
+  afterSecond: { number: 158, name: "Silent Golem 158", code: "DS24-EN158", rarity: "Super Rare" },
   bought: { number: 150, name: "Frozen Wizard 150", code: "DS16-EN150", rarity: "Common" },
   undone: { number: 151, name: "Gilded Wizard 151", code: "DS17-EN151", rarity: "Rare" },
   elsewhere: { number: 152, name: "Ashen Wizard 152", code: "DS18-EN152", rarity: "Super Rare" },
@@ -322,11 +326,12 @@ test("a sale names its copy, takes it out of the collection, and Undo brings bot
 });
 
 /** The server has the first new entry, but its answer is lost. */
-async function loseFirstAnswer(page: Page): Promise<void> {
+async function loseFirstAnswer(page: Page, wait?: Promise<void>): Promise<void> {
   let tries = 0;
   await page.route("**/api/v1/ledger/transactions?*", async (route) => {
     if (tries++ > 0) return route.continue();
     await route.fetch();
+    await wait;
     return route.abort();
   });
 }
@@ -401,6 +406,42 @@ for (const next of ["Try again", "Save sale"] as const) {
     await button(window, next).click();
     await expect(window).toBeHidden();
     expect((await entriesOf(page, buyer)).total).toBe(1);
+  });
+}
+
+// Even with separate collections the ledger is shared. Selling a copy must not change the other test's choices.
+for (const [when, earlier, second] of [["before", CARDS.beforeFirst, CARDS.beforeSecond], ["after", CARDS.afterFirst, CARDS.afterSecond]] as const) {
+  test(`another item can load its purchases ${when} a sale loses its answer`, async ({ page }) => {
+    const [seller, buyer] = [ownName("Seller"), ownName("Buyer")];
+    const file = await withCopies(page, earlier, 2);
+    await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(earlier.number, 2, "12.00"), line(second.number, 1, "7.00")] });
+    await open(page, buyer);
+    await button(page, "Add entry").click();
+    const window = dialog(page, "Add entry");
+    await kind(window, "Sold");
+    await window.getByLabel("Buyer", { exact: true }).fill(buyer);
+    const choice = window.getByRole("radio", { name: new RegExp(`from ${seller}`) });
+    for (const card of [earlier, second]) {
+      if (card === second) await button(window, "Add another item").click();
+      await chooseCard(window, page, card);
+      await window.getByLabel("Received", { exact: true }).fill("10");
+      await choice.check();
+    }
+    const answer = later();
+    await loseFirstAnswer(page, answer.promise);
+    await button(window, "Save sale").click();
+    if (when === "after") {
+      answer.resolve();
+      await expect(button(window, "Try again")).toBeVisible();
+    }
+    // As the only line, the earlier item included the costs. With two lines it needs a fresh answer.
+    await button(window, `Change ${earlier.name}`).click();
+    if (when === "before") answer.resolve();
+    await expect(choice).toBeVisible();
+    await button(window, "Try again").click();
+    await expect(window).toBeHidden();
+    expect((await entriesOf(page, buyer)).total).toBe(1);
+    expect(await copiesIn(page, file)).toBe(1);
   });
 }
 
@@ -913,6 +954,7 @@ test("a sum says what stands only in a total somebody entered, and Show them kee
   await expect(page.getByText(/^2018\. Prices from|^2018\. No prices/)).toBeVisible();
   await page.getByRole("link", { name: "Show them" }).click();
   await expect(page).toHaveURL(/from=2018-01-01&to=2018-12-31/);
+  await expect(page.getByText(/^Money back counts on the date of the refund/)).toBeVisible();
   await expect(row(page, shop)).toBeVisible();
 });
 
