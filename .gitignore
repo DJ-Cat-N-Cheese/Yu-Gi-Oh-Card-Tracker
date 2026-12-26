@@ -36,3 +36,8 @@ debug/scan_bench/
 .data-restore-*/
 .data-series-*/
 data.pre-restore-*/
+
+# Local desktop test archives and the Mac OpenCV wheel
+/mac-wheels/
+/OpenYuGi-*.tar.gz
+/OpenYuGi-*.zip
