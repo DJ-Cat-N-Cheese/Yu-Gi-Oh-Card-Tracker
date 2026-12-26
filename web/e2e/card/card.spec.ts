@@ -292,6 +292,27 @@ test("with a finger the link to the place of a copy is high enough to hit", asyn
   await expect(page).toHaveURL(/\/storage\/Blue/);
 });
 
+test("the copies stand still when the gallery thumbnails arrive late", async ({ page }) => {
+  const { first } = await start(page);
+  const scan = await addScan(page, { card_id: CARD, ...first, colour: BLUE! });
+  const held = later();
+  await page.route(/\/(api\/v1\/card-scans|media\/cards)\//, async (route) => {
+    await held.promise;
+    await route.continue();
+  });
+  await page.goto(`/cards/${CARD}`, { waitUntil: "domcontentloaded" });
+  const thumbnail = page.locator(`.card-gallery-small img[src*="${scan}"]`);
+  await expect(thumbnail).toBeVisible();
+  await expect(thumbnail).toHaveJSProperty("complete", false);
+  const button = copies(page).getByRole("button", { name: "One less" }).first();
+  await expect(button).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const before = await button.boundingBox();
+  held.resolve();
+  await thumbnail.evaluate((image: HTMLImageElement) => image.decode());
+  expect(await button.boundingBox()).toEqual(before);
+});
+
 for (const count of [0, 1, 2, 8]) {
   test(`the copies stand still when ${count} other collections with the card arrive late`, async ({ page }) => {
     const { first, file } = await start(page);
