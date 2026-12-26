@@ -17,18 +17,18 @@ OLD = ["one.json", "two.json"]
 
 @pytest.fixture
 def merged(tmp_path, monkeypatch):
-    def make(name):
+    def make(name, sources=OLD):
         world = World(tmp_path / name, monkeypatch)
         for file in ("main.json", "other.json"):
             world.store.delete_collection(file)
-        for file in OLD:
+        for file in sources:
             entry = CollectionEntry(quantity=1, storage_location=file)
             world.store.save_collection(Collection(name=file, cards=[CollectionCard(card_id=2, name="Test Knight", variants=[
                 CollectionVariant(variant_id="v", set_code="TDE-EN002", rarity="Common", entries=[entry])])]), file)
         moved = ({}, {})
-        world.store.save_collection(CollectionMerger.merge(*map(world.store.load_collection, OLD), name="both", moved=moved), "both.json")
+        world.store.save_collection(CollectionMerger.merge(*map(world.store.load_collection, sources), name="both", moved=moved), "both.json")
         world.before = contents(world)
-        world.id = CollectionMerges(world.store).add("both.json", dict(zip(OLD, moved)))
+        world.id = CollectionMerges(world.store).add("both.json", dict(zip(sources, moved)))
         return world
     return make
 
@@ -65,6 +65,18 @@ def test_as_long_as_only_one_is_there_the_page_offers_both_ways(merged, what, pr
                 assert list(contents(world)) == ["both.json"] and offered(world) is None
         shutil.rmtree(world.root)
     assert number > 5 and halves > 1
+
+
+@pytest.mark.parametrize("old, taken", [("one.json", "ONE.json"), ("Straße.json", "STRASSE.json")])
+def test_a_name_that_differs_only_in_case_blocks_bringing_back_the_old_collection(merged, old, taken):
+    world = merged("collision", [old, "two.json"])
+    merges = CollectionMerges(world.store)
+    merges.delete_sources(world.id)
+    second = merges._get(world.id)["sources"][1]
+    world.store.bring_back_collection("two.json", second["content"], second["gone"])
+    assert offered(world)["back"] == [old]
+    world.store.save_collection(Collection(name="Another"), taken)
+    assert offered(world)["back"] == [] and offered(world)["left"] == ["two.json"]
 
 
 def test_only_what_can_come_back_is_offered(merged):

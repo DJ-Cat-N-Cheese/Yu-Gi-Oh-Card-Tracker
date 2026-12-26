@@ -849,6 +849,8 @@ def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[st
         return "This import was already saved."
     if draft.state == "needs_columns":
         return "Say first which column holds the card."
+    if options.record_purchase and state.duplicate_of:
+        return f"The order {order.reference} is already recorded." if order.reference else "This order is already recorded."
     if options.collection is None:
         return "Choose the collection."
     if state.collection_problem:
@@ -874,8 +876,6 @@ def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[st
             return "A purchase can only be recorded when copies are added or get their price."
         if options.mode == "prices_only" and not options.arrived:
             return "Only copies that have arrived can get their price."
-        if state.duplicate_of:
-            return f"The order {order.reference} is already recorded." if order.reference else "This order is already recorded."
         if order.date is None:
             return "Enter the date of the purchase."
         if len(draft.rows) - saves.left_out > MAX_PURCHASE_ROWS:
