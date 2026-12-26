@@ -25,8 +25,10 @@ const kind = (window: Locator, name: string) => window.getByRole("radio", { name
  * card of another test an open sale rightly asks, because the copy it named was sold or another one was bought.
  */
 const CARDS = {
-  earlier: { number: 146, name: "Silent Wizard 146", code: "DS12-EN146", rarity: "Super Rare" },
-  second: { number: 158, name: "Silent Golem 158", code: "DS24-EN158", rarity: "Super Rare" },
+  beforeFirst: { number: 144, name: "Azure Wizard 144", code: "DS10-EN144", rarity: "Common" },
+  beforeSecond: { number: 145, name: "Amber Wizard 145", code: "DS11-EN145", rarity: "Rare" },
+  afterFirst: { number: 146, name: "Silent Wizard 146", code: "DS12-EN146", rarity: "Super Rare" },
+  afterSecond: { number: 158, name: "Silent Golem 158", code: "DS24-EN158", rarity: "Super Rare" },
   bought: { number: 150, name: "Frozen Wizard 150", code: "DS16-EN150", rarity: "Common" },
   undone: { number: 151, name: "Gilded Wizard 151", code: "DS17-EN151", rarity: "Rare" },
   elsewhere: { number: 152, name: "Ashen Wizard 152", code: "DS18-EN152", rarity: "Super Rare" },
@@ -407,10 +409,10 @@ for (const next of ["Try again", "Save sale"] as const) {
   });
 }
 
-for (const when of ["before", "after"]) {
+// Even with separate collections the ledger is shared. Selling a copy must not change the other test's choices.
+for (const [when, earlier, second] of [["before", CARDS.beforeFirst, CARDS.beforeSecond], ["after", CARDS.afterFirst, CARDS.afterSecond]] as const) {
   test(`another item can load its purchases ${when} a sale loses its answer`, async ({ page }) => {
     const [seller, buyer] = [ownName("Seller"), ownName("Buyer")];
-    const { earlier, second } = CARDS;
     const file = await withCopies(page, earlier, 2);
     await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(earlier.number, 2, "12.00"), line(second.number, 1, "7.00")] });
     await open(page, buyer);
