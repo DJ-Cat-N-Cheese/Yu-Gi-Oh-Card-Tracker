@@ -28116,6 +28116,7 @@
           "storage"
         ],
         "summary": "Get Storage Image",
+        "description": "The picture wins if the storage exists. Otherwise an older name ending in /image returns the storage as JSON.",
         "operationId": "get_storage_image_api_v1_collections__filename__storage__name__image_get",
         "security": [
           {
@@ -28162,7 +28163,20 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageWithCount"
+                }
+              },
+              "image/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
           },
           "4XX": {
             "description": "The request was refused",
