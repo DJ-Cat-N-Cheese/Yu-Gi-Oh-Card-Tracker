@@ -897,6 +897,19 @@ def test_undoing_clear_brings_back_what_was_said_for_all_cards(scanner):
     assert scanner.session.state.settings.same_for_all.first_edition is True
 
 
+@pytest.mark.parametrize("later", [False, True])
+def test_a_restart_keeps_the_corrected_name_on_all_placements(scanner, later):
+    scanner.scan(shows(seen(reason="unconfirmed")), placement="p1")
+    scanner.scan([frame("a", more=True)], placement="p2")
+    scanner.desk.resolve(["a"], Answer(card_id=2, set_code="AAA-EN002", rarity="Common", image_id=2, language="EN", first_edition=False))
+    scanner.work()
+    if later:
+        scanner.scan(shows(seen("b")), placement="p3")
+    scanner.start()
+    assert scanner.session.known_cards() == [Known("a", 2, "phone", "p1"), Known("a", 2, "phone", "p2")] + (
+        [Known("b", 1, "phone", "p3")] if later else [])
+
+
 @pytest.mark.parametrize("then", ["ready", "saved", "cleared"])
 def test_after_a_restart_the_scanner_knows_the_card_on_the_table(scanner, then):
     scanner.scan(shows(seen("a")), placement="p1")
