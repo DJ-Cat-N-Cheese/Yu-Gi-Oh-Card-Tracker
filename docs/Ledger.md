@@ -160,6 +160,8 @@ Cards already in a collection are never claimed: only a scan that is handed in w
 
 Request and response types are in `/api/docs`. Amounts are strings such as `"12.34"`, `null` is unknown. Errors carry `detail.code` and `detail.message`, a sentence for people. `409` `state_changed`: something was changed meanwhile, for example the opening is already finished, so the same request cannot succeed any more; look again instead of repeating it. Send an `Idempotency-Key` header with writes: repeating the same request returns the first answer with `"replayed": true`; the same key for something else gives `409`.
 
+If a sale loses its reply, the editor keeps the purchase choices shown when Save was pressed. An item opened afterwards loads its own purchases. Use “Try again” to repeat the original request once without booking a second sale.
+
 What happens to opened products arrives on the live channel (`docs/API.md`), topic `openings`, as an `OpeningEventOut`: `opening.changed`, `cards.unassigned` (scans that need a decision) and `scan_target.changed`. `GET /openings/events/latest` shows the last saved one.
 
 ## Orders from before the ledger
