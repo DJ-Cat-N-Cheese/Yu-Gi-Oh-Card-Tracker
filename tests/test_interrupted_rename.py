@@ -1,6 +1,7 @@
 """The server is stopped while a collection gets another name: at the next start it is there, and once."""
 
 import builtins
+import json
 import multiprocessing
 import os
 import shutil
@@ -198,6 +199,49 @@ def test_stopped_before_any_write_the_collection_is_there_once_and_everything_fo
             seen.add(world.check(new))
             shutil.rmtree(world.root)
     assert forward > 10 and seen == {"main.json", new}
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_an_old_note_does_not_move_a_new_collection_of_the_old_name(tmp_path, monkeypatch, changed):
+    world = World(tmp_path / "reused", monkeypatch)
+    with monkeypatch.context() as patch:
+        patch.setattr(world.store, "_forget_rename", lambda _: None)
+        world.store.rename_collection("main.json", "new.json", "New")
+    folder = world.data / "collections"
+    shutil.copyfile(folder / "new.json", folder / "main.json")
+    if changed:
+        world.store.update_collection("main.json", lambda c: c.cards.append(CollectionCard(card_id=2, name="Test Knight")) or True)
+    (world.data / "changelogs" / "main.json.log").write_text('{"id": "b"}\n')
+    preferences.update_preferences({"collection": "main.json"})
+    world.scans.update_settings({"collection": "main.json"})
+    before = {name: (folder / name).read_bytes() for name in ("main.json", "new.json")}
+    journal = world.data / "scans" / "moved_copies.jsonl"
+    movements = journal.read_bytes()
+    for _ in range(2):
+        world.start()
+        world.store.finish_renames()
+        assert {name: (folder / name).read_bytes() for name in before} == before
+        assert open(world.log("main.json")).read() == '{"id": "b"}\n'
+        assert open(world.log("new.json")).read() == '{"id": "a"}\n'
+        assert preferences.load_preferences()["collection"] == world.scans.state.settings.collection == "main.json"
+        assert journal.read_bytes() == movements
+        assert sorted(entry["entity_id"] for entry in audit.iter_entries() if entry["action"] == "rename") == ["main.json", "new.json"]
+        assert not list((folder / ".renames").glob("*.json"))
+
+
+@pytest.mark.parametrize("other", ["entity", "target", "operation"])
+def test_a_different_rename_does_not_stop_recovery(tmp_path, monkeypatch, other):
+    world = World(tmp_path / "other", monkeypatch)
+    assert world.stopped_before(5, lambda: world.store.rename_collection("main.json", "new.json", "New"))
+    note = json.loads(next((world.data / "collections" / ".renames").glob("*.json")).read_text())
+    target = "other.json" if other == "target" else "new.json"
+    audit.record("deck" if other == "entity" else "collection", "main.json", "rename",
+                 before=note["before"], after={**note["after"], "filename": target}, metadata={"renamed_to": target},
+                 correlation_id="different" if other == "operation" else note["change"])
+    world.start()
+    world.store.finish_renames()
+    assert world.store.list_collections() == ["new.json", "other.json"]
+    assert sum(entry["action"] == "rename" for entry in audit.iter_entries()) == 3
 
 
 def test_if_both_were_changed_since_both_stay(tmp_path, monkeypatch):
