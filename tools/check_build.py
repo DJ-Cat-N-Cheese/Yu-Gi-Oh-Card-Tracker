@@ -70,6 +70,13 @@ def check(server: str) -> None:
     assert kind == "application/json" and b"signed_in" in session, session
 
 
+def check_pdf(program: list[str], folder: str) -> None:
+    # The PDF child needs both a CPU limit and a separate wall clock limit.
+    reader = subprocess.run([*program, "--read-pdf", "200", "5000000", str(512 * 1024 ** 2), "30", "150"],
+                            cwd=folder, input=small_pdf(b"Azure Dragon"), capture_output=True, timeout=PATIENCE_SECONDS)
+    assert reader.returncode == 0 and b"Azure Dragon" in reader.stdout, reader
+
+
 def check_scanner() -> None:
     """In the executable. Load the scanner as the app does, and on Linux read the card from test_scanner_doctr."""
     import cv2
@@ -124,10 +131,7 @@ def main() -> None:
                 app.kill()
                 app.wait()
             print(Path(folder, "log.txt").read_text(errors="replace")[-5000:])
-        # It starts itself to read a PDF.
-        reader = subprocess.run([str(APP), "--read-pdf", "10", "1000", str(512 * 1024 ** 2), "60"],
-                                cwd=folder, input=small_pdf(b"Azure Dragon"), capture_output=True, timeout=PATIENCE_SECONDS)
-        assert b"Azure Dragon" in reader.stdout, reader
+        check_pdf([str(APP)], folder)
         subprocess.run([str(APP), "--check-scanner"], cwd=folder, check=True, timeout=600,
                        env={**os.environ, "DOCTR_CACHE_DIR": folder})
     print("The packaged app works")

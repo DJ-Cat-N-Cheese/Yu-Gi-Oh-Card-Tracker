@@ -39,6 +39,9 @@ PyInstaller.__main__.run([
     '--console',
     '--hidden-import=src.services.scanner.core.engine',  # scan_core loads the engine by name
     '--collect-data=doctr',
+    # torchvision loads its stable extensions by name. Older hooks only ask for _C and image.
+    '--hidden-import=torchvision._C_stable',
+    '--hidden-import=torchvision.image_stable',
     '--exclude-module=readline',  # no interactive Python shell in the desktop app
     f'--add-data={web_app}{os.pathsep}{web_app.as_posix()}',
     f'--add-data=THIRD-PARTY.txt{os.pathsep}.',
