@@ -324,11 +324,12 @@ test("a sale names its copy, takes it out of the collection, and Undo brings bot
 });
 
 /** The server has the first new entry, but its answer is lost. */
-async function loseFirstAnswer(page: Page): Promise<void> {
+async function loseFirstAnswer(page: Page, wait?: Promise<void>): Promise<void> {
   let tries = 0;
   await page.route("**/api/v1/ledger/transactions?*", async (route) => {
     if (tries++ > 0) return route.continue();
     await route.fetch();
+    await wait;
     return route.abort();
   });
 }
@@ -406,32 +407,39 @@ for (const next of ["Try again", "Save sale"] as const) {
   });
 }
 
-test("another item can load its purchases after a sale loses its answer", async ({ page }) => {
-  const [seller, buyer] = [ownName("Seller"), ownName("Buyer")];
-  const { earlier, second } = CARDS;
-  await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(earlier.number, 2, "12.00"), line(second.number, 1, "7.00")] });
-  await open(page, buyer);
-  await button(page, "Add entry").click();
-  const window = dialog(page, "Add entry");
-  await kind(window, "Sold");
-  await window.getByLabel("Buyer", { exact: true }).fill(buyer);
-  const choice = window.getByRole("radio", { name: new RegExp(`from ${seller}`) });
-  for (const card of [earlier, second]) {
-    if (card === second) await button(window, "Add another item").click();
-    await chooseCard(window, page, card);
-    await window.getByLabel("Received", { exact: true }).fill("10");
-    await choice.check();
-  }
-  await loseFirstAnswer(page);
-  await button(window, "Save sale").click();
-  await expect(button(window, "Try again")).toBeVisible();
-  // As the only line, the earlier item included the costs. With two lines it needs a fresh answer.
-  await button(window, `Change ${earlier.name}`).click();
-  await expect(choice).toBeVisible();
-  await button(window, "Try again").click();
-  await expect(window).toBeHidden();
-  expect((await entriesOf(page, buyer)).total).toBe(1);
-});
+for (const when of ["before", "after"]) {
+  test(`another item can load its purchases ${when} a sale loses its answer`, async ({ page }) => {
+    const [seller, buyer] = [ownName("Seller"), ownName("Buyer")];
+    const { earlier, second } = CARDS;
+    await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(earlier.number, 2, "12.00"), line(second.number, 1, "7.00")] });
+    await open(page, buyer);
+    await button(page, "Add entry").click();
+    const window = dialog(page, "Add entry");
+    await kind(window, "Sold");
+    await window.getByLabel("Buyer", { exact: true }).fill(buyer);
+    const choice = window.getByRole("radio", { name: new RegExp(`from ${seller}`) });
+    for (const card of [earlier, second]) {
+      if (card === second) await button(window, "Add another item").click();
+      await chooseCard(window, page, card);
+      await window.getByLabel("Received", { exact: true }).fill("10");
+      await choice.check();
+    }
+    const answer = later();
+    await loseFirstAnswer(page, answer.promise);
+    await button(window, "Save sale").click();
+    if (when === "after") {
+      answer.resolve();
+      await expect(button(window, "Try again")).toBeVisible();
+    }
+    // As the only line, the earlier item included the costs. With two lines it needs a fresh answer.
+    await button(window, `Change ${earlier.name}`).click();
+    if (when === "before") answer.resolve();
+    await expect(choice).toBeVisible();
+    await button(window, "Try again").click();
+    await expect(window).toBeHidden();
+    expect((await entriesOf(page, buyer)).total).toBe(1);
+  });
+}
 
 test("a line of a sale that was closed asks too when it is opened again", async ({ page }) => {
   const { buyer, window, sellElsewhere } = await onlyCopy(page, CARDS.again);

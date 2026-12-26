@@ -167,8 +167,10 @@ function useSale({ line, item, quantity, cents, about, collection, isSaving, isU
   const asks = JSON.stringify(question);
   const [sent, setSent] = useState<{ asks: string; data: Schemas["SaleOptionsOut"] | undefined }>();
   const { data: loaded, error, isFetching } = useQuery({ ...saleOptionsQuery(question), enabled: enabled && sent?.asks !== asks });
-  // Only the editor open during Save has an answer to keep. Another line opened after a lost reply must still ask.
-  if (isSaving && !sent) setSent({ asks, data: loaded });
+  // Snapshot only the editor present when saving starts. A line opened while waiting still needs its own answer.
+  const [wasSaving, setWasSaving] = useState(isSaving);
+  if (wasSaving !== isSaving) setWasSaving(isSaving);
+  if (isSaving && !wasSaving && !sent) setSent({ asks, data: loaded });
   else if (!isSaving && !isUnknown && sent) setSent(undefined);
   const data = sent?.asks === asks ? sent.data : loaded; // also if an answer still comes that was asked for before Save
   const asked = JSON.stringify([item?.kind, item?.key, item?.facets?.["language"], about.date, quantity, collection]);
