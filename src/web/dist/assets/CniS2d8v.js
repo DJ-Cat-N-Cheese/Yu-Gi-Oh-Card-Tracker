@@ -1,1 +1,0 @@
-import{At as e,Ht as t,kt as n}from"./DovGIY_D.js";var r=`/updates/questions`,i=t({queryKey:[`updates`,`repair`],queryFn:({signal:t})=>e(n.GET(`/api/v1/updates/catalog/repair`,{signal:t}))}),a=(e,t)=>e.reduce((e,n)=>e+(!!n.quiet===t?n.entries.length:0),0);export{a as n,i as r,r as t};

@@ -196,7 +196,11 @@
 .decks-empty { grid-column: 1 / -1; align-self: center; color: var(--mute); }
 .decks-moving { position: sticky; top: calc(var(--header) + 8px); z-index: var(--z-sticky); display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; padding: 8px 10px 8px 18px; border-radius: var(--r2); background: var(--up2); box-shadow: var(--shadow-pop); }
 
-.decks-card { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 20px; align-items: start; }
+/* Keep Move and the copy count in place while the card text loads. Longer text scrolls below the title. */
+.decks-card {
+  display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 20px; align-items: start;
+  height: min(22rem, 60dvh); overflow-y: auto; scrollbar-gutter: stable;
+}
 .decks-card p { margin: 0 0 8px; }
 .decks-card h3 { margin: 16px 0 6px; font-size: var(--t-ui); }
 .decks-card-count { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
