@@ -504,10 +504,10 @@ class ImportDraftService:
             except ConflictError as exc:  # a collection that cannot be read
                 unread = str(exc)
         again = self._known_again(draft)  # reads the operations, which must never wait for the journal
+        saved_before = self._saved_before(draft, again.settled)  # may read the operations too
         with self.ledger.journal.lock:  # one consistent state
             book = self.ledger.book()
             products = self.ledger.records("product", SealedProduct)
-            saved_before = self._saved_before(draft, again.settled)
             key = (draft.revision, draft.updated_at, signature, self.ledger.path, len(self.ledger.journal.operations),
                    self._duplicate(draft), len(draft.warnings), owned, unread, saved_before, again, exchange_rates.version(), date_type.today())
             known = self._plans.get(draft.id)
@@ -581,7 +581,7 @@ class ImportDraftService:
             elif _days(one) & _days(other) and (not one.seller or not other.seller or same_seller(one.seller, other.seller)) \
                     and self._heads[head.id][2] == _bulk(draft):
                 return True
-        return False
+        return bool(draft.sha256 and self.operations.imported_without_purchase(draft.sha256))
 
     def _duplicate(self, draft: Draft) -> Optional[str]:
         order = draft.order
@@ -1051,10 +1051,12 @@ class ImportDraftService:
             change_collection(collection, draft, plan)
             purchase_id = new_id("tx-")
             paid = prices_paid.points(draft, included(plan), purchase_id) if draft.options.record_purchase else []
+            # After a finished draft is discarded, the ledger cannot identify a document saved without a purchase.
+            source = {"source_sha256": draft.sha256} if draft.kind in ORDERS and not draft.options.record_purchase and plan.saves.cards else {}
             return Parts({"import_id": draft.id, "saves": asdict(plan.saves)}, summary(draft, plan),
                          ledger_change(draft, plan, self.ledger, self.products, purchase_id),
                          follow=[{"store": "import_draft", "data": {
-                             "id": draft.id, "rows": saved_rows(plan), "state": "ready" if plan.saves.open_rows else "committed"}},
+                             **source, "id": draft.id, "rows": saved_rows(plan), "state": "ready" if plan.saves.open_rows else "committed"}},
                                  *([{"store": prices_paid.STORE, "data": {"add": paid}}] if paid else [])],
                          undo_follow=[{"store": "import_draft", "data": {"id": draft.id, "rows": [], "state": "ready"}},
                                       *([{"store": prices_paid.STORE, "data": {"purchase_id": purchase_id}}] if paid else [])])

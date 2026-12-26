@@ -247,6 +247,14 @@ class Operations:
             rows = [r for r in reversed(list(self._index.values())) if collection in (None, r["collection"], *r["more"])]
             return [{**r, "undone": r["id"] in self._undone} for r in rows[:limit]]
 
+    def imported_without_purchase(self, digest: str) -> bool:
+        """A previous import added copies from this exact order document, without a purchase to look up."""
+        with self.reading():
+            self._refresh_log()
+            return any(row["name"] == "import" and row["state"] == "done" and not row["undoes"] and row["id"] not in self._undone
+                       and any(part["store"] == "import_draft" and part["data"].get("source_sha256") == digest for part in row["follow"])
+                       for row in reversed(self._index.values()))
+
     def pending(self) -> List[Record]:
         """Operations that are not finished; those with a ``problem`` wait for the owner."""
         out: List[Record] = []
