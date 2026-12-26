@@ -229,8 +229,7 @@ class ScanEngine:
         self._process = self._pipe = self._timer = None
         self._memory = _Memory()
         self._remembered: List[Known] = []
-        self._forgotten: "deque[str]" = deque()     # waiting for a free moment of the process
-        self._again: set = set()                    # those of them that are taken once more
+        self._forgotten: "deque[Tuple[str, bool, Optional[int]]]" = deque()  # item, take again, chosen card
         self._confirmed: "deque[str]" = deque()
         self._late: List[Item] = []                 # answers for which no picture came, and no ``on_item``
         self._waiting = False                       # the second reader works on something
@@ -378,7 +377,7 @@ class ScanEngine:
         Never waits: it comes from the copy of the memory kept here.
         """
         kept = self._memory.items.get(item_id)
-        if kept is None or item_id in self._forgotten:
+        if kept is None or any(name == item_id for name, _, _ in self._forgotten.copy()):
             return None
         try:
             return pickle.loads(kept).picture
@@ -395,11 +394,9 @@ class ScanEngine:
                                   "Old scans wait until the automatic text reader is chosen again.")    # later again
             return found
 
-    def forget(self, item_id: str, again: bool = False) -> None:
+    def forget(self, item_id: str, again: bool = False, card_id: Optional[int] = None) -> None:
         """Never waits: while a picture is being read, it counts from the next one on."""
-        if again:
-            self._again.add(item_id)
-        self._forgotten.append(item_id)
+        self._forgotten.append((item_id, again, card_id))
         if self._lock.acquire(blocking=False):
             try:
                 if self._process is not None:
@@ -513,7 +510,6 @@ class ScanEngine:
         with self._lock:
             self._remembered = []
             self._forgotten.clear()
-            self._again.clear()
             self._confirmed.clear()
             self._late = []
             self._tell("clear")
@@ -589,10 +585,8 @@ class ScanEngine:
 
     def _forget_waiting(self) -> None:
         while self._forgotten:
-            item_id = self._forgotten[0]
-            self._command("forget", item_id, item_id in self._again)
+            self._command("forget", *self._forgotten[0])
             self._forgotten.popleft()
-            self._again.discard(item_id)
 
     def _ask(self, command, *values):
         with self._busy():

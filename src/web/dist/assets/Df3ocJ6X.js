@@ -1,0 +1,1 @@
+import{un as e}from"./4TRhjfRP.js";var t=e();function n({progress:e}){return(0,t.jsx)(`div`,{role:`status`,children:e&&(0,t.jsxs)(`p`,{className:`small`,children:[e.done.toLocaleString(`en-US`),` of `,e.total.toLocaleString(`en-US`),` lines saved`]})})}export{n as t};

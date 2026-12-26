@@ -323,7 +323,7 @@ class MoneyEntries:
                 of.without_price[entry.type] += entry.total is None
                 for line in entry.lines:  # money that came back for it, if its own entry is not among these
                     for one in line.gone:
-                        if one.amount and one.entry_id not in ids:
+                        if one.amount and one.entry_id not in ids and _in_time(one, since, until):
                             totals[one.currency].money["adjust"] += one.amount
                 if entry.total is not None and entry.stated is not None:
                     of.money["stated_difference"] += entry.stated - entry.known
@@ -624,7 +624,7 @@ def _same(platform: str) -> str:
     return re.sub(r"[\s_-]+", "", platform.casefold()) or platform
 
 
-def _in_time(entry: Entry, since: Optional[str], until: Optional[str]) -> bool:
+def _in_time(entry: Entry | Gone, since: Optional[str], until: Optional[str]) -> bool:
     return entry.date is not None and (since is None or entry.date >= since) and (until is None or entry.date <= until)
 
 

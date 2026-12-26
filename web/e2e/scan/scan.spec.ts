@@ -541,7 +541,8 @@ test("a line stands from the moment the picture is taken, also on a line that is
   await page.route("**/api/v1/scan/captures", (route) => (cut ? route.abort("connectionreset") : route.fallback()));
   await lay(page, 60);
   await expect(recent(page)).toHaveCount(1);
-  await expect(recent(page).first()).toContainText("Being read");
+  await expect(recent(page).first()).toContainText("Sending picture");
+  await expect(recent(page).first()).toContainText("Keep this tab open");
   await recent(page).first().evaluate((row) => row.setAttribute("data-mark", "first"));
   await lay(page, 61);
   await expect(recent(page)).toHaveCount(2);

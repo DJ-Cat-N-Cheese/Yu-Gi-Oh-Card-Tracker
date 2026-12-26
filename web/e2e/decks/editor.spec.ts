@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, later } from "../app/helpers";
 import { choose, openDeck, savedDeck, shot } from "./decks";
 
 const area = (page: Page, name: "Main Deck" | "Extra Deck" | "Side Deck") => page.getByRole("list", { name, exact: true });
@@ -51,6 +51,33 @@ test("cards are added, counted, moved and saved; Undo takes a step back", async 
   await expect(card(page, 13, "Side Deck")).toHaveCount(0);
   await saved(page);
   expect(await savedDeck(page, folder, "Lantern")).toEqual({ main: [1002, 1003, 1004, 1013, 1013], extra: [], side: [1005] });
+});
+
+test("the move button stays under the finger when the card text arrives", async ({ page }) => {
+  const text = later();
+  await page.route("**/api/v1/app/catalog/*/texts?*", async (route) => {
+    await text.promise;
+    await route.continue();
+  });
+  const folder = await openDeck(page, "Lantern", [1013, 1013]);
+  await card(page, 13).click();
+  const window = page.getByRole("dialog");
+  const move = window.getByRole("button", { name: "To Side Deck" });
+  await move.click({ trial: true });
+  await page.evaluate(() => document.fonts.ready);
+  const before = (await move.boundingBox())!;
+  text.resolve();
+  await expect(window.getByText("Fictional text of card 13.")).toBeVisible();
+  const after = await move.boundingBox();
+  const x = before.x + before.width / 2;
+  const y = before.y + before.height / 2;
+  if (isPhone(page)) await page.touchscreen.tap(x, y);
+  else await page.mouse.click(x, y);
+  await page.keyboard.press("Escape");
+  expect(after).toEqual(before);
+  await expect(card(page, 13, "Side Deck")).toBeVisible();
+  await saved(page);
+  expect(await savedDeck(page, folder, "Lantern")).toEqual({ main: [1013], extra: [], side: [1005, 1013] });
 });
 
 test("with the keyboard: plus and minus change the copies", async ({ page }) => {
