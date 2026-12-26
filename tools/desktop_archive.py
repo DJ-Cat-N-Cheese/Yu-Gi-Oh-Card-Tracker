@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from check_licenses import LIBRARIES
@@ -46,7 +47,9 @@ def main() -> None:
     name = f"OpenYuGi-{system}-{arch}"
     archive = Path(shutil.make_archive(name, "zip" if system == "Windows" else "gztar", APP.parent, APP.name))
     print(f"{archive.name}: {archive.stat().st_size:,} bytes")
-    APP.rename(Path("build") / "before-archive")
+    original = Path(tempfile.mkdtemp(prefix="before-archive-", dir="build")) / APP.name
+    APP.rename(original)
+    print(f"Original build: {original}")
     shutil.unpack_archive(archive, APP.parent)
     program = APP / ("OpenYuGi.exe" if system == "Windows" else "OpenYuGi")
     if not program.is_file() or not os.access(program, os.X_OK):
