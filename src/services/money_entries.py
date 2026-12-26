@@ -14,6 +14,7 @@ import re
 import zlib
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from datetime import date
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, Container, Dict, Iterable, List, Literal, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
@@ -532,7 +533,7 @@ class MoneyEntries:
             return entry_id
         return next((i for i in orders.shown if (tx := orders.parts(i)[1]) is not None and tx.id == entry_id), None)
 
-    def receive(self, entry_id: str, lines: Optional[Dict[str, int]], received_on: str, *, revision: Optional[int] = None,
+    def receive(self, entry_id: str, lines: Optional[Dict[str, int]], received_on: Optional[str], *, revision: Optional[int] = None,
                 request_id: Optional[str] = None, collection: Optional[str] = None) -> Outcome:
         """Ordered copies arrived. The day is kept with the order as soon as nothing of it is on its way.
         ``collection``: their cards go there, in the same operation; without it only the ledger knows them."""
@@ -543,17 +544,19 @@ class MoneyEntries:
             if tx is None:
                 raise NotFoundError(f"entry {entry_id} not found")
             check_revision(tx, revision)
-            if received_on < tx.date:
+            # Ledger receive supplies no date. Choose the day only when booking, so a retry tomorrow has the same payload.
+            day = max(date.today().isoformat(), tx.date) if received_on is None else received_on
+            if day < tx.date:
                 raise ValueError("it cannot have arrived before it was ordered")
             done = self.ledger.arrived(draft, tx.id, lines)
             if done["copies"] and not any(lot.expected for lot in draft.book().lots.values() if lot.transaction_id == tx.id):
                 record = record.model_copy(deep=True) if record else OrderRecord(
                     id=tx.id, transaction_id=tx.id, source="ledger", created_at=tx.created_at)
-                record.entered = {**(record.entered or {}), "received_date": received_on}
+                record.entered = {**(record.entered or {}), "received_date": day}
                 if record.total_of is None:
                     record.total_of = tx_total(tx)
                 record.updated_at = draft.now
-                self._times(draft, orders.shown[order_id], tx, tx.date, received_on)
+                self._times(draft, orders.shown[order_id], tx, tx.date, day)
                 draft.put(KIND, record.id, record)
             return {**done, "id": order_id}
 

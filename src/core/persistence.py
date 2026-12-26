@@ -870,10 +870,18 @@ class PersistenceManager:
     @staticmethod
     def _recorded(note: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
         """What the history has of this rename."""
+        old, new = note["before"]["filename"], note["after"]["filename"]
+        start = datetime.fromisoformat(note["at"])
+        start = start.replace(microsecond=start.microsecond // 1000 * 1000)  # history keeps milliseconds
         for entry in audit.iter_entries():
-            if datetime.fromisoformat(entry["timestamp"]) < datetime.fromisoformat(note["at"]):
+            if datetime.fromisoformat(entry["timestamp"]) < start:
                 return
-            if entry.get("correlation_id") == note["change"] and entry.get("action") == "rename":
+            if entry.get("correlation_id") != note["change"] or entry.get("entity_type") != "collection" or entry.get("action") != "rename":
+                continue
+            # A history group may contain several renames. Only the two sides of this one count.
+            about = entry.get("metadata") or {}
+            if (entry.get("entity_id") == new and about.get("renamed_from") == old
+                    or entry.get("entity_id") == old and about.get("renamed_to") == new):
                 yield entry
 
     @staticmethod
@@ -924,6 +932,12 @@ class PersistenceManager:
                 return
             there = os.listdir(self.data_dir)
             if new not in there:  # it was not begun
+                self._forget_rename(note["id"])
+                return
+            # History is written only after removing the old file. If that name exists again,
+            # it belongs to another collection, even when somebody copied the new file exactly.
+            # With only the new file, still finish what follows the history (notably the scans).
+            if old in there and next(self._recorded(note), None) is not None:
                 self._forget_rename(note["id"])
                 return
             collection = self._read_collection_file(new, new_path)
