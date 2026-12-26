@@ -1183,3 +1183,61 @@ def test_an_old_version_that_could_not_write_its_copy_is_no_false_alarm(svc, tmp
         asyncio.run(svc.forget_card_edits(1, "fields"))
     svc.overlay._kept = None
     assert svc.overlay.damage() is None and svc.overlay.load()["languages"]["en"]["cards"] == {}
+
+
+def test_external_edits_have_their_own_five_copies_after_restart(svc, tmp_path):
+    path = tmp_path / "db" / "overlay.json"
+    asyncio.run(svc.update_card_fields(1, {"desc": "Initial"}))
+    for number in range(7):
+        doc = json.loads(path.read_text())
+        doc["languages"]["en"]["cards"]["1"]["fields"]["desc"] = f"By hand {number}"
+        path.write_text(json.dumps(doc))
+        svc.overlay.load()
+    for number in range(7):
+        svc.overlay._kept = None
+        asyncio.run(svc.update_card_fields(1, {"desc": f"Ordinary {number}"}))
+    store = catalog_overlay.OverlayStore(lambda: str(path))
+    texts = [store._read_copy(name)["languages"]["en"]["cards"]["1"]["fields"]["desc"] for name in store._former()]
+    assert texts == [f"Ordinary {n}" for n in range(5, 0, -1)] + [f"By hand {n}" for n in range(6, 1, -1)]
+    for name in [store.last_good_path, *store._former()[:5]]:
+        Path(name).write_text("damaged")
+    path.write_text("damaged")
+    assert store.load_with_fallback()[0]["languages"]["en"]["cards"]["1"]["fields"]["desc"] == "By hand 6"
+    undo = store.put_good_back()
+    assert store.load()["languages"]["en"]["cards"]["1"]["fields"]["desc"] == "By hand 6"
+    store.put_damaged_back(**undo)
+    assert path.read_text() == "damaged"
+
+
+def test_external_edit_is_still_kept_after_an_interrupted_info_write_and_an_unrelated_addition(svc, tmp_path, monkeypatch):
+    folder = tmp_path / "db"
+    path = folder / "overlay.json"
+    asyncio.run(svc.update_card_fields(1, {"desc": "Initial"}))
+    doc = json.loads(path.read_text())
+    doc["languages"]["en"]["cards"]["1"]["fields"]["desc"] = "My correction"
+    doc.pop("written")
+    path.write_text(json.dumps(doc))
+    with monkeypatch.context() as stopped:
+        stopped.setattr(svc.overlay, "_write_info", _refuses)
+        svc.overlay.load()
+    store = catalog_overlay.OverlayStore(lambda: str(path))
+    with store.lock():
+        store.save(store.load())  # a normal save of the same content
+    asyncio.run(svc.update_card_fields(2, {"desc": "New card"}))
+    for number in range(7):
+        asyncio.run(svc.update_card_fields(1, {"desc": f"Ordinary {number}"}))
+    corrected = [store._read_copy(name) for name in store._former() if name.endswith("-external.json")]
+    assert len(corrected) == 1
+    assert corrected[0]["languages"] == doc["languages"]
+
+
+def test_a_stale_checksum_also_identifies_a_hand_edit_on_first_read(svc, tmp_path):
+    asyncio.run(svc.update_card_fields(1, {"desc": "Initial"}))
+    path = tmp_path / "other" / "overlay.json"
+    doc = json.loads((tmp_path / "db" / "overlay.json").read_text())
+    doc["languages"]["en"]["cards"]["1"]["fields"]["desc"] = "Edited on another device"
+    catalog_overlay._atomic_write_json(str(path), doc)
+    store = catalog_overlay.OverlayStore(lambda: str(path))
+    for number in range(7):
+        store.update("en", lambda language: language["cards"]["1"]["fields"].update(desc=f"Ordinary {number}"))
+    assert [store._read_copy(name)["languages"] for name in store._former() if name.endswith("-external.json")] == [doc["languages"]]

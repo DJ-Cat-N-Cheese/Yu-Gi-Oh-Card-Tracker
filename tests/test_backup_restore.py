@@ -104,12 +104,13 @@ def test_export_then_restore_into_a_fresh_instance_reproduces_every_file(instanc
 
 
 def test_secrets_and_local_only_files_are_never_in_a_bundle(instance, tmp_path):
+    _write(str(instance / "db" / "overlay.last-good-20261224-120000-000000-external.json"), "{}")
     bundle = tmp_path / "b.zip"
     bs.export_bundle(str(bundle), str(instance))
     names = zipfile.ZipFile(bundle).namelist()
     raw = open(bundle, "rb").read()
     for forbidden in (".storage_secret", "api_keys.json", ".api_keys.json.lock", ".nicegui", "config.json",
-                      "backups/", "overlay.last-good.json", "pre_overlay/"):
+                      "backups/", "overlay.last-good.json", "overlay.last-good-", "pre_overlay/"):
         assert not any(forbidden in name for name in names), forbidden
     assert b"secret-hash" not in raw and b"S" * 64 not in raw
     assert "data/db/overlay.json" in names
