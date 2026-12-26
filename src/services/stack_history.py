@@ -249,6 +249,28 @@ def only_cards(changes: Iterable[Change], card_ids: Set[Any]) -> List[Change]:
                                            if row.get("card_id") in card_ids}} for side in ("before", "after")}} for change in changes]
 
 
+def intact_stack(stack: Stack, quantity: int, printing: Printing, changes: List[Change], *, priced: Optional[int] = None) -> Optional[Stack]:
+    """Follow a whole stack to an empty place. A split, a merge or two possible sources prove no such move."""
+    for change in changes:
+        before, after, steps = _steps(change, printing)
+        if not steps.get(stack):
+            continue
+        # Unpriced copies may join or leave a stack whose priced copies the caller checks separately.
+        if priced is not None and before.get(stack) == quantity and after.get(stack, 0) >= max(1, priced) and sum(step != 0 for step in steps.values()) == 1:
+            quantity = after[stack]
+            continue
+        if before.get(stack) != quantity or after.get(stack):
+            return None
+        destinations = [place for place, step in steps.items() if step > 0]
+        if len(destinations) != 1 or sum(step != 0 for step in steps.values()) != 2:
+            return None
+        target = destinations[0]
+        if before.get(target) or after.get(target) != quantity or target[:3] != stack[:3]:
+            return None
+        stack = target
+    return stack
+
+
 def certain_copies(copies: Dict[Stack, int], printing: Printing, changes: List[Change], others: Set[Any]) -> Dict[Stack, int]:
     """Where at least how many of ``copies`` (put there before the changes) are today.
 
