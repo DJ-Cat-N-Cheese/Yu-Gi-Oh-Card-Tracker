@@ -505,3 +505,20 @@ def test_storage_undo_returns_waiting_cards_when_the_merge_is_undone(boxes):
     boxes("POST", f"/collections/merges/{made['merge_id']}/undo")
     assert target(boxes) == ("beta.json", None)
     assert places(boxes)["cards"] == ["Old", "Old", "Other"]
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_a_source_storage_can_be_renamed_around_undo_while_merged(boxes, when):
+    deleted = delete_old(boxes)
+    boxes("POST", "/collections/Alpha.json/storage", {"name": "Other", "type": "Box"}, 201)
+    made = merge(boxes, "Alpha", "beta")
+    if when == "before":
+        boxes("PATCH", "/collections/beta.json/storage/Other", {"name": "Third"})
+    boxes("POST", "/undo", {"operation_id": deleted})
+    if when == "after":
+        boxes("PATCH", "/collections/beta.json/storage/Other", {"name": "Third"})
+    assert places(boxes)["cards"] == ["Other (beta)"] * 3
+    scanning.scan_session._state = None
+    boxes("POST", f"/collections/merges/{made['merge_id']}/undo")
+    now = places(boxes)
+    assert (now["scans"], now["cards"]) == ("Old", ["Old", "Old", "Third"])

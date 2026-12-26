@@ -361,11 +361,10 @@ class Laid(BaseModel):
 
 
 class StorageReturn(BaseModel):
-    """A storage deletion undone in the source while the scans are in a merged collection."""
+    """A rename or a deletion undone in the source while scans are in the merged collection."""
 
-    current: str
-    restored: str
-    only: Dict[str, List[str]]
+    names: List[Tuple[str, str]]
+    only: Optional[Dict[str, List[str]]] = None
 
 
 class SessionState(BaseModel):
@@ -1211,21 +1210,15 @@ class ScanSession:
         """Cards that lie in a storage of this collection, or are to go there, follow its new name; also what Undo brings
         back. ``is_target``: the cards that wait go to this collection. ``only``: an answer of :meth:`in_storage`."""
         def edit(document: Any) -> bool:
-            pending = document["storage_returns"]
-            if only is not None and file == document["settings"]["before_merge"]:
-                # The restored storage belongs to the source alone. Do not select a namesake in the merged collection.
-                for current, restored in renamed.items():
-                    step = {"current": current, "restored": restored, "only": only}
-                    if step not in pending:
-                        pending.append(step)
-                self._move_storages(document, file, renamed, is_target, only)
-                return True
             changed = self._move_storages(document, file, renamed, is_target, only)
-            if pending and file == document["settings"]["before_merge"]:
-                for step in pending:
-                    if step["restored"] in renamed:
-                        step["restored"] = renamed[step["restored"]]
-                        changed = True
+            if file == document["settings"]["before_merge"]:
+                # Changes in the source apply to the waiting cards only when they return. Keep their order:
+                # the destination of a deletion may itself have been renamed before or after Undo.
+                pending = document["storage_returns"]
+                step = {"names": [[old, new] for old, new in renamed.items()], "only": only}
+                if not pending or pending[-1] != step:
+                    pending.append(step)
+                    changed = True
             return changed
 
         self._rename(edit, lambda: None)
@@ -1236,7 +1229,7 @@ class ScanSession:
             document["settings"].update(collection=file, before_merge=None)
             self._move_storages(document, "", storages, True, None)
             for step in document["storage_returns"]:
-                self._move_storages(document, "", {step["current"]: step["restored"]}, True, step["only"])
+                self._move_storages(document, "", dict(step["names"]), True, step["only"])
             document["storage_returns"] = []
             return True
 
