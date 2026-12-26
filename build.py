@@ -19,7 +19,7 @@ if not (web_app / 'index.html').is_file():
     sys.exit('The web app is not built. Run "npm ci --ignore-scripts" and "npm run build" in web/ first.')
 
 # Nearly every license wants its text beside the part (THIRD-PARTY.txt). PyInstaller leaves these files out by itself.
-packages = needed_packages()
+packages = [*needed_packages(), "pyinstaller"]  # include the bootloader license and exception
 licenses = [f'--copy-metadata={name}' for name in packages]
 
 native = []
@@ -37,6 +37,9 @@ PyInstaller.__main__.run([
     '--onedir',
     # Do not use windowed mode: the console shows the address and the log, and closing it stops the server
     '--console',
+    '--hidden-import=src.services.scanner.core.engine',  # scan_core loads the engine by name
+    '--collect-data=doctr',
+    '--exclude-module=readline',  # no interactive Python shell in the desktop app
     f'--add-data={web_app}{os.pathsep}{web_app.as_posix()}',
     f'--add-data=THIRD-PARTY.txt{os.pathsep}.',
     f'--add-data=LICENSE{os.pathsep}.',

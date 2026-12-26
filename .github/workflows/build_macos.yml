@@ -10,9 +10,12 @@ on:
   #     - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15
 
     steps:
       - name: Checkout repository
@@ -24,11 +27,23 @@ jobs:
           python-version: '3.11'
           cache: 'pip'
 
+      - name: Cache the OpenCV wheel without FFmpeg
+        id: wheel
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: mac-wheels
+          key: macos-15-arm64-py311-${{ hashFiles('tools/build_mac_opencv.sh') }}
+
+      - name: Build OpenCV without FFmpeg
+        if: steps.wheel.outputs.cache-hit != 'true'
+        run: bash tools/build_mac_opencv.sh
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
+          python -m pip install 'numpy<2' mac-wheels/*.whl
           pip install -r requirements.txt
-          pip install pyinstaller
+          python -m pip install pyinstaller==6.22.3
 
       - name: Build executable
         run: |
@@ -37,8 +52,16 @@ jobs:
       - name: Ad-hoc code sign executable
         run: codesign --force --deep -s - dist/OpenYuGi/OpenYuGi
 
-      - name: Start the built app once
+      - name: Archive and unpack the test build
+        run: python tools/desktop_archive.py
+
+      - name: Check the unpacked app, PDF reader and scanner
         run: python tools/check_build.py
 
-      # Built, signed and started as a test only. The upload comes back once this package has an
-      # OpenCV without FFmpeg. Until then, OpenYuGi runs from the source on a Mac.
+      - name: Upload the tested archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: OpenYuGi-macOS-arm64
+          path: OpenYuGi-macOS-arm64.tar.gz
+          if-no-files-found: error
+          compression-level: 0

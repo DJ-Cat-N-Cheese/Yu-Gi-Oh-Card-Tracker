@@ -4,6 +4,9 @@ The ready-made builds also contain parts under the GNU Lesser General Public
 License (LGPL) and the GNU General Public License (GPL), all of them unchanged.
 "python tools/check_licenses.py" compares this list with a finished build.
 
+The bootloader is from PyInstaller (https://pyinstaller.org/). Its license
+and bootloader exception are included in the pyinstaller dist-info folder.
+
 For the older US prices, under the LGPL, version 2.1 or later:
 
   py7zr            https://github.com/miurahr/py7zr
