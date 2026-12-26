@@ -411,6 +411,7 @@ for (const when of ["before", "after"]) {
   test(`another item can load its purchases ${when} a sale loses its answer`, async ({ page }) => {
     const [seller, buyer] = [ownName("Seller"), ownName("Buyer")];
     const { earlier, second } = CARDS;
+    const file = await withCopies(page, earlier, 2);
     await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(earlier.number, 2, "12.00"), line(second.number, 1, "7.00")] });
     await open(page, buyer);
     await button(page, "Add entry").click();
@@ -438,6 +439,7 @@ for (const when of ["before", "after"]) {
     await button(window, "Try again").click();
     await expect(window).toBeHidden();
     expect((await entriesOf(page, buyer)).total).toBe(1);
+    expect(await copiesIn(page, file)).toBe(1);
   });
 }
 
@@ -950,6 +952,7 @@ test("a sum says what stands only in a total somebody entered, and Show them kee
   await expect(page.getByText(/^2018\. Prices from|^2018\. No prices/)).toBeVisible();
   await page.getByRole("link", { name: "Show them" }).click();
   await expect(page).toHaveURL(/from=2018-01-01&to=2018-12-31/);
+  await expect(page.getByText(/^Money back counts on the date of the refund/)).toBeVisible();
   await expect(row(page, shop)).toBeVisible();
 });
 

@@ -94,6 +94,7 @@ export function Component() {
           <div className="money-search"><SearchInput label="Search seller, order or card" value={typed} onChange={setTyped} /></div>
         </>
       )}
+      {(time.from || time.to) && <p className="small">Money back counts on the date of the refund. Each order shows all its refunds.</p>}
       {first?.totals.filter(({ stated_difference: more }) => !isZero(more)).map(({ currency, stated_difference: more }) => (
         <p key={currency} className="small">{signed(more, currency)} of it stands only in totals that somebody entered, in no item. Profit and loss counts the items.</p>
       ))}

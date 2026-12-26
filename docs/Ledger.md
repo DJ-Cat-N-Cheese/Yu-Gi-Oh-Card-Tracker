@@ -58,6 +58,8 @@ A seller writes: I do not have this one, that one is German, here is something e
 * **Added**: a new line. Without a price the total stays what was paid.
 * **Tip and other amounts** of the whole order are other costs with a day and a note, shared like postage. **A refund** is an adjustment `refund` on its own day, for one line or shared among all by what they cost.
 
+On Purchases and sales, the date filter counts money back on the day of the refund. An order still shows every refund in its details, including those outside the selected dates.
+
 The total before the first change stays readable (`original_total`). For the seller, copies that were not sent or were replaced count as not received. The order number stays, so the same document read again finds the order and brings nothing back.
 
 The same can be said before an order is saved, in the preview of its import (see [Import](ImportTools.md)); it leads to the same records.
