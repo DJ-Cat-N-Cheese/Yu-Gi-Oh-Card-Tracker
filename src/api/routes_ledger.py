@@ -107,7 +107,7 @@ async def receive_order(transaction_id: str, data: ReceiveInput,
     tx = await call(ledger.ledger_service.get, transaction_id)
     into = await call(arrives_in, tx, data.lines)
     if into:
-        outcome = await guarded(MoneyEntries(purchases.purchases_service).receive, transaction_id, data.lines, max(date.today().isoformat(), tx.date),
+        outcome = await guarded(MoneyEntries(purchases.purchases_service).receive, transaction_id, data.lines, None,
                                 request_id=key, collection=into)
     else:
         outcome = await call(ledger.ledger_service.receive, transaction_id, data.lines, request_id=key)

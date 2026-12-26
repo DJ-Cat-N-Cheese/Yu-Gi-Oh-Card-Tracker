@@ -331,6 +331,8 @@ class StorageCreateRequest(CollectionInput):
 class BatchRequest(CollectionInput):
     operations: List[BatchOperation] = Field(..., min_length=1, max_length=10_000)
     description: Optional[str] = Field(None, max_length=200, description="Shown in the undo log")
+    of_change: Optional[str] = Field(None, max_length=300, description=(
+        "An earlier `undo_id` of this collection. Refused with 409 if the collection does not have that change: it was renamed, and another one has its name"))
     new_storage: Optional[StorageCreateRequest] = Field(
         None, description="Made before the operations. One undo takes back all of it; the storage only if it is empty then")
 

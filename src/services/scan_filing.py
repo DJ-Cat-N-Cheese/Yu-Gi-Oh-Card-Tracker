@@ -21,6 +21,7 @@ from src.core.actor_context import Actor, acting_as
 from src.core.utils import generate_variant_id
 from src.services.ledger.model import Hold, Pull, Transaction
 from src.services.preferences import Target
+from src.services.printing_moves import NAMES, chosen_now
 from src.services.scan_into_opening import StorageMissing
 from src.services.scan_saving import saving_error
 from src.services.scan_session import NO_PRODUCT, STORE, ScanItem, ScanSession, SessionError, summary_of
@@ -354,7 +355,9 @@ class OpeningFiler:
         if not changes:
             return item, ""
         self.session.refuse_contradiction(item, changes.get("card_id", item.card_id), changes.get("set_code", item.set_code), changes.get("language", item.language))
-        before = {name: getattr(item, name) for name in changes}
+        if not changes.keys().isdisjoint(NAMES):
+            changes["corrected"] = chosen_now(item.corrected)
+        before = {name: getattr(item, name) for name in (*changes, *(NAMES if "corrected" in changes else ()))}
         # The copy may have another condition by now. What nobody changed here stays as it is there.
         said = card_of(item, **changes).model_copy(update={name: None for name in ("condition", "first_edition", "language") if name not in changes})
         _, operation_id, _ = self.scanner.correct(item.id, said, follow=self._change(item, changes), undo_follow=self._change(item, before), locks=[lambda: self.session.lock])

@@ -3,6 +3,7 @@
 A build can succeed and still lack a file or a module that is only needed at run time.
 """
 
+import os
 import re
 import socket
 import subprocess
@@ -69,6 +70,50 @@ def check(server: str) -> None:
     assert kind == "application/json" and b"signed_in" in session, session
 
 
+def check_pdf(program: list[str], folder: str) -> None:
+    # The PDF child needs both a CPU limit and a separate wall clock limit.
+    reader = subprocess.run([*program, "--read-pdf", "200", "5000000", str(512 * 1024 ** 2), "30", "150"],
+                            cwd=folder, input=small_pdf(b"Azure Dragon"), capture_output=True, timeout=PATIENCE_SECONDS)
+    assert reader.returncode == 0 and b"Azure Dragon" in reader.stdout, reader
+
+
+def check_scanner() -> None:
+    """In the executable. Load the scanner as the app does, and on Linux read the card from test_scanner_doctr."""
+    import cv2
+    import numpy as np
+
+    from src.services.scan_core import _engine_type
+
+    readers = _engine_type().readers()
+    print("Scanner readers:", readers, flush=True)
+    assert "doctr" in readers
+    if sys.platform == "darwin":
+        assert "accurate" in readers
+    assert cv2.SIFT_create() and cv2.BFMatcher() and cv2.findHomography and cv2.dnn.readNetFromONNX
+    if sys.platform != "linux":
+        return
+
+    from src.services.scanner.core.readers import create_reader
+
+    card = np.full((1172, 804), 205, np.uint8)
+    card[200:850, 90:715] = 90
+    for text, x, y, size in (("LANTERN KEEPER ONDRA", 50, 90, 1.3), ("TSTA-EN001", 540, 900, 1.),
+                             ("Reveal one lantern from your hand", 60, 980, 1.)):
+        cv2.putText(card, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, size, 15, 2, cv2.LINE_AA)
+    reader = create_reader("doctr")
+    end = time.monotonic() + 480
+    while reader.state != "ready":
+        try:
+            reader.prepare()
+        except TimeoutError:
+            if reader.reason not in (None, "download_failed") or time.monotonic() >= end:
+                raise RuntimeError(f"Cannot prepare docTR: {reader.reason}") from None
+            time.sleep(1)
+    found = [line.text for line in reader.read(card)]
+    print("Read on the drawn card:", found)
+    assert {"LANTERN KEEPER ONDRA", "TSTA-EN001"} <= set(found), found
+
+
 def main() -> None:
     port = free_port()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -86,10 +131,9 @@ def main() -> None:
                 app.kill()
                 app.wait()
             print(Path(folder, "log.txt").read_text(errors="replace")[-5000:])
-        # It starts itself to read a PDF.
-        reader = subprocess.run([str(APP), "--read-pdf", "10", "1000", str(512 * 1024 ** 2), "60"],
-                                cwd=folder, input=small_pdf(b"Azure Dragon"), capture_output=True, timeout=PATIENCE_SECONDS)
-        assert b"Azure Dragon" in reader.stdout, reader
+        check_pdf([str(APP)], folder)
+        subprocess.run([str(APP), "--check-scanner"], cwd=folder, check=True, timeout=600,
+                       env={**os.environ, "DOCTR_CACHE_DIR": folder})
     print("The packaged app works")
 
 

@@ -4,6 +4,7 @@ import { Autocomplete } from "@base-ui/react/autocomplete";
 
 import { Icon } from "./Icon";
 import type { IconShape } from "./icons";
+import { Thumb } from "./Row";
 
 export interface SearchItem {
   key: string;
@@ -58,7 +59,7 @@ export function SearchList({ label, text, onText, groups, status, onChoose }: Se
             <Autocomplete.Collection>
               {(item: SearchItem) => (
                 <Autocomplete.Item key={item.key} value={item} className="search-item" onClick={() => onChoose(item)}>
-                  {item.picture ? <img className="thumb" src={item.picture} alt="" loading="lazy" /> : <span className="thumb">{item.icon && <Icon name={item.icon} />}</span>}
+                  {item.picture ? <Thumb picture={item.picture} /> : <span className="thumb">{item.icon && <Icon name={item.icon} />}</span>}
                   <span className="txt">
                     <b>{item.label}</b>
                     {item.detail && <small>{item.detail}</small>}

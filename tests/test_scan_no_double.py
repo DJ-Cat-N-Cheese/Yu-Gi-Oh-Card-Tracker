@@ -348,3 +348,22 @@ def test_late_pictures_of_a_card_that_was_seen_again_bring_nothing_back(scanner,
     for place in (1, 2, 3):
         lay(scanner, reads(1), place)
         assert [item for item in in_order(scanner) if item.state != "removed"] == []
+
+
+@pytest.mark.parametrize("change", [{"auto_slot": {"slot": 6}}, {"defaults": {"storage": "Box"}}])
+def test_a_card_that_is_set_apart_later_gets_the_slot_that_was_shown_for_it(scanner, change):
+    session = scanner.session
+
+    def lay(answer, placement, slot, storage=None):
+        scanner.scan(answer, placement=placement, card=True, at=float(placement) * 5, place={"condition": "Near Mint", "storage": storage, "slot": {"page": 1, "slot": slot}})
+
+    session.update_settings({"auto_slot": {"enabled": True}})
+    lay(reads(1, "set_code", more=True, set_code=value(None), rarity=value(None)), "1", 1)
+    first = in_order(scanner)[0]
+    lay(reads(1, "set_code", set_code=value(None), rarity=value("Rare"), repeats=first.id), "2", 2)
+    assert [item.id for item in in_order(scanner)] == [first.id]
+    session.update_settings(change)
+    lay(reads(1), "1", 1)  # now it contradicts the second one
+    now = session.state.settings
+    lay(reads(3), "4", now.auto_slot.slot, now.defaults.storage)
+    assert [(item.storage, item.position) for item in in_order(scanner)] == [(None, "P1-S1"), (None, "P1-S2"), (now.defaults.storage, now.auto_slot.position)]

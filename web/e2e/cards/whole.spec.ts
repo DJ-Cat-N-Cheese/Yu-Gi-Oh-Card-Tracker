@@ -8,7 +8,8 @@ const nameOf = (file: string) => file.replace(".json", "");
 const toast = (page: Page, text: string | RegExp) => page.locator(".toast", { hasText: text });
 const files = async (page: Page) => ((await (await page.request.get("/api/v1/collections")).json()) as { collections: string[] }).collections;
 const chooser = (page: Page) => page.locator(".chooser").getByRole("button").first();
-const dialog = (page: Page) => page.getByRole("dialog");
+// Not a message on its way out: toasts are dialogs too (an "Opening …" can still be leaving when a form opens).
+const dialog = (page: Page) => page.getByRole("dialog").and(page.locator(":not(.toast)"));
 const task = async (page: Page, entry: string) => {
   await chooser(page).click();
   await page.getByRole("menuitem", { name: entry, exact: true }).click();

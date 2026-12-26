@@ -2,13 +2,18 @@
 All cards, orders and prices are invented."""
 
 import json
+import os
 import threading
 import time
 from contextlib import contextmanager
+from datetime import date
 
 import pytest
+from fastapi import HTTPException
 
+from src.api import routes_values
 from src.core import persistence
+from src.core.audit import audit
 from src.core.changelog_manager import ChangelogManager
 from src.core.models import ApiCardSet
 from src.core.utils import generate_variant_id
@@ -25,13 +30,15 @@ from src.services.review_queue import ReviewQueueService
 from src.services.sealed.openings import Assignment, OpeningService, StartOpening
 from src.services.sealed.products import ProductInput, ProductService
 from src.services.sealed.yugioh import CardInput
-from src.services.sources import SourceStore
+from src.services.sources import SourceStore, write_json
 from tests.test_catalog_auto import _codes, _restore_rows, env  # noqa: F401 (fixtures)
 from tests.test_catalog_base import run
 from tests.test_catalog_repair import _add, _lists, _overlay, _printings, _regions, _stack, _update_only, world  # noqa: F401
 from tests.scan_helpers import Scanner
 from tests.test_scan_locks import WAIT, together
 from tests.test_import_tools_ui_redesign import _StubYgoService
+from tests.test_market_values import even
+from tests.test_price_series import cardmarket
 
 OLD, DOUBLE, RIGHT = "1" * 32, "2" * 32, generate_variant_id(1, "GAM-DE050", "Super Rare", 1)
 WRONG, REAL = ("GAM-G050", "Super Rare"), ("GAM-DE050", "Super Rare")
@@ -139,10 +146,10 @@ def undo(shop):
                                       ("bought", "answered"), ("partly sold", "answered")])
 def test_purchases_sales_and_openings_follow_a_corrected_printing(shop, how, why):
     if why == "answered":
-        _lists(shop, *_regions((60, 61), ("Short Print",)))
+        _lists(shop, *_regions((60, 61), ("Gold Rare",)))
         shop.own(_stack("GAM-DE060", "Common", 3, vid=OLD))
         shop.go()
-        wrong, real = ("GAM-DE060", "Common"), ("GAM-DE060", "Short Print")
+        wrong, real = ("GAM-DE060", "Common"), ("GAM-DE060", "Gold Rare")
     else:
         wrong, real = WRONG, REAL
     which = {"code": wrong[0], "rarity": wrong[1]}
@@ -453,6 +460,377 @@ def test_damaged_links_stay_as_they_are_and_stop_nothing(shop):
     assert set(owned(shop)) == {RIGHT} and path.read_text() == "{"
 
 
+def view(shop):
+    shop.service._cards_cache.clear()
+    return {(s.set_code, s.set_rarity): s for s in run(shop.service.load_card_database("en"))[0].card_sets}
+
+
+def edits(shop):
+    with open(shop.service.overlay.path, "rb") as handle:
+        return handle.read()
+
+
+def nobody_owns_it(shop):
+    shop.own(_stack("GAM-EN001", "Common", 1, vid="9" * 32))
+
+
+def test_a_stated_product_follows_a_printing_that_nobody_owns(shop):
+    """Added by hand or by a scan, and not in a collection any more."""
+    nobody_owns_it(shop)
+    _overlay(shop, 1, variants={OLD: _add(*WRONG, origin="scan")})
+    state(shop, OLD, WRONG, 111)
+    links, overlay = stated(shop), edits(shop)
+    fix(shop)
+    assert WRONG not in view(shop) and REAL in view(shop)
+    assert stated(shop) == {CardRef(1, *REAL, 1).key: next(iter(links.values()))}
+    assert undo(shop) == [] and stated(shop) == links and edits(shop) == overlay
+
+
+def test_a_stop_before_the_stated_product_of_an_unowned_printing_followed_is_made_good(shop, monkeypatch):
+    nobody_owns_it(shop)
+    _overlay(shop, 1, variants={OLD: _add(*WRONG, origin="scan")})
+    old = state(shop, OLD, WRONG, 111)
+
+    def stopped(*args, **more):
+        raise Stop
+
+    with monkeypatch.context() as patch, pytest.raises(Stop):
+        patch.setattr(catalog_repair.CatalogRepair, "_links_follow", stopped)
+        fix(shop)
+    assert set(stated(shop)) == {old} and REAL in view(shop)
+    start(shop).repair.repairs()
+    assert set(stated(shop)) == {CardRef(1, *REAL, 1).key}
+    assert undo(shop) == [] and set(stated(shop)) == {old}
+
+
+def test_the_undo_leaves_a_stated_product_with_a_card_that_was_changed_since(shop):
+    nobody_owns_it(shop)
+    _overlay(shop, 1, variants={OLD: _add(*WRONG, origin="scan")})
+    state(shop, OLD, WRONG, 111)
+    fix(shop)
+    links = stated(shop)
+    run(shop.service._record_overlay("en", lambda doc: doc["cards"]["1"].update(fields={"desc": "Mine"})))
+    assert undo(shop) and stated(shop) == links and REAL in view(shop)
+
+
+PAGE = "https://www.cardmarket.com/en/YuGiOh/Products/Singles/Gamma/First-Dragon-V2-Super-Rare"
+OTHER_PAGE = PAGE.replace("V2", "V1")
+
+
+@pytest.mark.parametrize("right_first", [True, False])
+@pytest.mark.parametrize("is_owned", [True, False])
+@pytest.mark.parametrize("there", [None, OTHER_PAGE], ids=["no page", "another page"])
+def test_a_typed_page_goes_to_the_right_printing_that_is_there_already(shop, is_owned, right_first, there):
+    if not is_owned:
+        nobody_owns_it(shop)
+    wrong, right = _add(*WRONG, origin="scan"), _add(*REAL)
+    wrong["data"]["cardmarket_url"] = PAGE
+    if there:
+        right["data"]["cardmarket_url"] = there
+    ops = [(OLD, wrong), (RIGHT, right)]
+    _overlay(shop, 1, variants=dict(reversed(ops) if right_first else ops))
+    before = edits(shop)
+    fix(shop)
+    assert WRONG not in view(shop) and view(shop)[REAL].cardmarket_url == (there or PAGE)
+    notes = [line for line in audit.iter_entries() if (line.get("metadata") or {}).get("not_used")]
+    assert [(n["metadata"]["kept"], n["metadata"]["not_used"]) for n in notes] == ([(OTHER_PAGE, PAGE)] if there else [])
+    assert undo(shop) == [] and edits(shop) == before
+
+
+@pytest.mark.parametrize("is_owned", [True, False])
+def test_a_typed_page_goes_to_the_right_printing_of_the_official_list(shop, is_owned):
+    if not is_owned:
+        nobody_owns_it(shop)
+    path = shop.service._get_db_file("en")
+    with open(path, encoding="utf-8") as handle:
+        cards = json.load(handle)
+    cards[0]["card_sets"].append({**_add(*REAL)["data"], "variant_id": "d" * 32})
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(cards, handle)
+    typed = _add(*WRONG, origin="scan")
+    typed["data"]["cardmarket_url"] = PAGE
+    _overlay(shop, 1, variants={OLD: typed})
+    before = edits(shop), view(shop), owned(shop)
+    fix(shop)
+    assert WRONG not in view(shop) and view(shop)[REAL].cardmarket_url == PAGE
+    assert view(shop)[REAL].variant_id == (next(iter(owned(shop))) if is_owned else "d" * 32)  # the id of the copies
+    shop.repair.ask_again([])
+    fix(shop)
+    assert view(shop)[REAL].cardmarket_url == PAGE
+    assert undo(shop) == [] and (edits(shop), view(shop), owned(shop)) == before
+
+
+@pytest.fixture
+def versions(shop):
+    """A card in two rarities with a product for 2 and one for 50 euro, and a copy of it under a rarity that it does not have."""
+    today, code = date.today().isoformat(), "GAM-EN090"
+    shop.super, shop.secret, shop.ultra = ((code, f"{name} Rare") for name in ("Super", "Secret", "Ultra"))
+    _lists(shop, (code, "EN", [shop.super[1], shop.secret[1]]))
+    _overlay(shop, 1, variants={"a" * 32: _add(*shop.super), "b" * 32: _add(*shop.secret), OLD: _add(*shop.ultra, origin="scan")})
+    shop.own(_stack(*shop.ultra, 1, vid=OLD, language="EN"))
+    names = {1: "First Dragon", 2: "Second Mage"}
+    prices = book(shop)
+    prices.sources.write("cardmarket_singles", json.dumps({"products": [
+        {"idProduct": n, "idExpansion": 5, "name": names[card]} for n, card in ((201, 1), (301, 1), (202, 2))]}).encode())
+    prices.sources.write("cardmarket_sealed", json.dumps({"products": [
+        {"idProduct": 901, "idExpansion": 5, "name": "Gamma Booster Box", "categoryName": "Display"}]}).encode())
+    prices.archive.store(cardmarket(today, {201: even(2.0), 301: even(50.0), 202: even(1.0)}))
+    write_json(prices.archive.rates_path, {"usd_per_eur": {today: 1.2}})
+
+    def of(printing):
+        prices = book(shop)
+        prices.build(run(shop.service.load_card_database("en")), "x")
+        (value,) = prices.values([CardRef(1, *printing, 1)])
+        return prices.products(CardRef(1, *printing, 1)).link.method, value.price.value
+
+    shop.of = of
+    return shop
+
+
+def test_a_version_kept_under_a_wrong_rarity_proves_nothing_about_the_other_versions(versions):
+    """"This is the Ultra Rare" was said about the product for 2 euro. The copy then turns out to be a Secret Rare. Nobody
+    said anything about the Super Rare, so it is not proven, least of all with the price of the Secret Rare."""
+    shop = versions
+    state(shop, OLD, shop.ultra, 201)
+    before = stated(shop)
+    assert shop.of(shop.super) == ("unconfirmed", 2.0)
+    shop.go()
+    (group,) = shop.repair.status()["groups"]
+    (question,) = group["entries"]
+    run(shop.repair.answer([{"topic": group["topic"], "decision": "fix", "ids": [question["id"]],
+                              "choice": [option["rarity"] for option in question["options"]].index(shop.secret[1])}]))
+    assert {v[:2] for v in owned(shop).values()} == {shop.secret}
+    assert shop.of(shop.super) == ("unconfirmed", 2.0) and shop.of(shop.secret) == ("recorded", 2.0)
+    kept = CardRef(1, *shop.secret, 1).key
+    assert stated(shop)[kept]["moved"]
+    state(shop, next(iter(owned(shop))), shop.secret, 301)  # now somebody says it about the Secret Rare
+    assert "moved" not in stated(shop)[kept]
+    assert shop.of(shop.secret) == ("recorded", 50.0) and shop.of(shop.super) == ("price order", 2.0)
+    assert undo(shop) == [] and set(stated(shop)) == set(before)
+    (link,) = stated(shop).values()
+    assert (link["cardmarket"], link["moved"]) == (301, True)  # and that was not said about the Ultra Rare
+
+
+def test_a_version_kept_under_a_rarity_that_is_corrected_by_itself_proves_nothing_either(versions):
+    shop = versions
+    _lists(shop, (shop.super[0], "EN", [shop.secret[1]]))
+    fix_of = catalog_repair.catalog_faults.judge
+
+    def sure(lists, card_id, code, rarity, *more):
+        found = fix_of(lists, card_id, code, rarity, *more)
+        return catalog_repair.Verdict(catalog_repair.FIX, "rarity", (shop.secret,), "every list has this") if (code, rarity) == shop.ultra else found
+
+    state(shop, OLD, shop.ultra, 201)
+    before = stated(shop)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(catalog_repair.catalog_faults, "judge", sure)
+        shop.go()
+    assert not shop.repair.status()["groups"] and {v[:2] for v in owned(shop).values()} == {shop.secret}
+    assert shop.of(shop.super) == ("unconfirmed", 2.0) and stated(shop)[CardRef(1, *shop.secret, 1).key]["moved"]
+    assert undo(shop) == [] and stated(shop) == before
+
+
+def answered_as(shop, rarity):
+    shop.go()
+    (group,) = shop.repair.status()["groups"]
+    (question,) = group["entries"]
+    run(shop.repair.answer([{"topic": group["topic"], "decision": "fix", "ids": [question["id"]],
+                              "choice": [option["rarity"] for option in question["options"]].index(rarity)}]))
+
+
+@pytest.fixture
+def window(versions, monkeypatch):
+    """The answers that the window with the versions gets for the Secret Rare."""
+    prices, ref = book(versions), CardRef(1, *versions.secret, 1)
+
+    async def resolve(item):
+        return ref
+
+    monkeypatch.setattr(routes_values.updates, "price_book", prices, raising=False)
+    monkeypatch.setattr(routes_values, "resolve", resolve)
+    monkeypatch.setattr(routes_values.common, "ygo_service", versions.service)
+    return routes_values
+
+
+ITEM = "card:1/any"
+
+
+def test_the_mark_of_a_product_that_came_with_a_correction_survives_forget_undo_and_put(versions, window):
+    shop = versions
+    state(shop, OLD, shop.ultra, 201)
+    first = stated(shop)
+    answered_as(shop, shop.secret[1])
+    moved = stated(shop)
+    shown = run(window.product_link(ITEM)).recorded
+    assert shown.moved
+    run(window.forget_product_link(ITEM))
+    assert stated(shop) == {}
+    run(window.restore_product_link(window.ProductLinkBack(item=ITEM, recorded_at=shown.recorded_at)))
+    assert stated(shop) == moved and shop.of(shop.super) == ("unconfirmed", 2.0)
+    # Whoever only repeats what was stated, as an assistant does, says nothing new; somebody who chose it for this rarity does.
+    again = {"item": ITEM, "cardmarket_product": 201, "source": "manual"}
+    for forget in (False, True):
+        if forget:
+            run(window.forget_product_link(ITEM))
+        run(window.record_product_link(window.ProductLinkIn(**again)))
+        assert next(iter(stated(shop).values()))["moved"] and shop.of(shop.super) == ("unconfirmed", 2.0)
+    kept = run(window.record_product_link(window.ProductLinkIn(**again, chosen=True)))
+    assert not kept.recorded.moved and "moved" not in next(iter(stated(shop).values()))
+    run(window.restore_product_link(window.ProductLinkBack(item=ITEM, recorded_at=shown.recorded_at)))
+    assert stated(shop) == moved
+    assert undo(shop) == [] and stated(shop) == first
+
+
+def test_an_undo_of_a_choice_that_nobody_knows_any_more_changes_nothing(versions, window):
+    state(versions, "b" * 32, versions.secret, 301)
+    before = stated(versions)
+    with pytest.raises(HTTPException) as refused:
+        run(window.restore_product_link(window.ProductLinkBack(item=ITEM, recorded_at="2020-01-01T00:00:00Z")))
+    assert refused.value.status_code == 404 and stated(versions) == before
+    run(window.restore_product_link(window.ProductLinkBack(item=ITEM)))  # there was none before
+    assert stated(versions) == {}
+
+
+def test_the_window_shows_the_product_that_counts_if_the_kept_one_yields(versions, window):
+    shop = versions
+    state(shop, OLD, shop.ultra, 201)
+    state(shop, "a" * 32, shop.super, 201)
+    answered_as(shop, shop.secret[1])
+    assert shop.of(shop.secret) == ("price order", 50.0)
+    shown = run(window.product_link(ITEM))
+    assert (shown.method, [one.cardmarket_product for one in shown.candidates]) == ("price order", [301])
+    assert (shown.recorded.cardmarket, shown.recorded.moved) == (201, True)
+
+
+@pytest.mark.parametrize("fresh", [None, "after", "between"])
+def test_a_correction_its_undo_and_the_same_again_keep_a_stated_product(versions, fresh):
+    shop = versions
+    state(shop, OLD, shop.ultra, 201)
+    first, copies, local = stated(shop), owned(shop), edits(shop)
+    answered_as(shop, shop.secret[1])
+    if fresh == "after":
+        state(shop, next(iter(owned(shop))), shop.secret, 201)
+    assert undo(shop) == [] and owned(shop) == copies and edits(shop) == local
+    assert set(stated(shop)) == set(first) and (fresh == "after" or stated(shop) == first)
+    if fresh == "between":
+        state(shop, OLD, shop.ultra, 301)
+    second = stated(shop)
+    path = shop.repair._path("review.json")
+    with open(path, encoding="utf-8") as handle:
+        review = json.load(handle)
+    write_json(path, {**review, "decided": {k: v for k, v in review["decided"].items() if v.get("decision") != "undone"}})
+    answered_as(shop, shop.secret[1])
+    (link,) = stated(shop).values()
+    assert link["moved"] and shop.of(shop.super)[0] == "unconfirmed"
+    assert undo(shop) == [] and stated(shop) == second
+
+
+def test_the_product_of_the_right_rarity_stays_and_still_proves_the_others(versions):
+    shop = versions
+    state(shop, OLD, shop.ultra, 201)
+    state(shop, "b" * 32, shop.secret, 301)
+    before = stated(shop)
+    answered_as(shop, shop.secret[1])
+    (link,) = stated(shop).values()
+    assert link["cardmarket"] == 301 and "moved" not in link and shop.of(shop.super) == ("price order", 2.0)
+    assert undo(shop) == [] and stated(shop) == before
+
+
+@pytest.mark.parametrize("is_owned", [True, False])
+@pytest.mark.parametrize("which", ["correction", "undo"])
+def test_a_stated_product_is_right_after_a_stop_at_any_write(versions, monkeypatch, which, is_owned):
+    shop = versions
+    _lists(shop, (shop.super[0], "EN", [shop.secret[1]]))
+    if not is_owned:
+        nobody_owns_it(shop)
+    judge, real = catalog_repair.catalog_faults.judge, os.replace
+    monkeypatch.setattr(catalog_repair.catalog_faults, "judge", lambda lists, card_id, code, rarity, *more: catalog_repair.Verdict(
+        catalog_repair.FIX, "rarity", (shop.secret,), "sure") if (code, rarity) == shop.ultra else judge(lists, card_id, code, rarity, *more))
+    state(shop, OLD, shop.ultra, 201)
+    before, copies = stated(shop), owned(shop)
+    review = shop.repair._path("review.json")
+
+    def with_a_stop(work, at):
+        count = iter(range(1, 1000))
+
+        def replace(*args, **more):
+            if next(count) == at:
+                raise Stop
+            return real(*args, **more)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "replace", replace)
+            try:
+                work()
+            except Stop:
+                return True
+        return False
+
+    for at in range(1, 100, 4):
+        if which == "undo":
+            shop.go()
+        stopped = with_a_stop(shop.go if which == "correction" else lambda: undo(shop), at)
+        start(shop)
+        if which == "correction":
+            shop.repair.repairs()
+            shop.go()
+            (link,) = stated(shop).values()
+            assert link["moved"] and set(stated(shop)) == {CardRef(1, *shop.secret, 1).key}, at
+        assert undo(shop) == [] and stated(shop) == before and owned(shop) == copies, at
+        if os.path.exists(review):  # what was taken back is corrected again
+            os.remove(review)
+        if not stopped:
+            break
+    assert at > 5 and not stopped
+
+
+@pytest.mark.parametrize("right", ["added", "listed"])
+def test_a_stated_product_does_not_leave_the_right_printing_there_twice(shop, right):
+    """Nothing but the product names the wrong one, and that follows by the name of the printing."""
+    nobody_owns_it(shop)
+    ops = {OLD: _add(*WRONG, origin="scan")}
+    if right == "added":
+        ops[RIGHT] = _add(*REAL)
+    else:
+        path = shop.service._get_db_file("en")
+        with open(path, encoding="utf-8") as handle:
+            cards = json.load(handle)
+        cards[0]["card_sets"].append({**_add(*REAL)["data"], "variant_id": "d" * 32})
+        write_json(path, cards)
+    _overlay(shop, 1, variants=ops)
+    state(shop, OLD, WRONG, 111)
+    before = stated(shop), edits(shop)
+
+    def rows():
+        shop.service._cards_cache.clear()
+        return [s.set_code for s in run(shop.service.load_card_database("en"))[0].card_sets if s.set_code in (WRONG[0], REAL[0])]
+
+    fix(shop)
+    assert rows() == [REAL[0]] and set(stated(shop)) == {CardRef(1, *REAL, 1).key} and not shop.repair.status()["groups"]
+    shop.repair.ask_again([])
+    fix(shop)
+    assert rows() == [REAL[0]]
+    assert undo(shop) == [] and (stated(shop), edits(shop)) == before and sorted(rows()) == sorted([REAL[0], WRONG[0]])
+
+
+def test_a_question_about_the_language_can_be_answered_while_a_version_is_kept(shop):
+    """The kept version names the inner id of the card database, the copies have another one."""
+    wrong = ("GAM-EN050", "Super Rare")
+    of_catalog = generate_variant_id(1, *wrong, 1)
+    shop.own(_stack(*wrong, 2, vid=OLD), _stack(*wrong, 1, vid=OLD, language="EN", storage_location=None))
+    _overlay(shop, 1, variants={of_catalog: _add(*wrong)})
+    state(shop, of_catalog, wrong, 111)
+    before, copies = stated(shop), shop.persistence.load_collection("Main.json").model_dump()
+    run(shop.repair.run(["en"]))
+    press = [{"topic": g["topic"], "decision": "fix", "choice": 0, "ids": [q["id"] for q in g["entries"]]} for g in shop.repair.status()["groups"]]
+    assert press
+    done = run(shop.updates.answers.about_repair(press))
+    assert done["corrected"] == 1 and not shop.repair.status()["groups"]
+    run(shop.repair.run(["en"]))
+    assert not shop.repair.status()["groups"] and stated(shop) == before  # a copy with this name is left, and so is the product
+    assert undo(shop) == [] and shop.persistence.load_collection("Main.json").model_dump() == copies and stated(shop) == before
+
+
 def test_a_purchase_of_another_printing_with_the_same_inner_id_keeps_its_name(shop):
     shop.own(_stack("GAM-DE051", "Super Rare", 2, vid=OLD), name="Other.json")
     deal(shop, quantity=3)
@@ -549,10 +927,10 @@ def test_scanned_cards_that_wait_follow_a_corrected_printing(shop, monkeypatch, 
     """Also an open session, whose next save would otherwise bring the old names back."""
     wrong, real = WRONG, REAL
     if why == "answered":
-        _lists(shop, *_regions((60, 61), ("Short Print",)))
+        _lists(shop, *_regions((60, 61), ("Gold Rare",)))
         shop.own(_stack("GAM-DE060", "Common", 3, vid=OLD))
         shop.go()
-        wrong, real = ("GAM-DE060", "Common"), ("GAM-DE060", "Short Print")
+        wrong, real = ("GAM-DE060", "Common"), ("GAM-DE060", "Gold Rare")
     right = generate_variant_id(1, *real, 1)
     scanner = Scanner(shop.data)
     monkeypatch.setattr(persistence, "locks_before_moving", [lambda: scanner.session.lock])  # as scanning.py does
@@ -582,6 +960,24 @@ def test_scanned_cards_that_wait_follow_a_corrected_printing(shop, monkeypatch, 
     check(OLD, wrong)
     scanner.session.undo(scope="scan")
     assert (scanner.items()[0].condition, scanner.items()[0].variant_id) == ("Near Mint", OLD)
+
+
+@pytest.mark.parametrize("session", ["open", "only its file"])
+def test_a_card_that_was_seen_again_stays_one_line_when_its_printing_is_corrected(shop, monkeypatch, session):
+    """What was read the second time follows too, or the two would seem to be two cards."""
+    scanner = Scanner(shop.data)
+    monkeypatch.setattr(persistence, "locks_before_moving", [lambda: scanner.session.lock])
+    read = dict(state="ready", card_id=1, name="First Dragon", set_code=WRONG[0], rarity=WRONG[1], variant_id=OLD, certain=("printing", "rarity"))
+    with scanner.session.change("Scanned") as draft:
+        again = draft.add("again", **read)
+        draft.see_again(draft.add("one", **read), again)
+    if session != "open":
+        scanner.start()
+    for step, names in ((fix, (*REAL, generate_variant_id(1, *REAL, 1))), (undo, (*WRONG, OLD))):
+        step(shop)
+        (line,), hidden = scanner.items(), scanner.session.state.hidden["again"]
+        assert (line.id, line.state, line.seen_again) == ("one", "ready", ("again",))
+        assert {(one.set_code, one.rarity, one.variant_id) for one in (line, hidden)} == {names}
 
 
 @pytest.mark.parametrize("step", ["correct", "undo"])

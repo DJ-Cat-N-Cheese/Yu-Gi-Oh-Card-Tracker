@@ -39,8 +39,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-test.txt
 
-      - name: Fetch the version before the web app (tests/test_old_version.py)
-        run: git fetch --no-tags --depth=1 origin "$(cat tests/old_version.txt)"
+      - name: Fetch earlier versions (tests/test_old_version.py)
+        run: git fetch --no-tags --depth=1 origin "$(cat tests/old_version.txt)" "$(cat tests/version_before.txt)"
 
       - name: Run pytest
         run: |

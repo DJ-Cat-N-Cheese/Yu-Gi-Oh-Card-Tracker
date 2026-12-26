@@ -3,7 +3,6 @@ import { type ClipboardEvent, type FormEvent, useEffect, useMemo, useState } fro
 
 import { api, take } from "../../api/client";
 import { ApiError } from "../../api/errors";
-import { cardPicture } from "../../data/addresses";
 import { useChange } from "../../data/change";
 import { groupOf, type Library } from "../../data/library";
 import { sayWithUndo } from "../../data/undo";
@@ -17,6 +16,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { fullCardQuery, printingWords, type Schemas, variantOf } from "./queries";
+import { CatalogPicture } from "../../ui/CatalogPicture";
 
 const KINDS = ".jpg,.jpeg,.png,.webp,.gif";
 type From = "file" | "link" | "paste" | "card";
@@ -115,7 +115,7 @@ function ArtworkForm({ card, onClose, ...now }: { library: Library; card: number
           {others.map((image) => (
             <label key={image}>
               <input type="radio" name="artwork" value={image} checked={image === other} onChange={() => { setPicked(image); setMissing(false); }} />
-              <img src={cardPicture(image)} alt={`Artwork ${every.indexOf(image) + 1}`} loading="lazy" />
+              <CatalogPicture image={image} alt={`Artwork ${every.indexOf(image) + 1}`} loading="lazy" />
             </label>
           ))}
         </fieldset>

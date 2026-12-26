@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 
 import { cardPicture } from "../../data/addresses";
-import { copiesOf, groupOf, idOfPrinting, type Library, printingPrice } from "../../data/library";
+import { copiesOf, groupOf, idOfPrinting, type Library, printingPrice, saysItself } from "../../data/library";
 import { longDate } from "../../data/money";
 import { fold } from "../../data/text";
 import { Button, IconButton } from "../../ui/Button";
@@ -37,7 +37,8 @@ export function PrintingsTab({ library, card, onOpen, onAdd }: PrintingsProps) {
   const found = useMemo(() => {
     const words = fold(text).split(" ").filter(Boolean);
     return all.filter((printing) => {
-      const place = fold(`${printings.code[printing]} ${sets[printings.set[printing]!]!.name} ${rarities[printings.rarity[printing]!]!.label} ${rarities[printings.rarity[printing]!]!.short}`);
+      const { label, short, tiny } = rarities[printings.rarity[printing]!]!;
+      const place = fold(`${printings.code[printing]} ${sets[printings.set[printing]!]!.name} ${label} ${short} ${tiny}`);
       return (
         words.every((word) => place.includes(word)) &&
         (!onlyOwned || copiesOf(library, printing) > 0) &&
@@ -86,16 +87,17 @@ export function PrintingsTab({ library, card, onOpen, onAdd }: PrintingsProps) {
         render={(index) => {
           const printing = found[index]!;
           const set = sets[printings.set[printing]!]!;
-          const { label } = rarities[printings.rarity[printing]!]!;
+          const its = rarities[printings.rarity[printing]!]!;
+          const { label } = its;
           const copies = copiesOf(library, printing);
           const picture = imageOf(printing);
           const code = printings.code[printing]!;
           return (
             <Row
               key={`${index} ${idOfPrinting(library, printing)}`}
-              title={<>{code} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></>}
+              title={<>{code} <RarityStamp rarity={its} /></>}
               detail={
-                [label, printing < printings.listed ? set.name : NOT_LISTED, artworkWords(library, printing), set.released && longDate(set.released), copies > 0 && `${copies.toLocaleString("en-US")} owned`].filter(Boolean).join(" · ")
+                [!saysItself(its) && label, printing < printings.listed ? set.name : NOT_LISTED, artworkWords(library, printing), set.released && longDate(set.released), copies > 0 && `${copies.toLocaleString("en-US")} owned`].filter(Boolean).join(" · ")
               }
               before={<Thumb picture={picture === undefined ? undefined : cardPicture(picture)} />}
               onOpen={() => onOpen(printing)}

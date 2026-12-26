@@ -373,17 +373,49 @@ Tests must isolate user data in temporary directories. Mock OpenCV, network requ
 
 ### Build a distributable application
 
-The repository's cross-platform workflows package OpenYuGi with PyInstaller. To make the same one-directory build locally, run:
+The three desktop workflows run only in [DJ-Cat-N-Cheese/Yu-Gi-Oh-Card-Tracker](https://github.com/DJ-Cat-N-Cheese/Yu-Gi-Oh-Card-Tracker) on pull requests targeting `main` and pushes to `main`. A new commit cancels an older build of the same pull request. Each build uses the committed web app.
+
+To start one by hand, open Actions in that repository, choose **Build Windows Executable**, **Build Linux Executable** or **Build macOS Executable** and select **Run workflow**. Download the artifact after the checks pass. Pull request artifacts are kept for 3 days, other builds for 14 days. These are test builds. The workflows publish no release.
+
+| Target | Archive inside the artifact | Run from the unpacked `OpenYuGi` folder |
+| --- | --- | --- |
+| Windows x86-64 | `OpenYuGi-Windows-x86_64.zip` | `.\OpenYuGi.exe --host 127.0.0.1` |
+| Linux x86-64 | `OpenYuGi-Linux-x86_64.tar.gz` | `./OpenYuGi --host 127.0.0.1` |
+| macOS Apple silicon | `OpenYuGi-macOS-arm64.tar.gz` | `./OpenYuGi --host 127.0.0.1` |
+
+Extract the entire archive into a new folder. Keep `_internal` beside the executable. The commands above limit access to this computer. Use invented data for testing. The Windows executable is unsigned and the Mac executable has an ad hoc signature without notarization.
+
+#### Make a test build locally
+
+Use a fresh checkout and an active Python 3.11 environment on the target operating system. Start in the repository root. The build uses the committed pages in `src/web/dist`. If you changed the pages, rebuild them first as described above.
+
+On Apple silicon, install the Xcode command line tools and run these extra steps **before** installing the requirements. They build OpenCV without FFmpeg. The Mac workflow caches this wheel. A local build can require the version of macOS it was built on. Check it on the target Mac before sharing it.
 
 ```bash
-python -m pip install pyinstaller
+bash tools/build_mac_opencv.sh
+python -m pip install 'numpy<2' mac-wheels/*.whl
+```
+
+On every system, run
+
+```bash
+python -m pip install -r requirements.txt
+python -m pip install pyinstaller==6.22.3
 python build.py
+```
+
+On macOS only, run `codesign --force --deep -s - dist/OpenYuGi/OpenYuGi`. Then on every system, run
+
+```bash
+python tools/desktop_archive.py
 python tools/check_build.py
 ```
 
-The last command starts the finished app once in an empty folder and looks whether it works.
+The first command writes the archive in the repository root and unpacks it into `dist/OpenYuGi` for testing. Each run keeps the original build in a new `build/before-archive-*/OpenYuGi` folder and prints its path. On macOS it checks the OpenCV backend and linked libraries for FFmpeg before packaging.
 
-Build output is written beneath `dist/OpenYuGi/`. Platform-specific binaries should be built on their target operating system.
+The second command starts the unpacked program in a temporary folder, checks the web page, assets and session, reads a PDF and checks the scanner readers. On Linux it also reads a drawn card with docTR. This needs internet access and downloads about 165 MB of models to a temporary cache. These models stay out of the archive. A successful check says nothing about the speed or accuracy of scans from a real camera.
+
+Before sharing a build, check the log for missing license texts and review [THIRD-PARTY.txt](THIRD-PARTY.txt). A passing license check means it could name the parts it detected.
 
 ### Contribution workflow
 

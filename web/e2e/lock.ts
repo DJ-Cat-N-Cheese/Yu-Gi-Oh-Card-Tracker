@@ -18,6 +18,13 @@ export async function alone(page: Page, name: string, run: () => Promise<void>):
 }
 export const WAITS = { auto: true, timeout: 620_000 } as const;
 
-export const CHOICE = "Tests of the open collection";
+const CHOICE = "Tests of the open collection";
+/** The open collection of the server for one test. The one before is open again afterwards: other tests go by it. */
+export const aloneWithChoice = (page: Page, run: () => Promise<void>): Promise<void> => alone(page, CHOICE, async () => {
+  const { collection, owned_from } = (await (await page.request.get("/api/v1/preferences")).json()) as Record<string, unknown>;
+  await run();
+  const answer = await page.request.patch("/api/v1/preferences", { data: { collection, owned_from }, headers: { "X-OpenYuGi-Client": "web" } });
+  expect(answer.ok(), await answer.text()).toBe(true);
+});
 /** For tests with the real choices of the server (`PATCH /preferences` with a collection) instead of `ownPreferences`. */
-export const test = base.extend<{ choice: void }>({ choice: [({ page }, use) => alone(page, CHOICE, use), WAITS] });
+export const test = base.extend<{ choice: void }>({ choice: [({ page }, use) => aloneWithChoice(page, use), WAITS] });

@@ -52,7 +52,7 @@ class HomeStatus(BaseModel):
     imports: Optional[List[WaitingImport]] = Field(description="Not saved yet, the newest first")
     failed_updates: Optional[List[str]] = Field(description="Names of sources whose last update failed")
     own_changes: Optional[OwnChangesOpen]
-    card_questions: Optional[Dict[str, int]] = Field(description="Open questions about the card database, by the kind of an update or the topic of a correction")
+    card_questions: Optional[Dict[str, int]] = Field(description="Open questions about the card database, by the kind of an update or the topic of a correction; without the quiet ones")
     to_claim: Optional[ToClaim]
     money: Optional[HomeMoney]
     failed: List[Literal["scans_to_check", "openings", "imports", "failed_updates", "own_changes", "card_questions", "to_claim", "money"]]

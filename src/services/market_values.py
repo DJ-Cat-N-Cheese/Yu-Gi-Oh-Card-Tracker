@@ -23,7 +23,7 @@ import threading
 from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
 from types import MappingProxyType
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
@@ -42,7 +42,8 @@ from src.services.sources import SourceStore, iso, now, read_original, write_ato
 
 logger = logging.getLogger(__name__)
 
-LINKS_VERSION = 2
+LINKS_VERSION = 4
+UNDO_LINKS = 5  # so many earlier links of one item can be taken again
 CURRENT_VERSION = 2
 LISTED = ("products", "idProduct", "name", "idExpansion", "categoryName")
 PRICE_AGE = 7  # a collected price is used for this many days when a later day is missing
@@ -122,6 +123,12 @@ class PriceBook:
 
     @property
     def links_path(self) -> str:
+        """The version before cannot read this form, so it has a name of its own; that one finds its own file or builds it."""
+        return os.path.join(self.archive.directory, "product_links.json.gz")
+
+    @property
+    def old_links_path(self) -> str:
+        """The links of the version before, used until the first ones are built. Only read."""
         return os.path.join(self.archive.directory, "links.json.gz")
 
     @property
@@ -158,18 +165,45 @@ class PriceBook:
         """Links a person or an assistant stated, by item key."""
         return (read_original(self.recorded_path) or {}).get("links") or {}
 
-    def record_link(self, key: str, link: Optional[Mapping[str, Any]], summary: str) -> Optional[Dict[str, Any]]:
-        """Store or (None) forget a link. Returns the previous one."""
+    def record_link(self, key: str, link: Optional[Mapping[str, Any]], summary: str, is_chosen: bool = True) -> Optional[Dict[str, Any]]:
+        """Store or (None) forget a link. Returns the previous one, which :meth:`restore_link` can bring back. Not
+        ``is_chosen``: nobody says that it was chosen for this very printing, so a product that came here with a
+        correction stays marked."""
         with lock_for(self.recorded_path):
-            links = self.recorded()
-            before = links.pop(key, None)
-            if link is not None:
-                links[key] = {**link, "recorded_at": iso(now())}
-            if link is None and before is None:
-                return None
-            write_json(self.recorded_path, {"schema_version": 1, "links": links})
-            audit.record("price_link", key, "update" if before and link else "create" if link else "delete",
-                         before=before, after=links.get(key), summary=summary)
+            document = read_original(self.recorded_path) or {}
+            if link is None:
+                return self._store_link(document, key, None, summary)
+            at = now().astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")  # tells two choices in one second apart
+            has_come = not is_chosen and any(one.get("moved") and one.get("cardmarket") == link.get("cardmarket") for one in self._known(document, key))
+            return self._store_link(document, key, {**link, "recorded_at": at, **({"moved": True} if has_come else {})}, summary)
+
+    @staticmethod
+    def _known(document: Mapping[str, Any], key: str) -> List[Dict[str, Any]]:
+        """The earlier stated links of an item, newest first, and the one of now."""
+        return [*reversed((document.get("before") or {}).get(key, ())), *filter(None, [(document.get("links") or {}).get(key)])]
+
+    def restore_link(self, key: str, recorded_at: str, summary: str) -> None:
+        """Take a link again that was replaced or forgotten, exactly as it was. The caller only says when it was recorded:
+        what else is known of it, as that it came with a correction (``moved``), is remembered here."""
+        with lock_for(self.recorded_path):
+            document = read_original(self.recorded_path) or {}
+            link = next((one for one in self._known(document, key) if one.get("recorded_at") == recorded_at), None)
+            if link is None:
+                raise LookupError("This choice is not known any more")
+            self._store_link(document, key, link, summary)
+
+    def _store_link(self, document: Dict[str, Any], key: str, link: Optional[Dict[str, Any]], summary: str) -> Optional[Dict[str, Any]]:
+        links, earlier = dict(document.get("links") or {}), dict(document.get("before") or {})
+        before = links.pop(key, None)
+        if link == before:
+            return before
+        if link is not None:
+            links[key] = link
+        if before is not None:
+            earlier[key] = [*(one for one in earlier.get(key, ()) if one != before), before][-UNDO_LINKS:]
+        write_json(self.recorded_path, {**document, "schema_version": 1, "links": links, "before": earlier})
+        audit.record("price_link", key, "update" if before and link else "create" if link else "delete",
+                     before=before, after=link, summary=summary)
         return before
 
     def link_key(self, item: Any) -> str:
@@ -217,6 +251,7 @@ class PriceBook:
         check()
         theirs = self.sources.read("tcgplayer_products") or {"products": [], "sets": {}}
         tcg = market_links.tcgplayer_links(sets, theirs["products"], theirs["sets"])
+        american = market_links.tcgplayer_rarities(theirs["products"])
         only = {p: ids[0] for p, ids in tcg.items() if len(ids) == 1}
         check()
         sealed = self._listed("cardmarket_sealed")
@@ -238,13 +273,26 @@ class PriceBook:
         check()
         guide = self.series.table("cardmarket", day) if day else {}
         europe = {i: g["avg30"] or g["trend"] or 0.0 for i, g in guide.items()}
-        links = market_links.cardmarket_links(sets, singles, expansions, europe, us_price)
-        del singles, europe, sets
+        typed = [getattr(p, "cardmarket_url", None) for card in cards for p in card.card_sets or []]
+        links = market_links.cardmarket_links(sets, singles, expansions, europe, us_price, self._stated_by_people(cards),
+                                              market_links.typed_versions(typed), american)
+        pages = market_links.page_paths(sets, singles, sealed, expansions, links, typed)
+        del singles, sealed, europe, sets, american, typed
         check()
         nothing = Link((), OPEN)
-        rows = [[*p, links.get(p, nothing).products, links.get(p, nothing).method, only.get(p)] for p in sorted({*links, *only})]
-        document = {"schema_version": LINKS_VERSION, "made_at": iso(now()), "printings": rows, "sealed": sealed_rows}
+        rows = [[*p, found.products, found.method, only.get(p), int(found.guess),
+                 *([found.settles, int(found.disputed)] if any(found.settles) or found.disputed else ())] for p in sorted({*links, *only})
+                for found in (links.get(p, nothing),)]
+        document = {"schema_version": LINKS_VERSION, "made_at": iso(now()), "printings": rows, "sealed": sealed_rows, "pages": pages}
         write_atomic(self.links_path, gzip.compress(json.dumps(document, separators=(",", ":")).encode(), 6, mtime=0))
+
+    def _stated_by_people(self, cards: Iterable[Any]) -> Dict[Printing, int]:
+        """The products that people, not assistants, recorded. They also show the order of the versions in their set. One that
+        came from another rarity with a correction shows nothing about the others."""
+        recorded = {key: link["cardmarket"] for key, link in self._recorded_links().items()
+                    if link.get("cardmarket") and not link.get("moved") and not _agent(link.get("source") or "")}
+        return {ref.printing: product for ref in (references(cards) if recorded else ())
+                if (product := recorded.get(ref.key) or recorded.get(CardRef(*ref.printing).key))}
 
     def _listed(self, name: str) -> List[Dict[str, Any]]:
         """Cardmarket's product list, only with the fields that are used; the same words are kept once."""
@@ -377,18 +425,23 @@ class PriceBook:
         with self._lock:
             stamp = self.changed_at(self.links_path)
             if self._links is None or self._links[0] != stamp:
-                document = self._load(self.links_path) or {"printings": [], "sealed": []}
+                document = self._load(self.links_path if stamp else self.old_links_path) or {"printings": [], "sealed": []}
                 cards: Dict[int, List[Tuple[str, str, Products]]] = {}
-                for card_id, code, rarity, products, method, tcg in document["printings"]:
+                for card_id, code, rarity, products, method, tcg, *more in document["printings"]:  # version 2 had no more
+                    guess, settles, disputed = (*more, *(0, (), 0)[len(more):])
                     cards.setdefault(card_id, []).append(
-                        (code, sys.intern(rarity), Products(Link(tuple(products), sys.intern(method)), tcg)))
+                        (code, sys.intern(rarity), Products(Link(tuple(products), sys.intern(method), guess == 1, tuple(settles), disputed == 1), tcg)))
                 of_set: Dict[str, List[Dict[str, Any]]] = {}
                 for row in document["sealed"]:
                     for ref in row.get("sets") or ():
                         of_set.setdefault(ref, []).append(row)
-                self._links = (stamp, {"cards": cards, "sealed": {p["id"]: p for p in document["sealed"]},
+                self._links = (stamp, {"cards": cards, "sealed": {p["id"]: p for p in document["sealed"]}, "pages": document.get("pages") or {},
                                        "of_set": of_set if document["sealed"] and all("sets" in row for row in document["sealed"]) else None})
             return self._links[1]
+
+    def page(self, product: int) -> str:
+        """The address of a product at Cardmarket, for people to open."""
+        return market_links.product_page(product, self._link_index()["pages"].get(str(product)))
 
     def products_of_set(self, ref: str) -> Optional[List[Dict[str, Any]]]:
         """The sealed products that surely belong to a set (its id): number, name, category. None: not worked out yet."""
@@ -413,8 +466,9 @@ class PriceBook:
         stated = recorded.get(ref.key) or recorded.get(CardRef(*ref.printing).key)
         if stated:
             old = found or Products(Link((), OPEN))
-            if stated.get("cardmarket"):
-                old = replace(old, link=Link((stated["cardmarket"],), RECORDED), other_language=False, other_print=False, stated_by=stated.get("source") or "")
+            is_proven = old.link.confirmed and not old.other_print
+            if stated.get("cardmarket") and not (stated.get("moved") and is_proven):  # nobody said it about this rarity
+                old = replace(old, link=Link((stated["cardmarket"],), RECORDED, disputed=old.link.disputed), other_language=False, other_print=False, stated_by=stated.get("source") or "")
             return replace(old, tcgplayer=stated.get("tcgplayer") or old.tcgplayer)
         return found
 

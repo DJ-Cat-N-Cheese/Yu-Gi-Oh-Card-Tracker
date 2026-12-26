@@ -121,6 +121,8 @@ class ShortTerm(Term):
 
 
 class RarityTerm(ShortTerm):
+    badge: str = Field(..., description="What a badge says: short words, or one of C, R, SR, UR and ScR")
+    tiny: str = Field(..., description="The same for places too small for words")
     aliases: List[str] = Field(..., description="Other spellings of the same rarity; case never matters")
 
 

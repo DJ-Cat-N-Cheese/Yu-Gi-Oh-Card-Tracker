@@ -15,5 +15,5 @@ export function leftOutWhy({ why, released, reason }: LeftOut): string {
   if (why === "announced") return released ? `Comes out on ${longDate(released)}` : "Release date unknown";
   if (why === "own_change") return "Your change stays";
   if (why === "no_rarity") return "YGOPRODeck has no real rarity yet";
-  return `New card, not confirmed: ${reason ?? "the sources disagree"}`;
+  return `Not confirmed: ${reason ?? "the sources disagree"}`;
 }

@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from typing import Dict, List, Tuple
 
-from src.core.constants import (CARD_CONDITIONS, CONDITION_ABBREVIATIONS, RARITY_ABBREVIATIONS, RARITY_RANKING)
+from src.core.constants import CARD_CONDITIONS, CONDITION_ABBREVIATIONS
+from src.core.rarities import RARITIES
 
 Term = Dict[str, str]
 
@@ -78,9 +79,8 @@ LANGUAGES: List[Term] = [
 
 def rarities() -> List[Dict[str, object]]:
     """Every known rarity, the most special first."""
-    names = [*RARITY_RANKING, *(name for name in RARITY_ABBREVIATIONS if name not in RARITY_RANKING)]
-    return [{"id": name, "label": name, "short": RARITY_ABBREVIATIONS[name], "aliases": RARITY_ALIASES.get(name, [])}
-            for name in names]
+    return [{"id": one.name, "label": one.name, "short": one.short, "badge": one.badge, "tiny": one.tiny,
+             "aliases": RARITY_ALIASES.get(one.name, [])} for one in RARITIES]
 
 
 def conditions() -> List[Dict[str, str]]:

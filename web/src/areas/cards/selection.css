@@ -3,6 +3,7 @@
 .cards-picked-change p { margin: 0; min-height: 2.8em; }
 .cards-picked-change p span { display: block; }
 .cards-picked-cells { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.cards-picked-cells > span { min-width: 0; white-space: normal; } /* a long rarity goes below the code */
 .cards-picked-number { position: relative; z-index: 1; display: grid; justify-items: center; }
 /* The number below the text, in line with it. */
 @media (max-width: 699px) {

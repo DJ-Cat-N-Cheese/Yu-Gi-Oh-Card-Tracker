@@ -653,11 +653,14 @@ class LedgerService:
     def void(self, transaction_id: str, *, request_id: Optional[str] = None) -> Outcome:
         """Remove a transaction. Refused while sales or openings use its copies."""
         def change(draft: Draft) -> Dict[str, Any]:
-            if draft.get("tx", transaction_id, Transaction).type == "open":
+            transaction = draft.get("tx", transaction_id, Transaction)
+            if transaction.type == "open":
                 raise ConflictError("cancel the opening instead, so that its cards are released")
             draft.remove("tx", transaction_id)
             draft.remove(ORDER_TIMES, transaction_id)
             draft.remove(ORDER_CHANGES, transaction_id)
+            if transaction.type == "buy" and any("import" in line.link and line.item and line.item.kind == "card" for line in transaction.lines):
+                return {"id": transaction_id, "warnings": ["Any prices this purchase gave to cards already in the collection stay there."]}
             return {"id": transaction_id}
 
         return self.run("void", change, summary=f"Removed transaction {transaction_id}", request_id=request_id,

@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import type { components } from "../../src/api/schema";
 import { signIn } from "../app/helpers";
@@ -41,3 +41,10 @@ export const message = (page: Page) => page.getByRole("region", { name: "Message
 export const list = (page: Page) => page.getByRole("list", { name: "Purchases and sales" });
 /** The row of an entry opens it in its place. */
 export const row = (page: Page, name: string | RegExp) => list(page).getByRole("button", { name });
+
+/** The kind of an entry, with a forced click: that goes where the radio is at that moment, and in WebKit the window may
+ *  still be opening, so the finite animations are waited for first (as in sealed.spec.ts). */
+export async function chooseKind(window: Locator, name: string): Promise<void> {
+  await window.page().evaluate(() => Promise.all(document.getAnimations().filter((one) => one.effect?.getComputedTiming().endTime !== Infinity).map((one) => one.finished.catch(() => undefined))));
+  await window.getByRole("radio", { name, exact: true }).check({ force: true });
+}

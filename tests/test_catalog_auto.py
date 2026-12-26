@@ -6,6 +6,7 @@ import gzip
 import json
 import os
 import random
+import sys
 import time
 from types import SimpleNamespace
 
@@ -46,8 +47,10 @@ class Web:
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
+def env(tmp_path, monkeypatch, request):
     audit.set_directory(str(tmp_path / "audit"))
+    if "world" in request.fixturenames:  # the repair: a code without letters would make this an old set
+        monkeypatch.setattr(sys.modules[__name__], "UPSTREAM", json.loads(json.dumps(UPSTREAM).replace("GAM-001", "GAM-EN001")))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(ygo_api, "DB_DIR", str(tmp_path / "db"))
     monkeypatch.setattr(ygo_api, "SETS_FILE", str(tmp_path / "db" / "sets.json"))
@@ -98,6 +101,26 @@ def _reasons(store):
     return {(i["card_id"], i["kind"]): i["reason"] for i in store.review()["items"]}
 
 
+def _asked(env, *questions, languages=("en",)):
+    """Questions (card, set code) that an earlier version left. They can be answered until the next update."""
+    for language in languages:
+        env.store.save_review(language, [{
+            "id": f"{language}-{code}", "group": code, "kind": "printing", "language": language, "card_id": card, "name": UPSTREAM[card - 1]["name"],
+            "reason": "release date unknown", "seen": TODAY, "set_code": code, "set_name": "Undated", "rarity": "Common", "image_id": card}
+            for card, code in questions])
+
+
+def _left(env):
+    """What was not taken over because the sources do not agree: set code -> reason."""
+    return {one["set_code"]: one["reason"] for one in env.store.left_out() if one["why"] == "not_confirmed"}
+
+
+def _shop(env, *products):
+    """What TCGplayer sells: (set code, name, rarity)."""
+    env.updates.client.store.write("tcgplayer_products", json.dumps(
+        {"products": [[n, 1, name, code, rarity] for n, (code, name, rarity) in enumerate(products)]}).encode())
+
+
 def _rows(env, *rows):
     """Put Yugipedia rows in place: (code, card, rarities, released[, number of artworks])."""
     data = [Row(code, card, tuple(rarities), arts[0] if arts else None, False, "Gamma", region_of(code or ""), released)
@@ -142,9 +165,9 @@ def test_doubtful_printings_are_listed_or_announced_but_not_added(env):
     assert _normal(_view(env.service)) == _normal(_reloaded(env.service))
     assert not {c for i in (1, 2, 3) for c, _ in _codes(env.service, i)} & {"FUT-EN001", "UND-EN001", "EPS-EN003"}
     assert [(a["set_code"], a["reason"]) for a in env.store.announced()] == [("FUT-EN001", "released 2027-02-01")]
-    assert _reasons(env.store) == {(2, "printing"): "release date unknown"}
+    assert _reasons(env.store) == {} and _left(env) == {"UND-EN001": "release date unknown"}
     assert {(one["why"], one["card_id"], one["set_code"], one["rarity"]) for one in env.store.left_out()} == {
-        ("no_rarity", 3, "EPS-EN003", "New"), ("announced", 1, "FUT-EN001", "Common")}
+        ("not_confirmed", 2, "UND-EN001", "Common"), ("no_rarity", 3, "EPS-EN003", "New"), ("announced", 1, "FUT-EN001", "Common")}
 
 
 def test_an_announced_printing_joins_on_its_release_day(env):
@@ -157,15 +180,16 @@ def test_an_announced_printing_joins_on_its_release_day(env):
 
 def test_yugipedia_confirms_adds_or_contradicts(env):
     _rows(env, ("GAM-EN001", "First Dragon", ["Common"], "2003-01-01"),  # only here: added
-          ("EPS-EN001", "First Dragon", ["Common"], "2026-12-01"),  # the other source says Ultra Rare
+          ("EPS-EN001", "First Dragon", ["Common"], "2026-12-01"),  # the other source says Ultra Rare: the first of the two counts
           ("GAM-001", "First Dragon", ["Rare"], "2003-01-01"),  # this code is card 2's
           ("GAM-DE001", "First Dragon", ["Common"], None), ("GAM-EN002", "Unknown Being", ["Common"], "2003-01-01"),
           (None, "Third Imp", [], None))
     env.go(_changed(c1=_add("Epsilon", "EPS-EN001", "Ultra Rare")))
     codes = {c for c, _ in _codes(env.service, 1)}
-    assert "GAM-EN001" in codes and not codes & {"EPS-EN001", "GAM-001", "GAM-DE001"}
+    assert "GAM-EN001" in codes and not codes & {"GAM-001", "GAM-DE001"}
+    assert {rarity for code, rarity in _codes(env.service, 1) if code == "EPS-EN001"} == {"Common"}
     assert env.store.lookup("GAM-DE001")["card_id"] == 1  # regional codes are kept in the side file
-    assert "lists this rarity" in _reasons(env.store)[(1, "printing")]
+    assert "only YGOPRODeck lists this rarity" in _left(env)["EPS-EN001"] and _reasons(env.store) == {}
     assert any(a["name"] == "Third Imp" and a["set_code"] is None for a in env.store.announced())
 
 
@@ -291,8 +315,8 @@ def test_an_update_that_cannot_be_safe_changes_nothing(env, monkeypatch, damage)
 
 
 def test_review_items_can_be_accepted_or_dismissed_for_good(env):
-    cards = _changed(c2=_add("Undated", "UND-EN001", "Common"), c3=_add("Undated", "UND-EN003", "Common"))
-    env.go(cards)
+    cards = _changed(c2=_add("Epsilon", "EPS-EN002", "Common"), c3=_add("Epsilon", "EPS-EN003", "Common"))
+    _asked(env, (2, "UND-EN001"), (3, "UND-EN003"))
     items = {i["card_id"]: i["id"] for i in env.store.review()["items"]}
     assert run(env.updates.accept([items[2]]))["applied"] == 1
     env.store.decide([items[3]], "dismissed", TODAY)
@@ -434,34 +458,133 @@ def test_a_rarity_that_is_none_does_not_hold_up_the_real_one(env):
     assert {r for code, r in _codes(env.service, 1) if code == "EPS-EN001"} == {"Ultra Rare"} and not env.store.review()["items"]
 
 
-def test_several_artworks_under_one_code_are_a_question_with_the_pictures_to_choose(env):
-    """Yugipedia says how many artworks a code has, not which picture is which."""
-    pictures = [{"id": n, "image_url": "https://example.test/a.jpg", "image_url_small": "https://example.test/s.jpg"} for n in (1, 11, 12)]
-    cards = _changed(c1=lambda c: c.update(card_images=pictures))
-    _rows(env, ("ALP-EN001", "First Dragon", ["Ultra Rare"], "2002-03-08", 2))
+def _pictured(env, *ids):
+    pictures = [{"id": n, "image_url": "https://example.test/a.jpg", "image_url_small": "https://example.test/s.jpg"} for n in ids]
+    return _changed(c1=lambda c: c.update(card_images=pictures))
+
+
+def _art(env, code="ALP-EN001"):
+    return {(s["set_rarity"], s["card_image_id"]) for s in _view(env.service)[1]["card_sets"] if s["set_code"] == code}
+
+
+def _art_rows(env, *rows):
+    """Yugipedia rows of one code: (rarities, stated number of artworks, whether it is the other artwork)."""
+    cu.yugipedia_sets.printings = lambda _: [Row("ALP-EN001", "First Dragon", rarities, arts, other, "Alpha", "EN", "2002-03-08") for rarities, arts, other in rows]
+    env.lists = getattr(env, "lists", 0) + 1
+    cu.write_json(env.store.path("lists"), {"changed_at": str(env.lists)})
+
+
+UR, SR = "Ultra Rare", "Secret Rare"
+
+
+@pytest.mark.parametrize("pictures, rows, found", [
+    ((1, 11), [((UR,), 2, False)], {(UR, 1), (UR, 11)}),  # as many pictures as artworks
+    ((1, 11), [((UR, SR), None, False), ((SR,), None, True)], {(UR, 1), (SR, 1), (SR, 11)}),  # the other artwork has one rarity
+    ((1, 11), [((UR,), None, True)], {(UR, 1), (UR, 11)}),  # only the other artwork is listed; the first one stays
+    ((1, 11, 12), [((UR,), None, False), ((UR,), None, True), ((UR,), None, True)], {(UR, 1), (UR, 11), (UR, 12)}),
+    ((1, 11, 12), [((UR,), 2, False)], None),  # which of the two others is it?
+    ((1, 11, 12), [((UR,), None, False), ((SR,), None, True), ((SR,), None, True)], None),
+])
+def test_a_code_with_several_artworks_gets_the_pictures_that_are_certain(env, pictures, rows, found):
+    _art_rows(env, *rows)
+    env.go(_pictured(env, *pictures))
+    assert [i["id"] for i in _view(env.service)[1]["card_images"]] == list(pictures)  # new artworks arrive by themselves
+    assert env.updates.questions() == []
+    if found:
+        assert _art(env) == found and _left(env) == {}
+    else:
+        assert {picture for _, picture in _art(env)} == {1} and "do not say which pictures" in _left(env)["ALP-EN001"]
+    before = _codes(env.service, 1), _art(env)
+    env.go(_pictured(env, *pictures))
+    assert (_codes(env.service, 1), _art(env)) == before
+
+
+def test_an_undone_or_refused_artwork_does_not_return(env):
+    _art_rows(env, ((UR,), 2, False))
+    env.go(_pictured(env, 1, 11))
+    run(env.updates.undo(env.updates.updates()[-1]["id"]))
+    env.go(_pictured(env, 1, 11))
+    assert _art(env) == {(UR, 1)}
+
+
+def test_the_answer_to_an_old_question_about_artworks_stays(env):
+    env.store.record_decisions({catalog_auto._review_id("", "artwork", 1, "ALP-EN001", None, None, None): {"decision": "dismissed"}}, TODAY)
+    _art_rows(env, ((UR,), 2, False))
+    env.go(_pictured(env, 1, 11))
+    assert _art(env) == {(UR, 1)}
+
+
+def test_other_languages_have_the_artworks_of_the_english_cards(env, monkeypatch):
+    monkeypatch.setattr(env.service, "_is_migrated", lambda _: True)
+    cards = _pictured(env, 1, 11, 12)
+    env.service._save_json_file(env.service._get_db_file("de"), json.loads(open(env.service._get_db_file("en"), encoding="utf-8").read()))
+    env.web.cards["de"] = copy.deepcopy(cards)
+    from src.core.models import ApiCardSet
     env.go(cards)
-    card = _view(env.service)[1]
-    assert [i["id"] for i in card["card_images"]] == [1, 11, 12]  # new artworks arrive by themselves
-    question, = env.updates.questions()
-    assert (question["kind"], question["set_code"], question["artworks"]) == ("artwork", "ALP-EN001", 2)
-    assert question["current_images"] == [1] and question["image_ids"] == [11, 12] and question["rarities"] == ["Ultra Rare"]
-    assert run(env.updates.accept([question["id"]]))["skipped"][0]["reason"].startswith("choose")
-    assert run(env.updates.accept([question["id"]], {question["id"]: [99]}))["applied"] == 0
-    old = [s for s in card["card_sets"] if s["set_code"] == "ALP-EN001"]
-    assert run(env.updates.accept([question["id"]], {question["id"]: [12]}))["applied"] == 1
-    now = [s for s in _view(env.service)[1]["card_sets"] if s["set_code"] == "ALP-EN001"]
-    assert now[0] == old[0] and [s["card_image_id"] for s in now] == [1, 12] and len({s["variant_id"] for s in now}) == 2
+    run(env.service.apply_reviewed_update({}, [], [(1, ApiCardSet(variant_id="v" * 32, set_name="Alpha", set_code="ALP-EN001", set_rarity=UR, card_image_id=12))]))
+    _art_rows(env, ((UR,), 2, False))  # not certain by itself, but the owner has said it for the English cards
     env.go(cards)
-    assert env.updates.questions() == [] and _normal(_view(env.service)) == _normal(_reloaded(env.service))
+    german = next(c for c in json.loads(open(env.service._get_db_file("de"), encoding="utf-8").read()) if c["id"] == 1)
+    assert {(s["set_rarity"], s["card_image_id"]) for s in german["card_sets"] if s["set_code"] == "ALP-EN001"} == {(UR, 1), (UR, 12)}
+
+
+@pytest.mark.parametrize("ygo, yugipedia, shop, there, left", [
+    ((UR, SR), (UR,), (UR,), {UR}, {SR}),  # two against one
+    ((UR,), (UR, SR), (UR, SR), {UR, SR}, set()),  # the shop confirms what one of them has on top
+    ((UR, SR), (UR,), (), {UR, SR}, set()),  # one against one: what is on top of all the other lists is added
+    ((UR,), (SR,), (SR,), {SR}, {UR}), ((UR,), (SR,), (UR,), {UR}, {SR}),
+    ((UR,), (SR,), (), {SR}, {UR}),  # nobody else knows it: the first source
+    (("Common", UR), ("Short Print", UR), ("Common", UR), {"Short Print", UR}, set()),  # the same card: one name, not two
+    ((UR, SR), (UR,), ("Glitter Rare", UR), {UR, SR}, set()),  # the shop has something nobody knows: it can confirm, not contradict
+    ((UR,), (UR,), (UR, SR), {UR}, set()),  # a shop alone brings in nothing
+])
+def test_the_sources_vote_on_the_rarities_of_a_code(env, ygo, yugipedia, shop, there, left):
+    _rows(env, ("EPS-EN001", "First Dragon", yugipedia, "2026-12-01"))
+    _shop(env, *[("EPS-EN001", "First Dragon (2026)", rarity) for rarity in shop])
+    env.go(_changed(c1=lambda c: [_add("Epsilon", "EPS-EN001", rarity)(c) for rarity in ygo]))
+    assert {rarity for code, rarity in _codes(env.service, 1) if code == "EPS-EN001"} == there
+    assert {one["rarity"] for one in env.store.left_out() if one["set_code"] == "EPS-EN001"} == left and env.updates.questions() == []
+
+
+def test_a_product_with_another_name_has_no_vote(env):
+    _rows(env, ("EPS-EN001", "First Dragon", (UR, SR), "2026-12-01"))
+    _shop(env, ("EPS-EN001", "Second Mage", UR))
+    env.go(_changed(c1=_add("Epsilon", "EPS-EN001", UR)))
+    assert ("EPS-EN001", SR) in _codes(env.service, 1) and "shop" not in env.store.lookup("EPS-EN001")
+
+
+def test_a_new_product_list_is_looked_at_without_a_new_card_database(env):
+    _rows(env, ("EPS-EN001", "First Dragon", (SR,), "2026-12-01"))
+    _in_file(env, 1, ("EPS-EN001", UR))
+    env.go(cards := _changed(c1=_add("Epsilon", "EPS-EN001", UR)))
+    assert ("EPS-EN001", SR) not in _codes(env.service, 1)
+    _shop(env, ("EPS-EN001", "First Dragon", SR))
+    assert run(env.updates.run())["changed"] == 1 and cards and ("EPS-EN001", SR) in _codes(env.service, 1)
+    assert run(env.updates.run())["languages"] == {}
+
+
+def test_a_card_that_a_list_calls_otherwise_is_found_by_its_code(env):
+    """Only if the list has the name we know nowhere else, and a code with a text that is no rarity proves nothing."""
+    _rows(env, ("EPS-EN001", "First Dragoon", (UR,), "2026-12-01"), ("EPS-EN002", "Second Mages", (UR,), "2026-12-01"),
+          ("EPS-EN003", "Second Mage", (UR,), "2026-12-01"), ("EPS-EN005", "First Dragon", (SR,), "2026-12-01"))
+    _rows(env, ("EPS-EN001", "First Dragoon", (UR, SR), "2026-12-01"))
+    env.go(_changed(c1=_add("Epsilon", "EPS-EN001", UR)))
+    assert ("EPS-EN001", SR) in _codes(env.service, 1)
+    index = CardIndex([{"id": 1, "name": "Buzz", "card_sets": [{"set_code": "EPS-EN001", "set_rarity": "New"}]}, {"id": 2, "name": "Cut"}])
+    assert index.find("EPS-EN001", "Cut") == (2, None)
+    codes = catalog_auto.facts([{"id": 1, "name": "Buzz", "card_sets": [{"set_code": "EPS-EN001", "set_rarity": UR}]}],
+                               [Row("EPS-EN001", "Bazz", (SR,), None, False, "E", "EN", None), Row("EPS-EN002", "Buzz", (SR,), None, False, "E", "EN", None)], TODAY)
+    assert codes.get("EPS-EN001")["problems"]
 
 
 def test_one_question_for_all_languages(env, monkeypatch):
     monkeypatch.setattr(env.service, "_is_migrated", lambda _: True)
-    cards = _changed(c2=_add("Undated", "UND-EN001", "Common"))
+    cards = _changed(c2=_add("Epsilon", "EPS-EN002", "Common"))
     env.web.cards["de"] = copy.deepcopy(UPSTREAM)
     env.service._save_json_file(env.service._get_db_file("de"), json.loads(open(env.service._get_db_file("en"), encoding="utf-8").read()))
     env.web.cards["de"] = copy.deepcopy(cards)
     env.go(cards)
+    _asked(env, (2, "UND-EN001"), languages=("en", "de"))
     question, = env.updates.questions()
     assert question["languages"] == ["en", "de"] and len(env.store.review()["items"]) == 2
     assert env.service._cards_cache.keys() == {"en"}  # languages nobody looks at are not kept in memory
@@ -714,13 +837,11 @@ def test_a_printing_from_one_source_says_so_until_the_other_agrees(env):
     _rows(env, ("GAM-EN041", name, ["Rare"], "2003-01-01"), ("GAM-EN042", name, ["Rare"], "2003-01-01"), ("GAM-EN044", name, ["Rare"], "2003-01-01"))
     env.go(_changed(c1=lambda c: (_add("Gamma", "GAM-EN041", "Rare")(c), _add("Gamma", "GAM-EN042", "Common")(c))))
     marks = _marks(env)
-    assert marks["GAM-EN041"] is None and marks["GAM-EN042"] == marks["GAM-EN043"] == "yugipedia"
-    questions = {q["set_code"]: q for q in env.updates.questions() if q["kind"] == "unlisted"}
-    assert "other source lists Common" in questions["GAM-EN042"]["reason"] and "any more" in questions["GAM-EN043"]["reason"]
-    env.owned.printings.ids.add(questions["GAM-EN042"]["variant_id"])
-    done = run(env.updates.accept([q["id"] for q in questions.values()]))
-    assert done["applied"] == 1 and done["skipped"][0]["reason"] == "a collection has copies of it"
-    assert "GAM-EN043" not in _marks(env) and "GAM-EN042" in _marks(env)
+    assert marks["GAM-EN041"] is None and marks["GAM-EN042"] == marks["GAM-EN043"] == "yugipedia"  # nothing is taken away
+    assert env.updates.questions() == []
+    _shop(env, ("GAM-EN042", name, "Rare"))
+    env.go()
+    assert _marks(env)["GAM-EN042"] is None
 
 
 def test_missing_lists_are_no_reason_to_doubt(env):
@@ -737,7 +858,7 @@ def test_a_regional_rarity_without_an_english_one_needs_the_whole_list(env):
     rows = [("GAM-EN060", name, ["Rare"], "2003-01-01"), ("GAM-DE060", name, ["Rare", "Ghost Rare"], "2003-01-01")]
     _rows(env, *rows, ("GAM-EN061", UPSTREAM[1]["name"], ["Rare"], "2003-01-01"))
     env.go()
-    assert ("GAM-DE060", "Ghost Rare") not in _codes(env.service, 1) and "not complete" in _reasons(env.store)[1, "printing"]
+    assert ("GAM-DE060", "Ghost Rare") not in _codes(env.service, 1) and "not complete" in _left(env)["GAM-DE060"]
     _rows(env, *rows, ("GAM-EN061", UPSTREAM[1]["name"], ["Rare"], "2003-01-01"), ("GAM-DE061", UPSTREAM[1]["name"], ["Rare"], "2003-01-01"))
     env.go()
     assert ("GAM-DE060", "Ghost Rare") in _codes(env.service, 1)
@@ -798,7 +919,7 @@ def test_guard_two_printings_never_share_an_id(env, monkeypatch):
     taken = _view(env.service)[1]["card_sets"][0]["variant_id"]
     monkeypatch.setattr(catalog_auto, "generate_variant_id", lambda *_: taken)
     env.go(_changed(c1=_add("Epsilon", "EPS-EN001", "Common")))
-    assert _reasons(env.store)[1, "printing"] == "its id is taken by another printing"
+    assert _left(env)["EPS-EN001"] == "its id is taken by another printing"
     assert "EPS-EN001" not in {c for c, _ in _codes(env.service, 1)}
 
 
@@ -820,7 +941,7 @@ def test_what_was_not_proposed_is_listed_with_its_reason(env):
     env.go(_changed(c1=lambda c: c.update(desc="From the source")) + [_card(9, "Ninth Knight", [("Epsilon", "EPS-EN009", "Common"), ("Undated", "UND-EN009", "Common")])])
     assert 9 in {c["id"] for c in _base(env.service)} and [one["why"] for one in env.store.left_out()] == ["not_confirmed"]
     env.go(_changed(c1=lambda c: c.update(desc="From the source")) + [_card(9, "Ninth Knight", [("Epsilon", "EPS-EN009", "Common"), ("Undated", "UND-EN009", "Common")])])
-    assert env.store.left_out() == [] and _reasons(env.store) == {(9, "printing"): "release date unknown"}  # now a question
+    assert _left(env) == {"UND-EN009": "release date unknown"} and _reasons(env.store) == {}  # it stays on the list
 
 
 def test_what_is_left_out_has_its_english_name_if_there_is_one(env):

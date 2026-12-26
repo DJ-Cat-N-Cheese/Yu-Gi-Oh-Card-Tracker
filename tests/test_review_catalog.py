@@ -86,3 +86,10 @@ def test_mismatched_title_and_code_show_both_whole_owners_for_explicit_choice():
     assert item.model_dump() == before
     item.raw_metadata["hybrid"]["localized"] = {"language": "DE"}
     assert review_options(item, cache) == []
+
+
+def test_a_text_that_is_no_rarity_is_never_offered():
+    rows = [printing("SAMP-EN001"), printing("SAMP-EN001", "two")]
+    rows[1].set_rarity = "2"
+    offered = review_printings(scan(codes=["SAMP-EN001"]), {"en": [card(*rows)]})
+    assert [row["rarity"] for row in offered] == [rows[0].set_rarity]

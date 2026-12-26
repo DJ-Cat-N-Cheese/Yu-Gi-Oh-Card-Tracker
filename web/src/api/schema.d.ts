@@ -5917,7 +5917,11 @@ export interface paths {
          */
         get: operations["catalog_repair_status_api_v1_updates_catalog_repair_get"];
         put?: never;
-        post?: never;
+        /**
+         * Repair Catalog Now
+         * @description Corrects wrong entries now, with the lists that are here. It also happens by itself after every update. Can take a minute.
+         */
+        post: operations["repair_catalog_now_api_v1_updates_catalog_repair_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6118,6 +6122,26 @@ export interface paths {
          * @description Go back to the estimated link.
          */
         delete: operations["forget_product_link_api_v1_prices_links_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/prices/links/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Product Link
+         * @description Undo the last change of a stated link: the one from before counts again, exactly as it was.
+         */
+        post: operations["restore_product_link_api_v1_prices_links_undo_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7620,6 +7644,11 @@ export interface components {
              * @description Shown in the undo log
              */
             description?: string | null;
+            /**
+             * Of Change
+             * @description An earlier `undo_id` of this collection. Refused with 409 if the collection does not have that change: it was renamed, and another one has its name
+             */
+            of_change?: string | null;
             /** @description Made before the operations. One undo takes back all of it; the storage only if it is empty then */
             new_storage?: components["schemas"]["StorageCreateRequest"] | null;
         };
@@ -8668,7 +8697,7 @@ export interface components {
             current?: string | number | boolean | (string | number | null)[] | null;
             /**
              * Proposed
-             * @description Value after
+             * @description Value after; of a printing: the picture, if it is a further artwork of a code
              */
             proposed?: string | number | boolean | (string | number | null)[] | null;
         };
@@ -13134,7 +13163,7 @@ export interface components {
             own_changes: components["schemas"]["OwnChangesOpen"] | null;
             /**
              * Card Questions
-             * @description Open questions about the card database, by the kind of an update or the topic of a correction
+             * @description Open questions about the card database, by the kind of an update or the topic of a correction; without the quiet ones
              */
             card_questions: {
                 [key: string]: number;
@@ -14355,7 +14384,7 @@ export interface components {
         LeftOut: {
             /**
              * Why
-             * @description announced: not released yet. not_confirmed: a printing of a new card that the sources do not agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: the source has something else where the rarity belongs, such as a number
+             * @description announced: not released yet. not_confirmed: a printing or its artwork that the sources do not agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: the source has something else where the rarity belongs, such as a number
              * @enum {string}
              */
             why: "announced" | "not_confirmed" | "own_change" | "no_rarity";
@@ -14638,6 +14667,12 @@ export interface components {
              * @description Its page at Cardmarket
              */
             url: string;
+            /**
+             * Settles
+             * @description About how many other cards of the set get fewer possible versions if a person keeps this one
+             * @default 0
+             */
+            settles: number;
         };
         /** LinkPrinting */
         LinkPrinting: {
@@ -17169,6 +17204,11 @@ export interface components {
             set_code: string;
             /** Rarity */
             rarity: string;
+            /**
+             * Language
+             * @description Of the copies; only where set code and language do not match
+             */
+            language?: string | null;
         };
         /** PrintingList */
         PrintingList: {
@@ -17368,8 +17408,22 @@ export interface components {
             confirmed: boolean;
             /** Tcgplayer Product */
             tcgplayer_product: number | null;
-            /** Candidates */
+            /**
+             * Candidates
+             * @description Not certain: those that are possible, by product number unless one is likeliest
+             */
             candidates: components["schemas"]["LinkCandidate"][];
+            /**
+             * Likeliest
+             * @description Not certain, but there is evidence that the first candidate is the likeliest
+             */
+            likeliest: boolean;
+            /**
+             * Disputed
+             * @description Versions that people stated contradict each other, or the prices of the set
+             * @default false
+             */
+            disputed: boolean;
             /**
              * Cardmarket Url
              * @description Page of exactly this item: typed in by hand, or of its one certain product. null: not certain which, see candidates
@@ -17377,11 +17431,24 @@ export interface components {
             cardmarket_url: string | null;
             /**
              * Cardmarket Search
-             * @description Search at Cardmarket for the name and the code
+             * @description Search at Cardmarket for the name of the card
              */
             cardmarket_search: string | null;
             /** @description What somebody stated: products, source, url, time */
             recorded: components["schemas"]["StatedLink"] | null;
+        };
+        /** ProductLinkBack */
+        ProductLinkBack: {
+            /**
+             * Item
+             * @description card:<card id>/<variant id> or sealed:<product id>
+             */
+            item: string;
+            /**
+             * Recorded At
+             * @description That of the link to take again; null if there was none
+             */
+            recorded_at?: string | null;
         };
         /** ProductLinkIn */
         ProductLinkIn: {
@@ -17406,6 +17473,12 @@ export interface components {
             source_url?: string | null;
             /** Note */
             note?: string | null;
+            /**
+             * Chosen
+             * @description Somebody chose it for this very printing. Without it, a product that came here with a correction still counts for this printing alone
+             * @default false
+             */
+            chosen: boolean;
         };
         /** ProductList */
         ProductList: {
@@ -17810,6 +17883,16 @@ export interface components {
              * @description The usual short form, for narrow places
              */
             short: string;
+            /**
+             * Badge
+             * @description What a badge says: short words, or one of C, R, SR, UR and ScR
+             */
+            badge: string;
+            /**
+             * Tiny
+             * @description The same for places too small for words
+             */
+            tiny: string;
             /**
              * Aliases
              * @description Other spellings of the same rarity; case never matters
@@ -18301,7 +18384,7 @@ export interface components {
             copies: number;
             /**
              * Kinds
-             * @description Entries per kind: owned, edit, spelling, junk, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected
+             * @description Entries per kind: owned, edit, spelling, junk, wrong, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected
              */
             kinds: {
                 [key: string]: number;
@@ -18346,7 +18429,7 @@ export interface components {
             field: string | null;
             /**
              * Current
-             * @description For a printing {set_code, rarity}
+             * @description For a printing {set_code, rarity, language}
              */
             current: components["schemas"]["PrintingChoice-Output"] | string | number | boolean | (string | number | null)[] | null;
             /**
@@ -18359,6 +18442,12 @@ export interface components {
              * @description Possible corrections of a printing
              */
             options: components["schemas"]["PrintingChoice-Output"][];
+            /**
+             * Suggested
+             * @description The evidence is for the first option; it is taken if an answer names no choice
+             * @default false
+             */
+            suggested: boolean;
             /** @description Topic 'left': what the correction would have made of the printing */
             wanted?: components["schemas"]["PrintingChoice-Output"] | null;
         };
@@ -18463,6 +18552,11 @@ export interface components {
             topic: string;
             /** Title */
             title: string;
+            /**
+             * Quiet
+             * @description Can wait for good: nothing reminds of it, and Home does not count it
+             */
+            quiet: boolean;
             /** Copies */
             copies: number;
             /** Entries */
@@ -18489,7 +18583,7 @@ export interface components {
             copies: number;
             /**
              * Kinds
-             * @description Entries per kind: owned, edit, spelling, junk, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected
+             * @description Entries per kind: owned, edit, spelling, junk, wrong, double, value, card, joined; also id, missing and confirmed, which are not counted as corrected
              */
             kinds: {
                 [key: string]: number;
@@ -18502,6 +18596,24 @@ export interface components {
              * @default 0
              */
             kept: number;
+        };
+        /** RepairRun */
+        RepairRun: {
+            /**
+             * Corrected
+             * @description Corrected entries
+             */
+            corrected: number;
+            /**
+             * Questions
+             * @description Kinds of faults that only the owner can decide
+             */
+            questions: number;
+            /**
+             * Repair
+             * @description For GET /updates/catalog/repairs/{id} and its undo; null: nothing was wrong
+             */
+            repair?: string | null;
         };
         /** RepairStatus */
         RepairStatus: {
@@ -21979,6 +22091,12 @@ export interface components {
             note?: string | null;
             /** Recorded At */
             recorded_at?: string | null;
+            /**
+             * Moved
+             * @description Stated for another rarity or card and came here with a correction: counts for this printing alone, and not at all if its product is certain (method is not recorded)
+             * @default false
+             */
+            moved: boolean;
         };
         /** StockChange */
         StockChange: {
@@ -39501,6 +39619,44 @@ export interface operations {
             };
         };
     };
+    repair_catalog_now_api_v1_updates_catalog_repair_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepairRun"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     answer_catalog_repair_api_v1_updates_catalog_repair_answers_post: {
         parameters: {
             query?: never;
@@ -39966,6 +40122,48 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductLink"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    restore_product_link_api_v1_prices_links_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductLinkBack"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

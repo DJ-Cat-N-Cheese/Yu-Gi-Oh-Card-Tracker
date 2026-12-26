@@ -1,7 +1,7 @@
 """The one table of rarities: full name, short form, order, other spellings.
 
 Everything that names, shortens, sorts or reads a rarity uses it. ``name`` is what the catalog stores, ``short``
-the form on badges, ``yugipedia`` the form in Yugipedia's lists and file names when it differs. The order is from
+the form in data, ``badge`` and ``tiny`` what the app shows, ``yugipedia`` the form in Yugipedia's lists and file names when it differs. The order is from
 the most to the least special and is only for sorting; it says nothing about prices.
 """
 
@@ -24,6 +24,20 @@ class Rarity:
     @property
     def yugipedia_short(self) -> str:
         return self.yugipedia or self.short
+
+    @property
+    def badge(self) -> str:
+        """Words, except for the five short forms that everybody knows."""
+        if self.short in ("C", "R", "SR", "UR", "ScR"):
+            return self.short
+        if self.short == "QCScR":
+            return "Quarter Century"
+        return self.name.removesuffix(" Parallel Rare" if self.name.startswith("Duel Terminal") else " Rare")
+
+    @property
+    def tiny(self) -> str:
+        """For places without room for words, such as small card pictures."""
+        return self.yugipedia_short
 
 
 def _r(name: str, short: str, explanation: str = "", aliases: str = "", yugipedia: str = "") -> Rarity:

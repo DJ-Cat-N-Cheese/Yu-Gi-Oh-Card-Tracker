@@ -9,9 +9,10 @@ import { say } from "../ui/say";
 import { type Once, useChange } from "./change";
 import { afterSaving, savingNow, setLastUndo } from "./lastUndo";
 import { rememberDone } from "./undo";
-import type { Library, Rarity } from "./library";
+import { type Library, type Rarity, rarityNamed } from "./library";
 import { useLive } from "./live";
 import { refresh, reload } from "./refresh";
+import { asking, withWaiting } from "./scanSettings";
 import { failedText, newKey } from "./tries";
 
 /* What the pages for scanning and for the open questions both need. */
@@ -42,7 +43,10 @@ export const mine = (once?: Once) => ({ ...once, "X-Device-Id": DEVICE });
 
 export const sessionQuery = queryOptions({
   queryKey: ["scan", "session"],
-  queryFn: ({ signal }) => take(api.GET("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, signal })),
+  queryFn: async ({ signal }) => {
+    const asked = asking();
+    return withWaiting(await take(api.GET("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, signal })), asked);
+  },
 });
 
 /** Everything that is not saved yet, in the order of scanning, and what was saved by itself because a product is being opened. */
@@ -177,7 +181,7 @@ export const cardsOf = (count: number): string => `${count.toLocaleString("en-US
 export function rarityOf(library: Library | undefined, name: string | null): Rarity | undefined {
   if (!name) return undefined;
   const wanted = name.toLowerCase();
-  return library?.rarities.find(({ label }) => label.toLowerCase() === wanted) ?? { label: name, short: name, known: true };
+  return library?.rarities.find(({ label }) => label.toLowerCase() === wanted) ?? rarityNamed(name, true);
 }
 
 const BUILDING_POLL_MS = 3_000;

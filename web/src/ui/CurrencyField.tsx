@@ -38,13 +38,19 @@ export function RateField({ currency, amount, was, known, onUse, error, hint, ..
 } & Omit<InputProps, "label" | "value">) {
   const reading = readRate(input.value, currency, amount, known, was);
   const place = useRef<HTMLDivElement>(null);
-  // The known rate can come when somebody is already in the field: then what is typed next takes its place, and does not
-  // stand behind it (12 and 12.5 were 1212.5).
+  // What is typed takes the place of the known rate, and does not stand behind it (12 and 12.5 were 1212.5): also if that
+  // comes when somebody is already in the field, or just as they go into it.
   const control = useRef<HTMLInputElement>(null);
-  const typed = useRef(input.value);
+  const typed = useRef<string>(undefined);
+  const isNew = useRef(false); // somebody just came into the field
+  const selectKnown = () => {
+    const field = control.current;
+    if (field && field.value !== typed.current && field === document.activeElement) field.select();
+  };
   useLayoutEffect(() => {
-    if (input.value !== typed.current && control.current === document.activeElement) control.current?.select();
-    typed.current = input.value;
+    if (input.value === typed.current) return;
+    typed.current = undefined;
+    if (control.current === document.activeElement) control.current?.select();
   }, [input.value]);
   useInSight(place, reading?.doubt, { only: ".dialog" }); // not under the bar of the window while somebody types
   return (
@@ -56,9 +62,19 @@ export function RateField({ currency, amount, was, known, onUse, error, hint, ..
         {(props) => (
           <input
             type="text" inputMode="decimal" autoComplete="off" {...input} {...props} ref={control}
-            onChange={(event) => {
-              typed.current = event.target.value;
-              input.onChange?.(event);
+            onFocus={(event) => {
+              input.onFocus?.(event);
+              isNew.current = true;
+              selectKnown();
+              requestAnimationFrame(selectKnown); // Safari puts the cursor somewhere after this
+            }}
+            onClick={(event) => {
+              input.onClick?.(event);
+              if (isNew.current) selectKnown(); // the press put the cursor somewhere; the next one may
+              isNew.current = false;
+            }}
+            onInput={(event) => {
+              typed.current = event.currentTarget.value; // not in onChange: a 4 typed over a 4 is no change
             }}
           />
         )}

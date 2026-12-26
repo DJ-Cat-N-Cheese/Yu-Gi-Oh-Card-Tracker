@@ -238,9 +238,22 @@ class ScanCore:
             return {"status": "unavailable", "message": "The scanner is not part of this installation.", "reader": None}
         return {"status": "stopped", "message": None, "reader": None}
 
+    def better_soon(self) -> bool:
+        """A simpler text reader helps out while the accurate one is being prepared: what it cannot read may be read then."""
+        details = self._engine.details() if self._engine is not None else {}
+        return bool(details.get("simple")) and details.get("accurate") == "preparing"
+
+    def ask_for_better(self) -> None:
+        """Returns at once; :meth:`better_soon` knows more a moment later."""
+        if hasattr(self._engine, "prepare"):
+            self._engine.prepare()
+
     def readers(self) -> List[str]:
         """The text readers a person can choose here. Empty: this scanner core chooses by itself only."""
-        engine = self._engine or (_engine_type() if self._make_engine is None and installed() else None)
+        try:
+            engine = self._engine or (_engine_type() if self._make_engine is None and installed() else None)
+        except ImportError:  # the core is there, its packages are not (an installation without the scanner's extras)
+            return []
         return list(engine.readers()) if hasattr(engine, "readers") else []
 
     def _use_reader(self, engine: Any) -> None:
@@ -402,9 +415,12 @@ class ScanCore:
             logger.error("The scanner failed", exc_info=error)
         return PictureFailed(code, str(error) or "This picture could not be recognised.")
 
-    def done_with(self, item_id: str, again: bool = False) -> None:
+    def done_with(self, item_id: str, again: bool = False, card_id: Optional[int] = None) -> None:
         """A person corrected, saved or removed the card: later pictures must not change it. ``again``: it is taken once more."""
-        self._tell("forget", item_id, *([True] if again else []))
+        if card_id is not None:
+            self._tell("forget", item_id, again, card_id)
+        else:
+            self._tell("forget", item_id, *([True] if again else []))
 
     def confirm_copy(self, item_id: str) -> Union[CardSeen, bool, None]:
         """A person says: the repeated card is one more copy. ``True``: :attr:`on_item` or a later picture brings it.

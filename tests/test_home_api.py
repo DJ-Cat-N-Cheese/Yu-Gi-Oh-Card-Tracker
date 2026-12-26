@@ -16,7 +16,7 @@ from tests.web_helpers import WEB, server  # noqa: F401
 
 def asks(questions=(), groups=()):
     return Fake(questions=lambda: [{"kind": kind} for kind in questions],
-                repair=Fake(status=lambda: {"groups": [{"topic": topic, "entries": [{}] * count} for topic, count in groups]}))
+                repair=Fake(status=lambda: {"groups": [{"topic": topic, "quiet": ":" in topic, "entries": [{}] * count} for topic, count in groups]}))
 
 
 NO_QUESTIONS = asks()
@@ -59,7 +59,7 @@ def test_what_waits_and_what_was_spent(home, world):  # noqa: F811
     home.patch("drafts", Fake(import_draft_service=Fake(list=lambda: [draft, saved])))
     home.patch("updates", Fake(update_scheduler=Fake(status=lambda: {"sources": [
         {"title": "Prices", "on": True, "last_error": "HTTP 503"}, {"title": "Off", "on": False, "last_error": "old"},
-        {"title": "Cards", "on": True, "last_error": None}]}), catalog_updates=asks(["artwork", "artwork", "printing"], [("rarity", 3)])))
+        {"title": "Cards", "on": True, "last_error": None}]}), catalog_updates=asks(["artwork", "artwork", "printing"], [("rarity", 3), ("other_code:DE", 15)])))
     home.patch("MoneyEntries", lambda _: Fake(to_claim=lambda: Claim(2, ["Slow Shop"], {"EUR": 270}, 1)))
     month = date.today().isoformat()[:7]
     home.patch("purchases_service", Fake(spend_summary=lambda: {

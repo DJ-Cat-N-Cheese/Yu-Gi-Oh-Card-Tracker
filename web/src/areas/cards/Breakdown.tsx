@@ -1,6 +1,6 @@
 import "./breakdown.css";
 
-import type { Library } from "../../data/library";
+import { type Library, saysItself } from "../../data/library";
 import type { Result } from "../../data/query/evaluate";
 import { clearFilter, type Filter, FILTER_LABELS } from "../../data/query/filter";
 import { Dialog } from "../../ui/Dialog";
@@ -41,7 +41,7 @@ export function Breakdown({ open, onClose, library, stacks, filter, onFilter }: 
                             onClose();
                           }}
                         >
-                          <span>{rarity?.known && <RarityStamp rarity={rarity} />}{part === "languages" && <Flag language={value} />}{rarity ? value : label}</span>
+                          <span>{rarity?.known && <RarityStamp rarity={rarity} room="wraps" />}{part === "languages" && <Flag language={value} />}{rarity ? !saysItself(rarity) && value : label}</span>
                           <span className="cards-parts-bar"><i style={{ width: `${(copies / most) * 100}%` }} /></span>
                           <b>{copies.toLocaleString("en-US")}<span className="sr">{copies === 1 ? " copy" : " copies"}, show only these</span></b>
                         </button>

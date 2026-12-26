@@ -13,8 +13,10 @@ const press = async (page: Page, number: number, key: "+" | "-") => {
   await card(page, number).focus();
   await page.keyboard.press(key);
 };
-const undoOf = (page: Page, text: string | RegExp) => page.locator(".message, .toast, [role=status], li").filter({ hasText: text }).getByRole("button", { name: "Undo", exact: true }).last();
-const redoOf = (page: Page, text: string) => page.locator(".message, .toast, [role=status], li").filter({ hasText: text }).getByRole("button", { name: "Redo", exact: true }).last();
+// Not a message that is leaving: after an undo and a redo, the first "Renamed to …" can still be there, its Undo used.
+const SHOWN = ".message, .toast:not([data-ending-style]), [role=status]:not([data-ending-style]), li";
+const undoOf = (page: Page, text: string | RegExp) => page.locator(SHOWN).filter({ hasText: text }).getByRole("button", { name: "Undo", exact: true }).last();
+const redoOf = (page: Page, text: string) => page.locator(SHOWN).filter({ hasText: text }).getByRole("button", { name: "Redo", exact: true }).last();
 const inHead = (page: Page, name: "Undo" | "Redo") => page.locator(".page-head").getByRole("button", { name, exact: true });
 const menu = async (page: Page, item: string) => {
   await page.locator(".page-head").getByRole("button", { name: "More" }).click();

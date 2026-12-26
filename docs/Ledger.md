@@ -58,6 +58,8 @@ A seller writes: I do not have this one, that one is German, here is something e
 * **Added**: a new line. Without a price the total stays what was paid.
 * **Tip and other amounts** of the whole order are other costs with a day and a note, shared like postage. **A refund** is an adjustment `refund` on its own day, for one line or shared among all by what they cost.
 
+On Purchases and sales, the date filter counts money back on the day of the refund. An order still shows every refund in its details, including those outside the selected dates.
+
 The total before the first change stays readable (`original_total`). For the seller, copies that were not sent or were replaced count as not received. The order number stays, so the same document read again finds the order and brings nothing back.
 
 The same can be said before an order is saved, in the preview of its import (see [Import](ImportTools.md)); it leads to the same records.
@@ -159,6 +161,8 @@ Cards already in a collection are never claimed: only a scan that is handed in w
 ## API
 
 Request and response types are in `/api/docs`. Amounts are strings such as `"12.34"`, `null` is unknown. Errors carry `detail.code` and `detail.message`, a sentence for people. `409` `state_changed`: something was changed meanwhile, for example the opening is already finished, so the same request cannot succeed any more; look again instead of repeating it. Send an `Idempotency-Key` header with writes: repeating the same request returns the first answer with `"replayed": true`; the same key for something else gives `409`.
+
+If a sale loses its reply, the editor keeps the purchase choices shown when Save was pressed. An item opened afterwards loads its own purchases. Use “Try again” to repeat the original request once without booking a second sale.
 
 What happens to opened products arrives on the live channel (`docs/API.md`), topic `openings`, as an `OpeningEventOut`: `opening.changed`, `cards.unassigned` (scans that need a decision) and `scan_target.changed`. `GET /openings/events/latest` shows the last saved one.
 

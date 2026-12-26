@@ -144,9 +144,11 @@ for (const [width, height] of [[460, 360], [700, 480], [720, 700]] as const) {
       if (view === "list") await choose(page, "What is shown", "List");
       await page.setViewportSize({ width, height });
       const cards = page.locator("#content [data-card]:not(.wall--measure *)");
-      const card = cards.nth(3);
-      await expect(card).toBeVisible();
-      const number = (await card.getAttribute("data-card"))!;
+      await expect(cards.nth(3)).toBeVisible();
+      // By its number: the fourth one may be another when the cards are laid out for the small window.
+      const number = (await cards.nth(3).getAttribute("data-card"))!;
+      const code = new URLSearchParams(number.split("?")[1]).get("code")!;
+      const card = page.locator(`#content [data-card="${number}"]:not(.wall--measure *)`);
       for (const part of [0.25, 0.5, 0.75]) {
         await expect(async () => { // coming back, the page still scrolls to where it was, which closes the summary
           await page.mouse.move(2, 2);
@@ -155,11 +157,11 @@ for (const [width, height] of [[460, 360], [700, 480], [720, 700]] as const) {
           await page.mouse.move(box.x + box.width / 2, box.y + box.height * part, { steps: 3 });
           await expect(summary(page)).toBeVisible({ timeout: 1500 });
           await page.waitForTimeout(500); // the first moment lets every press through
-          await expect(summary(page)).toBeVisible({ timeout: 1 });
+          await expect(summary(page)).toContainText(code, { timeout: 1 }); // not a neighbour that has moved under the mouse
         }).toPass({ timeout: 15_000 });
         await page.mouse.down();
         await page.mouse.up();
-        await expect(page).toHaveURL((url) => url.href.includes(`/cards/${number}`));
+        await expect(page).toHaveURL((url) => url.href.includes(`/cards/${number}`)); // the one that the summary names
         await expect(summary(page)).toHaveCount(0);
         await page.goBack();
         await expect(card).toBeVisible();

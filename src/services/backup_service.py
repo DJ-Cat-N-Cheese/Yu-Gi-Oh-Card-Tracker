@@ -78,7 +78,7 @@ TOTALS, STATED_LINKS = "prices/collection_totals.json", "prices/recorded_links.j
 FETCHED_DAYS = "prices/archive.json"  # which days came from an archive, so that nobody misses those between them
 JOINED = (TOTALS, STATED_LINKS, FETCHED_DAYS)
 # Left out of bundles: the app builds them from the recorded days and the product lists.
-REBUILT = frozenset({"prices/links.json.gz", "prices/current.json.gz", "prices/values_state.json"})
+REBUILT = frozenset({"prices/product_links.json.gz", "prices/links.json.gz", "prices/current.json.gz", "prices/values_state.json"})
 PRODUCT_LISTS = tuple(f"sources/{name}.json.gz" for name in ("cardmarket_singles", "cardmarket_sealed", "tcgplayer_products"))
 # The photos of the cards that wait for a look: private (``src/services/review_frames.py``), each called like its card.
 REVIEW_QUEUE, REVIEW_PHOTOS = "review_queue.json", "review_queue.json.frames"
@@ -919,7 +919,7 @@ def _keep_recorded(data_dir: str, other: str, report: Dict[str, Any], live_first
                 mine, theirs = here.get("links") or {}, there.get("links") or {}
                 links = {**theirs, **mine}
                 for key in set(mine) & set(theirs):
-                    links[key] = max(mine[key], theirs[key], key=lambda link: str(link.get("recorded_at") or ""))
+                    links[key] = max(mine[key], theirs[key], key=lambda link: (str(link.get("recorded_at") or ""), bool(link.get("moved"))))
                 bundled = theirs if live_first else mine
                 report["kept_links"] = [{"item": key, **links[key]} for key in sorted(links) if links[key] != bundled.get(key)]
                 joined = {**there, **here, "links": links}

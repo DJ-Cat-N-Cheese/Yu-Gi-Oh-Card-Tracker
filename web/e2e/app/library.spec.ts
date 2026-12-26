@@ -3,7 +3,8 @@ import { expect, type Page } from "@playwright/test";
 import { test } from "../quiet";
 import { expectAccessible, expectNoSidewaysScroll, openSignedIn } from "./helpers";
 
-const copies = async (page: Page) => Number((await page.getByRole("list", { name: "Figures" }).getByRole("listitem").filter({ hasText: /cop(y|ies)/ }).textContent())!.match(/([\d,]+) cop/)![1]!.replace(",", ""));
+// The figure that is only "N copies": while the value has no price yet, "Value today" also says "N copies without a price".
+const copies = async (page: Page) => Number((await page.getByRole("list", { name: "Figures" }).getByRole("listitem").filter({ hasText: /^\s*[\d,]+ cop(y|ies)\s*$/ }).textContent())!.match(/([\d,]+) cop/)![1]!.replace(",", ""));
 
 test("a changed collection is shown without a reload", async ({ page }) => {
   await openSignedIn(page, "/dev/components?part=library");

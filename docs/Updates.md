@@ -104,7 +104,7 @@ their answers), `GET /updates/catalog/left-out` (what was neither taken over nor
 released yet, not confirmed, an own change that stays, no real rarity), `GET /updates/catalog/announced`, `GET /updates/catalog/doubts` (codes whose rarities may be
 incomplete), `GET /updates/catalog/runs`, `GET /updates/catalog/runs/{id}` (what
 changed) and `POST /updates/catalog/runs/{id}/undo`. Corrections of existing entries: `GET /updates/catalog/repair`
-(last result and grouped questions), `POST /updates/catalog/repair/answers`, `GET /updates/catalog/repairs[/{id}]` and
+(last result and grouped questions), `POST /updates/catalog/repair` (repair now), `POST /updates/catalog/repair/answers`, `GET /updates/catalog/repairs[/{id}]` and
 `POST /updates/catalog/repairs/{id}/undo`. Every answer has an
 `undo_id`; `POST /updates/catalog/answers/{undo_id}/undo` opens its questions again and takes back what the answer
 changed. Cards that were changed since stay and are counted (`kept`). Answers and undo need `admin`. An answer given while the catalog is being

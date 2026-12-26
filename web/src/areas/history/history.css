@@ -36,13 +36,15 @@
 .history-entry h3 button:focus-visible::after { outline: 2px solid var(--focus); }
 .history-entry p { margin: 2px 0 0; overflow-wrap: anywhere; }
 .history-entry--undone h3 button { color: var(--mute); text-decoration: line-through; }
-.history-entry--undone .history-strip { opacity: .45; }
+/* Only the pictures: the text has to stay readable. */
+.history-entry--undone .history-strip > img { filter: brightness(.5); }
+.history-entry--undone .history-strip > i { background: var(--up2); color: var(--mute); }
 .history-part { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: var(--s4); align-items: center; margin-top: 12px; }
 .history-part > .history-strip { margin-top: 0; }
 .history-part > .history-strip > :is(img, i) { flex-basis: 56px; width: 56px; margin-right: -10px; }
 .history-part > .history-strip > :last-child { margin-right: 0; }
 .history-part > .history-strip > span { padding-left: 20px; }
-.history-part--removed > .history-strip { opacity: .55; }
+.history-part--removed > .history-strip > img { filter: brightness(.55); }
 .history-sum { color: var(--soft); font-size: var(--t-small); font-variant-numeric: tabular-nums; }
 .history-sum b { font-size: var(--t-head); }
 .history-sum--added b, .history-group--added :is(h3 span, .history-number) { color: var(--good); }

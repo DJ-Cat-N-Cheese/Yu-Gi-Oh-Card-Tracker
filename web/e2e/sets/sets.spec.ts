@@ -185,6 +185,7 @@ test("name, day and picture of a set are corrected on its page, and each step go
   await expect(shown).toHaveAttribute("src", /^\/media\/own-sets\/[0-9a-f]{24}\.jpg$/);
   // The height of the file: what the picture itself says is smaller on a sharp screen, where it is not blown up.
   await expect.poll(() => shown.evaluate(async (image: HTMLImageElement) => {
+    if (!image.complete) return "still loading"; // Chromium has no currentSrc until then
     const file = Object.assign(new Image(), { src: image.currentSrc });
     await file.decode();
     return image.naturalHeight && [file.naturalHeight, Math.round(400 / image.naturalHeight * 10) / 10];

@@ -65,7 +65,7 @@ def results(folder):
     found = {}
     for path in Path(folder).rglob("*"):
         assert not path.name.endswith(".part"), path
-        if path.name in ("links.json.gz", "current.json.gz", "collection_totals.json", "values_state.json"):
+        if path.name in ("product_links.json.gz", "current.json.gz", "collection_totals.json", "values_state.json"):
             document = json.loads(gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_bytes())
             document.pop("made_at", None)
             found[path.name] = document
@@ -78,7 +78,7 @@ def test_a_stop_at_any_point_leaves_whole_files_and_the_next_run_completes(world
     moment = datetime.now(timezone.utc)
     asyncio.run(world.job.run())
     complete = results(world.archive.directory)
-    assert set(complete) == {"links.json.gz", "current.json.gz", "collection_totals.json", "values_state.json"}
+    assert set(complete) == {"product_links.json.gz", "current.json.gz", "collection_totals.json", "values_state.json"}
     stops = 0
     while True:
         for name in complete:

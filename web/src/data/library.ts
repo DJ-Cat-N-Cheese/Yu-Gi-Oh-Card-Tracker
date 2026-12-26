@@ -10,10 +10,24 @@ export type Vocabulary = Schemas["Vocabulary"];
 export interface Rarity {
   /** The full name. */
   label: string;
+  /** The form in data, `PS`. To find it, not to show it. */
   short: string;
+  /** What a badge says: words, `Platinum Secret`, or one of `C`, `R`, `SR`, `UR` and `ScR`. */
+  badge: string;
+  /** The same where words have no room, `PlScR`. */
+  tiny: string;
   /** False for entries of the catalog that name no rarity, such as `New`. */
   known: boolean;
 }
+
+/** A rarity that is not in the vocabulary, or while that is loading. */
+export const rarityNamed = (name: string, known = false): Rarity => ({ label: name, short: name, badge: name, tiny: name, known });
+
+/** For filters and forms: the full name, with the short form behind it if the stamps show that. */
+export const rarityName = ({ label, short, badge, known }: Rarity): string => (known && short === badge && short !== label ? `${label} (${short})` : label);
+
+/** The stamp says the rarity in words, so nothing beside it has to. */
+export const saysItself = ({ short, badge }: Rarity): boolean => badge !== short;
 
 export type SetProduct = components["schemas"]["CatalogProduct"];
 
@@ -155,8 +169,8 @@ class RarityTable {
   private readonly byName = new Map<string, number>();
 
   constructor(vocabulary: Vocabulary) {
-    for (const { label, short, aliases, id } of vocabulary.rarities) {
-      const number = this.list.push({ label, short, known: true }) - 1;
+    for (const { label, short, badge, tiny, aliases, id } of vocabulary.rarities) {
+      const number = this.list.push({ label, short, badge, tiny, known: true }) - 1;
       for (const name of [id, label, ...aliases]) this.byName.set(name.toLowerCase(), number);
     }
   }
@@ -166,7 +180,7 @@ class RarityTable {
     const key = name.trim().toLowerCase();
     let number = this.byName.get(key);
     if (number === undefined) {
-      number = this.list.push({ label: name.trim() || "Not given", short: name.trim() || "?", known: false }) - 1;
+      number = this.list.push(rarityNamed(name.trim() || "Not given")) - 1;
       this.byName.set(key, number);
     }
     return number;

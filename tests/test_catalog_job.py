@@ -11,7 +11,7 @@ from src.api import routes_updates
 from src.api.auth import get_principal
 from src.services import updates as app_updates
 from src.services.update_scheduler import SCHEDULER_OFF_ENV, UpdateScheduler
-from tests.test_catalog_auto import _add, _changed, _codes, _restore_rows, _rows, env  # noqa: F401 (fixtures)
+from tests.test_catalog_auto import _add, _asked, _changed, _codes, _restore_rows, _rows, env  # noqa: F401 (fixtures)
 from tests.test_catalog_base import _base, run
 from tests.test_sources import settings
 
@@ -48,14 +48,15 @@ def test_the_switch_stops_only_the_catalog(api):
 
 def test_an_update_its_questions_and_the_way_back(api):
     env = api.env
-    env.web.cards["en"] = _changed(c1=_add("Epsilon", "EPS-EN001", "Secret Rare"), c2=_add("Undated", "UND-EN001", "Common"),
-                                   c3=_add("Undated", "UND-EN003", "Common"))
+    env.web.cards["en"] = _changed(c1=_add("Epsilon", "EPS-EN001", "Secret Rare"), c2=_add("Undated", "UND-EN001", "Common"))
     env.web.version += 1
     before = _base(env.service)
     assert run(api.scheduler.step()) == "catalog"
     job = api.get("/api/v1/updates").json()["jobs"][0]
     assert job["last_error"] is None and job["result"]["languages"]["en"]["printings"] == 1
 
+    assert api.get("/api/v1/updates/catalog").json()["questions"] == 0
+    _asked(env, (2, "UND-EN001"), (3, "UND-EN003"))
     status = api.get("/api/v1/updates/catalog").json()
     assert (status["questions"], status["last_update"]["counts"]["printings"], status["languages"]) == (2, 1, ["en"])
     env.store.save_left_out("en", [{"why": "own_change", "card_id": 1, "name": "A", "language": "en", "field": "atk", "current": 1, "proposed": 2},

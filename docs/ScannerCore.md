@@ -24,7 +24,7 @@ The core, not the page, makes sure that no card is doubled or lost:
 * A device should never use the name of a placement twice. If it does and another card is clearly seen under it, that card gets an item of its own.
 * If something was put down but looks like the card before, only nudged, the frame event says `again`: the page then offers "one more copy" for a moment (`force`). So no copy disappears without a trace.
 * A person says once per such item what it is. Yes: `confirm_copy(item_id)`; nothing has to be read again. No: `forget(item_id)`. Whom an item asked about is remembered after the answer, and no item ever asks about one whose own questions lead back to it. So "the same card again" to every question always leaves one item.
-* Call `forget(item_id)` after a person saved, corrected or removed an item. The card may go on lying there; it is not reported again. With `forget(item_id, again=True)` a person takes it once more: with the next placement it is a new card, also where it lies, and it is not asked about.
+* Call `forget(item_id)` after a person saved or removed an item. When they answer a question, pass `forget(item_id, card_id=chosen_id)` so the scanner compares the next picture with the name they chose. A different name with its artwork starts a new line even if the camera reported a move. The card may go on lying there; it is not reported again. With `forget(item_id, again=True)` a person takes it once more: with the next placement it is a new card, also where it lies, and it is not asked about.
 * One picture with another name in the middle of a placement is `unsure`, not an entry. The next picture decides.
 * A picture the reader could not read is tried again. If that fails too, the card stays open with the reason `not_read`. Send the same capture again or take another; nothing is counted twice.
 
@@ -32,7 +32,7 @@ The core, not the page, makes sure that no card is doubled or lost:
 
 | Field | Meaning |
 |---|---|
-| `capture_id`, `sequence` | Identity of the picture. Sent twice by the same `device`, it gets the first answer again and changes nothing |
+| `capture_id`, `sequence` | Identity of the picture. Sent twice by the same `device`, it gets the first answer again and changes nothing. Only if no card was named in it is it read again |
 | `rotation` | Clockwise degrees that make the picture upright (0, 90, 180, 270) |
 | `device` | Random name the page makes up each time it loads. Without it a counter that starts again cannot be told from a late picture, and late pictures become a question instead of improving their card |
 | `placement` | The device's counter. It changes when something covered the card and the picture became still again |

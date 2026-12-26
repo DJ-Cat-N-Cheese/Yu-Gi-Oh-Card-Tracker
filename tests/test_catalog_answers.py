@@ -11,7 +11,7 @@ from src.core.models import CollectionVariant
 from src.services import catalog_answers
 from src.services.catalog_repair import RepairRefused
 from src.services.sources import Unreadable
-from tests.test_catalog_auto import _add, _changed, _codes, _marks, _restore_rows, _rows, _view, env  # noqa: F401 (fixtures)
+from tests.test_catalog_auto import _add, _asked, _changed, _codes, _marks, _restore_rows, _rows, _view, env  # noqa: F401 (fixtures)
 from tests.test_catalog_auto import UPSTREAM, _card
 from tests.test_catalog_base import _base, _normal, run
 from tests.test_catalog_job import api  # noqa: F401 (fixtures)
@@ -28,7 +28,7 @@ def _back(api, done):  # noqa: F811
 
 def test_an_accepted_and_a_dismissed_question_come_back(api):  # noqa: F811
     env = api.env  # noqa: F811
-    env.go(_changed(c2=_add("Undated", "UND-EN001", "Common"), c3=_add("Undated", "UND-EN003", "Common")))
+    _asked(env, (2, "UND-EN001"), (3, "UND-EN003"))
     questions, before = env.updates.questions(), _codes(env.service, 2)
     for decision in ("accept", "dismiss"):
         done = _answer(api, decision, *questions)
@@ -40,7 +40,7 @@ def test_an_accepted_and_a_dismissed_question_come_back(api):  # noqa: F811
 
 
 def test_open_pages_hear_of_an_answer_and_of_its_undo(api, monkeypatch):  # noqa: F811
-    api.env.go(_changed(c2=_add("Undated", "UND-EN001", "Common")))
+    _asked(api.env, (2, "UND-EN001"))
     told = []
     monkeypatch.setattr("src.services.updates.live.publish", lambda *news: told.append(news))
     done = _answer(api, "dismiss", *api.env.updates.questions())
@@ -49,7 +49,7 @@ def test_open_pages_hear_of_an_answer_and_of_its_undo(api, monkeypatch):  # noqa
 
 
 def test_somebody_else_was_faster(api):  # noqa: F811
-    api.env.go(_changed(c2=_add("Undated", "UND-EN001", "Common")))
+    _asked(api.env, (2, "UND-EN001"))
     question = api.env.updates.questions()[0]
     assert _answer(api, "accept", question)["answered"] == 1
     late = _answer(api, "dismiss", question)
@@ -58,7 +58,7 @@ def test_somebody_else_was_faster(api):  # noqa: F811
 
 def test_a_card_changed_since_stays_and_is_counted(api):  # noqa: F811
     env = api.env  # noqa: F811
-    env.go(_changed(c2=_add("Undated", "UND-EN001", "Common")))
+    _asked(env, (2, "UND-EN001"))
     done = _answer(api, "accept", *env.updates.questions())
     run(env.service.update_card_fields(2, {"desc": "Mine"}))
     assert _back(api, done).json()["kept"] == 1
@@ -69,10 +69,11 @@ def test_a_printing_that_was_removed_comes_back(api):  # noqa: F811
     env, name = api.env, UPSTREAM[0]["name"]  # noqa: F811
     _rows(env, ("GAM-EN043", name, ["Rare"], "2003-01-01"))
     env.go()
-    _rows(env, ("GAM-EN044", name, ["Rare"], "2003-01-01"))
-    env.go(_changed(c1=_add("Gamma", "GAM-EN041", "Rare")))
-    questions = [q for q in env.updates.questions() if q["kind"] == "unlisted"]
     before = _view(env.service)[1]
+    printing = next(s for s in before["card_sets"] if s["set_code"] == "GAM-EN043")
+    env.store.save_review("en", [{"id": "a", "group": "b", "kind": "unlisted", "language": "en", "card_id": 1, "name": name, "reason": "gone", "seen": "2026-12-01",
+                                  "set_code": "GAM-EN043", "set_name": "Gamma", "rarity": "Rare", "variant_id": printing["variant_id"]}])
+    questions = env.updates.questions()
     done = _answer(api, "accept", *questions)
     assert done["applied"] == 1 and "GAM-EN043" not in _marks(env)
     _back(api, done)
@@ -98,21 +99,21 @@ def test_an_answer_about_a_correction_comes_back_with_its_copies(world, decision
     _faulty(world)
     world.go()
     before, topics = world.owned(), world.topics()
-    done = run(world.updates.answers.about_repair([{"topic": "stock", "decision": decision}]))
-    assert done["answered"] == 1 and "stock" not in world.topics()
+    done = run(world.updates.answers.about_repair([{"topic": "rarity", "decision": decision}]))
+    assert done["answered"] == 1 and "rarity" not in world.topics()
     assert (world.owned() == before) is (decision == "keep")
     assert run(world.updates.answers.undo(done["undo_id"])) == {"id": done["undo_id"], "kept": 0}
     assert world.owned() == before and world.topics() == topics
     world.go()  # and it is still a question, not corrected and not forgotten
     assert world.owned() == before and world.topics() == topics
-    again = run(world.updates.answers.about_repair([{"topic": "stock", "decision": "fix"}]))
+    again = run(world.updates.answers.about_repair([{"topic": "rarity", "decision": "fix"}]))
     assert again["corrected"] == 1
 
 
 @pytest.mark.parametrize("step", ["undo_reviewed_update", "take_back", "write_json"])
 def test_an_undo_that_was_interrupted_does_the_rest_later(api, monkeypatch, step):  # noqa: F811
     env = api.env  # noqa: F811
-    env.go(_changed(c2=_add("Undated", "UND-EN001", "Common")))
+    _asked(env, (2, "UND-EN001"))
     questions, before = env.updates.questions(), _base(env.service)
     done = _answer(api, "accept", *questions)
 
@@ -141,28 +142,28 @@ def test_an_answer_that_was_saved_before_a_failure_is_not_called_unsaved(world, 
 
     monkeypatch.setattr(world.repair, "_run", broken)
     with pytest.raises(Unreadable, match="Your answer is saved.*a record is damaged"):
-        run(world.updates.answers.about_repair([{"topic": "stock", "decision": "fix"}]))
+        run(world.updates.answers.about_repair([{"topic": "rarity", "decision": "fix"}]))
     assert saved  # the server then does not say "nothing saved"
 
 
 def test_a_correction_undone_on_its_own_page_first(world):  # noqa: F811
     _faulty(world)
     world.go()
-    done = run(world.updates.answers.about_repair([{"topic": "stock", "decision": "fix"}]))
+    done = run(world.updates.answers.about_repair([{"topic": "rarity", "decision": "fix"}]))
     run(world.repair.undo(world.repair.repairs()[0]["id"]))
-    assert run(world.updates.answers.undo(done["undo_id"]))["kept"] == 0 and "stock" in world.topics()
+    assert run(world.updates.answers.undo(done["undo_id"]))["kept"] == 0 and "rarity" in world.topics()
     with pytest.raises(RepairRefused):
         run(world.updates.answers.undo(done["undo_id"]))
 
 
 def _two_faults(world):  # noqa: F811
     """Two kinds of fault that only the owner can decide."""
-    _lists(world, *_regions((50, 51), ("Short Print",)), *_regions((52,), ("Rare", "Ultra Rare")))
+    _lists(world, *_regions((50, 51), ("Gold Rare",)), *_regions((52,), ("Rare", "Ultra Rare")))
     world.own(*[_stack(f"GAM-DE05{n}", "Common", 1) for n in (0, 1)], _stack("GAM-DE052", "New", 1))
     world.go()
 
 
-FIRST, SECOND = [{"topic": "stock", "decision": "fix"}], [{"topic": "no_rarity", "decision": "fix", "choice": 1}]
+FIRST, SECOND = [{"topic": "rarity", "decision": "fix"}], [{"topic": "no_rarity", "decision": "fix", "choice": 1}]
 
 
 def test_undo_takes_back_only_its_own_answer_not_one_that_was_waiting(world):  # noqa: F811
@@ -175,21 +176,21 @@ def test_undo_takes_back_only_its_own_answer_not_one_that_was_waiting(world):  #
     second = run(answers.about_repair(SECOND))
     assert (second["corrected"], second["waiting"], world.topics()) == (1, False, {})
     run(answers.undo(second["undo_id"]))
-    assert world.owned() == {("GAM-DE050", "Short Print", 1), ("GAM-DE051", "Short Print", 1), ("GAM-DE052", "New", 1)}
+    assert world.owned() == {("GAM-DE050", "Gold Rare", 1), ("GAM-DE051", "Gold Rare", 1), ("GAM-DE052", "New", 1)}
     assert list(world.topics()) == ["no_rarity"]
     run(answers.undo(first["undo_id"]))  # and this one on its own as well
-    assert {rarity for _, rarity, _ in world.owned()} == {"Common", "New"} and set(world.topics()) == {"stock", "no_rarity"}
+    assert {rarity for _, rarity, _ in world.owned()} == {"Common", "New"} and set(world.topics()) == {"rarity", "no_rarity"}
 
 
 def test_undo_leaves_what_the_same_check_found_by_itself(world):  # noqa: F811
     _two_faults(world)
     collection = world.persistence.load_collection("Main.json")
-    collection.cards[0].variants.append(CollectionVariant(**_stack("GAM-G050", "Short Print")[1]))  # a new fault that is certain
+    collection.cards[0].variants.append(CollectionVariant(**_stack("GAM-G050", "Gold Rare")[1]))  # a new fault that is certain
     world.persistence.save_collection(collection, "Main.json")
     done = run(world.updates.answers.about_repair(SECOND))
-    assert ("GAM-DE050", "Short Print", 1) in world.owned() and done["corrected"] == 1
+    assert ("GAM-DE050", "Gold Rare", 1) in world.owned() and done["corrected"] == 1
     run(world.updates.answers.undo(done["undo_id"]))
-    assert ("GAM-DE050", "Short Print", 1) in world.owned() and ("GAM-DE052", "New", 1) in world.owned()
+    assert ("GAM-DE050", "Gold Rare", 1) in world.owned() and ("GAM-DE052", "New", 1) in world.owned()
 
 
 def test_answers_during_a_check_are_carried_out_after_it_each_with_its_own_undo(world, api):  # noqa: F811
@@ -221,13 +222,13 @@ def test_answers_during_a_check_are_carried_out_after_it_each_with_its_own_undo(
     run(all_of_it())
     assert [(b["waiting"], b["soon"], b["corrected"]) for b in bodies] == [(True, True, 0)] * 2
     assert scheduler.status()["jobs"][0]["last_error"] is None and world.topics() == {}
-    assert world.owned() == {("GAM-DE050", "Short Print", 1), ("GAM-DE051", "Short Print", 1), ("GAM-DE052", "Rare", 1)}
+    assert world.owned() == {("GAM-DE050", "Gold Rare", 1), ("GAM-DE051", "Gold Rare", 1), ("GAM-DE052", "Rare", 1)}
     assert [r["corrected"] for r in world.repair.repairs()] == [1, 2]
     run(world.updates.answers.undo(bodies[0]["undo_id"]))  # the older one first; the other stays
     assert world.owned() == {("GAM-DE050", "Common", 1), ("GAM-DE051", "Common", 1), ("GAM-DE052", "Rare", 1)}
-    assert list(world.topics()) == ["stock"]
+    assert list(world.topics()) == ["rarity"]
     run(world.updates.answers.undo(bodies[1]["undo_id"]))
-    assert world.owned() == before and set(world.topics()) == {"stock", "no_rarity"}
+    assert world.owned() == before and set(world.topics()) == {"rarity", "no_rarity"}
 
 
 def test_answers_that_wait_are_done_one_by_one_before_a_new_one(world):  # noqa: F811
@@ -248,7 +249,7 @@ def test_a_stop_between_two_waiting_answers_does_the_rest_with_the_next_check(wo
     with world.repair._busy:
         done = [run(world.updates.answers.about_repair(answer)) for answer in (FIRST, SECOND)]
     _killed(monkeypatch, world.repair, "decide", world.go, 1)  # the second one was about to begin
-    assert ("GAM-DE050", "Short Print", 1) in world.owned() and ("GAM-DE052", "New", 1) in world.owned()
+    assert ("GAM-DE050", "Gold Rare", 1) in world.owned() and ("GAM-DE052", "New", 1) in world.owned()
     world.go()
     assert ("GAM-DE052", "Rare", 1) in world.owned()
     for one in done:
@@ -285,7 +286,7 @@ def test_a_killed_correction_that_is_done_again_goes_back_completely(world, monk
     after = {"_run": 1}.get(name, 0)
     _killed(monkeypatch, getattr(world.updates, part), name, lambda: run(answers.about_repair(FIRST)), after)
     done = run(answers.about_repair(FIRST))
-    assert done["answered"] == 2 and "stock" not in world.topics() and ("GAM-DE050", "Short Print", 1) in world.owned()
+    assert done["answered"] == 2 and "rarity" not in world.topics() and ("GAM-DE050", "Gold Rare", 1) in world.owned()
     run(answers.undo(done["undo_id"]))
     assert world.owned() == before and world.topics() == topics
 
@@ -293,11 +294,12 @@ def test_a_killed_correction_that_is_done_again_goes_back_completely(world, monk
 @pytest.fixture
 def both(api):  # noqa: F811
     """The same two questions in the English and the German database."""
-    env, cards = api.env, _changed(c2=_add("Undated", "UND-EN001", "Common"), c3=_add("Undated", "UND-EN003", "Common"))  # noqa: F811
+    env, cards = api.env, _changed(c2=_add("Epsilon", "EPS-EN002", "Common"))  # noqa: F811
     env.web.cards["de"] = copy.deepcopy(UPSTREAM)
     run(env.service.fetch_card_database("de"))
     env.web.cards["de"] = copy.deepcopy(cards)
     env.go(cards)
+    _asked(env, (2, "UND-EN001"), (3, "UND-EN003"), languages=("en", "de"))
     assert [q["languages"] for q in env.updates.questions()] == [["en", "de"]] * 2
     return api
 

@@ -164,11 +164,14 @@ function useSale({ line, item, quantity, cents, about, collection, isSaving, isU
   };
   // From Save until its result is known, what was chosen from stays as it was: what is gone since is most likely this
   // very sale, and only the same request again is not done twice. Who changes the form gets the present state.
-  const isSent = isSaving || isUnknown;
   const asks = JSON.stringify(question);
   const [sent, setSent] = useState<{ asks: string; data: Schemas["SaleOptionsOut"] | undefined }>();
   const { data: loaded, error, isFetching } = useQuery({ ...saleOptionsQuery(question), enabled: enabled && sent?.asks !== asks });
-  if (isSent !== (sent !== undefined)) setSent(isSent ? { asks, data: loaded } : undefined);
+  // Snapshot only the editor present when saving starts. A line opened while waiting still needs its own answer.
+  const [wasSaving, setWasSaving] = useState(isSaving);
+  if (wasSaving !== isSaving) setWasSaving(isSaving);
+  if (isSaving && !wasSaving && !sent) setSent({ asks, data: loaded });
+  else if (!isSaving && !isUnknown && sent) setSent(undefined);
   const data = sent?.asks === asks ? sent.data : loaded; // also if an answer still comes that was asked for before Save
   const asked = JSON.stringify([item?.kind, item?.key, item?.facets?.["language"], about.date, quantity, collection]);
   const untouched = line.id !== null && item === line.item && quantity === line.quantity;

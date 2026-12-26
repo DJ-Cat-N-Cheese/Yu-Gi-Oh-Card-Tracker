@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { change, makeCollection, openSignedIn } from "../app/helpers";
 import { addScan } from "../card/helpers";
-import { entriesOf, line, ownName, record } from "../money/helpers";
+import { chooseKind, entriesOf, line, ownName, record } from "../money/helpers";
 import { test } from "../lock";
 
 const COPY = { card_id: 1002, variant_id: "v2-0", set_code: "DS12-EN002", rarity: "Super Rare" };
@@ -54,7 +54,7 @@ async function sale(page: Page, buyer: string): Promise<Locator> {
   await openSignedIn(page, `/money/purchases?q=${encodeURIComponent(buyer)}`);
   await page.getByRole("button", { name: "Add entry" }).first().click();
   const window = page.getByRole("dialog", { name: "Add entry" });
-  await window.getByRole("radio", { name: "Sold", exact: true }).check({ force: true });
+  await chooseKind(window, "Sold"); // the window may still be opening (WebKit)
   for (const received of ["5", "6"]) {
     await chooseCard(page, window);
     await window.getByLabel("Received", { exact: true }).fill(received);

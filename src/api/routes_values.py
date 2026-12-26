@@ -9,6 +9,7 @@ from __future__ import annotations
 import gzip
 import re
 from datetime import date
+from itertools import zip_longest
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -33,7 +34,7 @@ Mark = Literal["unconfirmed", "proven_by_price", "other_language", "link_by_hand
 LinkMethod = Literal["exact", "price order", "recorded", "unconfirmed"]
 MARK_HELP = "Why this is less than the European price of exactly this printing; empty: it is that price"
 NOTES = {
-    "proven_by_price": "Which version this is was concluded from the prices, not from the names",
+    "proven_by_price": "Which version this is was concluded from the prices and the order of the versions in the set",
     "other_language": "Price of the printing with the same number in another language",
     "link_by_hand": "The product was stated by hand", "link_by_agent": "The product was stated by an assistant",
     "price_by_hand": "Recorded by hand", "price_by_agent": "Recorded by an assistant, not checked",
@@ -114,6 +115,7 @@ class LinkCandidate(BaseModel):
     amount: Optional[str]
     currency: str = "EUR"
     url: str = Field(description="Its page at Cardmarket")
+    settles: int = Field(0, description="About how many other cards of the set get fewer possible versions if a person keeps this one")
 
 
 class StatedLink(BaseModel):
@@ -123,6 +125,8 @@ class StatedLink(BaseModel):
     url: Optional[str] = None
     note: Optional[str] = None
     recorded_at: Optional[str] = None
+    moved: bool = Field(False, description="Stated for another rarity or card and came here with a correction: counts for this printing "
+                                           "alone, and not at all if its product is certain (method is not recorded)")
 
 
 class ProductLink(BaseModel):
@@ -130,10 +134,12 @@ class ProductLink(BaseModel):
     method: Optional[str] = Field(description="exact, price order, recorded or unconfirmed; null: no product known")
     confirmed: bool
     tcgplayer_product: Optional[int]
-    candidates: List[LinkCandidate]
+    candidates: List[LinkCandidate] = Field(description="Not certain: those that are possible, by product number unless one is likeliest")
+    likeliest: bool = Field(description="Not certain, but there is evidence that the first candidate is the likeliest")
+    disputed: bool = Field(False, description="Versions that people stated contradict each other, or the prices of the set")
     cardmarket_url: Optional[str] = Field(description="Page of exactly this item: typed in by hand, or of its one certain product. "
                                                       "null: not certain which, see candidates")
-    cardmarket_search: Optional[str] = Field(description="Search at Cardmarket for the name and the code")
+    cardmarket_search: Optional[str] = Field(description="Search at Cardmarket for the name of the card")
     recorded: Optional[StatedLink] = Field(description="What somebody stated: products, source, url, time")
 
 
@@ -144,6 +150,13 @@ class ProductLinkIn(BaseModel):
     source: str = Field(min_length=1, max_length=100, description="Who says so: manual or agent:<name>")
     source_url: Optional[str] = Field(None, max_length=500, description="Page that shows it")
     note: Optional[str] = Field(None, max_length=500)
+    chosen: bool = Field(False, description="Somebody chose it for this very printing. Without it, a product that came here with a "
+                                            "correction still counts for this printing alone")
+
+
+class ProductLinkBack(BaseModel):
+    item: str = Field(description=ITEM_HELP)
+    recorded_at: Optional[str] = Field(None, max_length=40, description="That of the link to take again; null if there was none")
 
 
 class PriceTable(BaseModel):
@@ -353,18 +366,21 @@ def _link(book: PriceBook, item: str, found: Any) -> ProductLink:
     ids = list(products.link.products) if products else []
     prices = book.product_values(ids, sealed=not isinstance(found, CardRef))
     sure, search = bool(ids) and products.link.confirmed and not products.other_print, None
-    product = market_links.product_page(ids[0]) if sure and len(ids) == 1 else None
+    product = book.page(ids[0]) if sure and len(ids) == 1 else None
     if isinstance(found, CardRef):
         name, own, other = _in_catalog(found)
         # What is only known from the printing with the same number yields to the page that somebody typed in for that one.
         page = own or (other or product if products is None or products.other_language else product or other)
-        search = market_links.search_page(name, found.set_code)
+        search = market_links.search_page(name or found.set_code)  # the name only: Cardmarket's product list has no set codes
     else:
         page = product
+    # A copy that the catalog does not have says nothing about its set.
+    settles = products.link.settles if ids and not products.other_language else ()
     return ProductLink(item=item, method=products.link.method if ids else None, confirmed=sure, cardmarket_url=page, cardmarket_search=search,
                        tcgplayer_product=products.tcgplayer if products else None, recorded=book.recorded().get(key),
                        candidates=[LinkCandidate(cardmarket_product=i, amount=_euro(prices[i].value),
-                                                 url=market_links.product_page(i)) for i in ids])
+                                                 url=book.page(i), settles=more) for i, more in zip_longest(ids, settles, fillvalue=0)],
+                       likeliest=bool(ids) and products.link.guess, disputed=bool(ids) and products.link.disputed)
 
 
 @router.get("/prices/links", response_model=ProductLink)
@@ -389,13 +405,26 @@ async def record_product_link(body: ProductLinkIn) -> Any:
             raise LookupError("Cardmarket has no such product in the price file")
         book.record_link(book.link_key(found), {
             "item": body.item, "cardmarket": body.cardmarket_product, "tcgplayer": body.tcgplayer_product,
-            "source": body.source, "url": body.source_url, "note": body.note}, f"Stated the product of {body.item}")
+            "source": body.source, "url": body.source_url, "note": body.note}, f"Stated the product of {body.item}", is_chosen=body.chosen)
         return _link(book, body.item, found)
 
     try:
         return await io_bound(save)
     except LookupError as exc:
         raise not_found(str(exc)) from exc
+
+
+@router.post("/prices/links/undo", response_model=ProductLink)
+async def restore_product_link(body: ProductLinkBack) -> Any:
+    """Undo the last change of a stated link: the one from before counts again, exactly as it was."""
+    if body.recorded_at is None:
+        return await forget_product_link(body.item)
+    book, found = updates.price_book, await resolve(body.item)
+    try:
+        await io_bound(book.restore_link, book.link_key(found), body.recorded_at, f"Took the earlier product of {body.item} again")
+    except LookupError as exc:
+        raise not_found(str(exc)) from exc
+    return await io_bound(_link, book, body.item, found)
 
 
 @router.delete("/prices/links", response_model=ProductLink)

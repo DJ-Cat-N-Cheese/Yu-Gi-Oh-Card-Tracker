@@ -25,8 +25,9 @@ def test_a_finish_hint_counts_only_for_its_own_card_and_code():
     assert finish_evidence.for_code(kept, 123, "SET-EN001")["suggested"] == ["Ultra Rare"]
     for card_id, code in ((123, ""), (124, "SET-EN001"), (123, "SET-DE001")):
         assert finish_evidence.for_code(kept, card_id, code) is None
-    kept["printings"] = [*rows, dict(set_code="SET-EN001", rarity="New", variant_id="v", image_id=1)]
-    assert finish_evidence.for_code(kept, 123, "SET-EN001") is None, "one rarity is not known"
+    for text in ("New", "2"):
+        kept["printings"] = [*rows, dict(set_code="SET-EN001", rarity=text, variant_id="v", image_id=1)]
+        assert finish_evidence.for_code(kept, 123, "SET-EN001") is None, "one rarity is not known"
 
 
 def test_a_missing_rarity_is_filled_only_when_the_catalog_has_one_answer():

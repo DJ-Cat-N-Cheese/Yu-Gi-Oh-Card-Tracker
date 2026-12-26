@@ -5,7 +5,7 @@ type FieldValue = components["schemas"]["CatalogQuestion"]["current"];
 
 const FIELDS: Record<string, string> = {
   desc: "Text", race: "Type", type: "Card type", typeline: "Types", frameType: "Frame", atk: "ATK", def: "DEF", linkval: "Link rating", linkmarkers: "Link arrows",
-  archetype: "Archetype", attribute: "Attribute", level: "Level", scale: "Scale", name: "Name", card_images: "Artworks", card_sets: "Printing",
+  archetype: "Archetype", attribute: "Attribute", level: "Level", scale: "Scale", name: "Name", card_images: "Artworks", card_sets: "Printing", set_code: "Set code", rarity: "Rarity", language: "Language", card: "Card",
 };
 /** The name of a value of a card, as a player says it. */
 export const fieldName = (field: string | null | undefined): string => (field ? (FIELDS[field] ?? field) : "");
@@ -34,6 +34,9 @@ export function timeNeeded(seconds: number): string {
   const [count, unit] = seconds >= 5400 ? [Math.round(seconds / 3600), "hour"] : [Math.max(1, Math.round(seconds / 60)), "minute"];
   return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
+
+/** For a button that saves nothing of yours: "Not saved." would only raise a question. */
+export const withoutNotSaved = (text: string): string => sentence(text.replace(/^Not saved[.:,]? /, ""));
 
 /** What the server says about an error, as a sentence. */
 export const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);

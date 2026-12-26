@@ -2,6 +2,7 @@
 
 import re
 
+from src.core import rarities
 from src.core.utils import normalize_card_name
 from src.services.scanner.finish_evidence import current_printings
 from src.services.scanner.localized import MODERN, PRINT, language
@@ -62,7 +63,7 @@ def review_printings(item, cache):
             codes.clear()
 
     def add(owner, name, code, rarity, image, variant, source, set_name=""):
-        if not code or (codes and code not in codes):
+        if not code or (codes and code not in codes) or rarities.is_junk(rarity) and rarity != "Unknown":
             return
         hint = language(code)
         if locale and locale not in ("EN", "Unknown") and hint != locale:

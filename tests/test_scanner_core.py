@@ -1156,6 +1156,18 @@ def test_a_picture_the_reader_missed_leaves_the_card_open_and_counts_nothing(slo
     assert session._table.evidence.reads == {"TSTA-EN001": 1}
 
 
+@pytest.mark.parametrize("read", [[], [line("vmbxqz", 300, 300), line("kkwpfh", 300, 700), line("zzgrw", 300, 1000)]])
+def test_the_same_picture_can_be_read_by_a_better_reader_if_no_card_was_named(table, read):
+    """As the simple reader of macOS sees a card that lies upside down: no text, or such that says nothing."""
+    session, reader, cards = table
+    reader.whole = reader.lower = read
+    first = session.add_frame(photo(cards[10000001]), FrameMeta("x", placement="1", item="own"))
+    assert not items(first) and first[0].accepted == bool(read)
+    reader.show(*A)
+    named = items(session.add_frame(photo(cards[10000001]), FrameMeta("x", placement="1", item="own")))[-1]
+    assert (named.id, named.name) == ("own", A[0])
+
+
 def test_a_reader_that_stumbles_once_costs_nothing(slow):
     session, reader, cards = slow
     calls = iter([True])
@@ -1421,6 +1433,27 @@ def test_a_card_read_well_does_not_ask_about_the_line_only_the_helper_named(unkn
         session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
     guess, good = session._known["laid-1"], session._known["laid-2"]
     assert (good.shown.state, good.shown.repeats) == ("ready", None) and guess.guessed and guess.shown.state == "needs_review"
+
+
+@pytest.mark.parametrize("corrected", [False, True])
+def test_movement_after_a_person_settled_a_guess(unknown, corrected):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    if corrected:
+        session.forget("laid-1", card_id=10000002)
+    else:
+        session.forget("laid-1")
+    reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
+    for name in "bc":
+        put(session, photo(cards[10000002]), name, 2, began="moved")
+    if corrected:
+        assert list(session._known) == ["laid-1"]   # the card the person chose is still there
+        assert session._table.id == "laid-1"
+    else:
+        assert list(session._known) == ["laid-1", "laid-2"]
+        assert session._known["laid-1"].shown.name == "Lantern Keeper Ondra"
+        assert session._known["laid-2"].shown.name == "Clockwork Heron"
 
 
 def test_a_line_named_by_the_helper_and_confirmed_by_a_person_is_asked_about(unknown):

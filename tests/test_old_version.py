@@ -124,3 +124,64 @@ def test_the_version_before_reads_and_changes_the_data(tmp_path):
     # The old version cannot take back a new storage. It must not fail or lose anything over it.
     assert seen["further"] == [[True, True], [], ["Box"]]
     assert _run(READ_WITH_THE_NEW_VERSION, home, REPO=str(REPO)) == [9]
+
+
+READ_PRICES = """
+import json, os, sys
+sys.path.insert(0, os.environ["CODE"])
+import src.services.market_values as module
+assert os.path.realpath(module.__file__).startswith(os.path.realpath(os.environ["CODE"]))
+from src.core.models import ApiCard
+from src.services.price_collection import PriceArchive
+from src.services.price_history import PriceHistoryStore
+from src.services.sources import SourceStore
+
+book = module.PriceBook(PriceArchive("prices"), SourceStore("sources"), lambda: PriceHistoryStore("h.json", "a.json", "b.json"))
+refs = [module.CardRef(3, "PLN-EN003", "Ultra Rare"), module.CardRef(3, "MIX-EN003", "Secret Rare")]
+def seen():
+    found = [book.products(ref) for ref in refs]
+    return [one and [list(one.link.products), one.link.method] for one in found]
+before = seen()
+if os.environ["BUILD"]:
+    book.build([ApiCard(**card) for card in json.load(open("cards.json"))], "x")
+print(json.dumps({"before": before, "after": seen(), "files": sorted(name for name in os.listdir("prices") if "links" in name)}))
+"""
+
+
+def test_the_version_before_reads_prices_and_links_of_this_one(tmp_path):
+    """``version_before.txt``: the last one without a file of its own for the links by rarity."""
+    commit = (REPO / "tests" / "version_before.txt").read_text().strip()
+    archive = subprocess.run(["git", "archive", commit, "src"], cwd=REPO, capture_output=True, check=False)
+    if archive.returncode:
+        assert not os.environ.get("OPENYUGI_REQUIRE_OLD_VERSION"), archive.stderr.decode()
+        pytest.skip("the version before is not in this copy of the repository")
+    old, home = tmp_path / "old", tmp_path / "home"
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as files:
+        files.extractall(old, filter="data")
+
+    from src.services.price_collection import PriceArchive
+    from src.services.sources import SourceStore, write_json
+    from tests.test_market_values import CARDS, DAY, catalog, prices
+    from tests.test_price_series import cardmarket
+
+    archive_, store = PriceArchive(str(home / "prices")), SourceStore(str(home / "sources"))
+    store.write("cardmarket_singles", json.dumps({"products": [
+        {"idProduct": base + n, "idExpansion": e, "name": f"Test Card {chr(65 + n)}"}
+        for base, e in ((1000, 1), (2000, 2), (3000, 2)) for n in range(1, CARDS + 1)]}).encode())
+    store.write("cardmarket_sealed", json.dumps({"products": [
+        {"idProduct": 9000 + e, "idExpansion": e, "name": f"{name} Set Booster Box", "categoryName": "Display"}
+        for e, name in ((1, "Plain"), (2, "Mixed"))]}).encode())
+    archive_.store(cardmarket(DAY, prices()))
+    (home / "cards.json").write_text(json.dumps([card.model_dump(mode="json", by_alias=True) for card in catalog()]))
+    link = {"item": "card:3/secret3", "cardmarket": 3003, "source": "manual", "recorded_at": "2026-12-10T10:00:00Z", "moved": True}
+    key = "card:3|MIX-EN003|secretrare|"
+    write_json(str(home / "prices" / "recorded_links.json"), {"schema_version": 1, "links": {key: link}, "before": {key: [link]}})
+
+    new = _run(READ_PRICES, home, CODE=str(REPO), BUILD="yes")
+    assert new["after"] == [[[1003], "exact"], [[3003], "recorded"]] and new["files"] == ["product_links.json.gz", "recorded_links.json"]
+    # It does not even see the new file, so nothing fails until it has built its own.
+    back = _run(READ_PRICES, home, CODE=str(old), BUILD="")
+    assert back["before"] == [None, [[3003], "recorded"]]
+    back = _run(READ_PRICES, home, CODE=str(old), BUILD="yes")
+    assert back["after"] == new["after"] and back["files"] == ["links.json.gz", *new["files"]]
+    assert _run(READ_PRICES, home, CODE=str(REPO), BUILD="")["before"] == new["after"]

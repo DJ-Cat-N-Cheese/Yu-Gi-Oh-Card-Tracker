@@ -102,6 +102,10 @@ test("a window that is open when the collection gets busy offers no Discard unti
   await expect(window.getByRole("button", { name: "Discard" })).toBeVisible({ timeout: 15_000 });
   await expect(window.getByRole("button", { name: "Try again" })).toHaveCount(0);
   await expect(noteOf(page, file)).toHaveCount(1);
+  // Or the note stays on every page of the tests after this one, and lies over their buttons.
+  await window.getByRole("button", { name: "Discard" }).click();
+  await window.getByRole("button", { name: "Discard for good" }).click();
+  await expect(noteOf(page, file)).toHaveCount(0);
   expect(await copiesOf(page, file)).toEqual([2]);
 });
 

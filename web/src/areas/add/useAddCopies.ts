@@ -2,20 +2,21 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { api, take } from "../../api/client";
-import { type CollectionChange, holdingNews, keyOf, takeChange, useCollectionChange } from "../../data/collectionChange";
+import { type CollectionChange, holdingNews, keyOf, takeChange, untilLoaded, useCollectionChange } from "../../data/collectionChange";
 import { useBatches } from "../../data/batches";
 import { collectionKey } from "../../data/keys";
 import { savingEnded, savingStarted } from "../../data/lastUndo";
 import { entryOf, type Library } from "../../data/library";
 import { usePreferences, useRememberChoice, withStorage } from "../../data/preferences";
 import { reload } from "../../data/refresh";
-import { sayDone, takeBackNow } from "../../data/undo";
+import { fileNow, renamesFromNow } from "../../data/renames";
+import { sayDone, sayWithUndo, takeBackNow } from "../../data/undo";
 import { counted } from "../../ui/Figures";
-import { say } from "../../ui/say";
-import { type Out, rememberAdded } from "./added";
+import { closeMessage, say } from "../../ui/say";
+import { addedOf, forgetOuts, type Out, rememberAdded, takeLastOut } from "./added";
 import type { AddOperation } from "./copies";
 import type { Touched } from "./added";
-import { type Coming, isSame, type Kind, kindOf } from "./stacks";
+import { type Coming, copiesOfKind, isSame, type Kind, kindOf, kindOfAnswer, notDrawn } from "./stacks";
 import type { components } from "../../api/schema";
 
 type Schemas = components["schemas"];
@@ -30,11 +31,20 @@ export interface Step extends Coming {
   file: string;
   /** Of the printing: under it the page counts what is on its way. */
   key: string;
-  /** "undo" takes back the changes that took the copies out. `add`: for those that were taken back before and went another way since; `stack`: the key of the one they come back to. */
-  operation: Add | { op: "remove"; entry: Schemas["EntryRefModel"] } | { op: "undo"; stack: string; outs: readonly Out[]; add: Add };
+  /** "undo" takes back the changes that took the copies out. `add`: for those that were taken back before and went another way since; `stack`: the key of the one they come back to, and `had`: how many the page showed there. `isTap`: so many more are wanted, whatever is there now. */
+  operation: Add | { op: "remove"; entry: Schemas["EntryRefModel"] } | { op: "undo"; stack: string; had: number; outs: readonly Out[]; add: Add; isTap?: boolean };
   /** The stack that a copy is taken from, as it was. */
   from?: readonly [key: string, was: Touched] | undefined;
+  /** Instead of an Undo that was refused: only into the collection that has this change, whatever it is called since then. */
+  instead?: { ofChange: string; nameNow: (file: string) => string };
 }
+
+/** With the name that the collection got while an Undo was on its way. */
+const renamedSince = (some: readonly Step[]): readonly Step[] => {
+  const at = some.find(({ instead }) => instead);
+  const [was, now] = [at?.file, at?.instead?.nameNow(at.file)];
+  return !now || now === was ? some : some.map((one) => (one.file === was ? { ...one, file: now } : one));
+};
 
 /** "2 copies added, 1 removed" */
 export function stepWords(added: number, removed: number): string {
@@ -86,6 +96,41 @@ export function joined(some: readonly Step[]): Operation[] {
   return [...adds.values(), ...removes].filter(({ copies }) => copies > 0).map(({ operation, copies }) => ({ ...operation, quantity: copies }) as Operation);
 }
 
+type Collection = Schemas["CompactCollection"];
+const copiesIn = (collection: Collection | undefined, stack: string): number => collection?.entries.quantity.reduce((sum, copies, one) => (keyOf(collection, one) === stack ? sum + copies : sum), 0) ?? 0;
+
+/**
+ * Copies that are to be added, but were taken out here just before: the last change that took some out is undone, so they come back
+ * with their price and scan. What the page shows may be old, so the server decides whether that is still possible; if not, they are
+ * added. The other steps stay as they are.
+ */
+export function comingBack(some: readonly Step[], copiesNow: (stack: string) => number): Step[] | undefined {
+  for (const { file, key, kind, operation } of some) {
+    if (operation.op !== "add") continue;
+    const same = some.filter((one) => isSame(one.kind, kind));
+    const copies = same.reduce((sum, one) => sum + one.copies, 0);
+    for (const [stack, was] of addedOf(file)) {
+      const out = copies > 0 && isSame(was.kind, kind) ? takeLastOut(file, stack, copies) : undefined;
+      if (!out) continue;
+      const back = out.from - out.to;
+      const first: Step = { file, key, kind, copies: back, operation: { op: "undo", stack, had: copiesNow(stack), outs: [out], add: { ...operation, quantity: back }, isTap: true } };
+      const rest: Step[] = copies > back ? [{ file, key, kind, copies: copies - back, operation: { ...operation, quantity: copies - back } }] : [];
+      return [first, ...rest, ...some.filter((one) => !same.includes(one))];
+    }
+  }
+  return undefined;
+}
+
+/** So many copies there are, whatever is loaded: as the last answer said, until it is loaded; and as it was before a change that is on its way, as a load can have that change before its answer is here. */
+interface Certain extends Coming {
+  file: string;
+  /** Of the printing. */
+  key: string;
+  /** Undefined: all of this kind. */
+  stack?: string;
+}
+const loadedOf = (collection: Collection, { stack, kind }: Certain): number => (stack === undefined ? copiesOfKind(collection, kind) : copiesIn(collection, stack));
+
 interface Presses {
   file: string;
   additions: Step[];
@@ -105,19 +150,24 @@ export function useAddCopies(file: string) {
   const queue = useRef<Step[]>([]);
   const free = useRef(true);
   const refused = useRef<Step[]>([]);
+  const said = useRef<number>(undefined);
   const awaited = useRef(false); // "Undo last" waits for what is in the queue
   const change = useCollectionChange<Presses>({
     countsOnTop: true,
     send: ({ file: filename, additions, text }, once) =>
       takeChange(take(api.POST("/api/v1/collections/{filename}/batch", {
         params: { path: { filename }, query: { response: "summary" } },
-        body: { operations: joined(additions), description: text },
+        body: { operations: joined(additions), description: text, of_change: additions.find(({ instead }) => instead)?.instead?.ofChange ?? null },
         headers: once,
       }))),
     onSaved: (saved: CollectionChange | undefined, { file: filename, additions, text }) => {
       close(additions);
       refused.current = [];
-      if (saved?.complete) rememberAdded(filename, saved, additions, new Map(additions.flatMap(({ from }) => (from ? [from] : []))));
+      forgetCertain(filename, (one) => one.stack === undefined);
+      if (saved?.complete) {
+        rememberAdded(filename, saved, additions, new Map(additions.flatMap(({ from }) => (from ? [from] : []))));
+        noteAnswer(filename, saved, additions);
+      }
       const storage = additions.find(({ copies }) => copies > 0)?.kind.storage_location;
       if (storage) remember({ recent_storages: withStorage(preferences, storage) });
       const { came, went } = sumsOf(additions);
@@ -134,6 +184,7 @@ export function useAddCopies(file: string) {
       refused.current.push(...some);
       queue.current = [];
       close(some);
+      forgetCertain(filename);
       free.current = true;
       void reload(client, { queryKey: collectionKey(filename) }); // what is shown may be old: another device took the copy
     },
@@ -142,6 +193,13 @@ export function useAddCopies(file: string) {
   const many = useBatches();
 
   const pressed = useRef<readonly Step[]>([]);
+  const [certain, setCertain] = useState<readonly Certain[]>([]);
+  const certainNow = useRef(certain);
+  const putCertain = (all: readonly Certain[]) => {
+    certainNow.current = all;
+    setCertain(all);
+  };
+  const forgetCertain = (of: string, which: (one: Certain) => boolean = () => true) => putCertain(certainNow.current.filter((one) => one.file !== of || !which(one)));
   const put = (steps: readonly Step[]) => {
     pressed.current = steps;
     setOpen(steps);
@@ -151,9 +209,56 @@ export function useAddCopies(file: string) {
     free.current = true;
     setTimeout(next); // the change is only finished after this
   }
+  const loaded = (of: string) => client.getQueryData<Collection>(collectionKey(of));
+  /** The steps of this answer are over, and what is loaded may not have it for as long as a load takes. */
+  function noteAnswer(at: string, { changed, removed }: CollectionChange, additions: readonly Step[]): void {
+    const until = untilLoaded(client, at);
+    if (!until) return forgetCertain(at);
+    const stacks = [...changed.map((one) => ({ stack: one.key, kind: kindOfAnswer(one), copies: one.quantity })), ...removed.flatMap((stack) => {
+      const kind = addedOf(at).get(stack)?.kind;
+      return kind ? [{ stack, kind, copies: 0 }] : [];
+    })];
+    const fresh = stacks.flatMap((one): Certain[] => {
+      const key = additions.find(({ kind }) => isSame(kind, one.kind))?.key;
+      return key === undefined ? [] : [{ ...one, file: at, key }];
+    });
+    putCertain([...certainNow.current.filter((one) => one.file !== at || !fresh.some(({ stack }) => stack === one.stack)), ...fresh]);
+    void until.then(() => putCertain(certainNow.current.filter((one) => !fresh.includes(one))));
+  }
+  function noteSent(at: string, additions: readonly Step[]): void {
+    const collection = loaded(at);
+    if (!collection) return;
+    const before = additions.filter(({ kind }, index) => additions.findIndex((one) => isSame(one.kind, kind)) === index).map(({ key, kind }): Certain => {
+      const known = certainNow.current.filter((one) => one.file === at && isSame(one.kind, kind));
+      return { file: at, key, kind, copies: known.reduce((sum, one) => sum + one.copies - loadedOf(collection, one), copiesOfKind(collection, kind)) };
+    });
+    putCertain([...certainNow.current.filter((one) => one.file !== at || !before.some(({ kind }) => isSame(kind, one.kind))), ...before]);
+  }
+  const copiesNow = (at: string, stack: string): number => certainNow.current.find((one) => one.file === at && one.stack === stack)?.copies ?? copiesIn(loaded(at), stack);
+  /** Only now it is known what became of the copies that went before. */
+  function bringBack(): void {
+    const at = queue.current[0]!.file;
+    const ofFile = queue.current.filter((one) => one.file === at);
+    const steps = ofFile.some(({ operation }) => operation.op === "undo") ? undefined : comingBack(ofFile, (stack) => copiesNow(at, stack));
+    if (!steps) return;
+    queue.current = [...steps, ...queue.current.filter((one) => !ofFile.includes(one))];
+    put([...steps, ...pressed.current.filter((one) => !ofFile.includes(one))]);
+  }
+  /** Ctrl+Z takes this tap back, not what was done before it: the copies go again. */
+  function sayBack({ file: filename, kind, copies }: Step): void {
+    if (said.current !== undefined) closeMessage(said.current);
+    said.current = sayWithUndo(client, `${counted(copies, "copy")} put back`, ["collections"], async (once) => {
+      const now = fileNow(filename);
+      const saved = await takeChange(take(api.POST("/api/v1/collections/{filename}/batch", {
+        params: { path: { filename: now }, query: { response: "summary" } }, body: { operations: [{ op: "remove", entry: kind, quantity: copies }], description: stepWords(0, copies) }, headers: once,
+      })));
+      if (saved.complete) rememberAdded(now, saved, [{ kind, copies: -copies }]);
+    });
+  }
   function next(): void {
-    const [first] = queue.current;
-    if (!free.current || !first) return;
+    if (!free.current || !queue.current[0]) return;
+    bringBack();
+    const first = queue.current[0];
     const { operation } = first;
     const ofFile = queue.current.filter((one) => one.file === first.file);
     const undoAt = ofFile.findIndex((one) => one.operation.op === "undo");
@@ -163,15 +268,37 @@ export function useAddCopies(file: string) {
       awaited.current = false;
       setTimeout(() => savingEnded(true)); // from here on the change itself says it
     }
+    if (operation.op === "undo" && operation.isTap) {
+      free.current = false;
+      const { outs, stack, add } = operation;
+      let isRefused = false;
+      const refuse = () => { isRefused = true; };
+      savingStarted();
+      const instead = { ofChange: outs.at(-1)!.id, nameNow: renamesFromNow() };
+      void holdingNews(takeBackNow(client, outs.map(({ id }) => id), refuse, refuse)).then((isBack) => {
+        // Refused, or taken back before: nothing came of it. After a lost answer nobody knows that, and "Try again" goes on with the Undo.
+        const rest: Step[] = isRefused ? [{ ...first, operation: add, instead }] : [];
+        if (isBack) forgetCertain(first.file); // it was loaded
+        if (isRefused) forgetOuts(first.file, stack);
+        else if (isBack) sayBack(first);
+        const others = pressed.current.filter((one) => one !== first && !queue.current.includes(one));
+        queue.current = [...renamedSince([...rest, ...queue.current])]; // what was pressed meanwhile is for the same collection
+        put([...queue.current, ...others]);
+        goOn();
+        setTimeout(() => savingEnded(isRefused || isBack)); // after the next one has begun
+      });
+      return;
+    }
     if (operation.op === "undo") {
       free.current = false;
       let missing = 0;
-      const { outs, stack, add } = operation;
+      const { outs, stack, had, add } = operation;
       const noteStale = (id: string) => { missing += outs.filter((one) => one.id === id).reduce((sum, { from, to }) => sum + from - to, 0); };
       void holdingNews(takeBackNow(client, outs.map(({ id }) => id), noteStale)).then((isBack) => {
+        if (isBack) forgetCertain(first.file);
         // Ctrl+Z may have brought them back a moment before.
-        const now = client.getQueryData<Schemas["CompactCollection"]>(collectionKey(first.file));
-        if (now && missing > 0) missing = Math.max(0, first.copies - now.entries.quantity.reduce((sum, copies, one) => (keyOf(now, one) === stack ? sum + copies : sum), 0));
+        const now = loaded(first.file);
+        if (now && missing > 0) missing = Math.max(0, had + first.copies - copiesIn(now, stack));
         const rest: Step[] = isBack && missing > 0 ? [{ ...first, copies: missing, operation: { ...add, quantity: missing } }] : [];
         queue.current.unshift(...rest);
         put([...rest, ...pressed.current.filter((one) => one !== first)]);
@@ -188,6 +315,7 @@ export function useAddCopies(file: string) {
       return;
     }
     free.current = false;
+    noteSent(first.file, additions);
     run({ file: first.file, additions, text: stepWords(came, went) });
   }
 
@@ -199,10 +327,21 @@ export function useAddCopies(file: string) {
     return () => window.removeEventListener("beforeunload", ask);
   }, [isOpen]);
 
-  const coming = new Map<string, Step[]>();
-  for (const one of open) if (one.file === file) coming.set(one.key, [...(coming.get(one.key) ?? []), one]);
-  /** The same up to the last press, also when nothing has been drawn since. */
-  const latest = (key: string): readonly Step[] => pressed.current.filter((one) => one.file === file && one.key === key);
+  /** What is not in the loaded collection: what is on its way or waits, and what was answered since. What an Undo brought back is loaded a moment before the Undo is over, and must not count twice. */
+  const notLoaded = (steps: readonly Step[], saved: readonly Certain[]): (Coming & { key: string })[] => {
+    const ofFile = saved.filter((one) => one.file === file);
+    const collection = loaded(file);
+    const inStack = (stack: string) => ofFile.find((one) => one.stack === stack)?.copies ?? copiesIn(collection, stack);
+    return [
+      ...ofFile.map((one) => ({ key: one.key, kind: one.kind, copies: collection ? one.copies - loadedOf(collection, one) : 0 })),
+      ...steps.filter((one) => one.file === file).map(({ key, kind, copies, operation }) => ({ key, kind, copies: operation.op === "undo" && collection ? Math.min(copies, Math.max(0, operation.had + copies - inStack(operation.stack))) : copies })),
+    ];
+  };
+  const coming = new Map<string, Coming[]>();
+  for (const one of notLoaded(open, certain)) coming.set(one.key, [...(coming.get(one.key) ?? []), one]);
+  /** What a press now has to count on top of `drawn`, the collection that the page shows: also what was pressed or answered since. `keyOfKind`: the printing. */
+  const latest = (key: string, drawn: Collection | undefined, keyOfKind: (kind: Kind) => string): readonly Coming[] =>
+    [...notDrawn(drawn, loaded(file)).filter(({ kind }) => keyOfKind(kind) === key), ...notLoaded(pressed.current, certainNow.current).filter((one) => one.key === key)];
   const push = (additions: readonly Step[]) => {
     put([...pressed.current, ...additions]);
     queue.current.push(...additions);
@@ -214,7 +353,7 @@ export function useAddCopies(file: string) {
   };
   return {
     ...change,
-    again: () => (change.problem?.saved === "unknown" ? change.again() : push(refused.current.splice(0))),
+    again: () => (change.problem?.saved === "unknown" ? change.again() : push(renamedSince(refused.current.splice(0)))),
     /** Somebody has read the note and put it away: what waited goes on. */
     dismiss: () => {
       change.dismiss();

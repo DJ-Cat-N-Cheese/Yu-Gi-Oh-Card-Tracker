@@ -68,6 +68,7 @@ kbd { font: 650 var(--t-tiny)/1 var(--mono); padding: 3px 6px; border: 1px solid
   display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 8px; background: var(--up2); color: var(--mute);
   object-fit: cover; object-position: 50% 30%;
 }
+img.no-picture { background: var(--up2); }
 
 /* Note */
 .note {

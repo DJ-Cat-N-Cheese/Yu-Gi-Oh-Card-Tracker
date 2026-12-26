@@ -15,6 +15,7 @@ import { overviewQuery, rowPicture } from "../../data/rowPicture";
 import { type Contents, contentsOf, NO_CONTENTS, type Storage, storagesQuery } from "../../data/storages";
 import { fold } from "../../data/text";
 import { Button } from "../../ui/Button";
+import { SmallPicture } from "../../ui/CatalogPicture";
 import { SearchInput } from "../../ui/Field";
 import { counted, Figures, TotalMoney, valueNotes } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
@@ -175,7 +176,7 @@ function Cover({ library, file, storage, stacks }: { library: Library; file: str
   }))].filter((address) => address !== undefined).slice(0, 3);
   return (
     <span className="storage-cover">
-      {pictures.length === 0 ? <Icon name="storage" /> : pictures.map((address) => <img key={address} className="storage-fan" src={address} alt="" loading="lazy" decoding="async" />)}
+      {pictures.length === 0 ? <Icon name="storage" /> : pictures.map((address) => <SmallPicture key={address} className="storage-fan" address={address} loading="lazy" decoding="async" />)}
     </span>
   );
 }

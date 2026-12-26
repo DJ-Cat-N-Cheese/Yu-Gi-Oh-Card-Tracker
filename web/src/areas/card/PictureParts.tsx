@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import { cardPicture } from "../../data/addresses";
 import type { Library } from "../../data/library";
 import type { CardScan, ExactPrinting, Picture } from "../../data/query/pictures";
+import { SmallPicture } from "../../ui/CatalogPicture";
 import { Flag } from "../../ui/Flag";
 import { Icon } from "../../ui/Icon";
 import type { LargeImage } from "../../ui/PictureWindow";
@@ -67,7 +68,7 @@ export function Strip({ library, pictures, scans, active, named, onPick }: Strip
         return (
           <button key={id} type="button" aria-pressed={id === active} aria-label={picture.kind === "catalog" ? "Catalog picture" : undefined} onClick={() => onPick(picture)}>
             <span className="card-gallery-small">
-              <img src={sourceOf(picture, "small")} alt="" loading="lazy" />
+              <SmallPicture address={sourceOf(picture, "small")} loading="lazy" />
               {scan?.quality === "poor" && <span className="card-gallery-sign"><Icon name="warning" /></span>}
             </span>
             <StripWords library={library} picture={picture} scan={scan} named={named} />
@@ -88,7 +89,7 @@ function StripWords({ library, picture, scan, named }: { library: Library; pictu
   return (
     <>
       <small>{code}</small>
-      <small>{flag} {rarity && <RarityStamp rarity={rarity} />}</small>
+      <small>{flag} {rarity && <RarityStamp rarity={rarity} room="tiny" />}</small>
       <small>{scan ? departed(scan) ?? scanDay(scan) : "Real"}</small>
     </>
   );

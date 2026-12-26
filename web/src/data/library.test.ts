@@ -33,7 +33,7 @@ test("other spellings of a rarity are the same rarity", () => {
   const card = { ...DRAGON, printings: [{ code: "AAA-EN001", rarity: "Starfoil" }] };
   const library = testLibrary([card], [stack({ rarity: "STARFOIL RARE" })]);
   expect(library.stacks.printing[0]).toBe(0);
-  expect(library.rarities[library.printings.rarity[0]!]).toEqual({ label: "Starfoil Rare", short: "SFR", known: true });
+  expect(library.rarities[library.printings.rarity[0]!]).toEqual({ label: "Starfoil Rare", short: "SFR", badge: "Starfoil", tiny: "SFR", known: true });
 });
 
 test("copies the catalog does not know are kept", () => {
@@ -42,7 +42,7 @@ test("copies the catalog does not know are kept", () => {
   expect(library.cards.name).toEqual(["Test Dragon", "Own name 99"]);
   expect([copiesOf(library, 4), copiesOf(library, 5)]).toEqual([2, 3]);
   expect(library.sets.at(-1)).toMatchObject({ id: "ZZZ", name: "ZZZ" });
-  expect(library.rarities.at(-1)).toEqual({ label: "New", short: "New", known: false });
+  expect(library.rarities.at(-1)).toEqual({ label: "New", short: "New", badge: "New", tiny: "New", known: false });
 });
 
 test("the shared catalog part is not changed by a collection", () => {

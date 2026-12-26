@@ -25,6 +25,11 @@ test("the next card may come as soon as there is a picture, however many wait; W
   expect(says({ taken: true, waiting: 20, full: true })).toBe("Wait, 20 pictures to send");
 });
 
+test("the first unsent picture is called out before a reload can lose it", () => {
+  expect(says({ reading: true, taken: true, waiting: 1 })).toBe("Sending, keep this tab open. Next card");
+  expect(says({ reading: true, taken: true, waiting: 0 })).toBe("Got it, next card");
+});
+
 test("what is still open is named, never only Review", () => {
   const latest = { state: "needs_review", question: "edition", name: "Crimson Dragon", set_code: "LOB-EN001", open: ["edition"] } as const;
   expect(says({ taken: true }, { ...latest, open: [...latest.open] })).toBe("Got it, next card. Open: the edition");

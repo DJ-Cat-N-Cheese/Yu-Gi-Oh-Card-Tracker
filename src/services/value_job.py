@@ -58,7 +58,7 @@ class ValueJob:
         if not self.book.archive.collected("cardmarket") and not self.book.archive.collected("tcgplayer"):
             return False  # nothing collected yet
         lists = (self.book.sources.document_path(name) for name in ("cardmarket_singles", "tcgplayer_products"))
-        if not os.path.exists(self.book.links_path) and not any(map(os.path.exists, lists)):
+        if not any(map(os.path.exists, (self.book.links_path, self.book.old_links_path))) and not any(map(os.path.exists, lists)):
             return False  # a restored backup: until a product list is there, every total of the day would be 0
         try:
             return (not self._built(self.signature()) or not self.totals.written_today()

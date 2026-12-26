@@ -1,1 +1,0 @@
-import{on as e}from"./CJZL61h6.js";var t=e();function n({title:e,open:n=!1,children:r}){return(0,t.jsxs)(`details`,{className:`fold`,open:n,children:[(0,t.jsx)(`summary`,{children:e}),(0,t.jsx)(`div`,{children:r})]})}export{n as t};
