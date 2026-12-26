@@ -1,10 +1,12 @@
 """Deleting an imported order can take its cards along: only its own, only those that are still there. All data is invented."""
 
 import os
+from datetime import date
 
 import pytest
 
 from src.core.models import Collection
+from src.services import money_entries
 from src.services.money_entries import MoneyEntries
 from src.services.price_history import PriceHistoryStore
 from src.services.purchase_import import delete_order_with_cards
@@ -160,10 +162,19 @@ def test_an_order_that_only_the_ledger_is_told_about_still_brings_its_cards(shop
     monkeypatch.setattr(routes_ledger.purchases, "purchases_service", shop.orders)
     before, order = shop.copies(), shop.order(SENT, arrived=False)
     first, second = (line.id for line in MoneyEntries(shop.orders).get(order).lines)
-    for _ in range(2):
+
+    class Day:
+        @staticmethod
+        def today():
+            return date(2026, 11, day)
+
+    monkeypatch.setattr(money_entries, "date", Day)
+    for day in (9, 10):
         answer = api("POST", f"/ledger/transactions/{order}/receive", {"lines": {second: 1}}, key="came")
         assert answer.status_code == 200 and answer.json()["warnings"] == [] and shop.copies()["Lonely Knight", None] == 1
+    assert api("POST", f"/ledger/transactions/{order}/receive", {"lines": {first: 1}}, key="came").status_code == 409
     done = api("POST", f"/ledger/transactions/{order}/receive", {}).json()
+    assert MoneyEntries(shop.orders).get(order).received_on == "2026-11-10"
     assert [line["expected"] for line in done["transaction"]["lines"]] == [0, 0] and sum(shop.copies().values()) == sum(before.values()) + 6
     shop.operations.undo(done["operation_id"])
     assert sum(shop.copies().values()) == sum(before.values()) + 1
