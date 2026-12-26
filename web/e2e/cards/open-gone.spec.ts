@@ -124,6 +124,9 @@ test("an import asks where to save when the open collection is gone", async ({ p
   await choose(page, before);
   await choose(page, gone);
   await openSignedIn(page, "/import");
+  // The page has to have shown the open collection before it is deleted elsewhere: one that the page never showed is
+  // not reported as gone (a slow runner loaded the page and heard of the deletion at once).
+  await page.waitForLoadState("networkidle");
   await change(page, "DELETE", pathOf(gone), undefined);
   await expect(toast(page, `You are now in '${nameOf(before)}'.`)).toBeVisible();
   const made = page.waitForResponse((response) => response.url().endsWith("/api/v1/imports") && response.request().method() === "POST");
