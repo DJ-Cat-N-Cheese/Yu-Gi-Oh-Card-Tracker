@@ -387,7 +387,7 @@ Extract the entire archive into a new folder. Keep `_internal` beside the execut
 
 Use a fresh checkout and an active Python 3.11 environment on the target operating system. Start in the repository root. The build uses the committed pages in `src/web/dist`. If you changed the pages, rebuild them first as described above.
 
-On Apple silicon, install the Xcode command line tools and run these extra steps **before** installing the requirements. They build OpenCV without FFmpeg. The Mac workflow caches this wheel.
+On Apple silicon, install the Xcode command line tools and run these extra steps **before** installing the requirements. They build OpenCV without FFmpeg. The Mac workflow caches this wheel. A local build can require the version of macOS it was built on. Check it on the target Mac before sharing it.
 
 ```bash
 bash tools/build_mac_opencv.sh
@@ -409,7 +409,7 @@ python tools/desktop_archive.py
 python tools/check_build.py
 ```
 
-The first command writes the archive in the repository root and unpacks it into `dist/OpenYuGi` for testing. The original build stays in `build/before-archive`. On macOS it checks the OpenCV backend and linked libraries for FFmpeg before packaging.
+The first command writes the archive in the repository root and unpacks it into `dist/OpenYuGi` for testing. Each run keeps the original build in a new `build/before-archive-*/OpenYuGi` folder and prints its path. On macOS it checks the OpenCV backend and linked libraries for FFmpeg before packaging.
 
 The second command starts the unpacked program in a temporary folder, checks the web page, assets and session, reads a PDF and checks the scanner readers. On Linux it also reads a drawn card with docTR. This needs internet access and downloads about 165 MB of models to a temporary cache. These models stay out of the archive. A successful check says nothing about the speed or accuracy of scans from a real camera.
 
