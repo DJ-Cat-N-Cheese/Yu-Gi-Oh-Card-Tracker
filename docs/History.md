@@ -165,7 +165,12 @@ before and after. Its id starts with `deck-` and contains the correlation id, so
 An event with several changes that were made one after the other (one program, one correlation id) is not undone in part: the
 answer names how many changes it has. A renamed collection keeps its events.
 
-The changelog follows a rename. When a collection is deleted, it is put into `data/changelogs/deleted/`, so a new
+The changelog follows a rename. If both files are present after an interruption, a matching rename in history
+means the old name was used again. The new collection under that name keeps its own changelog and scans,
+even if it is an exact copy. Bringing back old collections after a merge requires their names to be free,
+including differences in case or how accents are stored.
+
+When a collection is deleted, it is put into `data/changelogs/deleted/`, so a new
 collection of the same name starts without it; it comes back when a collection with the same name and the same cards
 is made again. An undo finds its collection by the changelog that knows the change; the file name counts only if
 none does.

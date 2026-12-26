@@ -100,6 +100,21 @@ def test_one_was_there_and_one_was_added_to_the_same_stack(shop, box, cards):  #
     assert box.stacks() == before if cards else box.stacks()["Box"][:3] == (2, 3.2, 1)
 
 
+@pytest.mark.parametrize("later", [None, "2026-11-12"])
+def test_deleting_an_order_also_removes_its_day_from_the_older_copies(shop, box, later):  # noqa: F811
+    box.hold((2, "Box", 1.0, None, None))
+    order = box.order(mode="add", default_storage="Box")
+    assert box.shown(order) == (0, 0) and box.stacks()["Box"][3] == "2026-11-03"
+    if later:
+        shop.change(lambda c: setattr(c.cards[0].variants[0].entries[0], "purchase_date", later))
+    before = box.stacks()
+    done = box.delete(order, cards=True)
+    assert done["prices_restored"] == done["prices_kept"] == 0
+    assert box.stacks()["Box"] == (2, 2.0, 2, later)
+    shop.operations.undo(done["operation_id"])
+    assert box.stacks() == before
+
+
 def test_an_order_that_only_added_cards_offers_nothing(box):
     box.hold((2, "Box", 1.0, None, "2026-01-02"))
     order = box.order(mode="add", default_storage="Box")

@@ -50,6 +50,14 @@ def test_no_name_and_no_address_is_kept_anywhere(imports):  # noqa: F811
         assert private not in everything
 
 
+def test_a_recorded_order_needs_no_collection(imports):  # noqa: F811
+    first = save(imports, read(imports, SENT, collection="main.json")).result["transaction_id"]
+    view = read(imports, ARRIVED, collection=None, record_purchase=True)
+    assert view.draft.options.collection is None
+    assert view.plan.duplicate_of == first and "already recorded" in view.plan.block_reason
+    assert view.plan.new_dates == {"arrived": ALL["arrived"]}
+
+
 def test_the_same_order_uploaded_again_only_adds_the_new_dates(imports):  # noqa: F811
     main = os.path.join(imports.store.data_dir, "main.json")
     first = save(imports, read(imports, make_pdf(PAID.splitlines()), "order.pdf")).result["transaction_id"]
