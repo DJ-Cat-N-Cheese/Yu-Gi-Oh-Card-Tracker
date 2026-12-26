@@ -84,6 +84,12 @@ def test_the_old_orders_are_listed_and_only_real_spending_is_summed(service, api
         euro, dollar = found["totals"]
         assert (euro["currency"], euro["orders"], euro["bought"]) == ("EUR", 6, "116.45")  # 12.45 + 92 + 5 + 3 + 1.50 + 2.50
         assert (dollar["currency"], dollar["orders"], dollar["bought"]) == ("USD", 1, "6.00")
+        # The seller link shows exactly the purchases counted for that seller, including before migration.
+        seller, = ok(api("GET", "/money/sellers", scope="read"))["sellers"]
+        orders = listed(api, seller=seller["id"])
+        assert orders["total"] == seller["orders"] == 7
+        assert {e["id"] for e in orders["entries"]} == {key for key, state in states.items() if state == there}
+        assert orders["totals"] == found["totals"]
         # An undone import is no spending, also while somebody searches. The older page counted it then.
         searched = listed(api, q="77undone")
         assert [e["id"] for e in searched["entries"]] == ["undone"] and searched["totals"] == []

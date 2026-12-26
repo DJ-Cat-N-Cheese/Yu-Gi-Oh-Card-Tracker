@@ -305,7 +305,7 @@ class MoneyEntries:
         needle = " ".join(query.lower().split())
         if seller is not None:
             site, names = Sellers(self).names(seller)
-            everything = [e for e in everything if e.type == "buy" and _same(e.platform) == site and e.counterparty.strip() in names]
+            everything = [e for e in everything if e.type == "buy" and e.counted and _same(e.platform) == site and e.counterparty.strip() in names]
         fits = [e for e in everything if (platform is None or _same(e.platform) == _same(platform)) and (not needle or needle in _text(e))]
         dated = [e for e in fits if _in_time(e, since, until)] if since or until else fits
         counts: Counter = Counter(e.type for e in dated)
