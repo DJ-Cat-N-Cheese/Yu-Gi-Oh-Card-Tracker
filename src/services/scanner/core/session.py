@@ -609,7 +609,7 @@ class ScanSession:
         self._unread.clear()
         self._cleared = True
 
-    def forget(self, item_id: str, again: bool = False) -> None:
+    def forget(self, item_id: str, again: bool = False, card_id: Optional[int] = None) -> None:
         """The user corrected, saved or removed this item: later pictures must not change it.
 
         The card may still lie there. It stays known, so it is not reported as a new one. ``again``: it is to be taken once
@@ -620,6 +620,14 @@ class ScanSession:
         if placed is not None:
             self._touched.add(item_id)
             placed.asked, placed.repeats = placed.repeats or placed.asked, None
+            # After a person settled a guess, another name with matching artwork means another card,
+            # even if the camera thought the first one was only moved. Compare with the person's choice.
+            if placed.guessed:
+                chosen = self.catalog.by_id.get(card_id) if card_id is not None else None
+                if chosen is not None and chosen is not placed.card:
+                    placed.unname()
+                    placed.card = chosen
+                placed.guessed = False
             placed.closed, placed.picture, placed.second = True, None, None
             self._second.forget(item_id)
             if placed.evidence is not None:
