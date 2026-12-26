@@ -33,6 +33,13 @@ def refused(call, code):
 
 
 # ---------------------------------------------------------------- what counts as certain
+def test_a_persons_choice_reaches_the_scanner_for_the_next_picture(scanner):
+    scanner.scan(shows(seen(reason="unconfirmed")))
+    scanner.desk.resolve(["a"], Answer(card_id=2, set_code="AAA-EN002", rarity="Common", image_id=2, language="EN", first_edition=False))
+    scanner.work()
+    assert ("forget", "a", False, 2) in scanner.engine.told
+
+
 def test_a_certain_card_is_ready(scanner):
     scanner.scan(shows(seen()))
     (item,) = scanner.items()

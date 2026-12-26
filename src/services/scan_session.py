@@ -2273,7 +2273,9 @@ class ScanSession:
         """A person decided about these cards; the scanner need not follow them any more."""
         with self.lock:
             for item_id in item_ids:
-                self._errand(lambda item_id=item_id: self.core.done_with(item_id, again))
+                item = self.state.items.get(item_id)
+                chosen = item.card_id if item and item.edited and item.state == "ready" and not again else None
+                self._errand(lambda item_id=item_id, chosen=chosen: self.core.done_with(item_id, again, chosen))
 
     # ------------------------------------------------------------------ undo
     def undo_list(self, scope: Optional[Scope] = None, limit: int = 20, device: Optional[str] = None) -> List[Dict[str, Any]]:

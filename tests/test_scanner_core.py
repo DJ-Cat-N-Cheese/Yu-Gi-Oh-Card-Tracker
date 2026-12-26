@@ -1435,6 +1435,27 @@ def test_a_card_read_well_does_not_ask_about_the_line_only_the_helper_named(unkn
     assert (good.shown.state, good.shown.repeats) == ("ready", None) and guess.guessed and guess.shown.state == "needs_review"
 
 
+@pytest.mark.parametrize("corrected", [False, True])
+def test_movement_after_a_person_settled_a_guess(unknown, corrected):
+    session, reader, cards = unknown
+    put(session, blank_picture(), "a")
+    session.take_help(Answer("laid-1", 0, name="Lantern Keeper Ondra"))
+    if corrected:
+        session.forget("laid-1", card_id=10000002)
+    else:
+        session.forget("laid-1")
+    reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
+    for name in "bc":
+        put(session, photo(cards[10000002]), name, 2, began="moved")
+    if corrected:
+        assert list(session._known) == ["laid-1"]   # the card the person chose is still there
+        assert session._table.id == "laid-1"
+    else:
+        assert list(session._known) == ["laid-1", "laid-2"]
+        assert session._known["laid-1"].shown.name == "Lantern Keeper Ondra"
+        assert session._known["laid-2"].shown.name == "Clockwork Heron"
+
+
 def test_a_line_named_by_the_helper_and_confirmed_by_a_person_is_asked_about(unknown):
     session, reader, cards = unknown
     put(session, blank_picture(), "a")

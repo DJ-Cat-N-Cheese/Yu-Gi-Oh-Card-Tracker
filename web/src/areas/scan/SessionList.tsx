@@ -106,7 +106,7 @@ interface LineProps {
 const READING = { state: "reading", question: null } as const;
 const Line = memo(function Line({ item, waiting, number, library, inPack, lit, ticked, actions }: LineProps) {
   const { onChange, onRemove, onAgain, onFrom, onAgree, onOneMore, onTick } = actions;
-  if (!item) return <Row before={<><Number value={number} /><Thumb picture={waiting?.picture} /></>} title="Being read" detail="Picture on its way" figure={<ItemDoubt item={READING} />} actions={<span className="scan-no-menu" />} />;
+  if (!item) return <Row before={<><Number value={number} /><Thumb picture={waiting?.picture} /></>} title={waiting?.item ? "Being read" : "Sending picture"} detail={waiting?.item ? "Picture received" : "Keep this tab open"} figure={<ItemDoubt item={READING} />} actions={<span className="scan-no-menu" />} />;
   const name = nameOrState(item);
   const fits = item.set_code === null ? item.fits : null;
   const unread = item.state === "needs_review" && item.card_id === null;
