@@ -169,6 +169,18 @@ def test_the_box_of_a_parcel_can_arrive_after_its_cards(world, agent):  # noqa: 
     assert {line["id"]: line["expected"] for line in lines} == {first: 0, second: 1} and copies(world) == before + 2
 
 
+@pytest.mark.parametrize("kind", ["buy", "sell", "adjust"])
+def test_an_assistant_is_told_about_prices_only_when_removing_an_imported_purchase(agent, kind):
+    line = {"item": card(1).item().model_dump(), "quantity": 1, "amount": "1.00", "link": {"import": "d-1"}}
+    if kind == "adjust":
+        line.update(reason="found")
+    tx = _data(agent("ledger_record", transaction={"type": kind, "date": "2026-12-01", "lines": [line]}, request_id="record"))["transaction"]
+    for again in [False, True]:
+        removed = _data(agent("ledger_remove", transaction_id=tx["id"], request_id="remove"))
+        assert bool(removed.get("replayed")) == again
+        assert ("prices" in str(removed.get("warnings"))) == (kind == "buy")
+
+
 def test_an_assistant_deletes_an_imported_order_with_its_cards(world, agent):  # noqa: F811
     line = {"item": card(1).item().model_dump(), "quantity": 2, "amount": "1.00", "expected": 2, "link": {"into": "main.json", "import": "d-1"}}
     order = _data(agent("ledger_record", transaction={"type": "buy", "date": "2026-12-01", "lines": [line]}, request_id="mine"))["transaction"]

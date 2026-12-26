@@ -215,6 +215,31 @@ def test_a_change_waits_for_the_operations_before_the_drafts(shop, imports, gone
     assert imports.create(ARRIVED.encode(), "", request_id="one")[1] and seen == []
 
 
+@pytest.mark.parametrize("change", ["inner id", "artwork", "ambiguous"])
+def test_a_kept_printing_with_a_new_id_can_receive_its_price_again(shop, imports, gone, change):  # noqa: F811
+    shop.store.save_collection(Collection(name="Main"), "main.json")
+    gone()
+
+    def other(collection):
+        for card in collection.cards:
+            for variant in list(card.variants):
+                variant.variant_id = "own-" + variant.variant_id
+                for entry in variant.entries:
+                    entry.purchase_price = None
+                if change == "artwork":
+                    variant.image_id = 9999
+                elif change == "ambiguous":
+                    card.variants.append(variant.model_copy(deep=True, update={"variant_id": "another-" + variant.variant_id}))
+    shop.change(other)
+    before = shop.copies()
+    view = read(imports, ARRIVED, collection="main.json")
+    assert view.plan.present.found == (6 if change == "inner id" else 0)
+    save(imports, view)
+    assert shop.copies() == before
+    prices = {e.purchase_price for card in shop.store.load_collection("main.json").cards for v in card.variants for e in v.entries}
+    assert prices == ({3.0, 1.05} if change == "inner id" else {None})
+
+
 @pytest.mark.parametrize("change", ["inner id", "printing"])
 def test_cards_whose_printing_is_called_otherwise_since_do_not_come_twice(shop, imports, gone, change):  # noqa: F811
     gone()

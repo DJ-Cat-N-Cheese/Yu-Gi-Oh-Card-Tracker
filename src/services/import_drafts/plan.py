@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
+from src.core import rarities
 from src.core.models import Collection, CollectionEntry, StorageDefinition
 from src.core.stack_cost import entry_cost
 from src.services.import_drafts.model import ORDERS, Draft, Row
@@ -252,6 +253,7 @@ class _Planner:
         self.after: Dict[StackKey, List[CollectionEntry]] = {}  # the same, as they will be
         self.alike: Dict[Tuple[Any, ...], List[StackKey]] = defaultdict(list)  # the same copies, whatever the storage
         self.printed: Dict[Tuple[Any, ...], List[StackKey]] = defaultdict(list)  # the same printing
+        self.kept: Dict[Tuple[int, str, str, int], List[str]] = defaultdict(list)
         self.places: Dict[int, List[StackKey]] = {}  # prices_only: the stacks of each row
         self.revalued: Dict[StackKey, List[str]] = {}
         self.claims: Dict[bool, Dict[Tuple[int, bool], int]] = {False: Counter(), True: Counter()}  # copies that rows stand for; True: of rows that say it
@@ -265,6 +267,8 @@ class _Planner:
             for card in state.collection.cards:
                 for variant in card.variants:
                     self.names[card.card_id, variant.variant_id] = card.name, variant.set_code, variant.rarity
+                    if state.known_again and variant.image_id and variant.set_code and variant.rarity:
+                        self.kept[card.card_id, variant.set_code.upper(), rarities.key(variant.rarity), variant.image_id].append(variant.variant_id)
                     for entry in variant.entries:
                         key = (card.card_id, variant.variant_id, entry.condition, entry.language, entry.first_edition,
                                entry.storage_location or None)
@@ -425,7 +429,14 @@ class _Planner:
         return key[5], None if len(self.entries[key]) == 1 else slot(entry) or ""
 
     def same_copies(self, row: Row) -> List[StackKey]:
-        return [key for key in self.alike[self.key(row, None)[:5]] if row.storage in (None, key[5]) and self.before.get(key)]
+        wanted, p = self.key(row, None)[:5], row.printing
+        # A re-import can name the same kept printing by a new internal id. Only a unique
+        # match including the artwork is safe. The stack itself keeps its original id.
+        if self.state.known_again and wanted[:2] not in self.names and p.image_id:
+            matches = self.kept.get((p.card_id, p.set_code.upper(), rarities.key(p.rarity), p.image_id), [])
+            if len(matches) == 1:
+                wanted = (p.card_id, matches[0], *wanted[2:])
+        return [key for key in self.alike[wanted] if row.storage in (None, key[5]) and self.before.get(key)]
 
     def look(self, row: Row, out: RowPlan) -> None:
         """Which of its copies are there: first those without a price, then those that have one. Exactly these get the price

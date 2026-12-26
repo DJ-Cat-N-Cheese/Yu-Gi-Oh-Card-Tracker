@@ -34,6 +34,9 @@ class Put:
     group: Any  # of the operation, as the history names it
     item: ItemRef = field(compare=False)  # the printing: a collection can have it under another id than the order
 
+    # The day supplied by this addition to an undated stack and how many copies were already there.
+    dated: Optional[Tuple[str, int]] = None
+
     def is_of(self, item: ItemRef) -> bool:
         return item.same_item(self.item) and fits(item, self.stack)
 
@@ -70,8 +73,10 @@ def placed(operations: Operations, tx: Transaction, entry_id: str) -> List[Put]:
                     data = stack["card_data"]
                     printing = printing_now((data["card_id"], data["variant_id"]), moment_of(row["at"]), named)
                     info = {name: data.get(name) for name in ("set_code", "rarity", "image_id") if data.get(name)}
+                    before, day = stack["before"], stack["after"].get("purchase_date")
+                    dated = (day, before["quantity"]) if day and before and not before.get("purchase_date") else None
                     out.append(Put(names[-1], printing, row_stack(data), copies, row["at"], row["group"],
-                                   ItemRef(kind="card", key=f"{printing[0]}/{printing[1]}", info=info)))
+                                   ItemRef(kind="card", key=f"{printing[0]}/{printing[1]}", info=info), dated))
     return out
 
 
@@ -205,6 +210,10 @@ def take_out(collection: Collection, filename: str, tx: Transaction, shares: Ite
                 sure[put][stack] -= take
                 take_copies(entry, take, _price(tx, line))  # their cost leaves with them
                 rest -= take
+                # Only this order supplied the date. Clear it only when its additions have all
+                # left the original stack and nobody has put another date there since.
+                if stack == put.stack and put.dated == (entry.purchase_date, entry.quantity) and not sum(sure[put].values()):
+                    entry.purchase_date = None
                 if not entry.quantity:
                     remove_entry(variant, entry)
         removed += wanted - rest
