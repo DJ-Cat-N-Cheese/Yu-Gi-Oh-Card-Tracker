@@ -123,6 +123,7 @@ class ScanItem(BaseModel):
     id: str
     order: int
     revision: int = 1
+    storage_choice: int = 0  # session revision when a person last moved the card, not a renaming or deletion
     person_revision: int = 0  # the last one that a person made; those after it are readings that came later
     created_at: str
     changed_at: str
@@ -359,11 +360,20 @@ class Laid(BaseModel):
     began: Optional[str] = None
 
 
+class StorageReturn(BaseModel):
+    """A storage deletion undone in the source while the scans are in a merged collection."""
+
+    current: str
+    restored: str
+    only: Dict[str, List[str]]
+
+
 class SessionState(BaseModel):
     version: int = 1
     revision: int = 0
     order: int = 0
     settings: SessionSettings = SessionSettings()
+    storage_returns: List[StorageReturn] = Field(default_factory=list)
     items: Dict[str, ScanItem] = Field(default_factory=dict)
     captures: Dict[str, Capture] = Field(default_factory=dict)
     results: Dict[str, CaptureResult] = Field(default_factory=dict)
@@ -401,12 +411,18 @@ def _coming_back(places: Mapping[str, Sequence[str]], steps: Container[str]) -> 
     was = set(places["scans"])
     ids = was if any("/" not in one for one in was) else set()  # from an earlier version; "" for the settings
     undone: Dict[str, bool] = {}
+    recorded = set(places.get("steps", ()))
     for path in places.get("steps", ()):
         _, step, kind, item = path.split("/", 3)
         if kind == "before" and step not in steps:
             undone.setdefault(f"items/{item}", path in was)
 
     def comes_back(path: str) -> bool:
+        # A later edit (for example to the condition) kept the moved card in its before-image too.
+        if "revision" in places and path.startswith("undo/") and path not in recorded:
+            _, _, kind, item = path.split("/", 3)
+            if kind == "before":
+                path = f"items/{item}"
         return undone.get(path, path in was or not ids.isdisjoint(path.split("/")) or "" in ids and path.startswith("settings"))
 
     return comes_back
@@ -1092,6 +1108,9 @@ class ScanSession:
             if any(_is_new(new.items[i]) for i in new.items.keys() - old.items.keys()):
                 self._keep_collection(old, new)
             self._trim(new)
+            # Choosing another target abandons the way back. A rename of either collection keeps it.
+            if not new.settings.before_merge or (old.settings.before_merge != new.settings.before_merge and old.settings.collection != new.settings.collection):
+                new.storage_returns = []
             new.revision = old.revision + 1
             text = new.model_dump_json()
             persistence._atomic_write_text(self.path, lambda file: file.write(text))
@@ -1192,19 +1211,52 @@ class ScanSession:
         """Cards that lie in a storage of this collection, or are to go there, follow its new name; also what Undo brings
         back. ``is_target``: the cards that wait go to this collection. ``only``: an answer of :meth:`in_storage`."""
         def edit(document: Any) -> bool:
-            comes_back = None if only is None else _coming_back(only, {step["id"] for step in document["undo"]})
-            found = [part for path, part in _in_storages(document, renamed, file, is_target) if comes_back is None or comes_back(path)]
-            for part in found:
-                part["storage"] = renamed[part["storage"]]
-            return bool(found)
+            pending = document["storage_returns"]
+            if only is not None and file == document["settings"]["before_merge"]:
+                # The restored storage belongs to the source alone. Do not select a namesake in the merged collection.
+                for current, restored in renamed.items():
+                    step = {"current": current, "restored": restored, "only": only}
+                    if step not in pending:
+                        pending.append(step)
+                self._move_storages(document, file, renamed, is_target, only)
+                return True
+            changed = self._move_storages(document, file, renamed, is_target, only)
+            if pending and file == document["settings"]["before_merge"]:
+                for step in pending:
+                    if step["restored"] in renamed:
+                        step["restored"] = renamed[step["restored"]]
+                        changed = True
+            return changed
 
         self._rename(edit, lambda: None)
+
+    def back_from_merge(self, file: str, storages: Mapping[str, str]) -> None:
+        """Switch back and apply any storage returns in one write. Saved cards already name their collection."""
+        def edit(document: Any) -> bool:
+            document["settings"].update(collection=file, before_merge=None)
+            self._move_storages(document, "", storages, True, None)
+            for step in document["storage_returns"]:
+                self._move_storages(document, "", {step["current"]: step["restored"]}, True, step["only"])
+            document["storage_returns"] = []
+            return True
+
+        self._rename(edit, lambda: None)
+
+    @staticmethod
+    def _move_storages(document: Any, file: str, renamed: Mapping[str, str], is_target: bool, only: Optional[Mapping[str, Sequence[str]]]) -> bool:
+        comes_back = None if only is None else _coming_back(only, {step["id"] for step in document["undo"]})
+        at = int(only["revision"][0]) if only and "revision" in only else None
+        found = [part for path, part in _in_storages(document, renamed, file, is_target)
+                 if (comes_back is None or comes_back(path)) and (at is None or part.get("storage_choice", 0) <= at)]
+        for part in found:
+            part["storage"] = renamed[part["storage"]]
+        return bool(found)
 
     def in_storage(self, file: str, name: str, moved_to: str, is_target: bool) -> Dict[str, List[str]]:
         """``scans``: what :meth:`rename_storages` would change. ``steps``: how cards were before a step that can be undone, if
         in this storage or in ``moved_to``, the oldest first."""
         document = self.state.model_dump(mode="json")
-        return {"scans": [path for path, _ in _in_storages(document, (name,), file, is_target)],
+        return {"revision": [str(document["revision"])], "scans": [path for path, _ in _in_storages(document, (name,), file, is_target)],
                 "steps": [path for path, _ in _in_storages({"undo": document["undo"]}, (name, moved_to), file, is_target)]}
 
     def _rename(self, edit: Callable[[Any], bool], before_write: Callable[[], None]) -> None:
@@ -2158,6 +2210,8 @@ class ScanSession:
             with self.change(summary_of("Changed", items), undo="scan") as draft:
                 for item in items:
                     chosen = {"corrected": chosen_now(item.corrected)} if not changes.keys().isdisjoint(NAMES) else {}
+                    if changes.get("storage", item.storage) != item.storage:
+                        chosen["storage_choice"] = draft.state.revision + 1
                     if any(getattr(item, name) != value for name, value in {**changes, **chosen}.items()):
                         draft.change(item, **changes, **chosen, **({"edited": True} if item.state == "ready" else {}),
                                      **({"derived": ()} if "language" in changes and "derived" not in changes else {}),

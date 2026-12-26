@@ -82,8 +82,9 @@ def follow_merge(session: ScanSession, merged: str, sources: Mapping[str, Mappin
     now = session.state.settings
     if undone and now.collection == merged and now.before_merge in sources:
         storages = {new: old for old, new in sources[now.before_merge].items()}
-        session.update_settings({"collection": now.before_merge, "by_itself": now.by_itself, "kept_for": now.kept_for})
+        session.back_from_merge(now.before_merge, storages)
         session.renamed_from = merged
+        return
     elif not undone and now.collection in sources:
         storages = dict(sources[now.collection])
         session.update_settings({"collection": merged, "before_merge": now.collection, "by_itself": now.by_itself, "kept_for": now.kept_for})
