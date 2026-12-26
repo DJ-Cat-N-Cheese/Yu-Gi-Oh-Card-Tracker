@@ -7,7 +7,7 @@ import logging
 import threading
 from collections import Counter
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from src.core.audit import audit
 

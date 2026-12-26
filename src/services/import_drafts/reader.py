@@ -25,7 +25,7 @@ from src.core.utils import normalize_card_name
 from src.services.cardmarket_parser import CardmarketParser, OrderLine, parse_order_meta, section_kind
 from src.services.import_drafts.model import MAX_ALTERNATIVES, Csv, Draft, Kind, Printing, Row
 from src.services.import_drafts.pdf import UnreadablePdf, pdf_text
-from src.services.import_drafts.shop_order import ShopOrder, record_of, shown
+from src.services.import_drafts.shop_order import ShopLine, ShopOrder, record_of, shown
 from src.services.import_drafts.which_printing import ask_again, of_ending
 from src.services.importers.adapters import (
     CSV_PRESETS, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter,

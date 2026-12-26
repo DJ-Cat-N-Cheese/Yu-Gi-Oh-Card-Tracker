@@ -3,7 +3,7 @@ import { expect as plain, type Locator, type Page, type Request, type Route } fr
 import type { components } from "../../src/api/schema";
 import { expectAccessible, expectNoSidewaysScroll, later, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
-import { entriesOf, entryOf, line, list, message, ownName, product, record, row, send } from "./helpers";
+import { chooseKind, entriesOf, entryOf, line, list, message, ownName, product, record, row, send } from "./helpers";
 
 type Schemas = components["schemas"];
 /** All tests share one server. */
@@ -18,7 +18,7 @@ async function chooseCard(window: Locator, page: Page, { name, code, rarity }: C
   await page.getByRole("option", { name, exact: true }).click();
   await window.getByLabel("Printing").selectOption({ label: `${code}, ${rarity}` });
 }
-const kind = (window: Locator, name: string) => window.getByRole("radio", { name, exact: true }).check({ force: true });
+const kind = chooseKind;
 
 /**
  * Cards of the demo catalog that only one test buys and sells. The ledger is shared and two tests run at once: with a
