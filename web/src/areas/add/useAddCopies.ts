@@ -10,6 +10,7 @@ import { entryOf, type Library } from "../../data/library";
 import { usePreferences, useRememberChoice, withStorage } from "../../data/preferences";
 import { reload } from "../../data/refresh";
 import { fileNow, renamesFromNow } from "../../data/renames";
+import type { NotSaved } from "../../data/tries";
 import { putBackTap, sayDone, sayWithUndo, takeBackNow } from "../../data/undo";
 import { counted } from "../../ui/Figures";
 import { closeMessage, say } from "../../ui/say";
@@ -150,6 +151,7 @@ export function useAddCopies(file: string) {
   const queue = useRef<Step[]>([]);
   const free = useRef(true);
   const refused = useRef<Step[]>([]);
+  const [refusal, setRefusal] = useState<NotSaved>();
   const said = useRef<number>(undefined);
   const awaited = useRef(false); // "Undo last" waits for what is in the queue
   const change = useCollectionChange<Presses>({
@@ -162,7 +164,6 @@ export function useAddCopies(file: string) {
       }))),
     onSaved: (saved: CollectionChange | undefined, { file: filename, additions, text }) => {
       close(additions);
-      refused.current = [];
       forgetCertain(filename, (one) => one.stack === undefined);
       if (saved?.complete) {
         rememberAdded(filename, saved, additions, new Map(additions.flatMap(({ from }) => (from ? [from] : []))));
@@ -175,13 +176,16 @@ export function useAddCopies(file: string) {
       sayDone(client, text, saved, came > 0 && went > 0 ? undefined : same);
       goOn();
     },
-    onNotSaved: ({ saved }, { file: filename, additions }) => {
+    onNotSaved: (problem, { file: filename, additions }) => {
       if (awaited.current) savingEnded(false);
       awaited.current = false;
-      if (saved === "unknown") return; // what was pressed since waits until it is known
-      // Nor is what was pressed since. "Try again" is about all of it; whoever goes on instead has seen the note.
+      if (problem.saved === "unknown") return; // what was pressed since waits until it is known
+      // A later successful press says nothing about these. Keep their note until retry or dismissal.
       const some = [...additions, ...queue.current];
-      refused.current.push(...some);
+      if (!problem.conflict) {
+        refused.current.push(...some);
+        setRefusal(problem);
+      }
       queue.current = [];
       close(some);
       forgetCertain(filename);
@@ -355,11 +359,19 @@ export function useAddCopies(file: string) {
   };
   return {
     ...change,
-    again: () => (change.problem?.saved === "unknown" ? change.again() : push(renamedSince(refused.current.splice(0)))),
-    /** Somebody has read the note and put it away: what waited goes on. */
-    dismiss: () => {
+    problem: change.problem ?? refusal,
+    again: () => {
+      if (change.problem?.saved === "unknown") return change.again();
+      setRefusal(undefined);
       change.dismiss();
-      goOn();
+      push(renamedSince(refused.current.splice(0)));
+    },
+    dismiss: () => {
+      if (!change.problem?.conflict) {
+        refused.current = [];
+        setRefusal(undefined);
+      }
+      change.dismiss();
     },
     /** What is on its way or waits, by the key of the printing. */
     coming,

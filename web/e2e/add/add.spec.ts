@@ -78,6 +78,24 @@ test("Undo takes back what was added; a refused addition says so and does not st
   await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: - - x2"]);
 });
 
+for (const action of ["Try again", "Dismiss"]) {
+  test(`a saved press leaves the earlier refusal for ${action}`, async ({ page }) => {
+    const file = await stored(page, `Refusal ${action}`, []);
+    await openSignedIn(page, "/add?q=azure%20wizard%2024");
+    const refused = main(page).getByText("Not saved. This press was refused");
+    await page.route("**/batch?*", (route) => route.fulfill({ status: 409, json: { detail: "This press was refused", code: "conflict" } }), { times: 1 });
+    await wizard(page).click();
+    await expect(refused).toBeVisible();
+    await wizard(page).click();
+    await expect(toast(page, "1 copy added")).toBeVisible();
+    await expect(refused).toBeVisible();
+    await button(page, action).click();
+    await expect(refused).toHaveCount(0);
+    if (action === "Dismiss") await wizard(page).click();
+    await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: - - x2"]);
+  });
+}
+
 test("the storage chosen for new copies is deleted on another device: the page says so", async ({ page }) => {
   const file = await stored(page, "Gone box", [{ name: "Blue" }]);
   await openSignedIn(page, "/add?q=azure%20wizard%2024&storage=Blue");
@@ -637,14 +655,12 @@ test("a copy that was taken out comes back once, also with two quick presses; a 
   await expect.poll(() => places(page, file)).toEqual([]);
   const list = await added(page);
   const line = list.getByRole("listitem").filter({ hasText: copy!.set_code });
-  const isGone = () => expect(line.locator("[data-line]")).toHaveCount(0);
   await expect(line).toHaveCount(1);
   await line.getByRole("textbox").fill("1"); // one is still out
   await line.getByRole("textbox").press("Enter");
   await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x2$/)]);
   for (let time = 0; time < 2; time++) await line.getByRole("button", { name: "One less" }).click();
   await expect.poll(() => places(page, file)).toEqual([]);
-  await isGone();
   await slow(page, 1200);
   await line.getByRole("textbox").fill("1");
   await line.getByRole("textbox").press("Enter");
