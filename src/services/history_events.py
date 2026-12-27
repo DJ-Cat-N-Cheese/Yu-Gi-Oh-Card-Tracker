@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Set
 
 import orjson
 
+from src.core import user_scope
 from src.core.audit import AuditLog, audit
 from src.services.history_lines import KINDS as CHANGES, Line, joined, lines_between, lines_of_old, number as _number
 
@@ -478,4 +479,5 @@ def _place(event: Event) -> Tuple[str, str]:
     return event.at, event.id
 
 
-history_events = HistoryEvents()
+# One per account (multi-user): its index holds the account's own history only.
+history_events = user_scope.UserScoped(lambda root: HistoryEvents(audit.for_root(root)))

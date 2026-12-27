@@ -147,8 +147,11 @@ def operations_service() -> Any:
     from src.services import operations
 
     current, app = persistence_manager(), operations.operations
-    if app.store is current:
-        return app
+    # Multi-user: the account's own operations, whose store is the account's persistence. A second Operations for
+    # the same folder would take the ledger's lock over from the first, and an undo would then wait for itself.
+    own = _resolved(app)
+    if own.store is current or _resolved(own.store) is current:
+        return own
     found = _operations.get(id(current))
     if found is None or found.store is not current:
         found = _operations[id(current)] = operations.Operations(
@@ -213,9 +216,18 @@ async def load_collection(filename: str) -> Collection:
         raise bad_request(str(exc)) from exc
 
 
+def _resolved(service: Any) -> Any:
+    """The current account's instance behind a per-account stand-in (multi-user); anything else as it is."""
+    from src.core.user_scope import UserScoped
+
+    return service.current() if isinstance(service, UserScoped) else service
+
+
 def persistence_manager() -> PersistenceManager:
-    """The current persistence manager (tests replace ``common.persistence``)."""
-    return persistence
+    """The current persistence manager: the current account's (tests replace ``common.persistence``)."""
+    from src.core.user_scope import UserScoped
+
+    return persistence.current() if isinstance(persistence, UserScoped) else persistence
 
 
 _deck_libraries: dict = {}
@@ -224,7 +236,7 @@ _deck_libraries: dict = {}
 def deck_library() -> DeckLibraryService:
     """Deck library bound to the current persistence manager."""
     current = persistence_manager()
-    if deck_library_service.persistence is current:
+    if _resolved(deck_library_service.persistence) is current:
         return deck_library_service
     library = _deck_libraries.get(id(current))
     if library is None or library.persistence is not current:

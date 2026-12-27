@@ -57,7 +57,7 @@ _SAFE_IMAGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$")
 
 
 def storage_image_dir() -> str:
-    return storage_module.STORAGE_IMG_DIR
+    return storage_module.image_dir()
 
 
 def _check_image_name(image_path: str) -> str:

@@ -4,6 +4,7 @@ import json
 import time
 from itertools import count
 import logging
+from src.core import user_scope
 from src.core.audit import audit
 from typing import Dict, Any, Optional, List, Union
 
@@ -306,4 +307,9 @@ def _describe_change(change: Dict[str, Any]) -> str:
     return f"{change.get('action')} {change.get('quantity')}x {card.get('name') or card.get('card_id')}"
 
 
-changelog_manager = ChangelogManager()
+def _changelogs_for(root: str) -> ChangelogManager:
+    return ChangelogManager() if root == user_scope.DATA_ROOT else ChangelogManager(os.path.join(root, "changelogs"))
+
+
+# Multi-user: the undo logs of every account in its own folder.
+changelog_manager = user_scope.UserScoped(_changelogs_for)

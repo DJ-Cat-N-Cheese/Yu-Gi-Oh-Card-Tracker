@@ -4,7 +4,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ApiError, messageOf } from "../api/errors";
-import { useSignIn } from "../data/session";
+import { useSession, useSignIn } from "../data/session";
 import { Button } from "../ui/Button";
 import { PasswordField, TextField } from "../ui/TextField";
 import { Logo } from "../ui/Logo";
@@ -19,6 +19,7 @@ export function SignInPage() {
     <main className="sign-in">
       <title>Sign in - OpenYuGi</title>
       <SignIn />
+      <Registration />
     </main>
   );
 }
@@ -44,6 +45,12 @@ function returnTo(field: HTMLElement): void {
     link.addEventListener("load", ready, options);
     link.addEventListener("error", ready, options);
   }
+}
+
+/** Multi-user: where an administrator opened registration, the way to make an account. */
+function Registration() {
+  const open = useSession().data?.registration === "open";
+  return open ? <p className="sign-in-register"><a href="/register">Make an account</a></p> : null;
 }
 
 /**

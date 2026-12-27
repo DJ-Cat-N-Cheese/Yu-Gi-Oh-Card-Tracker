@@ -37,8 +37,9 @@ from src.services.jobs import JobKind, JobRun, jobs, plain_reason
 logger = logging.getLogger(__name__)
 
 # Raise this with every release that writes files in a way the version before does not know: the first start then makes
-# a backup. 2: the web app without NiceGUI, with the ledger and the revisions.
-DATA_VERSION = 2
+# a backup. 2: the web app without NiceGUI, with the ledger and the revisions. 3: accounts (users.json, data/users/;
+# multi-user).
+DATA_VERSION = 3
 KEEP = 3
 OURS = re.compile(r"openyugi-(before|after)-update-(?:v(\d+)-)?(\d{8}-\d{6}-\d{6})\.zip")
 UNCHECKED = ".unchecked"

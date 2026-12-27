@@ -22,6 +22,7 @@ from typing import Annotated, Any, Callable, Container, ContextManager, Dict, Fr
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
+from src.core import user_scope
 from src.core.actor_context import get_current_actor
 from src.core.audit import audit
 from src.core.work_done import note_replayed
@@ -955,4 +956,9 @@ def _describe(data: TransactionInput) -> str:
     return f"{verb} {f'{first.quantity}x ' if first.item and first.quantity else ''}{name}{more}"
 
 
-ledger_service = LedgerService(rates=exchange_rates.find)
+def _ledger_for(root: str) -> LedgerService:
+    return LedgerService(os.path.join(root, "ledger", "journal.jsonl"), rates=exchange_rates.find)
+
+
+# Multi-user: one ledger per account (src/core/user_scope.py); the taken-over account keeps data/ledger.
+ledger_service = user_scope.UserScoped(_ledger_for)

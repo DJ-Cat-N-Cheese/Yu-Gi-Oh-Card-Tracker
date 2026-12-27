@@ -92,7 +92,13 @@ class CollectionTotals:
 
     @property
     def path(self) -> str:
-        return os.path.join(self.book.archive.directory, "collection_totals.json")
+        """The current account's totals (multi-user): the taken-over account's beside the prices, as before."""
+        from src.core import user_scope
+
+        root = user_scope.current_root()
+        if root == user_scope.DATA_ROOT:
+            return os.path.join(self.book.archive.directory, "collection_totals.json")
+        return os.path.join(root, "prices", "collection_totals.json")
 
     def _document(self) -> Dict[str, Any]:
         """Raises ``Unreadable`` instead of answering with nothing: the next write would make that true."""

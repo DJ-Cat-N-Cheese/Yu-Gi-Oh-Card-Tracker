@@ -61,10 +61,47 @@ class ValueJob:
         if not any(map(os.path.exists, (self.book.links_path, self.book.old_links_path))) and not any(map(os.path.exists, lists)):
             return False  # a restored backup: until a product list is there, every total of the day would be 0
         try:
-            return (not self._built(self.signature()) or not self.totals.written_today()
-                    or self._state().get("collections") != self.totals.stamps())
+            return (not self._built(self.signature()) or not self._written_today()
+                    or self._state().get("collections") != self._stamps())
         except Unreadable:
             return True  # the run fails with the reason, which the status then shows
+
+    # Multi-user: the totals of every account, each in its own context (users.each_account).
+    def _written_today(self) -> bool:
+        from src.services.users import each_account
+
+        return all(self.totals.written_today() for _ in each_account())
+
+    def _stamps(self) -> Dict[str, Any]:
+        from src.services.users import each_account
+
+        from src.core import user_scope
+
+        # The taken-over account under one name, whether the account list exists yet or not.
+        return {("owner" if user_id in (None, user_scope.owner_id()) else str(user_id)): self.totals.stamps() for user_id in each_account()}
+
+    def _owned(self) -> List[Any]:
+        """The printings owned in any account: values are market data, the same for everybody."""
+        from src.services.users import each_account
+
+        found: List[Any] = []
+        for _ in each_account():
+            found.extend(collection_refs(self.totals.persistence()))
+        return found
+
+    def _record_all(self, check: Any = None) -> Dict[str, Any]:
+        """The day's totals of every account, told as one: day, collections, and those that failed (another account's
+        named by its id, never its collection names mixed with the own)."""
+        from src.core import user_scope
+        from src.services.users import each_account
+
+        day, collections, failed, accounts = None, 0, [], 0
+        for user_id in each_account():
+            done = self.totals.record(check) if check else self.totals.record()
+            day, collections, accounts = done["day"], collections + done["collections"], accounts + 1
+            own = user_id in (None, user_scope.owner_id())
+            failed.extend(done["failed"] if own else [f"{user_id}/{name}" for name in done["failed"]])
+        return {"day": day, "collections": collections, "failed": failed, "accounts": accounts}
 
     def _state(self) -> Dict[str, Any]:
         return read_json(self.state_path) or {}
@@ -81,17 +118,17 @@ class ValueJob:
             return []
 
     async def run(self, progress: Callable[[str], None] = lambda _: None) -> Dict[str, Any]:
-        signature, stamps = await io_bound(self.signature), await io_bound(self.totals.stamps)
+        signature, stamps = await io_bound(self.signature), await io_bound(self._stamps)
         result: Dict[str, Any] = {}
         if not await io_bound(self._built, signature):
             progress("values of all cards")
             cards = await self.catalog().load_card_database("en")
-            owned = await stoppable(collection_refs, self.totals.persistence())
+            owned = await io_bound(self._owned)
             names = await io_bound(self.catalog().source_set_names)
             sets = await self._sets()
             result = await stoppable(partial(self.book.build, registry=sets), cards, signature, owned, names)
         progress("value of the collections")
-        totals = await stoppable(self.totals.record)
+        totals = await stoppable(self._record_all)
         # Last: after a stop anywhere before this, the next start does it all again.
         await io_bound(write_json, self.state_path, {"signature": signature, "collections": stamps})
         return {**result, "totals": totals}

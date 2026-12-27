@@ -38,6 +38,7 @@ from typing import Any, Callable, ContextManager, Dict, Iterator, List, Optional
 import yaml
 
 from src.core import stack_origin
+from src.core import user_scope
 from src.core.actor_context import get_current_actor
 from src.core.audit import _fsync_directory, audit
 from src.core.collection_change import SavedChange
@@ -1041,6 +1042,33 @@ def _truncate(path: str, size: int) -> None:
         logger.error("Operations: an unfinished line in %s could not be removed", path)
 
 
-operations = Operations()
+_setup_hooks: List[Callable[["Operations"], None]] = []
+
+
+def for_every_account(hook: Callable[["Operations"], None]) -> None:
+    """Run ``hook`` on the operations of every account, those made already and those made later: for stores registered
+    by a module (their functions reach each account's services themselves). A service made per account registers its
+    own stores on its own account's operations instead."""
+    _setup_hooks.append(hook)
+    for instance in user_scope.instances_of(operations).values():
+        hook(instance)
+
+
+def _operations_for(root: str) -> "Operations":
+    if root == user_scope.DATA_ROOT:
+        made = Operations()
+    else:
+        from src.core.changelog_manager import changelog_manager as changelogs
+        from src.core.persistence import persistence as stores
+
+        made = Operations(os.path.join(root, "operations"), ledger=ledger_service.for_root(root), store=stores.for_root(root),
+                          changelog=changelogs.for_root(root))
+    for hook in list(_setup_hooks):
+        hook(made)
+    return made
+
+
+# Multi-user: one operations log per account.
+operations = user_scope.UserScoped(_operations_for)
 
 __all__ = ["Done", "NeedsOwner", "OperationPending", "Operations", "Parts", "operations"]

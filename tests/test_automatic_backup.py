@@ -113,7 +113,7 @@ def test_one_that_fails_its_check_does_not_stay_or_count(data, monkeypatch):
         for _start in range(4):
             with pytest.raises(backup_service.BackupError):
                 automatic_backup.before_update()
-            assert sorted(set(os.listdir(data / "backups")) - {"status.json", "started-2"}) == good
+            assert sorted(set(os.listdir(data / "backups")) - {"status.json", f"started-{automatic_backup.DATA_VERSION}"}) == good
     assert automatic_backup.problem() == "It is damaged"
 
 

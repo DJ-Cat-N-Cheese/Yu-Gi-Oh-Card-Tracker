@@ -7,8 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.api import routes_decks
-from src.core.audit import audit
+from src.core.audit import AuditLog
 from src.core.models import (ApiCard, ApiCardImage, ApiCardSet, Collection, CollectionCard, CollectionEntry,
                              CollectionVariant, Deck)
 from src.services import banlist_service, deck_rules, deck_summary, updates
@@ -539,7 +538,7 @@ def test_a_deck_is_not_deleted_without_a_copy(decks, env, monkeypatch):
 def test_undo_does_not_need_the_history(decks, env, monkeypatch):
     def fail(*_, **__):
         raise OSError(13, "Permission denied")
-    monkeypatch.setattr(type(audit), "_append_line", fail)
+    monkeypatch.setattr(AuditLog, "_append_line", fail)  # the class: audit is one log per account (multi-user)
     undo = decks.delete("/api/v1/decks/Dragons").json()["undo"]
     assert len(undo) == 1 and env.pm.list_decks("main") == []
     assert decks.post("/api/v1/decks/restore", json={"undo": undo}).json()["errors"] == []

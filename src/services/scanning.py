@@ -7,19 +7,20 @@ import os
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
-from src.core import config_manager
+from src.core import config_manager, user_scope
 from src.core import persistence as storage
 from src.core.config import config_manager as app_settings
 from src.core.persistence import persistence
 from src.core.utils import generate_variant_id
 from src.services import background, lab_camera, preferences
 from src.services.async_utils import io_bound
-from src.services.operations import operations
+from src.services.operations import for_every_account, operations  # noqa: F401
 from src.services.review_desk import ReviewDesk
 from src.services.review_queue import ReviewQueueService
 from src.services.scan_core import ScanCore
 from src.services.scan_filing import OpeningFiler, follow_merge, follow_rename
 from src.services.scan_into_opening import opening_scanner
+from src.services.scan_lending import ScannerPool, stop_engine
 from src.services.scan_saving import ScanSaver
 from src.services.scan_session import ScanSession
 from src.services.second_look import SecondLook
@@ -41,14 +42,36 @@ def _older_choices() -> Dict[str, Any]:
             "rotation": config.get("rotation"), "save_warped_scan": config.get("save_warped_scan")}
 
 
-scan_session = ScanSession(os.path.join(storage.DATA_DIR, "scans"), os.path.join(storage.DATA_DIR, "scan_frames"), core=ScanCore(ygo_service),
-                           old_queue=_older_queue, old_settings=_older_choices)
+# Multi-user: one engine for the server, lent to one account at a time; a scan session per account, in its own
+# folder (src/services/scan_lending.py, docs/MultiUser.md).
+scanner_pool = ScannerPool(ScanCore(ygo_service))
+second_look = SecondLook(os.path.join(storage.DATA_DIR, "models", "second_look"), scanner_pool.core.take_help)
+scanner_pool.core.wants_help = lambda: second_look.helps  # the second look is the server's, for whoever holds the engine
+scanner_pool.core.on_question = second_look.offer
 
 
-second_look = SecondLook(os.path.join(storage.DATA_DIR, "models", "second_look"), scan_session.core.take_help)
-scan_session.core.wants_help = lambda: second_look.helps
-scan_session.core.on_question = second_look.offer
-scan_session.second_look_switched = second_look.switch
+def _session_for(root: str) -> ScanSession:
+    """An account's scan session, with its review desk, its saving and its filing into opened products."""
+    owner = root == user_scope.DATA_ROOT
+    folder = storage.DATA_DIR if owner else root  # the taken-over account keeps data/, as before
+    session = ScanSession(os.path.join(folder, "scans"), os.path.join(folder, "scan_frames"),
+                          core=scanner_pool.lent("owner" if owner else os.path.basename(root)),
+                          old_queue=_older_queue if owner else (lambda: None), old_settings=_older_choices if owner else dict)
+    session.second_look_switched = second_look.switch
+    session.open_collection = lambda: preferences.where_cards_go().collection
+    session.opens_product = lambda: opening_scanner.openings.scanning_into()
+    session.was_read = lab_camera.finish_capture
+    session.review_desk = ReviewDesk(session, lambda: dict(ygo_service._cards_cache), _older_queue if owner else (lambda: None))
+    session.scan_saver = ScanSaver(session, operations=operations.for_root(root), raw_folder=os.path.join(folder, "scans", "raw_images"))
+    session.opening_filer = OpeningFiler(session, opening_scanner, where_cards_go)
+    session.scan_saver.operations()  # registers the session, so that a save cut off by a crash is finished at the next start
+    return session
+
+
+scan_session = user_scope.UserScoped(_session_for)
+review_desk = user_scope.UserScoped(lambda root: scan_session.for_root(root).review_desk)
+scan_saver = user_scope.UserScoped(lambda root: scan_session.for_root(root).scan_saver)
+opening_filer = user_scope.UserScoped(lambda root: scan_session.for_root(root).opening_filer)
 
 
 def where_cards_go() -> preferences.Target:
@@ -100,19 +123,11 @@ def _storage_follows(data: Dict[str, Any]) -> None:
         preferences.note_moved(data["operation_id"], file, new)
 
 
-operations.add_store(STORAGES, _storage_follows, lock=lambda: scan_session.lock)
+for_every_account(lambda ops: ops.add_store(STORAGES, _storage_follows, lock=lambda: scan_session.lock))
 persistence.rename_listeners.append(_collection_renamed)
 persistence.storage_listeners.append(_storages_renamed)
 persistence.merge_listeners.append(_merged)
 storage.locks_before_moving.append(lambda: scan_session.lock)
-scan_session.open_collection = lambda: preferences.where_cards_go().collection
-scan_session.opens_product = lambda: opening_scanner.openings.scanning_into()
-scan_session.was_read = lab_camera.finish_capture
-review_desk = ReviewDesk(scan_session, lambda: dict(ygo_service._cards_cache), _older_queue)
-scan_saver = ScanSaver(scan_session, raw_folder=os.path.join(storage.DATA_DIR, "scans", "raw_images"))
-
-
-opening_filer = OpeningFiler(scan_session, opening_scanner, where_cards_go)
 
 
 async def add_new_printings(session: Any = None, service: Any = None) -> None:
@@ -139,8 +154,16 @@ async def add_new_printings(session: Any = None, service: Any = None) -> None:
             await io_bound(session.printing_added, printing)
 
 
+def _start_every_session() -> None:
+    """Each account goes on with what the last run left undone; a session without work starts no worker."""
+    from src.services.users import each_account
+
+    for _user_id in each_account():
+        scan_session.start()
+
+
 async def _start() -> None:
-    await io_bound(scan_session.start)
+    await io_bound(_start_every_session)
     await io_bound(second_look.switch, scan_session.state.settings.second_look, download=False)
     if scan_session.state.new_printings:
         await add_new_printings()
@@ -148,8 +171,9 @@ async def _start() -> None:
 
 def _stop() -> None:
     second_look.stop()
-    scan_session.stop()
+    for session in user_scope.instances_of(scan_session).values():
+        session.stop()
+    stop_engine(scanner_pool)
 
 
 background.register("scan session", _start, _stop)
-scan_saver.operations()  # registers the session, so that a save cut off by a crash can be finished at the next start

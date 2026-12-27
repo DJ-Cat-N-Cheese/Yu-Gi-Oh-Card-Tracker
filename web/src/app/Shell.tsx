@@ -161,6 +161,8 @@ function useLoadAhead(): void {
 
 function SideMenu({ here, path }: { here: Here; path: string }) {
   const signOut = useSignOut();
+  const { data: session } = useSession();
+  const who = session?.display_name || session?.username;
   return (
     <nav className="side" aria-label="Main">
       <Link to="/" className="brand" aria-label="OpenYuGi, home" onClick={path === "/" ? pressEarly : undefined}>
@@ -193,6 +195,12 @@ function SideMenu({ here, path }: { here: Here; path: string }) {
           <Icon name="info" />
           Docs<span className="sr"> (opens a new tab)</span>
         </a>
+        {who && (
+          <Link to="/settings?tab=account" className="nav" aria-label={`Your account: ${who}`}>
+            <Icon name="system" />
+            <span className="side-who">{who}</span>
+          </Link>
+        )}
         <button type="button" className="nav" disabled={signOut.isPending} onClick={() => signOut.mutate()}>
           <Icon name="signOut" />
           Log out

@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 
 import { NOT_HERE, recordingType } from "../../data/recorder";
 import { labQuery, type ScanSession } from "../../data/scan";
+import { useSession } from "../../data/session";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Select, Switch, TextField } from "../../ui/Field";
 import { Fold } from "../../ui/Fold";
@@ -29,6 +30,8 @@ interface ScanSettingsProps {
 
 /** All about camera and signals, in one place. */
 export function ScanSettings({ session, scanner, onChange }: ScanSettingsProps) {
+  // Multi-user: the second look and the scanner's diagnostics are the server's, for its administrators.
+  const isAdmin = useSession().data?.role !== "user";
   const { camera } = scanner;
   const { settings } = session;
   return (
@@ -50,9 +53,9 @@ export function ScanSettings({ session, scanner, onChange }: ScanSettingsProps) 
       </Select>
       <Switch label="Keep a picture of each card" checked={settings.keep_card_pictures} onChange={({ target }) => onChange({ keep_card_pictures: target.checked })} />
       <Switch label={<Words title="Keep whole camera pictures" hint="Shows your table too, also in backups" />} checked={settings.keep_camera_pictures} onChange={({ target }) => onChange({ keep_camera_pictures: target.checked })} />
-      <SecondLook settings={settings} />
+      {isAdmin && <SecondLook settings={settings} />}
       {camera.status !== "off" && <Button onClick={camera.stop}><Icon name="camera" />Switch the camera off</Button>}
-      <Diagnostics session={session} scanner={scanner} onChange={onChange} />
+      {isAdmin && <Diagnostics session={session} scanner={scanner} onChange={onChange} />}
     </div>
   );
 }

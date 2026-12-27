@@ -39,6 +39,7 @@ from typing import Any, Callable, Container, Deque, Dict, Iterable, Iterator, Li
 from pydantic import BaseModel, Field, field_validator
 
 from src.core import live, work_done
+from src.core.actor_context import Actor, acting_as, get_current_actor
 from src.core.audit import audit
 from src.core.persistence import persistence
 from src.core.utils import language_of_code
@@ -61,6 +62,7 @@ ARRIVING = 1.0  # seconds; nobody lays down two cards this fast
 MAX_TRIES = 3
 SETTLE_SECONDS = 5.0  # without a new useful picture the card on the table is as clear as it gets
 UNAVAILABLE_SECONDS = 30.0  # then look again whether the scanner works
+WAIT_FOR_LENT_SECONDS = 3.0  # another account reads with it: ask again soon
 CAMERA_SECONDS = 60.0  # a device that sent nothing for so long no longer holds the camera
 KEPT_UNDO, KEPT_RESULTS, KEPT_GONE, KEPT_FINISHED_CARDS, KEPT_LAID = 50, 500, 5000, 300, 100
 KEPT_SHOWN = 300
@@ -961,6 +963,9 @@ class ScanSession:
         self._busy_at = time.monotonic()
         self._worker: Optional[threading.Thread] = None
         self._stopped = False
+        # Multi-user: the account this session belongs to. Its worker acts for it, so that what the worker writes,
+        # files and tells the pages is that account's (live news carry the account of the thread that sends them).
+        self.owner = get_current_actor().user_id
         self.being_saved: Callable[[], Iterable[str]] = lambda: ()  # cards of a save that is not finished yet
         # Stores the pictures of some saved cards, or hides those of an undone save. False: nothing is to be done.
         self.store_pictures: Callable[[], bool] = lambda: False
@@ -1561,7 +1566,7 @@ class ScanSession:
     # ------------------------------------------------------------------ the worker
     def _ensure_worker(self) -> None:
         if self._start_worker and not self._stopped and (self._worker is None or not self._worker.is_alive()):
-            self._worker = threading.Thread(target=self._work, name="scan-session", daemon=True)
+            self._worker = threading.Thread(target=self._work_as_owner, name="scan-session", daemon=True)
             self._worker.start()
 
     def start(self) -> None:
@@ -1580,6 +1585,14 @@ class ScanSession:
         if self._worker:
             self._worker.join(5.0)
         self.core.stop()
+
+    def _work_as_owner(self) -> None:
+        from src.core import user_scope
+
+        # The taken-over account's session is made without an account (data/ is its folder): its id is looked up now.
+        owner = self.owner if self.owner is not None else user_scope.owner_id()
+        with acting_as(Actor(kind="system", name="scanner", source="system", user_id=owner)):
+            self._work()
 
     def _work(self) -> None:
         while not self._stopped:
@@ -1669,8 +1682,9 @@ class ScanSession:
                 raise PictureFailed("picture_damaged", "The stored picture is damaged.", again=False)
             reading = self.core.read(picture, capture.meta)
         except CoreUnavailable as error:
-            self._blocked_until = time.monotonic() + UNAVAILABLE_SECONDS
-            logger.warning("Pictures wait, the scanner does not work: %s", error)
+            # Multi-user: lent to another account (src/services/scan_lending.py), it is free again soon.
+            self._blocked_until = time.monotonic() + (WAIT_FOR_LENT_SECONDS if error.code == "in_use" else UNAVAILABLE_SECONDS)
+            (logger.debug if error.code == "in_use" else logger.warning)("Pictures wait, the scanner does not work: %s", error)
             self._tell_engine()
             return
         except FileNotFoundError:

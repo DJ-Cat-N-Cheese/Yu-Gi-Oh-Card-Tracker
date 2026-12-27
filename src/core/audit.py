@@ -1110,4 +1110,18 @@ async def io_bound(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     return await shared_io_bound(func, *args, **kwargs)
 
 
-audit = AuditLog()
+
+def _audit_for(root: str) -> AuditLog:
+    from src.core import user_scope
+
+    return AuditLog() if root == user_scope.DATA_ROOT else AuditLog(os.path.join(root, "audit"))
+
+
+def _scoped_audit() -> Any:
+    from src.core import user_scope
+
+    return user_scope.UserScoped(_audit_for, shared=("_listeners",))
+
+
+# Multi-user: every account's history in its own folder; the taken-over account and the server keep data/audit.
+audit = _scoped_audit()

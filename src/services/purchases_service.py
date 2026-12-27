@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
+from src.core import user_scope
 from src.services import operations
 from src.services.ledger.model import ItemRef, Line, Transaction
 from src.services.ledger.service import ORDER_CHANGES, ORDER_TIMES, ConflictError, Draft, LedgerService, Outcome, fingerprint, ledger_service
@@ -397,4 +398,13 @@ class PurchasesService:
             os.replace(copy + ".tmp", copy)
 
 
-purchases_service = PurchasesService()
+def _purchases_for(root: str) -> "PurchasesService":
+    if root == user_scope.DATA_ROOT:
+        return PurchasesService()
+    from src.services.ledger.service import ledger_service
+
+    return PurchasesService(os.path.join(root, "purchases"), ledger_service.for_root(root))
+
+
+# Multi-user: every account's purchases.
+purchases_service = user_scope.UserScoped(_purchases_for)

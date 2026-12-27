@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Literal, Mapping, Optional, Protocol, Set
 
 from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
 
+from src.core import user_scope
 from src.services.ledger.model import ItemRef, Transaction, Valuation
 from src.services.ledger.money import portion
 from src.services.ledger.service import (
@@ -386,4 +387,9 @@ class ProductService:
         return sorted(rows.values(), key=lambda r: r.product.name.lower())
 
 
-product_service = ProductService(ledger_service)
+def _products_for(root: str) -> "ProductService":
+    return ProductService(ledger_service if root == user_scope.DATA_ROOT else ledger_service.for_root(root))
+
+
+# Multi-user: sealed products of every account on its own ledger.
+product_service = user_scope.UserScoped(_products_for)

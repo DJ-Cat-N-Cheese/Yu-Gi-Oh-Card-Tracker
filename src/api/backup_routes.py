@@ -186,7 +186,8 @@ async def export_backup(images: bool = Query(True, description="Include the card
                         allow_pending_migration: bool = Query(
                             False, description="Export even though the catalog overlay migration is not done; "
                                                "the instance the bundle is restored on runs it")):
-    """Download a backup bundle of the whole instance (streamed from a temporary file).
+    """Download a backup bundle of the whole instance (streamed from a temporary file). Multi-user: it holds every
+    account's data, so it is for administrators and is written to the history.
 
     Refused with 409 while the catalog overlay migration is not ``done`` for every
     language (run ``POST /api/v1/db/overlay/migration`` first), unless
@@ -197,7 +198,16 @@ async def export_backup(images: bool = Query(True, description="Include the card
     except backup_service.BackupError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     name = f"openyugi-backup-{manifest['created_at'][:19].replace(':', '').replace('-', '')}.zip"
+    await io_bound(_record_export, manifest, images, photos)
     return FileResponse(path, media_type="application/zip", filename=name, background=BackgroundTask(_remove, path))
+
+
+def _record_export(manifest: Dict[str, Any], images: bool, photos: bool) -> None:
+    from src.core.audit import audit
+
+    audit.record("account_backup", "server", "export_server", before=None,
+                 after={"created_at": manifest.get("created_at"), "images": images, "photos": photos},
+                 summary="Administrator: backup of the whole server (every account's data)")
 
 
 async def _receive_upload(request: Request) -> str:

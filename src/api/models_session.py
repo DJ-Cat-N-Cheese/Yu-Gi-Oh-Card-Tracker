@@ -16,6 +16,11 @@ class SignInRequest(BaseModel):
 class SessionState(BaseModel):
     signed_in: bool
     username: Optional[str] = None
+    user_id: Optional[str] = Field(None, description="Immutable id of the signed-in account")
+    display_name: Optional[str] = None
+    email: Optional[str] = None
+    role: Optional[str] = Field(None, description="admin or user")
+    registration: Optional[str] = Field(None, description="Signed out: invite (accounts by invitation only) or open")
     default_password: bool = Field(False, description="The password is still the one of a new installation")
     live: Optional[LivePosition] = Field(None, description="Where to read on in the live channel")
 

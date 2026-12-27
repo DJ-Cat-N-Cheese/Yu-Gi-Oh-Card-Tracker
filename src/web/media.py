@@ -235,7 +235,7 @@ async def flag_picture(request: Request, country: str = Path(..., pattern=r"^[A-
 async def storage_picture(request: Request, filename: str = Path(..., pattern=r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,199}$"),
                           v: Optional[str] = None) -> Response:
     media_type = STORAGE_SUFFIXES.get(os.path.splitext(filename)[1].lower())
-    path = os.path.join(storage.STORAGE_IMG_DIR, filename)
+    path = os.path.join(storage.image_dir(), filename)  # the account's own pictures only
     if media_type is None or os.path.islink(path) or not await io_bound(os.path.isfile, path):
         return await _send(request, None, v, "")
     return await _send(request, path, v, media_type)

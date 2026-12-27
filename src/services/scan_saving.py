@@ -99,7 +99,8 @@ class ScanSaver:
         if operations is None:
             raise SessionError("saving_not_ready", "Saving scanned cards is not part of this version yet. The cards stay in the list.", status=503)
 
-        parts = importlib.import_module(type(operations).__module__).Parts
+        own = operations.current() if hasattr(operations, "current") else operations  # per-account stand-in (multi-user)
+        parts = importlib.import_module(type(own).__module__).Parts
 
         subject, payload = f"scan_session#{uuid.uuid4().hex}", {"collection": filename, "cards": sorted(seen.items()) if seen is not None else None}
 

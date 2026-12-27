@@ -122,7 +122,7 @@ class _Reader:
             if not await _io_bound(auth_middleware.still_signed_in, self._principal):
                 raise _Closed(NOT_SIGNED_IN, "Not authenticated")
             before = self._seq
-            events, self._seq = live.channel.read(before, self._topics)
+            events, self._seq = live.channel.read(before, self._topics, self._principal.user_id)
             if events is None:
                 await self._send_own("resync")
             elif self._seq == before:
@@ -163,7 +163,7 @@ async def poll_live(
     events: Optional[List[live.Event]] = None
     now = live.channel.position
     while server_id == live.channel.server_id:
-        events, now = live.channel.read(after, topics)
+        events, now = live.channel.read(after, topics, principal.user_id)
         left = until - time.monotonic()
         if events is None or events or left <= 0 or live.channel.stopped:
             break
