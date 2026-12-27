@@ -199,7 +199,7 @@ export function useMove() {
       if (refused.current.delete(file)) void reload(client, { queryKey: collectionKey(file) });
     },
   });
-  const place = (library: Library, places: readonly Place[], text?: string, make?: Move["make"], after?: Pick<Batch, "onDone" | "onNotSaved">) => {
+  const place = (library: Library, places: readonly Place[], text?: string, make?: Move["make"], after?: Pick<Batch, "onDone" | "onRefusal">) => {
     const { collection } = library;
     const asked = places.filter(({ stack, to, position = null }) => (library.storages[library.stacks.storage[stack]!]?.name ?? null) !== to || library.stacks.position[stack] !== position);
     if (asked.length === 0 || !collection) return;
@@ -225,7 +225,7 @@ export function useMove() {
         if (to !== null) remember({ recent_storages: withStorage(preferences, to) });
         after?.onDone?.();
       },
-      ...(after?.onNotSaved && { onNotSaved: after.onNotSaved }),
+      ...(after?.onRefusal && { onRefusal: after.onRefusal }),
     };
     wheres.current.set(batch, moves);
     off(file);
@@ -239,7 +239,7 @@ export function useMove() {
     /** Each of these copies to its own place, as one step. */
     place,
     /** Stacks to one storage, whole or `copiesOf` each. Those that are there already keep their place in it. */
-    move: (library: Library, stacks: readonly number[], { to, make }: Target, copiesOf?: (stack: number) => number, after?: Pick<Batch, "onDone" | "onNotSaved">) =>
+    move: (library: Library, stacks: readonly number[], { to, make }: Target, copiesOf?: (stack: number) => number, after?: Pick<Batch, "onDone" | "onRefusal">) =>
       place(library, toMove(library, stacks, to).map((stack) => ({ stack, to, ...(copiesOf && { copies: copiesOf(stack) }) })), undefined, make && to !== null ? { name: to, type: make } : undefined, after),
   };
 }

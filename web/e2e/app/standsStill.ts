@@ -1,4 +1,4 @@
-import type { Page, Route } from "@playwright/test";
+import type { Frame, Page, Request, Route } from "@playwright/test";
 
 /**
  * Nothing that changes data may move once it can be pressed: whoever aims at "One less" must not hit the line below.
@@ -7,6 +7,7 @@ import type { Page, Route } from "@playwright/test";
 interface Watched {
   movedControls: Map<string, number>;
   seenControls: number;
+  frame: number;
 }
 
 /** In the page: remembers where each control stood when it could first be pressed, and what is no longer there. */
@@ -23,7 +24,7 @@ function watch(): void {
     return `${element.closest("[role=dialog]") ? "window: " : ""}${own.trim().slice(0, 40) || element.className}${row ? ` [${row}]` : ""}`;
   };
   const look = () => {
-    requestAnimationFrame(look);
+    all.frame = requestAnimationFrame(look);
     // What fades or slides in is not where it will be, and nobody aims at it yet.
     if (document.getAnimations().some((one) => one.playState === "running" && one.effect?.getComputedTiming().endTime !== Infinity)) return;
     for (const element of document.querySelectorAll("#content :is(button, input, select, textarea, [role=button]), [role=dialog] :is(button, input, select, textarea)")) {
@@ -39,12 +40,13 @@ function watch(): void {
       }
       else {
         const by = Math.round(Math.hypot(now.x - before.x, now.y - before.y));
+        if (by <= 2) continue;
         const name = nameOf(element);
-        if (by > 2 && by > (moved.get(name) ?? 0)) moved.set(name, by);
+        if (by > (moved.get(name) ?? 0)) moved.set(name, by);
       }
     }
   };
-  requestAnimationFrame(look);
+  all.frame = requestAnimationFrame(look);
 }
 
 /** `/api/v1/cards/1001/prices?day=1` and the same for another card are one kind of answer; all pictures are one too. */
@@ -54,8 +56,6 @@ function kindOf(address: string): string | undefined {
   if (!pathname.startsWith("/api/") || /events|session$/.test(pathname)) return undefined;
   return pathname.replace("/api/v1", "");
 }
-
-const watched = new WeakSet<Page>();
 
 export interface Moved {
   late: string;
@@ -68,8 +68,7 @@ export interface Moved {
  * `only`: which kinds are held back, one after the other; as a list also those that are asked for when the page has long been still.
  */
 export async function whatMoves(page: Page, address: string, open?: (page: Page) => Promise<void>, only?: ((kind: string) => boolean) | readonly string[]): Promise<{ found: Moved[]; seen: number }> {
-  if (!watched.has(page)) await page.addInitScript(watch);
-  watched.add(page);
+  const watcher = await page.addInitScript(watch);
   const seen = new Set<string>();
   let most = 0;
   let held: string | undefined;
@@ -85,16 +84,21 @@ export async function whatMoves(page: Page, address: string, open?: (page: Page)
     return route.fallback().catch(() => undefined);
   };
   await page.route("**/*", answer);
-  page.on("request", () => ((busy += 1), (last = Date.now())));
+  // A new document cancels outstanding requests. A change of address alone does not.
+  let isNew = false;
+  const start = (request: Request) => {
+    busy += 1;
+    last = Date.now();
+    isNew ||= request.isNavigationRequest() && request.frame() === page.mainFrame();
+  };
   const done = () => ((busy = Math.max(0, busy - 1)), (last = Date.now()));
+  const navigated = (frame: Frame) => {
+    if (isNew && frame === page.mainFrame()) [busy, isNew] = [0, false];
+  };
+  page.on("request", start);
   page.on("requestfinished", done);
   page.on("requestfailed", done);
-  // What the page before had asked for is broken off without a word once a new one comes; a new address alone breaks nothing off.
-  let isNew = false;
-  page.on("request", (request) => (isNew ||= request.isNavigationRequest() && request.frame() === page.mainFrame()));
-  page.on("framenavigated", (frame) => {
-    if (isNew && frame === page.mainFrame()) [busy, isNew] = [0, false];
-  });
+  page.on("framenavigated", navigated);
   const quiet = async () => {
     const until = Date.now() + 3500; // less than a page waits for an answer (useArrived): after that it may move
     // One request may stay open: the stream of events.
@@ -117,14 +121,29 @@ export async function whatMoves(page: Page, address: string, open?: (page: Page)
     held = undefined;
     await quiet();
     await page.waitForTimeout(150);
-    most = Math.max(most, await page.evaluate(() => (window as unknown as Watched).seenControls));
-    return page.evaluate(() => [...(window as unknown as Watched).movedControls]);
+    const result = await page.evaluate(() => {
+      const current = window as unknown as Watched;
+      // Do not leave a frame examining the old document during the next navigation.
+      cancelAnimationFrame(current.frame);
+      return { count: current.seenControls, moves: [...current.movedControls] };
+    });
+    most = Math.max(most, result.count);
+    return result.moves;
   };
   const all: Moved[] = [];
   const add = (late: string, found: [string, number][]) => all.push(...found.map(([what, by]) => ({ late, what, by })));
-  add("nothing", await load(undefined));
-  const kinds = typeof only === "function" ? [...seen].filter(only) : (only ?? [...seen]);
-  for (const kind of kinds) add(kind, await load(kind));
-  await page.unroute("**/*", answer);
-  return { found: all, seen: most };
+  try {
+    add("nothing", await load(undefined));
+    const kinds = typeof only === "function" ? [...seen].filter(only) : (only ?? [...seen]);
+    for (const kind of kinds) add(kind, await load(kind));
+    return { found: all, seen: most };
+  } finally {
+    for (const go of waiting) go();
+    page.off("request", start);
+    page.off("requestfinished", done);
+    page.off("requestfailed", done);
+    page.off("framenavigated", navigated);
+    await watcher.dispose();
+    await page.unroute("**/*", answer);
+  }
 }

@@ -42,11 +42,6 @@ export function RateField({ currency, amount, was, known, onUse, error, hint, ..
   // comes when somebody is already in the field, or just as they go into it.
   const control = useRef<HTMLInputElement>(null);
   const typed = useRef<string>(undefined);
-  const isNew = useRef(false); // somebody just came into the field
-  const selectKnown = () => {
-    const field = control.current;
-    if (field && field.value !== typed.current && field === document.activeElement) field.select();
-  };
   useLayoutEffect(() => {
     if (input.value === typed.current) return;
     typed.current = undefined;
@@ -62,16 +57,18 @@ export function RateField({ currency, amount, was, known, onUse, error, hint, ..
         {(props) => (
           <input
             type="text" inputMode="decimal" autoComplete="off" {...input} {...props} ref={control}
+            onMouseDown={(event) => {
+              input.onMouseDown?.(event);
+              const field = event.currentTarget;
+              if (event.button !== 0 || field === document.activeElement || !field.value || field.value === typed.current) return;
+              // Safari can place the cursor after the click, even after select(). Only the first press
+              // gives focus without placing the cursor. The next press or an arrow can edit the rate.
+              event.preventDefault();
+              field.focus();
+            }}
             onFocus={(event) => {
               input.onFocus?.(event);
-              isNew.current = true;
-              selectKnown();
-              requestAnimationFrame(selectKnown); // Safari puts the cursor somewhere after this
-            }}
-            onClick={(event) => {
-              input.onClick?.(event);
-              if (isNew.current) selectKnown(); // the press put the cursor somewhere; the next one may
-              isNew.current = false;
+              if (event.currentTarget.value !== typed.current) event.currentTarget.select();
             }}
             onInput={(event) => {
               typed.current = event.currentTarget.value; // not in onChange: a 4 typed over a 4 is no change
