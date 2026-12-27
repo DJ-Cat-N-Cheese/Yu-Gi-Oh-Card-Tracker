@@ -111,6 +111,31 @@ for (const hears of [true, false]) {
   });
 }
 
+test("a press queued behind a successful Undo never goes to a replacement collection", async ({ page }) => {
+  await silent(page);
+  const { file, copy } = await start(page, "Queued while renamed", 2);
+  await takeOne(page, file, copy, 1);
+  const [saved, release] = [waiting(), waiting()];
+  await page.route("**/api/v1/undo", async (route) => {
+    const answer = await route.fetch();
+    saved.resolve();
+    await release.promise;
+    await route.fulfill({ response: answer });
+  }, { times: 1 });
+  await plus(page, copy);
+  await saved.promise;
+  await plus(page, copy);
+  const kept = `${nameOf(file)} kept`;
+  await change(page, "POST", `${pathOf(file)}/rename`, { new_name: kept });
+  await change(page, "POST", "/collections", { name: nameOf(file) });
+  const reply = page.waitForResponse("**/batch?*");
+  release.resolve();
+  await reply;
+  expect(await state(page, file)).toEqual([]);
+  await expect(page.getByText(/^Not saved/).first()).toBeVisible();
+  expect(await state(page, `${kept}.json`)).toEqual([[2, 350]]);
+});
+
 for (const when of ["during the tap", "without news"] as const) {
   test(`another device adds one ${when}: both count`, async ({ page }) => {
     if (when === "without news") await silent(page);

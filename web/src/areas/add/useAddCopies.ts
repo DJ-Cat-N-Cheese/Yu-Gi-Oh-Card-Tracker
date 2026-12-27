@@ -35,7 +35,7 @@ export interface Step extends Coming {
   operation: Add | { op: "remove"; entry: Schemas["EntryRefModel"] } | { op: "undo"; stack: string; had: number; outs: readonly Out[]; add: Add; isTap?: boolean };
   /** The stack that a copy is taken from, as it was. */
   from?: readonly [key: string, was: Touched] | undefined;
-  /** Instead of an Undo that was refused: only into the collection that has this change, whatever it is called since then. */
+  /** In place of a refused Undo or waiting behind one: only into the collection that has this change, whatever its name. */
   instead?: { ofChange: string; nameNow: (file: string) => string };
 }
 
@@ -282,7 +282,9 @@ export function useAddCopies(file: string) {
         if (isRefused) forgetOuts(first.file, stack);
         else if (isBack) sayBack(first);
         const others = pressed.current.filter((one) => one !== first && !queue.current.includes(one));
-        queue.current = [...renamedSince([...rest, ...queue.current])]; // what was pressed meanwhile is for the same collection
+        // Also after a successful Undo, the old name may belong to another collection now.
+        const waiting = queue.current.map((one) => one.file === first.file && !one.instead ? { ...one, instead } : one);
+        queue.current = [...renamedSince([...rest, ...waiting])];
         put([...queue.current, ...others]);
         goOn();
         setTimeout(() => savingEnded(isRefused || isBack)); // after the next one has begun
