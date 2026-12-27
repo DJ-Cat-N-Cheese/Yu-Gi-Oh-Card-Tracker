@@ -43,7 +43,7 @@ test("an administrator makes an account, and its user sees only the own data", a
     const titles = user.locator(".settings nav a, .settings-folds summary h2");
     await expect(titles.first()).toBeVisible();
     const shown = (await titles.allTextContents()).map((one) => one.trim());
-    expect(shown.toSorted()).toEqual(["About", "Account", "Assistants and API", "Prices"]);
+    expect(shown.toSorted()).toEqual(["About", "Account", "Assistants and API"]);
     expect((await (await user.request.get("/api/v1/session")).json() as { username: string; role: string })).toMatchObject({ username, role: "user" });
     const own = await (await user.request.get("/api/v1/collections")).json() as { collections: string[] };
     expect(own.collections).not.toContain(`${collection}.json`);  // never the other account's collections
