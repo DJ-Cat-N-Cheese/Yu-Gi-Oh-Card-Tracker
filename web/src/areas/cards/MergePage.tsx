@@ -89,6 +89,9 @@ async function bringBack(client: QueryClient, id: string, names: string): Promis
     void refresh(client, AFTER);
   }
 }
+
+const changedWarning = (changed: string[]) => `${changed.map(collectionName).join(" and ")} changed since the merge. Look at it, then delete it from the menu of the collection.`;
+
 /** Earlier merges whose old collections are still there, so their copies count twice. */
 function Earlier() {
   const client = useQueryClient();
@@ -98,7 +101,16 @@ function Earlier() {
   const [rows, setRows] = useState<ReadonlyMap<string, Schemas["OpenMerge"]>>(new Map());
   if (!data || data.merges.length === 0) return null;
   const live = new Map(data.merges.map((merge) => [merge.merge_id, merge]));
-  if (data.merges.some((merge) => rows.get(merge.merge_id) !== merge)) setRows(new Map([...rows, ...live]));
+  // A deletion can briefly report a changed source before the merge disappears.
+  // Reserve the original Delete row in both states. A longer explanation goes
+  // after the list so it cannot move another Delete under a finger.
+  const changedRows = data.merges.filter(({ merge_id, changed, back }) => {
+    const before = rows.get(merge_id);
+    return changed.length && !back.length && before && !before.changed.length && !before.back.length;
+  });
+  const blocked = new Set(changedRows.map((merge) => merge.merge_id));
+  const updates = data.merges.filter((merge) => !blocked.has(merge.merge_id) && rows.get(merge.merge_id) !== merge);
+  if (updates.length) setRows(new Map([...rows, ...updates.map((merge) => [merge.merge_id, merge] as const)]));
   return (
     <section className="cards-merged">
       <h2>Merged, and the old ones still count</h2>
@@ -108,23 +120,24 @@ function Earlier() {
           const missing = back.map(collectionName).join(" and ");
           const there = `${names} ${left.length === 1 ? "is" : "are"} still there`;
           const what = left.length === 1 ? "Delete the old one" : "Delete the two old ones";
-          const gone = !live.has(id);
-          const detail = changed.length > 0 ? `${changed.map(collectionName).join(" and ")} changed since the merge. Look at it, then delete it from the menu of the collection.` : left.length === 0 ? `${missing} can be brought back` : missing ? `${there}, ${missing} is missing` : there;
+          const unavailable = !live.has(id) ? "No longer listed" : blocked.has(id) ? "Source changed" : undefined;
+          const detail = changed.length > 0 ? changedWarning(changed) : left.length === 0 ? `${missing} can be brought back` : missing ? `${there}, ${missing} is missing` : there;
           return (
             <Row
               key={id}
               title={collectionName(file)}
-              detail={gone ? <span className="cards-merge-gone"><span aria-hidden="true">{detail}</span><span>No longer listed</span></span> : detail}
+              detail={unavailable ? <span className="cards-merge-gone"><span aria-hidden="true">{detail}</span><span>{unavailable}</span></span> : detail}
               actions={
                 <>
-                  {missing && <Button small disabled={gone} aria-label={`Bring back the old collections: ${missing}`} onClick={() => void bringBack(client, id, missing)}>Bring back the old collections</Button>}
-                  {changed.length === 0 && left.length > 0 && <Button small disabled={gone} aria-label={`${what}: ${names}, merged into ${collectionName(file)}`} onClick={() => deleteOld(client, id, names)}>{what}</Button>}
+                  {missing && <Button small disabled={!!unavailable} aria-label={`Bring back the old collections: ${missing}`} onClick={() => void bringBack(client, id, missing)}>Bring back the old collections</Button>}
+                  {changed.length === 0 && left.length > 0 && <Button small disabled={!!unavailable} aria-label={`${what}: ${names}, merged into ${collectionName(file)}`} onClick={() => deleteOld(client, id, names)}>{what}</Button>}
                 </>
               }
             />
           );
         })}
       </List>
+      {changedRows.map(({ merge_id, file, changed }) => <Note key={merge_id} kind="warn"><b>{collectionName(file)}</b> · {changedWarning(changed)}</Note>)}
     </section>
   );
 }

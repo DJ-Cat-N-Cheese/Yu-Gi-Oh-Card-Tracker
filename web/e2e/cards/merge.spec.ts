@@ -235,3 +235,26 @@ test("a name that another device took meanwhile is said at the field, and nothin
   await expect(field(page)).toHaveValue(together);
   await expect(page.getByLabel("Second collection", { exact: true })).toHaveValue(second);
 });
+
+test("an earlier merge can report a changed source just before disappearing without moving the next Delete", async ({ page }) => {
+  const { first, second, together } = await start(page);
+  const old = { merge_id: "old", file: `${together}.json`, left: [first, `Large binder of trade cards ${second}`], back: [], changed: [] as string[] };
+  const next = { ...old, merge_id: "next", file: "Other result.json", left: ["Third.json", "Fourth.json"] };
+  let merges = [old, next];
+  await page.route("**/api/v1/collections/merges", (route) => route.fulfill({ json: { merges } }));
+  await page.reload();
+  const earlier = page.getByRole("button", { name: new RegExp(`merged into ${together}$`) });
+  const button = page.getByRole("button", { name: /merged into Other result$/ });
+  await earlier.scrollIntoViewIfNeeded();
+  await expect(button).toBeVisible();
+  const place = await button.boundingBox();
+  merges = [{ ...old, changed: [first] }, next];
+  await change(page, "POST", `/collections/${encodeURIComponent(first)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
+  await expect(page.getByText(`${nameOf(first)} changed since the merge`)).toBeVisible();
+  await expect(earlier).toHaveCount(0);
+  expect(await button.boundingBox()).toEqual(place);
+  merges = [next];
+  await change(page, "POST", `/collections/${encodeURIComponent(second)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
+  await expect(page.getByText("No longer listed")).toBeVisible();
+  expect(await button.boundingBox()).toEqual(place);
+});
