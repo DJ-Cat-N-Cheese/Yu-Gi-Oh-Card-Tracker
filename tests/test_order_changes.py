@@ -421,3 +421,60 @@ def test_cards_that_the_collection_has_under_another_id_are_found(two_ids, impor
     assert sorted(lines()) == sorted(known)  # no printing got a second line under the id of the purchase
     imports.operations.undo(done["operation_id"])
     assert stacks(imports) == before
+
+
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("back, shared, expected", [("2.10", "1.00", (665, 210)), ("3.35", None, (640, 335)),
+                                                    ("1.00", "8.75", (0, 100))])
+def test_postage_and_a_shared_refund_follow_the_copies_kept(imports, order, api, first, back, shared, expected):  # noqa: F811
+    steps = [{"do": "remove", "line": "Lonely Knight", "quantity": 2, "refund": back}]
+    if shared:
+        steps.append({"do": "refund", "amount": shared})
+    preview, done = change(api, *(steps if first else steps[::-1]))
+    book = imports.ledger.book()
+    assert tuple(lot.cost for lot in book.lots.values() if lot.transaction_id == order) == expected
+    assert book.movements[0].result == 0
+    assert book.balance()["difference"] == 0
+    assert preview["paid"] == f"{expected[0] / 100:.2f}"
+    imports.operations.undo(done["operation_id"])
+    assert [lot.cost for lot in imports.ledger.book().lots.values()] == [734, 241]
+
+
+def test_order_detail_and_profit_agree_after_a_shared_refund_and_partial_delivery(imports, order, api):  # noqa: F811
+    change(api, {"do": "refund", "amount": "1.00"})
+    change(api, {"do": "remove", "line": "Lonely Knight", "refund": "2.10"})
+    entry = detail(api, order)
+    dragon, knight = entry["line_list"]
+    assert entry["paid"] == "6.65"
+    assert (dragon["share_of_extras"], knight["share_of_extras"]) == ("1.25", "0.00")
+    assert [[one["amount"] for one in row["gone"]] for row in (dragon, knight)] == [["1.00"], ["2.10"]]
+
+
+def test_sold_cost_changes_only_on_commit_and_is_restored_by_undo(imports, order, api):  # noqa: F811
+    line = detail(api, order)["line_list"][0]
+    ok(api("POST", "/ledger/transactions", {"type": "sell", "date": DAY,
+                                             "lines": [{"item": line["item"], "quantity": 1, "amount": "4.00"}]}), 201)
+    body = {"order": {"number": "9200002"}, "changes": [
+        {"do": "refund", "date": DAY, "amount": "1.00"},
+        {"do": "remove", "date": DAY, "line": "Lonely Knight", "refund": "2.10"}]}
+    preview = ok(api("POST", "/money/orders/change", body))["preview"]
+    assert preview["paid"] == "6.65"
+    assert imports.ledger.book().movements[0].cost == 367
+    body["token"] = preview["token"]
+    first, again = [ok(api("POST", "/money/orders/change", body, key="cost-replay"))["result"] for _ in range(2)]
+    assert first["operation_id"] == again["operation_id"] and again["replayed"]
+    sold, lost = imports.ledger.book().movements
+    assert (sold.cost, sold.result, lost.result) == (333, 67, 0)
+    assert imports.ledger.book().balance()["in_stock"] == 332
+    imports.operations.undo(first["operation_id"])
+    assert imports.ledger.book().movements[0].cost == 367
+
+
+def test_named_credits_are_never_combined_into_a_shared_credit(imports, order, api):  # noqa: F811
+    change(api, {"do": "refund", "line": "Test Dragon", "amount": "0.75"},
+           {"do": "refund", "line": "Lonely Knight", "amount": "0.25"},
+           {"do": "remove", "line": "Lonely Knight", "refund": "2.10"})
+    book = imports.ledger.book()
+    assert [lot.cost for lot in book.lots.values()] == [690, 185]
+    assert book.movements[0].result == 25
+    assert book.balance()["difference"] == 0

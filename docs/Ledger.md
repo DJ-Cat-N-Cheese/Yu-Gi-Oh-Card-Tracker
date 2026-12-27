@@ -58,6 +58,14 @@ A seller writes: I do not have this one, that one is German, here is something e
 * **Added**: a new line. Without a price the total stays what was paid.
 * **Tip and other amounts** of the whole order are other costs with a day and a note, shared like postage. **A refund** is an adjustment `refund` on its own day, for one line or shared among all by what they cost.
 
+If some copies never came (`missing`, `not_sent` or `cancelled`), each missing copy keeps its original price. A refund for missing copies that exceeds their price pays back postage first, up to the postage still available. Spread the rest of the postage among the copies kept, including those already sold, opened or still on the way. Use their prices as weights, or equal shares if all are free. If nothing came, the order keeps any unrecovered postage as a loss.
+
+A credit for a named line reduces the costs of all its copies proportionally. An order-wide credit reduces the costs of the copies kept first, then the missing copies. No cost goes below zero. For example, with 6.40 of goods received, 2.10 missing, 1.25 postage, 2.10 returned for the missing goods and a separate 1.00 order credit, the received goods cost 6.65. The missing goods cost 2.10 and their refund covers that exactly.
+
+The book recalculates those costs from the journal, including earlier sale results and the costs of cards from opened products. Sales and openings take copies from the front of a line. Each report of missing copies takes them from the back in recording order. Conversion still rounds the transaction total once. Without an active non-delivery report the original line-first rounding applies.
+
+New refund lines record the purchase ID in `link.refund_order` and `line` or `order` in `link.refund_scope`. Earlier versions sometimes wrote identical entries for a shared refund and several item credits. If their scope is unclear, the entire order keeps its earlier allocation. Profit and loss and the order-change preview identify the order and explain why. Unknown prices and unconverted costs stay unknown.
+
 On Purchases and sales, the date filter counts money back on the day of the refund. An order still shows every refund in its details, including those outside the selected dates.
 
 The total before the first change stays readable (`original_total`). For the seller, copies that were not sent or were replaced count as not received. The order number stays, so the same document read again finds the order and brings nothing back.
