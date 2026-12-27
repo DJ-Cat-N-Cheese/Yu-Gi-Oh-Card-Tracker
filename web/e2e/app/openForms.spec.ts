@@ -23,21 +23,36 @@ async function changedElsewhere(page: Page, path: RegExp, seen: string, act: () 
   await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(() => requestAnimationFrame(() => setTimeout(done))))));
 }
 
+// A GET already on the way may carry a later change, even after a long quiet spell.
+const reading = new WeakMap<Page, Map<Request, ReturnType<typeof later>>>();
+test.beforeEach(({ page }) => {
+  const active = new Map<Request, ReturnType<typeof later>>();
+  reading.set(page, active);
+  page.on("request", (request) => {
+    if (request.method() === "GET") active.set(request, later());
+  });
+  const end = (request: Request) => {
+    active.get(request)?.resolve();
+    active.delete(request);
+  };
+  page.on("requestfinished", end);
+  page.on("requestfailed", end);
+});
+
 /** Another device changes something, and the page does not get to know it before `heard()`. */
 async function changedUnheard(page: Page, path: RegExp, act: () => Promise<void>): Promise<() => void> {
-  // What it asks for from here on waits: on the server that all tests share, somebody else always changes something.
+  const active = reading.get(page)!;
   const heard = later();
   await page.route((url) => path.test(decodeURIComponent(url.href)), async (route) => {
-    if (route.request().method() === "GET") await heard.promise;
+    const request = route.request();
+    if (request.method() === "GET") {
+      // A request caught while the route was being installed is safe to leave waiting too.
+      active.get(request)?.resolve();
+      await heard.promise;
+    }
     await route.continue();
   });
-  // What it has asked for already would bring the change along, so that has to end first. Only GET: whatever else it sends goes
-  // on with every change of somebody else.
-  let last = Date.now();
-  const ended = (request: Request) => { if (request.method() === "GET" && path.test(decodeURIComponent(request.url()))) last = Date.now(); };
-  for (const event of ["requestfinished", "requestfailed"] as const) page.on(event as "requestfinished", ended);
-  await expect.poll(() => Date.now() - last).toBeGreaterThan(500);
-  for (const event of ["requestfinished", "requestfailed"] as const) page.off(event as "requestfinished", ended);
+  await Promise.all([...active].filter(([request]) => path.test(decodeURIComponent(request.url()))).map(([, done]) => done.promise));
   await act();
   return heard.resolve;
 }
