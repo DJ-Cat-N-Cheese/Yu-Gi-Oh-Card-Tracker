@@ -87,7 +87,7 @@ class CollectionMerges:
         """``sources``: for each old file where its stacks are in ``filename``; ``storages``: those of it that have another
         name there. Call it under the locks of all of them."""
         revision = self.store.collection_revision
-        record = {"id": uuid.uuid4().hex, "at": audit.operation_time(), "file": filename, "revision": revision(filename),
+        record = {"id": uuid.uuid4().hex, "at": audit.after_last_entry().isoformat(), "file": filename, "revision": revision(filename),
                   "sources": [{"file": name, "was": name, "revision": revision(name), "moved": dict(moved), "storages": dict(storages.get(name, {})), "gone": None, "content": None}
                               for name, moved in sources.items()]}
         self._write(record)

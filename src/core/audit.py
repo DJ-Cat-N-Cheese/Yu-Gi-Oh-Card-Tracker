@@ -365,11 +365,19 @@ class AuditLog:
         self._last_moment = now
         return now
 
-    def operation_time(self, at: Optional[str] = None) -> str:
+    def after_last_entry(self) -> datetime:
+        """A point strictly between the last durable or pending entry and the next possible one.
+        Even after restart the next writer will see the former, without needing a separate reservation."""
+        with self._lock:
+            self._load_spool_locked()
+            last = self._pending[-1] if self._pending else next(self.iter_entries(), None)
+            return _moment(last["timestamp"]) + timedelta(microseconds=500) if last else _utc_now()
+
+    def operation_time(self, at: str) -> str:
         """Start a collection operation on the same timeline as its history entries."""
         with self._lock:
             self._load_spool_locked()
-            now = self._next_moment(_moment(at) if at else _utc_now())
+            now = self._next_moment(_moment(at))
             return now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
     def record(

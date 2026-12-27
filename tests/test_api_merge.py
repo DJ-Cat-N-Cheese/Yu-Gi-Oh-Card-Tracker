@@ -57,6 +57,8 @@ def test_a_merge_after_clock_rollback_still_follows_an_earlier_copy(api, monkeyp
     before = audit_module.audit.record("collection", "One.json", "update")["timestamp"]
     stamp -= timedelta(days=35)
     merge_id = api().json()["merge_id"]
+    audit_module.audit.set_directory(audit_module.audit.directory)  # restart before deleting the old files
+    audit_module.audit.recover()
     api.step(merge_id, "delete-sources")
     way = CollectionMerges(api.store).way("One.json", before)
     assert [leg.names.every() for leg in way] == [{"One.json"}, {"Both.json"}]
