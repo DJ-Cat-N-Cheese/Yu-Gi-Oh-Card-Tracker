@@ -58,7 +58,8 @@ def test_unknown_tokens_are_refused(store):
         assert store.verify(wrong) is None
 
 
-def test_a_session_ends_90_days_after_its_last_use(store, clock):
+def test_a_session_ends_365_days_after_its_last_use(store, clock):
+    assert LIFETIME == timedelta(days=365)
     token = store.create("Test")
     clock.now += LIFETIME - timedelta(minutes=1)
     assert store.verify(token)[1] is True  # used: extended
@@ -66,6 +67,31 @@ def test_a_session_ends_90_days_after_its_last_use(store, clock):
     assert store.verify(token) is not None
     clock.now += LIFETIME
     assert store.verify(token) is None and store.list() == []
+
+
+def test_only_a_live_legacy_session_moves_to_a_year_on_use(store, clock):
+    ended = store.create("Expired")
+    clock.now += timedelta(minutes=1)
+    used = store.create("In use")
+    idle = store.create("Idle")
+    old = json.loads(store.path.read_text())
+    for entry in old["sessions"]:
+        entry.pop("expires_at", None)  # as written before the longer lifetime
+    store.path.write_text(json.dumps(old))
+    clock.now += timedelta(days=90) - timedelta(minutes=1)
+
+    def restart():
+        return SessionStore(store.path, revision=lambda: "r1", now=clock)
+
+    reopened = restart()
+    assert reopened.verify(ended) is None
+    assert {s.device for s in reopened.list()} == {"In use", "Idle"}
+    assert reopened.verify(used)[1] is True
+    clock.now += timedelta(days=100)
+    assert restart().verify(idle) is None  # saving another session cannot extend this one
+    assert restart().verify(used)[1] is True
+    clock.now += timedelta(days=365)
+    assert restart().verify(used) is None
 
 
 def test_use_is_saved_at_most_once_an_hour(store, clock):
@@ -125,7 +151,7 @@ def test_sign_in_sets_a_strict_cookie_and_opens_the_api(server):
     assert set(response.json()["live"]) == {"server_id", "seq"}
     cookie = response.headers["set-cookie"]
     assert cookie.startswith(f"{COOKIE_NAME}=") and "HttpOnly" in cookie and "samesite=strict" in cookie.lower()
-    assert "Path=/" in cookie and f"Max-Age={90 * 24 * 3600}" in cookie
+    assert "Path=/" in cookie and f"Max-Age={365 * 24 * 3600}" in cookie
     assert "Secure" not in cookie  # plain http in the home network
     assert client.get(SESSION).json()["signed_in"] is True
     assert client.get(DATA).status_code == 200
@@ -268,6 +294,22 @@ def test_an_old_session_gets_a_fresh_cookie_when_used(server):
     signed_out = client.delete(SESSION, headers=WEB)  # signing out must not be undone by the extension
     assert signed_out.headers.get_list("set-cookie") == [signed_out.headers["set-cookie"]]
     assert "Max-Age=0" in signed_out.headers["set-cookie"]
+
+
+def test_the_live_channel_cannot_use_up_a_cookie_renewal(server, clock):
+    server.store._now = clock
+    client = server.browser()
+    before = server.store.list()[0]
+    clock.now += timedelta(hours=2)
+    with client.websocket_connect("/api/v1/live", headers={"origin": "http://testserver"}) as socket:
+        socket.send_json({"subscribe": ["changes"]})
+        assert socket.receive_json()["type"] == "ready"
+    assert server.store.list() == [before]
+    response = client.get(SESSION)
+    assert response.json()["signed_in"] is True
+    assert "Max-Age=31536000" in response.headers["set-cookie"]
+    assert server.store.list()[0].id == before.id
+    assert "set-cookie" not in client.get(SESSION).headers
 
 
 def test_an_expired_session_is_refused(server):

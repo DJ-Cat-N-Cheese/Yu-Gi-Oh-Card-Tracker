@@ -25,6 +25,8 @@ The pages of the web app contain no data and load without either. Card pictures 
 
 - The last two rows work only from a signed-in browser. No API key, not even `admin`, can end sessions or change the password.
 - With a cookie, every request other than `GET`/`HEAD` needs the header `X-OpenYuGi-Client: web` and, if the browser sends `Origin`, one that matches this server or `OPENYUGI_ALLOWED_ORIGINS`. Otherwise it is refused with `403`. API keys need neither.
+- A valid browser session renews on HTTP use, including `GET /api/v1/session`. Its cookie and server record have a rolling 365-day lifetime. The server normally writes at most once an hour. A WebSocket connection alone does not extend it.
+- Earlier sessions keep their 90-day limit until their next valid HTTP use. An expired or revoked session stays closed.
 - `data/sessions.json` holds the SHA-256 of each token, never the token. It is not part of backups.
 
 ### Creating keys

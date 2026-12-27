@@ -47,6 +47,14 @@ export function useSession() {
   return useQuery(sessionQuery);
 }
 
+/** Only the gate owns the timer. Query pauses it in hidden tabs. A live socket alone cannot renew the cookie. */
+export function useSessionGate() {
+  return useQuery({
+    ...sessionQuery,
+    refetchInterval: ({ state }) => (state.data?.signed_in ? 60 * 60 * 1000 : false),
+  });
+}
+
 const SHORTEST_PAUSE_MS = 1_000;
 const LONGEST_PAUSE_MS = 60_000;
 let checkedAt = -Infinity;

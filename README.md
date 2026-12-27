@@ -288,7 +288,7 @@ OpenYuGi uses a single local account and session-based authentication. The pages
 
 - Default credentials are `admin` / `admin` — **change them first thing.**
 - Passwords are stored as salted scrypt hashes in `config.json`, never as plaintext.
-- A session lasts 90 days from its last use. Changing the credentials signs out every other device.
+- A browser stays signed in for up to 365 days since its last use. A visible tab checks in hourly. Use **Log out** on shared devices. Changing the credentials signs out every other device.
 - API keys are stored only as salted hashes in `data/api_keys.json` and shown once at creation; repeated failed sign-ins or key attempts are rate-limited.
 - Sessions are random tokens in a cookie that scripts and other sites cannot use; `data/sessions.json` stores only their hashes and is readable only by its owner where the platform supports that.
 - OpenYuGi does not configure TLS. If you expose it beyond localhost, place it behind a correctly configured HTTPS reverse proxy and restrict network access.

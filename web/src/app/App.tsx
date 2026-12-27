@@ -2,7 +2,7 @@ import { useState } from "react";
 import { RouterProvider } from "react-router/dom";
 
 import { ConnectionError, messageOf } from "../api/errors";
-import { useSession } from "../data/session";
+import { useSessionGate } from "../data/session";
 import { Button } from "../ui/Button";
 import { Logo } from "../ui/Logo";
 import { Messages } from "../ui/Messages";
@@ -24,7 +24,7 @@ export function App() {
 
 /** No page of the app is even loaded before the server has confirmed the session. */
 function Gate() {
-  const session = useSession();
+  const session = useSessionGate();
   const { module: signIn, failed } = signInPage.useLater(session.data?.signed_in === false);
   const [open, setOpen] = useState(false);
   if (session.data) {
