@@ -29,7 +29,7 @@ from email.utils import parsedate_to_datetime
 from typing import IO, Any, Awaitable, Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 from urllib.parse import urlsplit
 
-from src.core.file_locks import lock_for
+from src.core.file_locks import lock_across_processes, lock_for  # noqa: F401  (lock_for: used by other modules and tests)
 from src.services.offload import io_bound
 
 logger = logging.getLogger(__name__)
@@ -366,7 +366,8 @@ class SourceStore:
 
     @contextmanager
     def edit_status(self, source: str) -> Iterator[Dict[str, Any]]:
-        with lock_for(self.status_path):
+        # Update jobs in a child process write it too (services/job_child.py).
+        with lock_across_processes(self.status_path):
             status = self.status()
             entry = status.setdefault(source, {})
             yield entry
