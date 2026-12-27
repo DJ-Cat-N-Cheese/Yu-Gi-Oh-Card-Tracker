@@ -30,17 +30,19 @@ import os
 import signal
 import sys
 import uuid
+from contextlib import suppress
 from dataclasses import replace
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from src.core import live
+from src.services.update_scheduler import STOP_WAIT
 
 logger = logging.getLogger(__name__)
 
 CHILD_ENV = "OPENYUGI_JOB_CHILD"
 IN_PROCESS_ENV = "OPENYUGI_JOBS_IN_PROCESS"
 CHILD_JOBS = ("prices_cardmarket", "prices_tcgplayer", "products_tcgplayer", "values", "thin_prices")
-STOP_GRACE = 25.0  # seconds a child gets after SIGTERM before it is killed
+STOP_GRACE = STOP_WAIT - 3.0  # leave time to reap the process and finish relaying its log
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -106,6 +108,28 @@ def _child_env() -> Dict[str, str]:
     return env
 
 
+async def _stop(proc: asyncio.subprocess.Process) -> None:
+    # Once the reader is cancelled, a final progress message can fill the pipe.
+    # Keep draining it while the child finishes its write and history entry.
+    async def drain() -> None:
+        while await proc.stdout.read(65536):
+            pass
+
+    reader = asyncio.create_task(drain())
+    try:
+        with suppress(ProcessLookupError):  # it may have exited between the check and the signal
+            proc.send_signal(signal.SIGTERM)
+        try:
+            await asyncio.wait_for(proc.wait(), STOP_GRACE)
+        except asyncio.TimeoutError:
+            with suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+    finally:
+        reader.cancel()
+        await asyncio.gather(reader, return_exceptions=True)
+
+
 def in_child(key: str, local_run: Callable[..., Awaitable[Optional[Dict[str, Any]]]]) -> Callable[..., Awaitable[Any]]:
     """The job's ``run`` for the scheduler: the same work, in a child process (unless switched off)."""
 
@@ -145,24 +169,17 @@ def in_child(key: str, local_run: Callable[..., Awaitable[Optional[Dict[str, Any
                 else:
                     last = message
             await proc.wait()
-        except asyncio.CancelledError:  # the app stops: the child ends at its next safe point
-            if proc.returncode is None:
-                proc.send_signal(signal.SIGTERM)
-                try:
-                    await asyncio.wait_for(asyncio.shield(proc.wait()), STOP_GRACE)
-                except asyncio.TimeoutError:
-                    proc.kill()
-                    await proc.wait()
-            raise
         finally:
             if proc.returncode is None:
-                proc.kill()
-                await proc.wait()
-            await asyncio.wait([log_task], timeout=5)
+                await _stop(proc)
             # The server cannot hear the child's price audit entries. Even a failed
             # or cancelled job can have saved a day before stopping.
             if key in ("prices_cardmarket", "prices_tcgplayer", "thin_prices"):
                 live.publish("changes", "changed", {"areas": ["app"]})
+            _, pending = await asyncio.wait([log_task], timeout=1)
+            if pending:
+                log_task.cancel()
+            await asyncio.gather(log_task, return_exceptions=True)
         if "result" in last and proc.returncode == 0:
             return last["result"]
         if last.get("source"):

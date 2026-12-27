@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -27,12 +28,16 @@ def jobs_in_children(monkeypatch):
 def fake_child(monkeypatch, script):
     # Exercise the parent protocol independently of the platform selection.
     monkeypatch.setattr(job_child, "enabled", lambda: True)
-    real = REAL_EXEC
+    children = []
 
     async def spawn(*args, **kwargs):
-        return await real(sys.executable, "-c", script, env=kwargs["env"], stdout=kwargs["stdout"], stderr=kwargs["stderr"])
+        child = await REAL_EXEC(sys.executable, "-c", script, env=kwargs["env"],
+                                stdout=kwargs["stdout"], stderr=kwargs["stderr"])
+        children.append(child)
+        return child
 
     monkeypatch.setattr(job_child.asyncio, "create_subprocess_exec", spawn)
+    return children
 
 
 def run(job, progress=None):
@@ -46,8 +51,8 @@ def test_progress_and_result_come_back(monkeypatch):
 
 
 def test_a_sources_back_off_is_kept(monkeypatch):
-    fake_child(monkeypatch, "import json\nprint(json.dumps({'error': 'x', 'source': 'tcgcsv', 'message': 'busy (HTTP 503)',"
-                            " 'retry_at': '2026-12-24T10:00:00Z'}))")
+    fake_child(monkeypatch, "import json, sys\nprint(json.dumps({'error': 'x', 'source': 'tcgcsv', 'message': 'busy (HTTP 503)',"
+                            " 'retry_at': '2026-12-24T10:00:00Z'})); sys.exit(2)")
     with pytest.raises(SourceError) as caught:
         run(job_child.in_child("prices_tcgplayer", None))
     assert caught.value.source == "tcgcsv" and caught.value.retry_at == datetime(2026, 12, 24, 10, tzinfo=timezone.utc)
@@ -239,3 +244,36 @@ def test_the_source_status_and_the_totals_use_it(tmp_path, monkeypatch):
     book = SimpleNamespace(archive=SimpleNamespace(directory=str(tmp_path)))
     collection_values.CollectionTotals(book, lambda: None).rename("Binder", "Box")
     assert held == ["status.json", "collection_totals.json"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows jobs run locally, without SIGTERM")
+@pytest.mark.parametrize("cooperative", [True, False])
+def test_shutdown_drains_a_last_message_or_reaps_a_stuck_child(tmp_path, monkeypatch, cooperative):
+    from src.services.update_scheduler import STOP_WAIT
+
+    monkeypatch.chdir(tmp_path)
+    assert job_child.STOP_GRACE < STOP_WAIT
+    monkeypatch.setattr(job_child, "STOP_GRACE", 1)
+    children = fake_child(monkeypatch, """
+import json, signal, sys, time
+from pathlib import Path
+def stop(*args):
+    print("x" * 1024 * 1024, flush=True)
+    Path("finished").touch()
+    sys.exit(3)
+signal.signal(signal.SIGTERM, """ + ("stop" if cooperative else "signal.SIG_IGN") + """)
+print(json.dumps({"progress": "working"}), flush=True)
+time.sleep(60)
+""")
+
+    async def go():
+        working = asyncio.Event()
+        task = asyncio.create_task(job_child.in_child("values", None)(lambda _: working.set()))
+        await asyncio.wait_for(working.wait(), 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 4)
+        assert children[0].returncode == (3 if cooperative else -signal.SIGKILL)
+
+    asyncio.run(go())
+    assert (tmp_path / "finished").exists() is cooperative
