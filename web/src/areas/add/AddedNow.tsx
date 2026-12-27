@@ -11,7 +11,7 @@ import { MenuButton } from "../../ui/Menu";
 import { RightClick } from "../../ui/RightClick";
 import { type Added, forgetAdded, type Touched } from "./added";
 import { type Lines, takeFrom } from "./lines";
-import { GoneLine, StackLine } from "./StackLine";
+import { StackLine } from "./StackLine";
 import { signed } from "../../ui/Stepper";
 import { CardSummaries } from "../../ui/summary/CardSummaries";
 
@@ -84,9 +84,8 @@ function Part({ library, file, kind, lines, known, sum, putBack, stillOut, comin
         render={(index) => {
           const line = lines[index]!;
           const { key, stack, was } = line;
-          return stack === undefined
-            ? <GoneLine key={`${file} ${key}`} library={library} overview={overview} was={was} out={stillOut(was)} onBack={(out) => putBack(line, out)} />
-            : <StackLine key={`${file} ${key}`} library={library} overview={overview} file={file} stack={stack} line={key} lines={known} lifts={lifts} since={{ before: was.before, kind, coming: kind === "removed" ? comingBack(was) : 0 }} />;
+          const place = stack ?? { kind: was.kind, out: stillOut(was), onBack: (out: number) => putBack(line, out) };
+          return <StackLine key={`${file} ${key}`} library={library} overview={overview} file={file} stack={place} line={key} lines={known} lifts={lifts} since={{ before: was.before, kind, coming: kind === "removed" ? comingBack(was) : 0 }} />;
         }}
       />
       {!all && lines.length > AT_ONCE && <Button small look="quiet" onClick={() => setAll(true)}>Show all {lines.length}</Button>}
