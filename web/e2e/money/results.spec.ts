@@ -224,8 +224,12 @@ test("an opening amount for one collection is never shared over all of them when
 });
 
 test("the reply to a closed opening amount leaves the reopened form alone", async ({ page }) => {
-  const number = 120 + ["chromium-390", "chromium-820", "chromium-1440", "webkit-390", "webkit-1440"].indexOf(test.info().project.name);
-  const file = await makeCollection(page, "Opening again", [{ card_id: 1000 + number, set_code: `DS${10 + number % 16}-EN${number}`, variant_id: `v${number}-0`, rarity: "Rare" }]);
+  // The ledger is shared. Card 120 has a purchase in money.spec.ts. Reserve 121–125 for these openings.
+  const { config, project } = test.info();
+  const number = 121 + config.projects.findIndex((one) => one.name === project.name);
+  const rarity = ["Common", "Rare", "Super Rare", "Ultra Rare", "Secret Rare", "Starlight Rare"][number % 6]!;
+  const file = await makeCollection(page, "Opening again", [{ card_id: 1000 + number, set_code: `DS${10 + number % 16}-EN${number}`, variant_id: `v${number}-0`, rarity }]);
+  expect((await results(page, `group_by=total&held_only=true&collection=${encodeURIComponent(file)}`)).totals.unknown.copies_held).toBe(1);
   await openSignedIn(page, `/money?collection=${encodeURIComponent(file)}`);
   const window = page.getByRole("dialog", { name: "Opening amount", exact: true });
   const amount = window.getByLabel("Paid for all of them, about");
