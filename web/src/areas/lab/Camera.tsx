@@ -7,7 +7,7 @@ import { useSharing } from "../../data/useSharing";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Field";
 import { Note } from "../../ui/Note";
-import { type CameraStatus, cameraPossible, useCamera } from "../../ui/useCamera";
+import { type CameraStatus, useCamera } from "../../ui/useCamera";
 
 const PROBLEMS: Partial<Record<CameraStatus, string>> = {
   blocked: "The browser does not allow the camera. Allow it in the settings of this page.",
@@ -55,7 +55,6 @@ export function Camera({ canKeep, rotation, onPicture }: CameraProps) {
   };
 
   const trouble = problem ?? recorder.problem ?? sharing.problem;
-  if (!cameraPossible()) return <p className="small">The camera needs an address with https.</p>;
   return (
     <div className="lab-camera">
       <video ref={video} className={isOn ? undefined : "lab-camera-off"} aria-hidden={!isOn} muted playsInline aria-label="Camera" />

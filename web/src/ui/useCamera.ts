@@ -14,12 +14,16 @@ export interface Camera {
   device: string | undefined;
   /** Width, height and pictures a second, for the diagnostics. */
   details: MediaTrackSettings | undefined;
-  start: (device?: string) => Promise<void>;
+  start: (device?: string) => Promise<boolean>;
   stop: () => void;
 }
 
-/** Browsers give a page the camera only with https, or on the computer itself. */
-export const cameraPossible = (): boolean => typeof navigator.mediaDevices?.getUserMedia === "function";
+/** Request the camera only after a person presses Start. The browser decides whether it is allowed. */
+export async function openBrowserCamera(which: MediaTrackConstraints): Promise<MediaStream> {
+  const devices = navigator.mediaDevices;
+  if (typeof devices?.getUserMedia !== "function") throw new DOMException("The browser has no camera API for this address", "NotAllowedError");
+  return devices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, ...which } });
+}
 
 const canFollow = (kinds: string[] | undefined) => kinds?.includes("continuous");
 
@@ -72,29 +76,32 @@ export function useCamera(video: RefObject<HTMLVideoElement | null>): Camera {
     setState((old) => ({ ...old, status: "starting" }));
     if (wanted) localStorage.setItem(CHOSEN, wanted);
     const chosen = wanted ?? localStorage.getItem(CHOSEN);
-    const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
-    const open = (which: MediaTrackConstraints) => navigator.mediaDevices.getUserMedia({ video: { ...size, ...which } });
     try {
       const back = { facingMode: { ideal: "environment" } };
       // The camera chosen last may be unplugged: then any other.
-      const found = await (chosen ? open({ deviceId: { exact: chosen } }).catch((error: DOMException) => (error.name === "NotAllowedError" ? Promise.reject(error) : open(back))) : open(back));
-      if (mine !== turn.current || !video.current) return found.getTracks().forEach((track) => track.stop());
+      const found = await (chosen ? openBrowserCamera({ deviceId: { exact: chosen } }).catch((error: DOMException) => (error.name === "NotAllowedError" || error.name === "SecurityError" ? Promise.reject(error) : openBrowserCamera(back))) : openBrowserCamera(back));
+      if (mine !== turn.current || !video.current) {
+        found.getTracks().forEach((track) => track.stop());
+        return false;
+      }
       stream.current = found;
       video.current.srcObject = found;
       await video.current.play();
       const [track] = found.getVideoTracks();
       for (const over of ["ended", "mute"]) track!.addEventListener(over, () => stream.current === found && lost());
       const cameras = (await navigator.mediaDevices.enumerateDevices()).filter(({ kind }) => kind === "videoinput");
-      if (mine !== turn.current) return;
+      if (mine !== turn.current) return false;
       const details = track!.getSettings();
       setState({
         status: "on", device: details.deviceId, details,
         devices: cameras.map(({ deviceId, label }, index) => ({ id: deviceId, name: label || `Camera ${index + 1}` })),
       });
+      return true;
     } catch (error) {
-      if (mine !== turn.current) return;
+      if (mine !== turn.current) return false;
       release(); // the browser may have given the camera and refused to play its picture
       setState((old) => ({ ...old, status: PROBLEMS[(error as DOMException).name] ?? "gone", details: undefined }));
+      return false;
     }
   }, [lost, release, video]);
 

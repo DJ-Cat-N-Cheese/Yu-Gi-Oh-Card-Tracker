@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 
-import { aimCamera } from "./useCamera";
+import { aimCamera, openBrowserCamera } from "./useCamera";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -36,4 +36,23 @@ test("a browser that cannot, a camera that refuses and one that is off change no
   stream.applyConstraints.mockRejectedValueOnce(new Error("refused"));
   expect(await aimCamera(showing(stream), 0.5, 0.7)).toBe(false);
   expect(await aimCamera(showing(null), 0.5, 0.7)).toBe(false);
+});
+
+test("an HTTP address can request the live camera when the browser exposes it", async () => {
+  vi.stubGlobal("location", { protocol: "http:" });
+  const stream = {} as MediaStream;
+  const getUserMedia = vi.fn(() => Promise.resolve(stream));
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  expect(await openBrowserCamera({ facingMode: { ideal: "environment" } })).toBe(stream);
+  expect(getUserMedia).toHaveBeenCalledWith({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, facingMode: { ideal: "environment" } } });
+});
+
+test("a missing camera API and a browser permission rejection are reported after the attempt", async () => {
+  vi.stubGlobal("navigator", {});
+  await expect(openBrowserCamera({})).rejects.toMatchObject({ name: "NotAllowedError" });
+  const refused = new DOMException("Denied by browser", "NotAllowedError");
+  const getUserMedia = vi.fn(() => Promise.reject(refused));
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+  await expect(openBrowserCamera({})).rejects.toBe(refused);
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
 });

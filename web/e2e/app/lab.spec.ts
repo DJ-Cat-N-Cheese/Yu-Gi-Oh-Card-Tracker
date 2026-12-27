@@ -49,6 +49,15 @@ async function openLab(page: Page, state: object = {}): Promise<void> {
   await expect(page.locator("h1")).toHaveText("Scan lab");
 }
 
+test("the lab lets the browser decide when opening a camera", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: undefined }));
+  await openLab(page);
+  await page.getByRole("button", { name: "Open camera" }).click();
+  await expect(page.getByText("The browser does not allow the camera.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open camera" })).toBeEnabled();
+  await expect(page.getByLabel("Choose a picture")).toBeAttached();
+});
+
 test("a picture, what the scanner makes of it, and keeping it with the right answer", async ({ page }) => {
   await openLab(page, { benchmark: RESULT });
   const asked: string[] = [];
