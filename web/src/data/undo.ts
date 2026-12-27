@@ -3,8 +3,9 @@ import type { QueryClient } from "@tanstack/react-query";
 import { api, take } from "../api/client";
 import { ApiError, messageOf } from "../api/errors";
 import { counted } from "../ui/Figures";
-import { closeMessage, isOpen, say, sayInstead } from "../ui/say";
+import { closeMessage, isOpen, messageStore, say, sayInstead } from "../ui/say";
 import type { Once } from "./change";
+import { holdingNews } from "./collectionChange";
 import type { QueryArea } from "./keys";
 import { addUndo, forgetUndo } from "./lastUndo";
 import { collectionName, collectionsQuery, openNow } from "./openCollection";
@@ -215,10 +216,32 @@ function undoOnce(client: QueryClient, changes: readonly string[], text?: string
   return () => void run();
 }
 
-/** Takes back `changes` as a part of something else, so without a word unless it fails. True once the page shows it. `onStale`: this one had been taken back before, so nothing came of it now. `onRefused`: the server cannot undo it and nothing was changed; then nothing is said here. */
-export const takeBackNow = (client: QueryClient, changes: readonly string[], onStale?: (id: string) => void, onRefused?: () => void): Promise<boolean> => undoing(client, changes, undefined, undefined, true, onStale, onRefused)();
+/** Takes back `changes` as a part of something else, so without a word unless it fails. True once the page shows it. `onStale`: this one had been taken back before, so nothing came of it now. */
+export const takeBackNow = (client: QueryClient, changes: readonly string[], onStale?: (id: string) => void): Promise<boolean> => undoing(client, changes, undefined, undefined, true, onStale)();
 
-function undoing(client: QueryClient, changes: readonly string[], text?: string, onStart?: () => void, isPart = false, onStale?: (id: string) => void, onRefused?: () => void): () => Promise<boolean> {
+/** A tap puts a copy back. Later presses wait for the answer, even when it takes another try.
+ * Release the live news and the Undo queue between attempts. Dismissing the message releases the presses. */
+export async function putBackTap(client: QueryClient, id: string, refused: () => void): Promise<boolean> {
+  let decision: Promise<boolean> | undefined;
+  const ask = (text: string) => {
+    decision = new Promise((resolve) => {
+      const note = say(text, { bad: true, action: { label: "Try again", run: () => resolve(true) } });
+      const stop = messageStore.subscribe(() => {
+        if (isOpen(note)) return;
+        stop();
+        resolve(false);
+      });
+    });
+  };
+  const run = undoing(client, [id], undefined, undefined, true, refused, { refused, ask });
+  do {
+    decision = undefined;
+    if (await holdingNews(run())) return true;
+  } while (await decision);
+  return false;
+}
+
+function undoing(client: QueryClient, changes: readonly string[], text?: string, onStart?: () => void, isPart = false, onStale?: (id: string) => void, tap?: { refused: () => void; ask: (text: string) => void }): () => Promise<boolean> {
   const tries = new Tries<string>();
   const waiting = [...changes];
   let running = false;
@@ -260,11 +283,11 @@ function undoing(client: QueryClient, changes: readonly string[], text?: string,
       back = done.back;
     } catch (error) {
       const code = error instanceof ApiError ? error.code : undefined;
-      if (onRefused && !isLost && (code === "conflict" || code === "not_found")) {
-        onRefused();
+      if (tap && (!isLost || (error instanceof ApiError && error.answersKey)) && (code === "conflict" || code === "not_found")) {
+        tap.refused();
         return false;
       }
-      if (code === "conflict") {
+      if (!tap && code === "conflict") {
         // The number of a change stands behind "#"; anything else is more than cards, and the server says what is in the way.
         const why = id.includes("#") ? CHANGED_SINCE : (error as ApiError).message;
         const done = changes.length - waiting.length;
@@ -274,10 +297,12 @@ function undoing(client: QueryClient, changes: readonly string[], text?: string,
       if (code !== "already_done" && code !== "already_undone") {
         const problem = tries.failed(attempt, error);
         isLost = true;
-        say(problem.saved === "unknown" ? problem.text : problem.text.replace("Not saved", "Not undone"), { bad: true, ...(!problem.look && { action: { label: "Try again", run: undo } }) });
+        const reason = problem.saved === "unknown" ? problem.text : problem.text.replace("Not saved", "Not undone");
+        if (tap && !problem.look) tap.ask(reason);
+        else say(reason, { bad: true, ...(!problem.look && { action: { label: "Try again", run: undo } }) });
         return false;
       }
-      if (code === "already_undone") onStale?.(id);
+      if (code === "already_undone" && !(tap && isLost)) onStale?.(id);
     }
     waiting.pop();
     return true;

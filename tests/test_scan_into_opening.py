@@ -3,12 +3,14 @@
 import random
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from src.core import audit as history
 from src.core.actor_context import Actor, acting_as
 from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
-from src.services import scan_into_opening as module
+from src.services import operations, scan_into_opening as module
 from src.services.ledger.book import LedgerError
 from src.services.ledger.service import ConflictError, NotFoundError, TransactionInput
 from src.services.results_service import ResultsService
@@ -529,6 +531,40 @@ def test_a_scan_removed_by_hand_is_not_replaced_by_the_old_copy(world, scan, api
     _place(world, 3, lambda entries: entries.append(entries[0].model_copy(update={"storage_location": "Box A"})))
     world.scanner.take_out("a")
     assert owned(world) == {("TDE-EN003", "Binder"): 1, ("TDE-EN003", "Box A"): 1}
+
+
+@pytest.mark.parametrize("days", [1, 35])
+@pytest.mark.parametrize("action", ["take out", "correct", "follow a move"])
+def test_a_scan_never_takes_a_replacement_after_the_clock_goes_back(world, scan, monkeypatch, days, action):  # noqa: F811
+    _old_copy(world, 3)
+    world.running_box()
+    stamp = datetime(2030, 5, 15, tzinfo=timezone.utc)
+    monkeypatch.setattr(history, "_utc_now", lambda: stamp)
+    monkeypatch.setattr(operations, "_now", lambda: stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
+    scan(card(3), "a", storage="Box A")
+    stamp -= timedelta(days=days)
+    if action == "follow a move":
+        _place(world, 3, lambda entries: setattr(entries[-1], "storage_location", "Drawer"))
+    else:
+        _place(world, 3, lambda entries: entries.pop())
+    _place(world, 3, lambda entries: entries.append(entries[0].model_copy(update={"storage_location": "Box A"})))
+    result = world.scanner.correct("a", card(5))[0] if action == "correct" else world.scanner.take_out("a")[0]
+    assert owned(world) == {("TDE-EN003", "Binder"): 1, ("TDE-EN003", "Box A"): 1}
+    assert bool(result.get("warnings")) == (action != "follow a move")
+
+
+def test_a_scan_after_clock_rollback_ignores_the_previous_removal(world, scan, monkeypatch):  # noqa: F811
+    _old_copy(world, 3)
+    world.running_box()
+    stamp = datetime(2030, 5, 15, tzinfo=timezone.utc)
+    monkeypatch.setattr(history, "_utc_now", lambda: stamp)
+    monkeypatch.setattr(operations, "_now", lambda: stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
+    _place(world, 3, lambda entries: entries.append(entries[0].model_copy(update={"storage_location": "Box A"})))
+    _place(world, 3, lambda entries: entries.pop())
+    stamp -= timedelta(days=35)
+    scan(card(3), "a", storage="Box A")
+    assert "warnings" not in world.scanner.take_out("a")[0]
+    assert owned(world) == {("TDE-EN003", "Binder"): 1}
 
 
 def test_a_scan_is_followed_through_recorded_moves_only(world, scan):  # noqa: F811

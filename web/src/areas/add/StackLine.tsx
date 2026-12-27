@@ -21,7 +21,8 @@ interface StackLineProps {
   library: Library;
   overview: PictureOverview | undefined;
   file: string;
-  stack: number;
+  /** Keep the controls mounted even when the last copy goes while a key or button is down. */
+  stack: number | { kind: Touched["kind"]; out: number; onBack: (out: number) => void };
   /** The key of the stack. */
   line: string;
   /** Where the line says how one copy is taken out of it. */
@@ -41,26 +42,29 @@ interface Lift {
 /** Equal copies with their number, which can be changed at once. It needs a key that belongs to the stack. */
 export function StackLine({ library, overview, file, stack, line, lines, lifts = false, since }: StackLineProps) {
   const { stacks, printings, cards, rarities } = library;
-  const printing = stacks.printing[stack]!;
-  const card = printings.card[printing]!;
-  const traits = traitsOf(library, stack);
+  const gone = typeof stack !== "number";
+  const printing = gone ? printingOfKind(library, stack.kind) ?? -1 : stacks.printing[stack]!;
+  const card = gone ? cards.id.indexOf(stack.kind.card_id) : printings.card[printing]!;
+  const traits = gone ? traitsOfKind(library, stack.kind) : traitsOf(library, stack);
   const name = cards.name[card]!;
-  const code = stacks.code[stack]!;
-  const { quantity, set, undo, hold, locked: isLocked, refused, isOpen, change } = useQuantity(file, entryOf(library, stack), name, (step) => noteOut(file, line, step));
-  const locked = isLocked || (since?.coming ?? 0) !== 0;
+  const code = gone ? stack.kind.set_code : stacks.code[stack]!;
+  const rarity = gone ? rarities.find(({ label }) => label === stack.kind.rarity) ?? rarityNamed(stack.kind.rarity) : rarities[printings.rarity[printing]!]!;
+  const entry = gone ? { ...stack.kind, expected_quantity: 0 } : entryOf(library, stack);
+  const { quantity, set, undo, hold, locked: isLocked, refused, isOpen, change } = useQuantity(file, entry, name, (step) => noteOut(file, line, step));
+  const locked = isLocked || (!gone && (since?.coming ?? 0) !== 0);
   useStay(line, isOpen);
   const words = `${name}, ${code}, ${copyWords(traits)}`;
   const before = since?.before ?? 0;
   // A line stays in its part until it says 0.
-  const count = since?.kind === "removed" ? Math.min(0, quantity + since.coming - before) : Math.max(0, quantity - before);
+  const count = gone ? stack.out : since?.kind === "removed" ? Math.min(0, quantity + since.coming - before) : Math.max(0, quantity - before);
   const takeOne = useEffectEvent(() => {
-    if (quantity > (since?.kind === "added" ? before : 0) && !locked) set(quantity - 1);
+    if (!gone && quantity > (since?.kind === "added" ? before : 0) && !locked) set(quantity - 1);
   });
   useEffect(() => lines.add(line, () => takeOne()), [lines, line]);
 
   // The row is drawn by `Row`, so what lifts it is put onto its element.
   const mark = useRef<HTMLSpanElement>(null);
-  const { ref: lift, onMouseDown, "data-lift": lifted } = useDrag(lifts ? `line:${line}` : undefined) as Lift;
+  const { ref: lift, onMouseDown, "data-lift": lifted } = useDrag(lifts && !gone ? `line:${line}` : undefined) as Lift;
   const press = useEffectEvent((event: MouseEvent) => {
     if (!(event.target instanceof Element && event.target.closest(".add-line-end"))) onMouseDown?.({ nativeEvent: event });
   });
@@ -78,19 +82,20 @@ export function StackLine({ library, overview, file, stack, line, lines, lifts =
       row.removeEventListener("dragstart", still);
     };
   }, [lift]);
+  if (card < 0) return null;
   return (
     <>
       <Row
         title={name}
-        to={cardAddress(cards.id[card]!, printingName(library, printing))}
+        to={cardAddress(cards.id[card]!, printing < 0 ? undefined : printingName(library, printing))}
         tip={words}
-        before={<Thumb picture={rowPicture(library, overview, card, printing, [stack], { asCard: false, ownScans: false }).address} />}
-        detail={<span ref={mark} className="add-line" data-line={line} data-lift={lifted}><Facts code={code} rarity={rarities[printings.rarity[printing]!]!} traits={traits} /></span>}
+        before={<Thumb picture={rowPicture(library, overview, card, printing, gone ? [] : [stack], { asCard: printing < 0, ownScans: false }).address} />}
+        detail={<span ref={mark} className="add-line" data-line={gone ? undefined : line} data-lift={lifted}><Facts code={code} rarity={rarity} traits={traits} /></span>}
         actions={
           <span className="add-line-end">
-            <UndoPlace undo={undo} onHold={hold}>{null}</UndoPlace>
+            <UndoPlace undo={gone ? undefined : undo} onHold={hold}>{null}</UndoPlace>
             {since
-              ? <Stepper label={`${since.kind === "added" ? "Added" : "Removed"} of ${words}`} value={count} isChange {...(since.kind === "removed" && { min: -before, max: 0 })} disabled={locked} refused={refused} onChange={(next) => set(before + next)} />
+              ? <Stepper label={`${since.kind === "added" ? "Added" : "Removed"} of ${words}`} value={count} isChange {...(since.kind === "removed" && { min: gone ? stack.out : -before, max: 0 })} disabled={locked} refused={refused} onChange={gone ? stack.onBack : (next) => set(before + next)} />
               : <Stepper label={`Copies of ${words}`} value={count} disabled={locked} refused={refused} onChange={set} />}
           </span>
         }
@@ -104,24 +109,3 @@ export function StackLine({ library, overview, file, stack, line, lines, lifts =
 export const Facts = ({ code, rarity, traits }: { code: string; rarity: Rarity; traits: CopyTraits }) => (
   <><span>{code} <RarityStamp rarity={rarity} /></span><CopyMarks traits={traits} always />{traits.storage && <StoragePlace traits={traits} />}</>
 );
-
-/** The last copy was taken out. It can be put back. */
-export function GoneLine({ library, overview, was: { kind }, out, onBack }: { library: Library; overview: PictureOverview | undefined; was: Touched; out: number; onBack: (out: number) => void }) {
-  const card = library.cards.id.indexOf(kind.card_id);
-  if (card < 0) return <></>;
-  const name = library.cards.name[card]!;
-  const traits = traitsOfKind(library, kind);
-  const printing = printingOfKind(library, kind) ?? -1;
-  const { address } = rowPicture(library, overview, card, printing, [], { asCard: printing < 0, ownScans: false });
-  const words = `${name}, ${kind.set_code}, ${copyWords(traits)}`;
-  return (
-    <Row
-      title={name}
-      to={cardAddress(kind.card_id, printing < 0 ? undefined : printingName(library, printing))}
-      tip={words}
-      before={<Thumb picture={address} />}
-      detail={<span className="add-line"><Facts code={kind.set_code} rarity={library.rarities.find(({ label }) => label === kind.rarity) ?? rarityNamed(kind.rarity)} traits={traits} /></span>}
-      actions={<span className="add-line-end"><Stepper label={`Removed of ${words}`} value={out} min={out} max={0} isChange onChange={onBack} /></span>}
-    />
-  );
-}

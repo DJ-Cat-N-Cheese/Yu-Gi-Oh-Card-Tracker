@@ -38,7 +38,7 @@ import threading
 import uuid
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Set, Tuple, TypeVar
 
 from src.core import work_done
@@ -89,6 +89,11 @@ def _utc_now() -> datetime:
 
 
 _sequence = itertools.count()
+
+
+def _moment(stamp: str) -> datetime:
+    parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    return parsed.astimezone(timezone.utc) if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def _new_id(now: datetime) -> str:
@@ -249,6 +254,8 @@ class AuditLog:
         self._retry_thread: Optional[threading.Thread] = None
         self._retry_stop: Optional[threading.Event] = None
         self._spool_loaded_for: Optional[str] = None
+        self._last_moment: Optional[datetime] = None
+        self._tail: Optional[Tuple[str, int, int, int]] = None
         self._failures = 0
         self._last_error: Optional[str] = None
         self._last_failure_at: Optional[str] = None
@@ -266,6 +273,8 @@ class AuditLog:
             self._directory = directory
             self._pending = []
             self._spool_loaded_for = None
+            self._last_moment = None
+            self._tail = None
             self._failures = 0
             self._last_error = None
             self._last_failure_at = None
@@ -330,6 +339,47 @@ class AuditLog:
 
     # -- writing -------------------------------------------------------------
 
+    def _next_moment(self, now: datetime) -> datetime:
+        """Reserve a millisecond after the previous write or operation, even across a restart.
+        Called with the lock held. Read just the tail, including changes by another writer."""
+        latest = self._last_moment
+        try:
+            files = self._month_files()
+            if files:
+                stat = os.stat(files[0])
+                tail = (files[0], stat.st_ino, stat.st_size, stat.st_mtime_ns)
+                if self._tail != tail:
+                    last = next(self.iter_entries(), None)
+                    if last and last.get("timestamp"):
+                        at = _moment(last["timestamp"])
+                        latest = max(latest, at) if latest else at
+                    self._tail = tail
+            if self._pending:
+                at = _moment(self._pending[-1]["timestamp"])
+                latest = max(latest, at) if latest else at
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            logger.warning("Cannot read the last history timestamp: %s", exc)
+        now = now.replace(microsecond=now.microsecond // 1000 * 1000)
+        if latest and now <= latest:
+            now = latest + timedelta(milliseconds=1) if latest.year < 9999 else latest
+        self._last_moment = now
+        return now
+
+    def after_last_entry(self) -> datetime:
+        """A point strictly between the last durable or pending entry and the next possible one.
+        Even after restart the next writer will see the former, without needing a separate reservation."""
+        with self._lock:
+            self._load_spool_locked()
+            last = self._pending[-1] if self._pending else next(self.iter_entries(), None)
+            return _moment(last["timestamp"]) + timedelta(microseconds=500) if last else _utc_now()
+
+    def operation_time(self, at: str) -> str:
+        """Start a collection operation on the same timeline as its history entries."""
+        with self._lock:
+            self._load_spool_locked()
+            now = self._next_moment(_moment(at))
+            return now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
     def record(
         self,
         entity_type: str,
@@ -371,6 +421,9 @@ class AuditLog:
         with self._lock:
             self._load_spool_locked()
             written = self._drain_locked()
+            now = self._next_moment(_utc_now())
+            entry["id"] = _new_id(now)
+            entry["timestamp"] = now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
             if written:
                 try:
                     self._write_entry_locked(entry)
@@ -526,7 +579,6 @@ class AuditLog:
 
     def _build_entry(self, entity_type, entity_id, action, before, after, summary, reason,
                      correlation_id, source, metadata) -> Dict[str, Any]:
-        now = _utc_now()
         actor = get_current_actor()
         actor_name = _resolve_actor_name(actor)
         scope = _scope.get()
@@ -536,8 +588,6 @@ class AuditLog:
             resolved_source = "system"
         entry: Dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
-            "id": _new_id(now),
-            "timestamp": now.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             "actor": {"kind": actor.kind, "name": actor_name, "key_id": actor.key_id},
             "source": resolved_source,
             "via": channel,
@@ -657,6 +707,9 @@ class AuditLog:
                     written = os.write(fd, view)
                     view = view[written:]
                 _durable_sync(fd)
+                if self._last_moment and entries[-1].get("timestamp") == self._last_moment.isoformat(timespec="milliseconds").replace("+00:00", "Z"):
+                    stat = os.fstat(fd)
+                    self._tail = (path, stat.st_ino, stat.st_size, stat.st_mtime_ns)
         finally:
             os.close(fd)
         if created:
