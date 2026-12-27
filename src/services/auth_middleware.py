@@ -112,7 +112,8 @@ def key_principal(record: ApiKeyRecord) -> Principal:
 async def session_principal(connection: HTTPConnection) -> tuple[Principal | None, bool]:
     """The signed-in user of the request's cookie, and whether to send the cookie again."""
     token = session_token(connection)
-    verified = await asyncio.to_thread(sessions.session_store.verify, token) if token else None
+    # A WebSocket handshake cannot return a renewed cookie. Leave renewal for the next HTTP request.
+    verified = await asyncio.to_thread(sessions.session_store.verify, token, renew=connection.scope['type'] == 'http') if token else None
     if verified is None:
         return None, False
     session, renew = verified

@@ -176,3 +176,8 @@ export function later(): { promise: Promise<void>; resolve: () => void } {
   const promise = new Promise<void>((resolve) => (waiting.resolve = resolve));
   return { promise, resolve: () => waiting.resolve?.() };
 }
+
+/** Let any closing window finish before checking what stayed open. */
+export async function animationsDone(page: Page): Promise<void> {
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((one) => one.effect?.getComputedTiming().endTime !== Infinity).map((one) => one.finished.catch(() => undefined))));
+}

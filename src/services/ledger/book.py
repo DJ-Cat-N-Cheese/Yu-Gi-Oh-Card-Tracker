@@ -32,9 +32,10 @@ from dataclasses import dataclass, field, replace
 from typing import Callable, Container, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.services.ledger.model import (
-    ADJUST_IN, ADJUST_OUT, ADJUST_REASONS, ESTIMATE, NEVER_ARRIVED, Hold, ItemRef, OpenInfo, Pull, Transaction,
+    ADJUST_IN, ADJUST_OUT, ADJUST_REASONS, ESTIMATE, NEVER_ARRIVED, Hold, ItemRef, Line, OpenInfo, Pull, Transaction,
 )
 from src.services.ledger.money import BASE_CURRENCY, convert, portion, split
+from src.services.ledger.non_delivery import Copies, allocate
 
 
 class LedgerError(ValueError):
@@ -183,6 +184,23 @@ class Lot:
     announced: int = 0  # the same before missing, not sent and cancelled copies were taken off
     never_came: int = 0  # part of ``used``: missing, not sent, cancelled
     unknown_reason: Optional[str] = None
+    postage: int = 0  # reallocated shipping in base cents, only on partial orders
+    copies: List[Copies] = field(default_factory=list)  # only when some of this purchase never came
+
+    @property
+    def retained(self) -> int:
+        """End of the range for sales, openings and stock. Old orders keep their original sequence."""
+        return self.quantity - self.never_came if self.copies else self.quantity
+
+    def cost_of(self, start: int, stop: int) -> Optional[int]:
+        if not self.copies:
+            return None if self.cost is None else portion(self.cost, self.quantity, start, stop)
+        offset = total = 0
+        for row in self.copies:
+            end = offset + row.count
+            total += row.cost * max(0, min(stop, end) - max(start, offset))
+            offset = end
+        return total
 
     @property
     def remaining(self) -> int:
@@ -195,7 +213,7 @@ class Lot:
 
     @property
     def expected_cost(self) -> Optional[int]:
-        return None if self.cost is None else portion(self.cost, self.quantity, self.quantity - self.expected, self.quantity)
+        return self.cost_of(self.retained - self.expected, self.retained)
 
     @property
     def on_hand_cost(self) -> Optional[int]:
@@ -216,6 +234,7 @@ class Movement:
     cost: Optional[int] = None
     proceeds: Optional[int] = None  # base cents after the owner's fees; for losses: money refunded
     reason: Optional[str] = None
+    start: int = 0
     provisional: bool = False
 
     @property
@@ -254,6 +273,10 @@ class Book:
     # Shipping, fees and discounts that wait for a missing price: by order. None: no exchange rate either.
     not_spread: Dict[str, Optional[int]] = field(default_factory=dict)
     refunds: List[Tuple[str, str, str, int]] = field(default_factory=list)  # transaction, line, lot, base cents
+
+    # By adjustment and order, in the adjustment currency. Only for explicit order-wide credits.
+    shared_returns: Dict[Tuple[str, str], Dict[str, int]] = field(default_factory=dict)
+    unchanged: Dict[str, str] = field(default_factory=dict)  # why a partial order keeps its original allocation
 
     def balance(self) -> Dict[str, int]:
         """Where every known cent of cost went. ``difference`` is always 0."""
@@ -309,6 +332,63 @@ def _base_amounts(tx: Transaction) -> Tuple[List[Optional[int]], Optional[int]]:
     for index, value in zip(known, totals):
         amounts[index] = value
     return amounts, waiting
+
+
+def _partial_order(book: Book, tx: Transaction, missing: Dict[str, List[Tuple[int, Optional[int]]]],
+                   credits: List[Tuple[str, Line, str, int]], refunds: Dict[str, int]) -> None:
+    """Gather *all* credits before computing costs. Unmarked lines could be parts of a shared refund."""
+    lots = [book.lots[f"{tx.id}:{line.id}"] for line in tx.lines]
+    if any(lot.cost is None or any(amount is None for _, amount in missing.get(lot.id, ())) for lot in lots):
+        return
+    named = defaultdict(int)
+    shared = []
+    for entry, line, lot, amount in credits:
+        scope = line.link.get("refund_scope")
+        if line.link.get("refund_order") != tx.id or scope not in ("line", "order"):
+            book.unchanged[tx.id] = (f"Order {tx.reference or tx.id}: the scope of an earlier refund is unknown. "
+                                     "The original cost allocation is unchanged.")
+            return
+        if scope == "line":
+            named[lot] += amount
+        else:
+            shared.append((entry, line, amount))
+
+    # Convert at transaction level. Postage gets the difference, including any rounding cent.
+    prices, _ = _base_amounts(tx.model_copy(update={"extras": []}))
+    extras = [e for e in tx.extras if e.kind != "shipping" or e.amount < 0]
+    bases, _ = _base_amounts(tx.model_copy(update={"extras": extras}))
+    if any(basis < 0 for basis in bases):  # a discount also covered part of the postage
+        bases = [0] * len(lots)
+    postage = sum(lot.cost for lot in lots) - sum(bases)
+    lines = [(lot.id, lot.quantity, price, basis) for lot, price, basis in zip(lots, prices, bases)]
+    try:
+        copies, gross = allocate(lines, postage, missing, named, sum(amount for _, _, amount in shared))
+    except ValueError as exc:
+        raise LedgerError([f"Order {tx.reference or tx.id}: {exc}"]) from exc
+    for row in copies:
+        book.lots[row.lot].copies.append(row)
+    for lot, basis in zip(lots, bases):
+        lot.cost = gross[lot.id]
+        lot.postage = lot.cost - basis
+        refunds[lot.id] = lot.cost - sum(row.count * row.cost for row in lot.copies)
+
+    if shared:
+        # Keep each cash entry on its own date. Only its attribution to the order's lots changes.
+        credits[:] = [row for row in credits if row[1].link["refund_scope"] == "line"]
+        left = [refunds[lot.id] - named[lot.id] for lot in lots]
+        by_entry = defaultdict(list)
+        for entry, line, amount in shared:
+            by_entry[entry].append((line, amount))
+        for entry, rows in by_entry.items():
+            shares = split(sum(amount for _, amount in rows), left)
+            if not any(shares):  # less than half a base cent
+                continue
+            cash = split(sum(line.amount for line, _ in rows), shares)
+            book.shared_returns[entry, tx.id] = {lot.id: value for lot, value in zip(lots, cash) if value}
+            for i, part in enumerate(shares):
+                if part:
+                    credits.append((entry, rows[0][0], lots[i].id, part))
+                    left[i] -= part
 
 
 def _arrived_note(taken: int, lot: Lot) -> str:
@@ -518,14 +598,14 @@ def _settle(lot: Lot, refund: int = 0) -> None:
             raise LedgerError([f"{lot.item.label or lot.id}: refunds are higher than its cost"])
         lot.refunded, lot.cost = refund, lot.cost - refund
     if lot.cost is not None:
-        lot.remaining_cost = portion(lot.cost, lot.quantity, lot.used, lot.quantity)
+        lot.remaining_cost = lot.cost_of(lot.retained - lot.remaining, lot.retained)
 
 
 def _share_opening(book: Book, tx: Transaction, mine: List[Pull], held: Mapping[int, int], copy: int,
                    settle: Callable[[Lot], None]) -> None:
     """Pass the cost of one opened product on to what came out of it."""
     lot = book.lots[tx.lines[0].sources[0].lot]
-    cost = None if lot.cost is None else portion(lot.cost, lot.quantity, copy, copy + 1)
+    cost = lot.cost_of(copy, copy + 1)
     progress = opening_progress(tx.open, mine, held)
     cards = [p for p in mine if not p.whole_unit]
     packs = [p for p in mine if p.whole_unit]
@@ -636,6 +716,9 @@ def build_book(transactions: Mapping[str, Transaction], pulls: Mapping[str, Pull
     # Quantities first: they do not depend on any cost.
     starts: Dict[Tuple[str, str, int], int] = {}
     refunds: Dict[str, int] = defaultdict(int)
+    missing = defaultdict(list)
+    positions = {}
+    credits = defaultdict(list)
     for tx in txs:
         for order, line in enumerate(tx.lines):
             for index, source in enumerate(line.sources):
@@ -656,12 +739,20 @@ def build_book(transactions: Mapping[str, Transaction], pulls: Mapping[str, Pull
                     if amount is None:
                         problems.append(f"{label}: enter the exchange rate of the refund first")
                     refunds[lot.id] += amount or 0
-                    book.refunds.append((tx.id, line.id, lot.id, amount or 0))
+                    credits[lot.transaction_id].append((tx.id, line, lot.id, amount or 0))
                     continue
-                starts[(tx.id, line.id, index)] = lot.used
+                key = (tx.id, line.id, index)
+                starts[key] = lot.used
+                if lot.never_came:
+                    positions[key] = (lot.id, lot.used - lot.never_came)
                 lot.used += source.quantity
                 if line.reason in NEVER_ARRIVED:
                     lot.never_came += source.quantity
+                    positions[key] = (lot.id, lot.quantity - lot.never_came)
+                    offset = sum(s.quantity for s in line.sources[:index])
+                    amount = amounts[tx.id][order] if line.amount is not None else 0
+                    proceeds = None if amount is None else portion(amount, line.quantity, offset, offset + source.quantity)
+                    missing[lot.id].append((source.quantity, proceeds))
                 if lot.used > lot.quantity:
                     problems.append(f"{lot.item.label or lot.id}: {lot.used} copies used, but only {lot.quantity} "
                                     f"came from {lot.id}")
@@ -674,6 +765,16 @@ def build_book(transactions: Mapping[str, Transaction], pulls: Mapping[str, Pull
             problems.append(f"{lot.item.label or lot.id}: {_arrived_note(lot.used - lot.never_came, lot)}")
     if problems:
         raise LedgerError(problems)
+
+    # Missing copies consume a purchase from the back. Sales and openings still start at the front.
+    for tx in txs:
+        if tx.type == "buy" and any(f"{tx.id}:{line.id}" in missing for line in tx.lines):
+            _partial_order(book, tx, missing, credits[tx.id], refunds)
+    for key, (lot_id, position) in positions.items():
+        if book.lots[lot_id].copies:
+            starts[key] = position
+    for group in credits.values():
+        book.refunds.extend((entry, line.id, lot, amount) for entry, line, lot, amount in group)
 
     # Costs along the chain case -> box -> card.
     ready: set = set()
@@ -721,7 +822,7 @@ def build_book(transactions: Mapping[str, Transaction], pulls: Mapping[str, Pull
                     lot = book.lots[lot_id]
                     start = starts[(tx.id, line.id, index)]
                     move.provisional = lot.provisional
-                    if lot.cost is not None:
-                        move.cost = portion(lot.cost, lot.quantity, start, start + quantity)
+                    move.start = start
+                    move.cost = lot.cost_of(start, start + quantity)
                 book.movements.append(move)
     return book

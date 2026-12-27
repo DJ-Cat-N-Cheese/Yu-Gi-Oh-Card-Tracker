@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, later, openSignedIn } from "../app/helpers";
+import { animationsDone, change, expectAccessible, expectNoSidewaysScroll, later, openSignedIn } from "../app/helpers";
 import type { components } from "../../src/api/schema";
 import { line, message, record } from "../money/helpers";
 
@@ -259,4 +259,27 @@ test("says where the rates are from, and when none came", async ({ page }) => {
   await expect(page.getByText("3 purchases and sales without an exchange rate")).toBeVisible();
   await expect(page.getByText(/entered by hand cannot be read/)).toBeVisible();
   await expectNoSidewaysScroll(page);
+});
+
+test("the reply to a closed rate leaves the reopened form alone", async ({ page }) => {
+  const [currency, value] = own();
+  await openRates(page);
+  await enter(page, currency, "2024-06-05", value);
+  const [asked, release] = [later(), later()];
+  await page.route(`**/exchange-rates/${currency}/2024-06-05`, async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    asked.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  await save(page);
+  await asked.promise;
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await enter(page, currency, "2024-06-06", "18.25");
+  release.resolve();
+  await expect(page.locator(".toast", { hasText: `1 € = ${value} ${currency}` })).toBeVisible();
+  await animationsDone(page);
+  expect(await dialog(page).isVisible()).toBe(true);
+  await expect(dialog(page).getByLabel(`${currency} for 1 €`)).toHaveValue("18.25");
 });

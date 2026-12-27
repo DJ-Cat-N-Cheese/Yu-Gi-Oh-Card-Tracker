@@ -281,7 +281,7 @@ class MoneyEntries:
         for move in book.movements:
             if move.reason in NEVER_ARRIVED and move.lot:
                 lost[move.lot].append(move)
-        entries, seen, gone, back = [], set(), self._taken_out(orders), gone_of(orders.transactions.values())
+        entries, seen, gone, back = [], set(), self._taken_out(orders), gone_of(orders.transactions.values(), book)
         for order in orders.shown.values():
             record, tx = orders.parts(order.id)
             seen.add(tx.id if tx else None)
@@ -587,7 +587,11 @@ class MoneyEntries:
         net = None if amount is None else convert(
             parse_amount(amount, currency) - (parse_amount(costs, currency) if costs is not None else 0), currency, rate)
         back: Counter = Counter()
+        starts = {}
         if without:
+            for move in self.ledger.book().movements:
+                if move.transaction_id == without and move.lot:
+                    starts.setdefault(move.lot, move.start)
             for line in self.ledger.get(without).lines:
                 back.update({s.lot: s.quantity for s in line.sources})
         item = known_item(item, self.ledger, collection)
@@ -599,8 +603,8 @@ class MoneyEntries:
             free = lot.on_hand + back[lot.id]
             if free <= 0:
                 continue
-            start = lot.used - back[lot.id]
-            cost = None if lot.cost is None else portion(lot.cost, lot.quantity, start, start + min(quantity, free))
+            start = starts.get(lot.id, lot.retained - lot.remaining)
+            cost = lot.cost_of(start, start + min(quantity, free))
             tx = self.ledger.get(lot.transaction_id)
             found.append(SaleChoice(lot, tx.counterparty or tx.platform, free, cost, None if None in (cost, net) or free < quantity else net - cost))
         stacks = [entry for *_, entry in _stacks(collection, item)] if collection is not None and item.kind == "card" else []
@@ -707,12 +711,18 @@ def _imported(tx: Optional[Transaction], record: Optional[OrderRecord]) -> bool:
     return any("import" in line.link for line in tx.lines) if tx else bool(record and record.import_fingerprint)
 
 
-def gone_of(transactions: Iterable[Transaction]) -> Dict[str, List[Gone]]:
+def gone_of(transactions: Iterable[Transaction], book: Book) -> Dict[str, List[Gone]]:
     """What did not come and what was paid back, by lot, oldest first."""
     out: Dict[str, List[Gone]] = defaultdict(list)
+    shared = dict(book.shared_returns)
     for tx in sorted((tx for tx in transactions if tx.type == "adjust"), key=lambda tx: (tx.date, tx.seq)):
         for line in tx.lines:
             if line.reason not in NEVER_ARRIVED and line.reason != "refund":
+                continue
+            key = tx.id, line.link.get("refund_order")
+            if line.reason == "refund" and line.link.get("refund_scope") == "order" and key in book.shared_returns:
+                for lot, amount in shared.pop(key, {}).items():
+                    out[lot].append(Gone(tx.id, line.reason, tx.date, 0, amount, tx.currency, tx.note))
                 continue
             taken, place = sum(source.quantity for source in line.sources), 0
             for source in line.sources:
@@ -738,7 +748,7 @@ def _purchase(order: PurchaseOrder, record: Optional[OrderRecord], tx: Optional[
     entry = Entry(order.id, "buy", "counted", tx, order, record, tx.date, tx.currency, [_line(line) for line in tx.lines], moments=moments,
                   changes=changed or OrderChanges())
     _extras(entry, tx)
-    shares = extra_shares(tx) if tx.extras else {}
+    shares = extra_shares(tx, book) if tx.extras else {}
     links: Dict[str, PurchaseItem] = {}
     for line in tx.lines if record and record.entered else ():
         note = record.lines.get(line.id)

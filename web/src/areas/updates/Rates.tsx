@@ -22,7 +22,7 @@ import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useDay } from "../../ui/useReadField";
-import { useTellBusy } from "../../ui/useTellBusy";
+import { useCloseAfterSave, useTellBusy } from "../../ui/useTellBusy";
 import { rateRows, seemsWrong } from "./rateRows";
 
 type Place = { currency: string; day: string };
@@ -151,7 +151,8 @@ function RateForm({ id, start, known, onBusy, onDone }: { id: string; start: Par
   const [typed, setTyped] = useState<string>();
   const rate = useField("", () => checkRate(typed ?? found?.rate?.per_eur ?? ""));
   const value = typed ?? found?.rate?.per_eur ?? "";
-  const change = useSetRate(onDone);
+  const close = useCloseAfterSave(onDone);
+  const change = useSetRate(close);
   const { busy } = change;
   useTellBusy(busy, onBusy);
   const run = (next: string | null) => {

@@ -16,6 +16,7 @@ test("sign in, stay signed in, sign out", async ({ page, context }) => {
   await expect(page.getByRole("heading", { level: 1, name: "History", exact: true })).toBeFocused(); // the page that was asked for
   const cookie = (await context.cookies()).find((entry) => entry.name.startsWith("openyugi_session_"));
   expect(cookie).toMatchObject({ httpOnly: true, sameSite: "Strict" });
+  expect(cookie!.expires).toBeGreaterThan(Date.now() / 1000);
 
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "History", exact: true })).toBeVisible();
@@ -304,4 +305,54 @@ test("the last searches are gone when the session ended by itself", async ({ pag
   await page.reload();
   await expect(page.getByRole("heading", { name: "Sign in to your collection" })).toBeVisible();
   expect(await kept()).toBeNull();
+});
+
+test("an open page quietly renews its session and rechecks on return", async ({ page }) => {
+  await page.clock.install();
+  await openSignedIn(page, "/dev/components?part=fields");
+  const notes = page.getByLabel("Notes");
+  await notes.fill("Keep the draft");
+  const checks: string[] = [];
+  await page.route("**/api/v1/session", (route) => {
+    if (route.request().headers()["x-openyugi-client"] === "web") checks.push(route.request().method());
+    return route.continue();
+  });
+  const hour = 60 * 60 * 1000;
+  await page.clock.fastForward(hour + 100);
+  await expect.poll(() => checks).toEqual(["GET"]);
+  const visible = (shown: boolean) => page.evaluate((show) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: show ? "visible" : "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, shown);
+  await visible(false);
+  await page.clock.fastForward(hour + 100);
+  expect(checks).toEqual(["GET"]);
+  await visible(true);
+  await expect.poll(() => checks).toEqual(["GET", "GET"]);
+  await expect(notes).toHaveValue("Keep the draft");
+});
+
+test("resuming after sleep recovers from an unavailable server without signing in or submitting again", async ({ page }) => {
+  await page.clock.install();
+  await openSignedIn(page, "/dev/components?part=fields");
+  const notes = page.getByLabel("Notes");
+  await notes.fill("Unsaved work");
+  const checks: string[] = [];
+  let away = true;
+  await page.route("**/api/v1/session", (route) => {
+    if (route.request().headers()["x-openyugi-client"] === "web") checks.push(route.request().method());
+    return away ? route.fulfill({ status: 503, contentType: "text/html", body: "Unavailable" }) : route.continue();
+  });
+  await page.clock.fastForward(35_000);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expect.poll(() => checks).toEqual(["GET"]);
+  await expect(page.getByText("Connection lost, trying again")).toBeVisible();
+  await expect(notes).toHaveValue("Unsaved work");
+  await expect(page.getByRole("dialog", { name: "Sign in again" })).toHaveCount(0);
+  away = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.getByText("Connection lost, trying again")).toBeHidden();
+  await expect.poll(() => checks).toEqual(["GET", "GET"]);
+  await expect(notes).toHaveValue("Unsaved work");
+  await expect(page.getByRole("dialog", { name: "Sign in again" })).toHaveCount(0);
 });

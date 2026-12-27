@@ -15,6 +15,7 @@ import { fileNow } from "../../data/renames";
 import { codeForLanguage } from "../../data/setCodes";
 import { sayDone } from "../../data/undo";
 import { Button } from "../../ui/Button";
+import { useCloseAfterSave, useTellBusy } from "../../ui/useTellBusy";
 import { Dialog } from "../../ui/Dialog";
 import { CheckBox, Select } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
@@ -86,17 +87,17 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
   const collection = useQuery({ ...collectionQuery(into.value), enabled: !into.problem });
   const storages = collection.data?.storages ?? [];
   const { storage, gone } = useChosenStorage(into.value, collection.data?.storages, place || null);
+  const close = useCloseAfterSave(onDone);
   const add = useCollectionChange<Addition>({
     send: ({ file: filename, body }, once) =>
       takeChange(take(api.POST("/api/v1/collections/{filename}/cards", { params: { path: { filename }, query: { response: "summary" } }, body, headers: once }))),
     onSaved: (saved, { file: filename, body: { quantity: added, storage_location: stored } }) => {
-      onBusy(false);
       const where = [stored, filename !== file && collectionName(filename)].filter(Boolean).join(", ");
       sayDone(client, `${counted(added, "copy")} added${where ? ` to ${where}` : ""}`, saved, { kind: "added", count: added, all: (count) => `${counted(count, "copy")} added` });
-      onDone();
+      close();
     },
-    onNotSaved: () => onBusy(false),
   });
+  useTellBusy(add.busy, onBusy);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!fieldsReady(event.currentTarget, [into, chosen, ...byHand.fields]) || collection.isPending) return;
@@ -104,7 +105,6 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
     const listed = other ? undefined : printingWithId(library, card, chosen.value)!;
     const known = listed === undefined ? undefined : printingName(library, listed);
     const { code, rarity, image } = known ? { ...known, code: codeForLanguage(known.code, language, vocabulary.regions) } : { ...byHand.typed!, image: null };
-    onBusy(true);
     setFile(into.value);
     remember({ new_copies: { language, condition, storage } });
     add.run({

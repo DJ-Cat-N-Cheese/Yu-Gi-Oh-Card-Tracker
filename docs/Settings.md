@@ -9,6 +9,11 @@ OpenYuGi requires a login before any collection, API, image, debug, or settings 
 - **New password / confirmation**: Passwords must match and contain at least 4 characters. Leave both blank to keep the current password.
 - **Log out**: Ends the current authenticated session. Changing credentials also invalidates other existing sessions.
 
+OpenYuGi remembers this browser for up to 365 days since its last use. A visible tab checks in every hour,
+even while you are reading. You can close the page or restart OpenYuGi and return in the same browser
+profile at the same address and port. Clearing cookies, private browsing or a browser that limits cookie
+storage can require a new sign-in sooner. Log out on a shared device.
+
 Passwords are stored as salted scrypt hashes, never plaintext. The credential hash and the list of sessions are local files, so deployments should use HTTPS and restrict filesystem access to the OpenYuGi service account. Set `OPENYUGI_SECURE_COOKIES=true` when served over HTTPS.
 
 ## Assistants and API

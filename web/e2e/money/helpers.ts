@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import type { components } from "../../src/api/schema";
-import { signIn } from "../app/helpers";
+import { animationsDone, signIn } from "../app/helpers";
 
 declare const process: { pid: number }; // no Node types are installed
 
@@ -45,6 +45,6 @@ export const row = (page: Page, name: string | RegExp) => list(page).getByRole("
 /** The kind of an entry, with a forced click: that goes where the radio is at that moment, and in WebKit the window may
  *  still be opening, so the finite animations are waited for first (as in sealed.spec.ts). */
 export async function chooseKind(window: Locator, name: string): Promise<void> {
-  await window.page().evaluate(() => Promise.all(document.getAnimations().filter((one) => one.effect?.getComputedTiming().endTime !== Infinity).map((one) => one.finished.catch(() => undefined))));
+  await animationsDone(window.page());
   await window.getByRole("radio", { name, exact: true }).check({ force: true });
 }

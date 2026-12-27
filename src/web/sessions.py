@@ -29,7 +29,8 @@ logger = logging.getLogger(__name__)
 
 SESSIONS_PATH = Path("data/sessions.json")
 SCHEMA_VERSION = 1
-LIFETIME = timedelta(days=90)
+LEGACY_LIFETIME = timedelta(days=90)
+LIFETIME = timedelta(days=365)
 # Use extends a session. The file is written, and the cookie sent again, at most this often.
 RENEW_INTERVAL = timedelta(hours=1)
 MAX_SESSIONS = 100
@@ -51,9 +52,13 @@ class Session:
     device: str
     created_at: str
     last_used_at: str
+    expires_at: str = ""  # earlier versions used 90 days from last use
 
     def expired(self, now: datetime) -> bool:
-        return now - datetime.fromisoformat(self.last_used_at) >= LIFETIME
+        elapsed = now - datetime.fromisoformat(self.last_used_at)
+        if not self.expires_at:
+            return elapsed >= LEGACY_LIFETIME
+        return elapsed >= LIFETIME or now >= datetime.fromisoformat(self.expires_at)
 
 
 class SessionStore:
@@ -84,8 +89,10 @@ class SessionStore:
         if signature is not None:
             try:
                 for raw in json.loads(self.path.read_text(encoding="utf-8"))["sessions"]:
-                    session = Session(**{name: str(raw[name]) for name in Session.__dataclass_fields__})
-                    datetime.fromisoformat(session.last_used_at).astimezone(timezone.utc)
+                    session = Session(**{name: str(raw[name]) for name in Session.__dataclass_fields__ if name in raw})
+                    for stamp in (session.last_used_at, session.expires_at or session.last_used_at):
+                        if datetime.fromisoformat(stamp).tzinfo is None:
+                            raise ValueError("Missing time zone in session date")
                     sessions[session.token_hash] = session
             except (OSError, ValueError, TypeError, KeyError) as error:
                 # Nobody stays signed in; the next sign-in writes a new file.
@@ -119,18 +126,20 @@ class SessionStore:
         ``replacing`` is the token the browser held before; that session ends.
         """
         token = secrets.token_urlsafe(32)
-        now = self._now().isoformat(timespec="seconds")
+        now = self._now()
+        stamp = now.isoformat(timespec="seconds")
         with self._lock:
             self._reload_if_changed()
             if replacing:
                 self._sessions.pop(_hash_token(replacing), None)
             digest = _hash_token(token)
             self._sessions[digest] = Session(id=secrets.token_hex(8), token_hash=digest, revision=self._revision(),
-                                             device=device, created_at=now, last_used_at=now)
+                                             device=device, created_at=stamp, last_used_at=stamp,
+                                             expires_at=(now + LIFETIME).isoformat(timespec="seconds"))
             self._save()
         return token
 
-    def verify(self, token: str) -> tuple[Session, bool] | None:
+    def verify(self, token: str, *, renew: bool = True) -> tuple[Session, bool] | None:
         """The live session of ``token`` and whether its cookie should be sent again."""
         with self._lock:
             self._reload_if_changed()
@@ -138,9 +147,10 @@ class SessionStore:
             now = self._now()
             if session is None or session.revision != self._revision() or session.expired(now):
                 return None
-            if now - datetime.fromisoformat(session.last_used_at) < RENEW_INTERVAL:
+            if not renew or (session.expires_at and now - datetime.fromisoformat(session.last_used_at) < RENEW_INTERVAL):
                 return session, False
-            session = replace(session, last_used_at=now.isoformat(timespec="seconds"))
+            session = replace(session, last_used_at=now.isoformat(timespec="seconds"),
+                              expires_at=(now + LIFETIME).isoformat(timespec="seconds"))
             self._sessions[session.token_hash] = session
             try:
                 self._save()

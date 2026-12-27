@@ -1,13 +1,13 @@
-import { expect as plain, type Page } from "@playwright/test";
+import { expect as plain, type Locator, type Page } from "@playwright/test";
 
 import type { components } from "../../src/api/schema";
-import { expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
+import { animationsDone, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
 import { line, message, ownName, record, send } from "./helpers";
 
 type Schemas = components["schemas"];
 const expect = plain.configure({ timeout: 15_000 });
-const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" }).filter({ visible: true }).first();
+const button = (page: Page | Locator, name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" }).filter({ visible: true }).first();
 const results = (page: Page, query: string) => send<Schemas["ResultsOut"]>(page, "GET", `/ledger/results?${query}`);
 
 /** The figures of the approved design, with a name and an amount that are as long as they get. */
@@ -221,4 +221,37 @@ test("an opening amount for one collection is never shared over all of them when
   await window.getByRole("button", { name: "Save" }).click();
   await expect(window.getByLabel("Paid for all of them, about")).toHaveValue("10");
   expect(saved).toBe(0);
+});
+
+test("the reply to a closed opening amount leaves the reopened form alone", async ({ page }) => {
+  // The ledger is shared. Card 120 has a purchase in money.spec.ts. Reserve 121–125 for these openings.
+  const { config, project } = test.info();
+  const number = 121 + config.projects.findIndex((one) => one.name === project.name);
+  const rarity = ["Common", "Rare", "Super Rare", "Ultra Rare", "Secret Rare", "Starlight Rare"][number % 6]!;
+  const file = await makeCollection(page, "Opening again", [{ card_id: 1000 + number, set_code: `DS${10 + number % 16}-EN${number}`, variant_id: `v${number}-0`, rarity }]);
+  expect((await results(page, `group_by=total&held_only=true&collection=${encodeURIComponent(file)}`)).totals.unknown.copies_held).toBe(1);
+  await openSignedIn(page, `/money?collection=${encodeURIComponent(file)}`);
+  const window = page.getByRole("dialog", { name: "Opening amount", exact: true });
+  const amount = window.getByLabel("Paid for all of them, about");
+  await button(page, "Add opening amount").click();
+  await amount.fill("10");
+  await expect(window.getByText("What each copy gets (1)")).toBeVisible();
+  const [asked, release] = [later(), later()];
+  await page.route("**/ledger/opening-amount", async (route) => {
+    if (route.request().postDataJSON().preview) return route.continue();
+    asked.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  await button(window, "Save").click();
+  await asked.promise;
+  await button(window, "Leave unknown").click();
+  await expect(window).toHaveCount(0);
+  await button(page, "Add opening amount").click();
+  await amount.fill("25");
+  release.resolve();
+  await expect(page.locator(".toast", { hasText: "Opening amount shared" })).toBeVisible();
+  await animationsDone(page);
+  expect(await window.isVisible()).toBe(true);
+  await expect(amount).toHaveValue("25");
 });

@@ -1,10 +1,10 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent } from "react";
 
-import { onConnectionRestored } from "../api/connection";
+import { isConnectionLost, onConnectionRestored } from "../api/connection";
 import type { LiveChannel, LiveEvent } from "../api/live";
 import { refreshAll } from "./refresh";
-import { useSession } from "./session";
+import { sessionQuery, useSession } from "./session";
 
 type Listener = (event: LiveEvent) => void;
 const listeners = new Map<string, Set<Listener>>();
@@ -44,15 +44,25 @@ export function useLiveChannel(client: QueryClient): void {
       if (missing) void refreshAll(client); // without the file there is no news, so the page asks when it is looked at
       else channel?.wake();
     };
-    const awake = () => (document.visibilityState === "visible" ? wake() : channel?.hide());
+    const awake = () => {
+      if (document.visibilityState !== "visible") return channel?.hide();
+      // A sleeping device can wake without a visibility change. Share any check
+      // already in flight and let connection recovery handle an offline server.
+      if (!isConnectionLost()) void client.refetchQueries({ queryKey: sessionQuery.queryKey, stale: true }, { cancelRefetch: false });
+      wake();
+    };
     const restored = onConnectionRestored(wake);
     window.addEventListener("online", awake);
+    window.addEventListener("focus", awake);
+    window.addEventListener("pageshow", awake);
     document.addEventListener("visibilitychange", awake);
     return () => {
       ended = true;
       channel?.stop();
       restored();
       window.removeEventListener("online", awake);
+      window.removeEventListener("focus", awake);
+      window.removeEventListener("pageshow", awake);
       document.removeEventListener("visibilitychange", awake);
     };
   }, [client, signedIn]);

@@ -68,7 +68,7 @@ export interface OneQuestionProps {
 }
 
 /** One card, its own picture beside what it could be. One press answers it; what else is open is asked, never guessed. */
-export function OneQuestion({ details, members, isAnswered, edition, onDone, onNext, onDiscard, discarding, inWindow }: OneQuestionProps) {
+export function OneQuestion({ details: latest, members, isAnswered, edition, onDone, onNext, onDiscard, discarding, inWindow }: OneQuestionProps) {
   const { library: open } = useOpenLibrary();
   const library = inWindow ? inWindow.library : open;
   const { data: session } = useQuery(sessionQuery);
@@ -91,6 +91,11 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onN
   };
   const answer = useAnswer(onDone, startAnew, (error) => setFollow((now) => neededBy(error) ?? now), inWindow !== undefined);
   const oneMore = useOneMoreCopy(onDone, inWindow !== undefined);
+  // Live news can bring the next question before the reply to "one more copy".
+  // Keep the busy question in place until the first press on the new one can count.
+  const [previous, setPrevious] = useState(latest);
+  const details = oneMore.busy && previous.id === latest.id ? previous : latest;
+  if (previous !== details) setPrevious(details);
   const { suggested, pictured } = details;
   const every = useQuery({ ...printingsQuery(details.card_id ?? 0), enabled: details.card_id !== null });
   const more = (every.data ?? []).filter(({ id }) => !details.choices.some((one) => one.id === id));
@@ -153,9 +158,9 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onN
   const actions = !pictures ? words.map(({ run }) => run)
     : artworks.length > 0 ? artworks.map((image) => () => choose(chosen!.printing!, image))
       : shown.map((printing) => () => choose(printing));
-  useKeys({
+  useKeys(oneMore.busy ? {} : {
     Escape: inWindow ? undefined : back, // there it closes the window
-    Enter: inPlace || answer.busy || oneMore.busy ? undefined : accept,
+    Enter: inPlace || answer.busy ? undefined : accept,
     Delete: discarding ? undefined : () => onDiscard(members ?? [details]),
     ...Object.fromEntries(actions.slice(0, 9).map((run, index) => [`${index + 1}`, run])),
   }, inWindow !== undefined);
@@ -243,12 +248,12 @@ export function OneQuestion({ details, members, isAnswered, edition, onDone, onN
     <>
       {/* Always there, so that "Discard" does not move when another card comes. */}
       <Button disabled={!onNext} onClick={onNext}>Next card{!inWindow && <> <kbd>↓</kbd></>}</Button>
-      <Button look="danger" busy={discarding} onClick={() => onDiscard(members ?? [details])}>{members ? `Discard all ${members.length}` : "Discard"} <kbd>Del</kbd></Button>
+      <Button look="danger" busy={discarding || oneMore.busy} onClick={() => onDiscard(members ?? [details])}>{members ? `Discard all ${members.length}` : "Discard"} <kbd>Del</kbd></Button>
     </>
   );
   const others = (
     <>
-      {canRescan && <Button busy={discarding} onClick={() => onDiscard([details], true)}><Icon name="camera" />Scan it again</Button>}
+      {canRescan && <Button busy={discarding || oneMore.busy} onClick={() => onDiscard([details], true)}><Icon name="camera" />Scan it again</Button>}
       {asksArtwork && <MissingArtwork card={details.card_id!} printings={follow ? choices.filter(({ set_code: code, rarity }) => code === printing?.set_code && rarity === printing.rarity) : choices} busy={answer.busy} onAdded={(added) => choose(added)} />}
       {!follow && pictures && hidden > 0 && <Button look="quiet" onClick={() => setAll(true)}>All printings <small>{hidden + shown.length}</small></Button>}
       {!follow && !byHand && !inPlace && pictures && <Button look="quiet" onClick={() => setByHand(true)}>None of these</Button>}

@@ -93,7 +93,8 @@ class State:
         return held_in(self.book, self.chosen) if self.chosen else None
 
     def notes_about(self, mine: Callable[[Key], bool] = lambda key: True) -> List[str]:
-        return [*self.notes, *(self.held.notes(mine) if self.held else []), *self._other_artwork(mine)]
+        orders = {lot.transaction_id for lot in self.book.lots.values() if lot.transaction_id in self.book.unchanged and mine(identity(lot.item))}
+        return [*self.notes, *(self.book.unchanged[order] for order in sorted(orders)), *(self.held.notes(mine) if self.held else []), *self._other_artwork(mine)]
 
     def _other_artwork(self, mine: Callable[[Key], bool]) -> List[str]:
         """Copies held and copies bought that differ in the artwork alone: one of the two may be named wrongly, and then they
@@ -451,7 +452,7 @@ class ResultsService:
 
     @staticmethod
     def _extras_of_lot(state: State, lot: Lot) -> Optional[Extras]:
-        return extra_shares(state.transactions[lot.transaction_id])[lot.id.partition(":")[2]] if lot.origin == "buy" else None
+        return extra_shares(state.transactions[lot.transaction_id], state.book)[lot.id.partition(":")[2]] if lot.origin == "buy" else None
 
     @staticmethod
     def _extras(tx: Transaction, line_id: str, quantity: int, before: Dict[Any, int]) -> Extras:
