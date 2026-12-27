@@ -1,7 +1,7 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 
-/** blocked: not allowed. none: there is no camera. gone: it was unplugged or cannot be opened. */
-export type CameraStatus = "off" | "starting" | "on" | "blocked" | "none" | "gone";
+/** blocked: not allowed. unavailable: no browser camera API. none: there is no camera. gone: it was unplugged or cannot be opened. */
+export type CameraStatus = "off" | "starting" | "on" | "blocked" | "unavailable" | "none" | "gone";
 
 const CHOSEN = "openyugi.camera"; // of this device, so it is kept in this browser
 
@@ -21,7 +21,7 @@ export interface Camera {
 /** Request the camera only after a person presses Start. The browser decides whether it is allowed. */
 export async function openBrowserCamera(which: MediaTrackConstraints): Promise<MediaStream> {
   const devices = navigator.mediaDevices;
-  if (typeof devices?.getUserMedia !== "function") throw new DOMException("The browser has no camera API for this address", "NotAllowedError");
+  if (typeof devices?.getUserMedia !== "function") throw new DOMException("The browser has no camera API for this address", "NotSupportedError");
   return devices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, ...which } });
 }
 
@@ -44,7 +44,7 @@ export async function aimCamera(video: HTMLVideoElement, x: number, y: number): 
   return track.applyConstraints({ advanced: [wanted as MediaTrackConstraintSet] }).then(() => true, () => false);
 }
 
-const PROBLEMS: Record<string, CameraStatus> = { NotAllowedError: "blocked", SecurityError: "blocked", NotFoundError: "none", OverconstrainedError: "none" };
+const PROBLEMS: Record<string, CameraStatus> = { NotAllowedError: "blocked", SecurityError: "blocked", NotSupportedError: "unavailable", NotFoundError: "none", OverconstrainedError: "none" };
 
 export function useCamera(video: RefObject<HTMLVideoElement | null>): Camera {
   const [state, setState] = useState<Pick<Camera, "status" | "devices" | "device" | "details">>({ status: "off", devices: [], device: undefined, details: undefined });
@@ -79,7 +79,7 @@ export function useCamera(video: RefObject<HTMLVideoElement | null>): Camera {
     try {
       const back = { facingMode: { ideal: "environment" } };
       // The camera chosen last may be unplugged: then any other.
-      const found = await (chosen ? openBrowserCamera({ deviceId: { exact: chosen } }).catch((error: DOMException) => (error.name === "NotAllowedError" || error.name === "SecurityError" ? Promise.reject(error) : openBrowserCamera(back))) : openBrowserCamera(back));
+      const found = await (chosen ? openBrowserCamera({ deviceId: { exact: chosen } }).catch((error: DOMException) => (error.name === "NotAllowedError" || error.name === "SecurityError" || error.name === "NotSupportedError" ? Promise.reject(error) : openBrowserCamera(back))) : openBrowserCamera(back));
       if (mine !== turn.current || !video.current) {
         found.getTracks().forEach((track) => track.stop());
         return false;

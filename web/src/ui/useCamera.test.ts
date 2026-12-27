@@ -47,9 +47,11 @@ test("an HTTP address can request the live camera when the browser exposes it", 
   expect(getUserMedia).toHaveBeenCalledWith({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, facingMode: { ideal: "environment" } } });
 });
 
-test("a missing camera API and a browser permission rejection are reported after the attempt", async () => {
+test("a missing camera API is distinct from a browser permission rejection", async () => {
   vi.stubGlobal("navigator", {});
-  await expect(openBrowserCamera({})).rejects.toMatchObject({ name: "NotAllowedError" });
+  await expect(openBrowserCamera({})).rejects.toMatchObject({ name: "NotSupportedError" });
+  vi.stubGlobal("navigator", { mediaDevices: {} });
+  await expect(openBrowserCamera({})).rejects.toMatchObject({ name: "NotSupportedError" });
   const refused = new DOMException("Denied by browser", "NotAllowedError");
   const getUserMedia = vi.fn(() => Promise.reject(refused));
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });

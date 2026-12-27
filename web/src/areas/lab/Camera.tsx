@@ -11,6 +11,7 @@ import { type CameraStatus, useCamera } from "../../ui/useCamera";
 
 const PROBLEMS: Partial<Record<CameraStatus, string>> = {
   blocked: "The browser does not allow the camera. Allow it in the settings of this page.",
+  unavailable: "Live camera unavailable at this address. Try HTTPS or localhost if the app runs on this device.",
   none: "No camera found.",
   gone: "The camera is gone. Plug it in again, or close other programs that use it.",
 };

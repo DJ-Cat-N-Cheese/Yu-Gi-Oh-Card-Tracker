@@ -233,9 +233,13 @@ test("a blocked camera says how to allow it", async ({ page }) => {
   await emptySession(page, "Blocked");
   await fakeCamera(page, { refuse: "NotAllowedError" });
   await page.goto("/scan");
+  await expect(page.getByRole("button", { name: "Start scanning" })).toBeVisible();
+  expect(await page.evaluate(() => window.fakeCamera.asked)).toBe(0);
   await page.getByRole("button", { name: "Start scanning" }).click();
   await expect(line(page)).toHaveText("The browser blocks the camera");
   await expect(page.getByText("Allow the camera for this address")).toBeVisible();
+  await expect(page.getByText("Try HTTPS or localhost")).toHaveCount(0);
+  expect(await page.evaluate(() => window.fakeCamera.asked)).toBe(1);
   await expectNoSidewaysScroll(page);
 });
 
@@ -261,8 +265,11 @@ test("the scan button is available when the browser has no camera API, and a fai
   await page.goto("/scan");
   await expect(page.getByRole("button", { name: "Start scanning" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Scan from a picture" })).toBeVisible();
+  await expect(page.getByText("Try HTTPS or localhost")).toHaveCount(0);
   await page.getByRole("button", { name: "Start scanning" }).click();
-  await expect(line(page)).toHaveText("The browser blocks the camera");
+  await expect(line(page)).toHaveText("Live camera unavailable at this address");
+  await expect(page.getByText("Try HTTPS or localhost")).toBeVisible();
+  await expect(page.getByText("Allow the camera for this address")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Scan from a picture" })).toBeVisible();
   expect(attempts).toEqual([]);

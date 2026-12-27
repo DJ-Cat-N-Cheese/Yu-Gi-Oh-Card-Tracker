@@ -47,7 +47,7 @@ export function CameraView({ scanner, video, library, rotation, sound, onSound, 
               {line.action && <Button small onClick={() => scanner.act(line.action!.does)}>{line.action.label}</Button>}
             </div>
           </div>
-          {(camera.status === "blocked" || camera.status === "none" || camera.status === "gone") && <CameraHelp scanner={scanner} />}
+          {(camera.status === "blocked" || camera.status === "unavailable" || camera.status === "none" || camera.status === "gone") && <CameraHelp scanner={scanner} />}
           {latest && (
             <div className="scan-latest" key={latest.id}>
               <ItemThumb item={latest} />
@@ -103,6 +103,7 @@ function CameraHelp({ scanner }: { scanner: Scanner }) {
   return (
     <div className="scan-help">
       {scanner.camera.status === "blocked" && <p>Allow the camera for this address in the browser: the sign beside the address, then “Camera”. On a phone also in its settings, under the browser.</p>}
+      {scanner.camera.status === "unavailable" && <p>Try HTTPS or localhost if the app runs on this device, or scan from a picture.</p>}
       <PictureButton scanner={scanner} look="quiet" />
     </div>
   );
