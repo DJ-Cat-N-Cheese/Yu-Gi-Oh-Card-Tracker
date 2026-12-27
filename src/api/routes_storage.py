@@ -14,7 +14,7 @@ import os
 import re
 import time
 import uuid
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from fastapi import HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
@@ -369,9 +369,18 @@ async def upload_storage_image(filename: str, name: str, request: Request) -> An
     return common.saved_summary() or await _result(filename, name)
 
 
-@router.get("/collections/{filename}/storage/{name:path}/image", response_class=FileResponse)
-async def get_storage_image(filename: str, name: str) -> FileResponse:
-    storage = await _result(filename, name)
+@router.get("/collections/{filename}/storage/{name:path}/image", response_model=StorageWithCount,
+            responses={200: {"content": {"image/*": {"schema": {"type": "string", "format": "binary"}}}}})
+async def get_storage_image(filename: str, name: str) -> Union[FileResponse, StorageWithCount]:
+    """The picture wins if the storage exists. Otherwise an older name ending in /image returns the storage as JSON."""
+    collection = await common.load_collection(filename)
+    try:
+        storage = _find(collection, name)
+    except ops.OperationError as exc:
+        legacy = next((s for s in collection.storage_definitions if s.name == f"{name}/image"), None)
+        if legacy is None:
+            raise not_found(str(exc)) from exc
+        return _with_count(legacy, _counts(collection))
     if not storage.image_path or not _SAFE_IMAGE_NAME.match(storage.image_path) or ".." in storage.image_path:
         raise not_found("Storage has no image")
     path = os.path.join(storage_image_dir(), storage.image_path)

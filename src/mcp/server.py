@@ -306,7 +306,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
     @tool(needs=("POST", "/db/update/check", CATALOG))  # writes the cache and report, not the catalog
     async def catalog_update_check(refresh: bool = False, max_requests: Optional[int] = None,
                                    wait: bool = True) -> Dict[str, Any]:
-        """Card database update, step 1 (admin key; changes nothing): counts per category of what differs from Yugipedia and YGOPRODeck (cached; refresh downloads again)."""
+        """Step 1 (admin key, read only). Count differences from Yugipedia and YGOPRODeck by category. Uses cache unless refresh downloads
+        anew."""
         body: Dict[str, Any] = {"refresh": refresh, "wait": wait}
         if max_requests is not None:
             body["max_requests"] = max_requests
@@ -316,8 +317,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
     async def catalog_update_items(category: Optional[str] = None, language: Optional[LANGUAGE] = None,
                                    kind: Literal["items", "conflicts", "unreleased", "local"] = "items",
                                    limit: int = 50, offset: int = 0) -> Dict[str, Any]:
-        """What the last catalog_update_check found: changes with values and flags, conflicts, unreleased cards, or local edits
-        that differ from Yugipedia."""
+        """Last catalog_update_check results with values, flags, conflicts, unreleased cards and local edits differing from Yugipedia."""
         params: Dict[str, Any] = {"kind": kind, "limit": limit, "offset": offset}
         if category:
             params["category"] = category
@@ -329,9 +329,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
     async def catalog_update_apply(ids: Optional[List[str]] = None, categories: Optional[List[str]] = None,
                                    include_flagged: bool = False, dry_run: bool = True,
                                    safe_only: bool = False) -> Dict[str, Any]:
-        """DESTRUCTIVE (overwrites catalog fields) with dry_run=false: card database update, step 2 (admin key): apply items
-        by ids, by categories (new_card, new_printing, rename, text, field, field:def ...), or all preselected ones. Local
-        edits are never overwritten; flagged items only by id or with include_flagged. Ask the user first."""
+        """DESTRUCTIVE with dry_run=false (overwrites catalog fields, preserves local edits). Step 2 (admin key). Ask first. Apply by ids,
+        categories (new_card, new_printing, rename, text, field, field:def …) or all preselected. Flags require id or include_flagged."""
         body: Dict[str, Any] = {"include_flagged": include_flagged, "dry_run": dry_run}
         if safe_only:
             body["safe_only"] = True  # known rarity, Yugipedia-confirmed, released, sources agree
@@ -704,8 +703,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         collection: Annotated[Optional[str], Field(description="Also count owned and missing copies in this collection")] = None,
         pull_list: Annotated[bool, Field(description="Also from which storage to take each copy of a saved deck; needs collection")] = False,
     ) -> Dict[str, Any]:
-        """Check a deck, or cards that are not saved: sizes, parts, copies, ban list, opening hand, archetypes, and what is
-        missing. Names every card. Saves nothing; use before deck_suggest and deck_propose."""
+        """Check saved or unsaved decks before deck_suggest or deck_propose. Lists cards, sizes, parts, copies, ban list, opening hand,
+        archetypes and missing cards. Saves nothing."""
         cards = {"main": main, "extra": extra, "side": side}
         if (name is None) == (not any(cards.values())):
             raise ToolError("Give either name or cards")
@@ -845,8 +844,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         day: Annotated[Optional[str], Field(description="YYYY-MM-DD; default today")] = None,
         products: Annotated[bool, Field(description="Also the products behind it and the Cardmarket page")] = False,
     ) -> Dict[str, Any]:
-        """What one printing or sealed product is worth, in EUR, with range and certainty. amount null: unknown, not 0.
-        link_confirmed false: not proven which version it is; the amount is the cheapest one."""
+        """EUR value, range and certainty for a printing or sealed product. Null means unknown. If link_confirmed is false, this is the
+        cheapest version, exact match uncertain."""
         data = (await call("GET", "/prices/value", params={"item": item, "day": day})).data
         if products:
             await api.require("GET", "/prices/links", PRICES)
@@ -899,8 +898,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
             "storage}]. See info_describe_route('POST', '/ledger/transactions')"))],
         request_id: NEW_ID,
     ) -> Dict[str, Any]:
-        """Record a purchase, sale, expense or adjustment. Leave out an amount that is not known; never guess one.
-        A purchase does not add cards to the collection. Read the warnings to the user."""
+        """Record a purchase, sale, expense or adjustment. Omit unknown amounts, never guess. Purchases add no cards. Read warnings to the
+        user."""
         r = await call("POST", "/ledger/transactions", json=transaction, request_id=request_id)
         return changed(r, f"Recorded: {transaction.get('type')}", transaction=r.data["transaction"])
 
@@ -924,8 +923,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         restore_prices: Annotated[bool, Field(description="Also undo prices it gave to cards owned before")] = False,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE: remove a transaction. The collection stays as it is, unless with_cards. A sale with its cards: undo_apply.
-        Refused while sales or openings use its copies. Ask the user first."""
+        """DESTRUCTIVE. Ask first. Delete a transaction, keeping cards unless with_cards. Use undo_apply for sales with cards. Sales or
+        openings using copies block removal."""
         if with_cards or restore_prices:
             r = await call("DELETE", f"/purchases/{seg(transaction_id)}", params={"remove_cards": with_cards, "restore_prices": restore_prices}, request_id=request_id)
             removed = sum(r.data["cards_removed"].values())
@@ -942,8 +941,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         collection: Annotated[Optional[str], Field(description="File the cards go into; default: the one chosen when the order was imported")] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Confirm that ordered copies arrived. The cards of an imported order go into its collection in the same step, which can be undone;
-        `collection` in the answer says which; without it only the order changed."""
+        """Confirm arrival. Imported cards enter the returned `collection` in the same undoable step. If absent, only the order changed."""
         order = (await call("GET", f"/ledger/transactions/{seg(transaction_id)}")).data
         chosen = (line["link"].get("into") for line in order["lines"] if lines is None or lines.get(line["id"]))
         into = collection or next((name for name in chosen if name), None)
@@ -961,8 +959,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         collections: Annotated[Optional[List[str]], Field(description="Collection files to count; default: all")] = None,
         limit: Annotated[int, Field(ge=1, le=500)] = 50,
     ) -> Dict[str, Any]:
-        """Profit and loss: spent, earned, held and the result. Tell the user that values are estimates, the `notes`,
-        what is unknown, and `overlaps` (two files hold the same stacks: values may be doubled)."""
+        """Profit, spending, earnings and holdings. Explain estimates, `notes`, unknowns and `overlaps` (duplicate stacks can double values)."""
         return (await call("GET", "/ledger/results", params={"group_by": group_by, "from": since, "to": until, "q": query, "limit": limit,
                                                              "collection": collections})).data
 
@@ -1061,8 +1058,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         pack: Annotated[Optional[int], Field(ge=0, description="Pack number; 0: fixed contents. Default: the pack in progress")] = None,
         storage: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Record one card pulled from an opened product: into the collection and its pack at once. `saved: false` means that
-        nothing was saved; ask the user what `result` asks."""
+        """Record a pull in its pack and collection. If `saved` is false, nothing changed. Ask the user the question in `result`."""
         body = {"card": card, "source_ref": source_ref, "collection": collection, "opening_id": opening_id, "pack": pack, "storage": storage}
         r = await call("POST", "/openings/cards/scan", json={k: v for k, v in body.items() if v is not None})
         if not r.data["saved"]:
@@ -1075,8 +1071,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         changes: Annotated[Dict[str, Any], Field(description="card (the right printing), or value (EUR on opening day), or market_value: true")],
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Correct the printing or value of a recorded card. The copy the scan put into the collection follows.
-        In `card`, condition, language and first_edition left out stay as they are."""
+        """Correct a printing or value and its scanned copy. Omitted condition, language and first_edition in `card` stay unchanged."""
         r = await call("PATCH", f"/openings/cards/{seg(pull_id)}", json=changes, request_id=request_id)
         return changed(r, f"Corrected card {pull_id}")
 
@@ -1150,8 +1145,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         rotation: Literal[0, 90, 180, 270] = 0,
         max_candidates: Annotated[int, Field(ge=1, le=20)] = 5,
     ) -> Dict[str, Any]:
-        """Identify the card on a photo. Returns ranked candidates and a scan_id; adds nothing. If unsure,
-        ask the user for the printing, then call scan_commit."""
+        """Identify a photo without adding cards. Returns ranked candidates and scan_id. If unsure, ask for the printing before scan_commit."""
         try:
             base64.b64decode(image_base64, validate=True)
         except (binascii.Error, ValueError):
@@ -1180,8 +1174,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         limit: Annotated[int, Field(ge=1, le=500)] = 100,
         offset: Annotated[int, Field(ge=0)] = 0,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE except list: the app's scan list with state and open question. delete_all takes open
-        questions and waiting pictures too. Saved cards stay in the collection. Ask the user first."""
+        """DESTRUCTIVE except list. Ask first. Lists scans, states and open questions. delete_all also clears questions and waiting pictures.
+        Saved cards remain in the collection."""
         if action == "list":
             data = (await call("GET", "/scan/items", params={"filed": True, "limit": limit, "offset": offset})).data
             shown = ("id", "revision", "state", "question", "open", "name", "set_code", "rarity", "language", "first_edition", "condition", "storage", "quantity", "collection")
@@ -1231,8 +1225,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
             description="Network lookups for this run; the rest stay pending", ge=1)] = None,
         wait: Annotated[bool, Field(description="For the report (up to a minute)")] = True,
     ) -> Dict[str, Any]:
-        """Card images (admin key): report which are missing, ambiguous or local-only. With dry_run=false download the missing
-        ones (ask the user first); valid local files are never overwritten."""
+        """Report missing, ambiguous or local-only card images (admin key). Ask before dry_run=false downloads missing images. Valid files
+        stay."""
         body = {"dry_run": dry_run, "high_res": high_res, "max_downloads": max_downloads, "max_lookups": max_lookups,
                 "wait": wait}
         data = (await call("POST", "/images/sync", json=body)).data or {}
@@ -1282,8 +1276,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         filename: Annotated[Optional[str], Field(description="Default: the server's name for it")] = None,
         overwrite: Annotated[bool, Field(description="Replace a file of that name")] = False,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE with overwrite=true: save a backup of everything into the MCP output folder (OPENYUGI_MCP_OUTPUT_DIR; admin
-        key). Without that folder the answer says how to download it."""
+        """DESTRUCTIVE with overwrite=true. Export a full backup to OPENYUGI_MCP_OUTPUT_DIR (admin key). If unset, returns download
+        instructions."""
         params = {"images": str(images).lower()}
         url = f"{api.base_url}/api/v1/backup/export?images={params['images']}"
         if not output_dir:

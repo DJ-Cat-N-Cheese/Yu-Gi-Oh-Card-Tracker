@@ -71,7 +71,7 @@ logger = logging.getLogger(__name__)
 SCHEMA_VERSION = 1
 OVERLAY_FILENAME = "overlay.json"
 KEPT_DAMAGED = re.compile(r"overlay\.damaged-[0-9-]{22}\.json")
-FORMER_GOOD = re.compile(r"overlay\.last-good-[0-9-]{22}\.json")
+FORMER_GOOD = re.compile(r"overlay\.last-good-[0-9-]{22}(?:-external)?\.json")
 FORMER_KEPT = 5
 EARLIER_KEPT = 200
 
@@ -362,11 +362,18 @@ class OverlayStore:
                     return  # changed meanwhile; whoever did that has kept a copy
                 # Never an earlier copy: it can have what was taken back since.
                 good, info, digest = self._read_copy(self.last_good_path), self._read_info(), _digest(doc)
-                lost = set(_own(good)) - set(_own(doc))
+                old, new = _own(good), _own(doc)
+                lost = old.keys() - new.keys()
                 if good and lost and digest != info.get("wrote") and not (
                         _follows(written, digest, _digest(good)) or _is_recorded(digest, info.get("history")) or _is_told(lost, doc, good, info.get("history"))):
                     raise OverlayLost(len(lost), doc)
                 if good != doc:
+                    # Keep provenance with the validated copy, even if the app stops before writing the info file.
+                    stamp = written.get("sum") if isinstance(written, Mapping) else None
+                    if not lost and stamp != digest and digest != info.get("wrote"):
+                        changed = [key for key, value in new.items() if old.get(key) != value]
+                        if changed and (stamp or good and not _is_told(changed, doc, good, info.get("history"))):
+                            written = {"external": digest}
                     self._write_good({**doc, "written": written} if written else doc, good)
                     self._write_info({"history": _last_entry(), "wrote": digest})
                 elif "history" not in info or info.get("wrote") != digest:
@@ -378,12 +385,22 @@ class OverlayStore:
     def _write_good(self, doc: Dict[str, Any], good: Optional[Dict[str, Any]]) -> Optional[str]:
         """The former copy stays under a name of its own, which is returned, if it has something that ``doc`` has not."""
         old, new, former = _own(good), _own(doc), None
-        if any(new.get(key) != value for key, value in old.items()):
-            base, ext = os.path.splitext(self.last_good_path)
-            former = f"{base}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S-%f}{ext}"
+        previous, external, keep = None, False, False
+        if good:
             with open(self.last_good_path, "r", encoding="utf-8") as handle:
-                _atomic_write_json(former, json.load(handle))  # with what it says about itself
-            for path in self._former()[FORMER_KEPT:]:
+                previous = json.load(handle)
+            written = previous.get("written")
+            external = isinstance(written, Mapping) and written.get("external") == _digest(good)
+            keep = old != new if external else any(new.get(key) != value for key, value in old.items())
+            if external and not keep:
+                doc = {**doc, "written": written}  # a save of the same edits does not erase their origin
+        if keep:
+            base, ext = os.path.splitext(self.last_good_path)
+            suffix = "-external" if external else ""
+            former = f"{base}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S-%f}{suffix}{ext}"
+            _atomic_write_json(former, previous)
+            same = [path for path in self._former() if path.endswith("-external.json") == external]
+            for path in same[FORMER_KEPT:]:
                 os.remove(path)
         _atomic_write_json(self.last_good_path, doc)
         return former and os.path.basename(former)
@@ -505,7 +522,7 @@ class OverlayStore:
                 entry = record_overlay_change(good, doc, summary="File with fewer own card changes kept as it is", digest=digest)
             except Exception as exc:  # as in save
                 logger.error("Failed to audit the decision about the catalog overlay: %s", exc)
-            former = self._write_good(doc, good)
+            former = self._write_good({**doc, "written": {"external": digest}}, good)
             self._write_info({"history": entry["id"] if entry else _last_entry(), "wrote": digest})
             return {"kept": former, "used_at": doc["updated_at"] or ""}
 

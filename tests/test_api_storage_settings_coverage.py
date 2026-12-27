@@ -545,3 +545,21 @@ def test_all_new_routes_are_listed_in_the_scope_table():
 
     assert present - PRE_571_ROUTES - listed - set(CATALOG_SCOPE_TABLE) - set(LEDGER_SCOPE_TABLE) - set(MONEY_SCOPES) - set(RATE_SCOPES) - SCOPE_TABLE - LAB_ROUTES - IMPORT_ROUTES - SAMPLE_AND_SET_PICTURES == set()
     assert listed - present == set(), "ROUTES names a route that does not exist"
+
+
+def test_a_legacy_storage_ending_in_image_is_read_only_when_no_shorter_name_wins(client, env, images):
+    root = "/api/v1/collections/main.json/storage/"
+    one = root + "Old%2FBox%2Fimage"
+    env.pm.save_collection(Collection(name="Main", storage_definitions=[
+        StorageDefinition(name="Old/Box/image"), StorageDefinition(name="Case"), StorageDefinition(name="Case/image")]), "main.json")
+    assert client.get(root + "Gone/image").status_code == 404
+    assert client.get(one).json()["name"] == "Old/Box/image"
+    assert client.get(one).json()["card_count"] == 0
+    assert client.post(f"{one}/image", content=PNG, headers={"Content-Type": "image/png"}).status_code == 200
+    assert client.get(f"{one}/image").content == PNG
+    assert client.get(root + "Case%2Fimage").status_code == 404
+    assert client.post(root + "Case/image", content=PNG, headers={"Content-Type": "image/png"}).status_code == 200
+    assert client.get(root + "Case%2Fimage").content == PNG
+    assert client.patch(one, json={"name": "Legacy box"}).json()["name"] == "Legacy box"
+    assert client.delete(root + "Case%2Fimage").status_code == 200
+    assert client.get(root + "Case/image").content == PNG
