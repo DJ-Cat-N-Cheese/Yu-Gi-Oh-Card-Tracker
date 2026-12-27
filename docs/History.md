@@ -49,6 +49,10 @@ are hidden. Decks also have their own filter. **Full log** always has every entr
 | `correlation_id` | Shared by every entry of one operation or save |
 | `metadata` | Counts (`stats`), `quantity_delta`, truncation flags, ... |
 
+New entries and collection operations use the same clock. If the computer clock goes back or two changes
+fall in the same millisecond, the next change takes the following millisecond. This keeps moves and removals
+after the scan they belong to, even across a restart or a month boundary. Older entries keep their timestamps.
+
 Values under secret-looking keys (`password`, `*_hash`, `token`, `api_key`, `salt`,
 `secret`, ...) are written as `[redacted]`, and key-shaped text (`oyk_...`, `Bearer ...`) is
 redacted anywhere, including summaries, reasons and ids.

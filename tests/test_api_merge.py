@@ -1,8 +1,11 @@
 """``POST /collections/merge``: a new collection from two, which stay as they are."""
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from src.api import common
+from src.core import audit as audit_module
 from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
 from src.core.persistence import PersistenceManager
 from src.services.collection_merges import CollectionMerges
@@ -46,6 +49,17 @@ def api(server, tmp_path, monkeypatch):  # noqa: F811
 
 def _stacks(collection):
     return [(e.storage_location, e.quantity, e.purchase_price) for c in collection.cards for v in c.variants for e in v.entries]
+
+
+def test_a_merge_after_clock_rollback_still_follows_an_earlier_copy(api, monkeypatch):
+    stamp = datetime(2030, 5, 15, tzinfo=timezone.utc)
+    monkeypatch.setattr(audit_module, "_utc_now", lambda: stamp)
+    before = audit_module.audit.record("collection", "One.json", "update")["timestamp"]
+    stamp -= timedelta(days=35)
+    merge_id = api().json()["merge_id"]
+    api.step(merge_id, "delete-sources")
+    way = CollectionMerges(api.store).way("One.json", before)
+    assert [leg.names.every() for leg in way] == [{"One.json"}, {"Both.json"}]
 
 
 def test_a_storage_of_the_same_name_gets_a_new_one_and_both_collections_stay(api):

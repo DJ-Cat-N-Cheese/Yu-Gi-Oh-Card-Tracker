@@ -360,7 +360,7 @@ class Operations:
         if others and parts.ledger is None:
             raise ValueError("several collections can only be changed together with the ledger")
         record: Record = {
-            "id": f"co-{uuid.uuid4().hex[:12]}", "at": _now(), "name": name, "summary": parts.summary or name, "state": "done",
+            "id": f"co-{uuid.uuid4().hex[:12]}", "at": audit.operation_time(_now()), "name": name, "summary": parts.summary or name, "state": "done",
             "actor": get_current_actor().name, "sender": get_current_actor().sender, "request_id": request_id, "fingerprint": mark, "subject": subject,
             **(changed[filename] if filename else _difference(None, None, {})), "more": others, "ledger": parts.ledger is not None, "undoes": parts.undoes, "result": parts.result, "follow": parts.follow,
             "undo_follow": parts.undo_follow, "history": list(parts.history), "staged": None}

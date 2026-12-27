@@ -7,6 +7,7 @@ import inspect
 import json
 import os
 import threading
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List
 
 import pytest
@@ -415,6 +416,32 @@ def test_undo_in_collection_flow_leaves_original_save_and_compensating_entries(t
 
 
 # --------------------------------------------------------------------------- durability
+
+
+def test_clock_rollback_keeps_the_order_after_restart_and_spool_recovery(audit_dir, monkeypatch):
+    stamp = datetime(2030, 5, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(audit_module, "_utc_now", lambda: stamp)
+    first = audit.record("deck", "one", "create")
+    stamp = datetime(2030, 4, 1, tzinfo=timezone.utc)
+    fresh = AuditLog(str(audit_dir))
+    append = fresh._append_line
+
+    def pending(path, entry):
+        if not path.endswith("pending.jsonl"):
+            raise PermissionError("busy")
+        append(path, entry)
+
+    monkeypatch.setattr(fresh, "_append_line", pending)
+    second = fresh.record("deck", "two", "create")
+    third = fresh.record("deck", "three", "create")
+    assert second["pending"] and third["pending"]
+    fourth = AuditLog(str(audit_dir)).record("deck", "four", "create")
+    entries = _all_entries()
+    assert [entry["entity_id"] for entry in entries] == ["one", "two", "three", "four"]
+    assert entries[0] == first
+    assert [entry["id"] for entry in entries] == [first["id"], second["id"], third["id"], fourth["id"]]
+    assert first["timestamp"] < second["timestamp"] < third["timestamp"] < fourth["timestamp"]
+    assert all(audit_module._month_from_id(entry["id"]) == entry["timestamp"][:7] == "2030-05" for entry in entries)
 
 
 def test_each_entry_is_fsynced(audit_dir, monkeypatch):
