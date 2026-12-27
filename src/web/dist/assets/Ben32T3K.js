@@ -1,0 +1,1 @@
+import{Tt as e}from"./_a3pyx1f.js";function t(t){return e(19)?t:t?`true`:void 0}export{t};
