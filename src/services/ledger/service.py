@@ -731,6 +731,25 @@ class LedgerService:
             draft.warnings.append(f"The price of {missing} {'line is' if missing == 1 else 'lines are'} missing, so shipping, "
                                   "fees and discounts are not spread yet; they stay with the order.")
         self._allocate(draft, tx, data.lines, previous)
+        for line in tx.lines:
+            if line.reason != "refund" or len(line.sources) != 1:
+                continue
+            order = line.sources[0].lot.rpartition(":")[0]
+            before = previous.get(line.id)
+            if before and before.reason == "refund":
+                # A correction cannot establish the scope of an unmarked historical refund.
+                scope = before.link.get("refund_scope")
+                if not scope or not before.link.get("refund_order"):
+                    line.link.pop("refund_scope", None)
+                    line.link.pop("refund_order", None)
+                    continue
+                if scope == "order" and before.link["refund_order"] != order:
+                    raise ValueError("A shared refund cannot be moved to another order. Record a separate refund there.")
+            else:
+                scope = line.link.get("refund_scope", "line")
+                if scope not in ("line", "order") or line.link.get("refund_order", order) != order:
+                    raise ValueError("A refund must name its purchase and apply to the line or the order")
+            line.link.update(refund_order=order, refund_scope=scope)
         self._warn_about_dates(draft, tx)
         return tx
 

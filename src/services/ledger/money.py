@@ -91,11 +91,12 @@ def convert(minor: int, currency: str, rate: Optional[str]) -> Optional[int]:
     return int(base.quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
-def split(total: int, weights: Sequence[int]) -> List[int]:
+def split(total: int, weights: Sequence[int], *, counts: Optional[Sequence[int]] = None) -> List[int]:
     """Divide ``total`` in proportion to ``weights``; the parts add up to ``total`` exactly.
 
     All weights zero: equal parts. A negative total (a discount) is divided like its
-    absolute value.
+    absolute value. With counts, each weight stands for that many consecutive equal
+    parts. Return their sums without having to create one entry per copy.
     """
     if not weights:
         if total:
@@ -103,17 +104,26 @@ def split(total: int, weights: Sequence[int]) -> List[int]:
         return []
     if any(w < 0 for w in weights):
         raise MoneyError("weights must not be negative")
-    weight_sum = sum(weights)
+    if counts is None:
+        counts = [1] * len(weights)
+    elif len(counts) != len(weights) or any(n < 1 for n in counts):
+        raise MoneyError("each weight needs a positive count")
+    weight_sum = sum(w * n for w, n in zip(weights, counts))
     if weight_sum == 0:
-        weights, weight_sum = [1] * len(weights), len(weights)
+        weights, weight_sum = [1] * len(weights), sum(counts)
     sign, size = (-1, -total) if total < 0 else (1, total)
     parts, remainders = [], []
     for index, weight in enumerate(weights):
         quotient, remainder = divmod(size * weight, weight_sum)
-        parts.append(quotient)
+        parts.append(quotient * counts[index])
         remainders.append((-remainder, index))
-    for _, index in sorted(remainders)[: size - sum(parts)]:
-        parts[index] += 1
+    left = size - sum(parts)
+    for _, index in sorted(remainders):
+        if not left:
+            break
+        extra = min(left, counts[index])
+        parts[index] += extra
+        left -= extra
     return [sign * part for part in parts]
 
 

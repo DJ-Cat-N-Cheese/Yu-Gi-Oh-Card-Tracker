@@ -438,7 +438,9 @@ class _Work:
             self.draft.warnings.append(f"{said}. The rest then counts as postage or other costs")
         self._record(stated)
         self.draft.put(ORDER_CHANGES, self.entry.id, self.changes)
-        self.draft.book()  # raises if it does not add up
+        book = self.draft.book()  # raises if it does not add up
+        if tx.id in book.unchanged:
+            self.draft.warnings.append(book.unchanged[tx.id])
 
     def _record(self, stated: Optional[float]) -> None:
         """``order`` record: total, and per line the item with its place in the collection."""

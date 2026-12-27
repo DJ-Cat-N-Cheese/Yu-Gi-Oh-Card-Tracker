@@ -43,9 +43,11 @@ class OrderChanges(BaseModel):
         return sum(one.quantity for one in self.changes if one.kind == "replaced")
 
 
-def money_back(tx: Transaction, line: Line, amount: int) -> LineInput:
+def money_back(tx: Transaction, line: Line, amount: int, *, shared: bool = False) -> LineInput:
     """Money that came back for copies that were kept: they cost less."""
-    return LineInput(item=line.item, quantity=0, reason="refund", amount=format_amount(amount, tx.currency), sources=[Source(lot=f"{tx.id}:{line.id}", quantity=0)])
+    return LineInput(item=line.item, quantity=0, reason="refund", amount=format_amount(amount, tx.currency),
+                     link={"refund_order": tx.id, "refund_scope": "order" if shared else "line"},
+                     sources=[Source(lot=f"{tx.id}:{line.id}", quantity=0)])
 
 
 def money_back_for_all(draft: Draft, tx: Transaction, amount: int) -> List[LineInput]:
@@ -55,7 +57,7 @@ def money_back_for_all(draft: Draft, tx: Transaction, amount: int) -> List[LineI
     if not lines:
         raise ValueError("No price of this order is known, so nobody can say whose money came back. Enter the prices first")
     parts = split(amount, [lots[f"{tx.id}:{line.id}"].cost for line in lines])
-    return [money_back(tx, line, part) for line, part in zip(lines, parts) if part]
+    return [money_back(tx, line, part, shared=True) for line, part in zip(lines, parts) if part]
 
 
 def later_entry(ledger: LedgerService, tx: Transaction, day: str, note: str) -> Dict[str, Any]:

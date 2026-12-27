@@ -120,7 +120,7 @@ def order_extras(tx: Transaction) -> Extras:
     return Extras(*(convert(one, tx.currency, tx.fx_rate) if one else 0 for one in (fees, discounts)))
 
 
-def extra_shares(tx: Transaction) -> Dict[str, Extras]:
+def extra_shares(tx: Transaction, book: Optional[Book] = None) -> Dict[str, Extras]:
     """The same per line, spread like the book spreads them. While a price is missing nobody knows the shares."""
     whole = order_extras(tx)
     weights = [line.amount for line in tx.lines]
@@ -129,6 +129,11 @@ def extra_shares(tx: Transaction) -> Dict[str, Extras]:
     if not any(weights):
         weights = [line.quantity for line in tx.lines]
     fees, discounts = ([None] * len(weights) if one is None else split(one, weights) for one in whole)
+    if book and book.lots and tx.type == "buy" and whole.fees:
+        postage = [book.lots[f"{tx.id}:{line.id}"].postage for line in tx.lines]
+        if any(postage):
+            shipping = min(whole.fees, sum(postage))
+            fees = [a + b for a, b in zip(split(shipping, postage), split(whole.fees - shipping, weights))]
     return {line.id: Extras(*parts) for line, *parts in zip(tx.lines, fees, discounts)}
 
 
@@ -244,7 +249,7 @@ def collect(transactions: Mapping[str, Transaction], book: Book, *, quote: Calla
     """Every fact of the ledger. With ``holdings`` also the copies held that it does not know. With ``held`` only the
     cards in some of the collections count as held."""
     facts: List[Fact] = []
-    fees = {tx.id: extra_shares(tx) for tx in transactions.values() if tx.type in ("buy", "sell")}
+    fees = {tx.id: extra_shares(tx, book) for tx in transactions.values() if tx.type in ("buy", "sell")}
 
     def about(item: ItemRef, lot: Optional[Lot], date: Optional[str]) -> Fact:
         from_opening = lot is not None and lot.origin == "open" and lot.item.kind != "sealed"
@@ -356,7 +361,8 @@ def collect(transactions: Mapping[str, Transaction], book: Book, *, quote: Calla
                 fact = about(lot.item, lot, None)
                 fact.copies["copies_held"] = copies
                 fact.money, fact.unknown = _held_at(copies, None if cost is None else sum(
-                    portion(cost, lot.on_hand, start, stop) for start, stop in spans), quote(lot.item))
+                    lot.cost_of(lot.retained - lot.remaining + start, lot.retained - lot.remaining + stop)
+                    if lot.copies else portion(cost, lot.on_hand, start, stop) for start, stop in spans), quote(lot.item))
     if holdings is not None:
         owned: Dict[Key, int] = defaultdict(int)
         for item, quantity in holdings:
