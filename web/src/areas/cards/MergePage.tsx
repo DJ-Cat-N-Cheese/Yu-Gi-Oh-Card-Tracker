@@ -89,32 +89,37 @@ async function bringBack(client: QueryClient, id: string, names: string): Promis
     void refresh(client, AFTER);
   }
 }
+
+// Each combination of names and available actions gets its own place on this visit.
+// A source can change, disappear or come back while a finger is aimed at the next
+// Delete. The old row then keeps its exact space, with no action left in it.
+const placeOf = ({ merge_id, file, left, back, changed }: Schemas["OpenMerge"]) => JSON.stringify([merge_id, file, left, back, changed]);
+
 /** Earlier merges whose old collections are still there, so their copies count twice. */
 function Earlier() {
   const client = useQueryClient();
   const { data } = useQuery(mergesQuery);
-  // A new merge from another device must not put its Delete button where a finger is aimed.
-  // Keep the order first shown on this visit, but use the latest names and actions.
   const [rows, setRows] = useState<ReadonlyMap<string, Schemas["OpenMerge"]>>(new Map());
   if (!data || data.merges.length === 0) return null;
-  const live = new Map(data.merges.map((merge) => [merge.merge_id, merge]));
-  if (data.merges.some((merge) => rows.get(merge.merge_id) !== merge)) setRows(new Map([...rows, ...live]));
+  const live = new Map(data.merges.map((merge) => [placeOf(merge), merge]));
+  const listed = new Set(data.merges.map((merge) => merge.merge_id));
+  if ([...live.keys()].some((place) => !rows.has(place))) setRows(new Map([...rows, ...live]));
   return (
     <section className="cards-merged">
       <h2>Merged, and the old ones still count</h2>
       <List label="Earlier merges">
-        {[...rows.values()].map(({ merge_id: id, file, left, back, changed }) => {
+        {[...rows].map(([place, { merge_id: id, file, left, back, changed }]) => {
           const names = left.map(collectionName).join(" and ");
           const missing = back.map(collectionName).join(" and ");
           const there = `${names} ${left.length === 1 ? "is" : "are"} still there`;
           const what = left.length === 1 ? "Delete the old one" : "Delete the two old ones";
-          const gone = !live.has(id);
+          const gone = !live.has(place);
           const detail = changed.length > 0 ? `${changed.map(collectionName).join(" and ")} changed since the merge. Look at it, then delete it from the menu of the collection.` : left.length === 0 ? `${missing} can be brought back` : missing ? `${there}, ${missing} is missing` : there;
           return (
             <Row
-              key={id}
+              key={place}
               title={collectionName(file)}
-              detail={gone ? <span className="cards-merge-gone"><span aria-hidden="true">{detail}</span><span>No longer listed</span></span> : detail}
+              detail={gone ? <span className="cards-merge-gone"><span aria-hidden="true">{detail}</span><span>{listed.has(id) ? "Details changed" : "No longer listed"}</span></span> : detail}
               actions={
                 <>
                   {missing && <Button small disabled={gone} aria-label={`Bring back the old collections: ${missing}`} onClick={() => void bringBack(client, id, missing)}>Bring back the old collections</Button>}

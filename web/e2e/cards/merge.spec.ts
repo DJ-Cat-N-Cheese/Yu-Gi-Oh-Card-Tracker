@@ -235,3 +235,51 @@ test("a name that another device took meanwhile is said at the field, and nothin
   await expect(field(page)).toHaveValue(together);
   await expect(page.getByLabel("Second collection", { exact: true })).toHaveValue(second);
 });
+
+test("an earlier merge can report a changed source just before disappearing without moving the next Delete", async ({ page }) => {
+  const { first, second, together } = await start(page);
+  const old = { merge_id: "old", file: `${together}.json`, left: [first, `Large binder of trade cards ${second}`], back: [], changed: [] as string[] };
+  const next = { ...old, merge_id: "next", file: "Other result.json", left: ["Third.json", "Fourth.json"] };
+  let merges = [old, next];
+  await page.route("**/api/v1/collections/merges", (route) => route.fulfill({ json: { merges } }));
+  await page.reload();
+  const earlier = page.getByRole("button", { name: new RegExp(`merged into ${together}$`) });
+  const button = page.getByRole("button", { name: /merged into Other result$/ });
+  await earlier.scrollIntoViewIfNeeded();
+  await expect(button).toBeVisible();
+  const place = await button.boundingBox();
+  merges = [{ ...old, changed: [first] }, next];
+  await change(page, "POST", `/collections/${encodeURIComponent(first)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
+  await expect(page.getByText(`${nameOf(first)} changed since the merge`)).toBeVisible();
+  await expect(earlier).toHaveCount(0);
+  expect(await button.boundingBox()).toEqual(place);
+  merges = [next];
+  await change(page, "POST", `/collections/${encodeURIComponent(second)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
+  await expect(page.getByText("No longer listed")).toHaveCount(2);
+  expect(await button.boundingBox()).toEqual(place);
+});
+
+test("one long source disappearing cannot retarget a press on a different merge", async ({ page }) => {
+  const { first } = await start(page);
+  const rows = [3, 2, 1, 0].map((n) => ({
+    merge_id: String(n), file: `Together${n}.json`, back: [], changed: [],
+    left: [n === 3 ? `${"Wide ".repeat(21)}A.json` : `Upper ${n}.json`, `Second collection number ${n}.json`],
+  }));
+  await page.route("**/api/v1/collections/merges", (route) => route.fulfill({ json: { merges: rows } }));
+  await page.reload();
+  const button = page.getByRole("button", { name: /merged into Together1$/ });
+  await button.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().y - window.innerHeight * 0.75));
+  const box = (await button.boundingBox())!;
+  const sent: string[] = [];
+  await page.route("**/delete-sources", (route) => {
+    sent.push(route.request().url().split("/").at(-2)!);
+    return route.abort();
+  });
+  rows[0]!.left.shift();
+  await change(page, "POST", `/collections/${encodeURIComponent(first)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
+  await expect(page.getByRole("button", { name: /^Delete the old one: .*merged into Together3$/ })).toBeVisible();
+  const after = await button.boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(() => sent).toEqual(["1"]);
+  expect(after).toEqual(box);
+});
