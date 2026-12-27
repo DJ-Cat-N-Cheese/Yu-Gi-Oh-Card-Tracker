@@ -80,7 +80,7 @@ test("Undo takes back what was added; a refused addition says so and does not st
 
 for (const action of ["Try again", "Dismiss"]) {
   test(`a saved press leaves the earlier refusal for ${action}`, async ({ page }) => {
-    const file = await stored(page, `Refusal ${action}`, []);
+    const file = await stored(page, "Earlier refusal", []);
     await openSignedIn(page, "/add?q=azure%20wizard%2024");
     const refused = main(page).getByText("Not saved. This press was refused");
     await page.route("**/batch?*", (route) => route.fulfill({ status: 409, json: { detail: "This press was refused", code: "conflict" } }), { times: 1 });

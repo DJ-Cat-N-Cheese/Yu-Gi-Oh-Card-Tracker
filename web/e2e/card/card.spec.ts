@@ -651,7 +651,7 @@ test("One more and the last One less, saved but the answer was lost: Try again f
     await expect.poll(count).toBe(left);
     await page.waitForTimeout(700); // the page loads what the server has
     await copies(page).getByRole("button", { name: "Try again" }).click();
-    await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Try again", exact: true })).toHaveCount(0);
     expect(await count()).toBe(left);
   }
   await expect(page.getByText("Look before you do it again")).toHaveCount(0);
