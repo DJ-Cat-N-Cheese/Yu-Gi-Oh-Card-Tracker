@@ -21,6 +21,11 @@ hand**.
 | Ban lists: TCG, OCG, Goat, Genesys points | YGOPRODeck, three requests; Konami for the Genesys page and, only if the TCG list is new, for its date | Weekly | `data/banlists/` |
 | Values of cards and collections | nobody, works with the files above | After every change, at most once an hour, and once on a new day | `data/prices/`, see [Prices.md](Prices.md) |
 
+When running from source on macOS and Linux, collecting prices, reading TCGplayer products, calculating
+values and thinning price files each use a short-lived process. This releases the memory after each job.
+Windows and packaged builds keep these jobs in the server. Set `OPENYUGI_JOBS_IN_PROCESS=1` to do the same
+when running from source.
+
 After a start the app waits one to five minutes and then catches up on everything that is overdue. Prices are
 collected for **all** products, owned or not, so that a card bought later has its history. A Cardmarket day
 that was missed cannot be fetched again: the files only exist for one day.

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -24,10 +25,12 @@ def jobs_in_children(monkeypatch):
 
 
 def fake_child(monkeypatch, script):
+    # Exercise the parent protocol independently of the platform selection.
+    monkeypatch.setattr(job_child, "enabled", lambda: True)
     real = REAL_EXEC
 
     async def spawn(*args, **kwargs):
-        return await real(sys.executable, "-c", script, stdout=kwargs["stdout"], stderr=kwargs["stderr"])
+        return await real(sys.executable, "-c", script, env=kwargs["env"], stdout=kwargs["stdout"], stderr=kwargs["stderr"])
 
     monkeypatch.setattr(job_child.asyncio, "create_subprocess_exec", spawn)
 
@@ -59,7 +62,69 @@ def test_a_failure_becomes_the_jobs_failure(monkeypatch):
     with pytest.raises(RuntimeError, match="code 9"):
         run(job_child.in_child("values", None))
 
+    fake_child(monkeypatch, "import json, sys; print(json.dumps({'result': {}})); sys.exit(9)")
+    with pytest.raises(RuntimeError, match="code 9"):
+        run(job_child.in_child("values", None))
 
+
+@pytest.mark.parametrize("platform, frozen", [("darwin", True), ("win32", False), ("win32", True)])
+def test_unsupported_launchers_keep_jobs_and_cancellation_local(monkeypatch, platform, frozen):
+    from src.services import updates
+
+    monkeypatch.setattr(job_child, "sys", SimpleNamespace(platform=platform, frozen=frozen, executable=sys.executable))
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", lambda *a, **kw: pytest.fail("launched a child"))
+    monkeypatch.setattr(updates.price_thinning, "before", lambda: None)
+    assert run(updates.update_scheduler.jobs["thin_prices"].run) == {"removed": 0}
+    seen = []
+
+    async def local(progress):
+        try:
+            progress("working")
+            await asyncio.Event().wait()
+        finally:
+            progress("stopped")
+
+    async def stop():
+        task = asyncio.create_task(job_child.in_child("values", local)(seen.append))
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(stop())
+    assert seen == ["working", "stopped"]
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_a_child_price_write_reaches_open_pages_even_if_the_job_then_fails(tmp_path, monkeypatch, failure):
+    from src.services import updates
+    from src.services.price_collection import PriceArchive
+    from src.services.update_scheduler import UpdateScheduler
+    from src.web.live import Channel
+
+    monkeypatch.chdir(tmp_path)
+    fake_child(monkeypatch, """
+import json, sys
+from src.services.price_collection import PriceArchive
+PriceArchive().store({"source": "cardmarket", "date": "2026-12-01", "published_at": "2026-12-01T04:30:00Z",
+                      "currency": "EUR", "columns": {"product": [101], "trend": [2.50]}})
+print(json.dumps({"result": {"new": True}}))
+""" + ("sys.exit(9)" if failure else ""))
+    key = "prices_cardmarket"
+    scheduler = UpdateScheduler([updates.update_scheduler.jobs[key]], listener=updates._tell_jobs)
+    channel = Channel()
+    channel.start()
+    try:
+        answer = asyncio.run(scheduler.run_job(key))
+        events, _ = channel.read(0, ["changes"])
+    finally:
+        channel.stop()
+    assert PriceArchive().read("cardmarket", "2026-12-01")["columns"]["trend"] == [2.50]
+    assert bool(answer["last_error"]) is failure
+    assert {area for event in events for area in json.loads(event.text)["data"]["areas"]} >= {"app", "updates"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows jobs run locally, without SIGTERM")
 def test_stopping_the_app_stops_the_child_at_its_next_safe_point(monkeypatch):
     fake_child(monkeypatch, "import json, signal, sys, time\n"
                             "signal.signal(signal.SIGTERM, lambda *a: (print(json.dumps({'stopped': True}), flush=True), sys.exit(3)))\n"
@@ -107,6 +172,7 @@ def test_the_childs_log_reaches_the_servers_log(monkeypatch, caplog):
     assert "[update prices_tcgplayer] prices - INFO - Fetched 3 files" in caplog.text
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows jobs run locally")
 def test_a_real_child_runs_a_job_in_the_servers_data_folder(tmp_path, monkeypatch):
     """The child works where the server works (its data folder is relative to the working directory)."""
     monkeypatch.chdir(tmp_path)
@@ -167,8 +233,6 @@ def test_the_source_status_and_the_totals_use_it(tmp_path, monkeypatch):
     with SourceStore(str(tmp_path)).edit_status("tcgcsv") as entry:
         entry["last_success"] = "2026-12-24T00:00:00Z"
     assert held == ["status.json"]
-    from types import SimpleNamespace
-
     import src.services.collection_values as collection_values
 
     monkeypatch.setattr(collection_values, "lock_across_processes", spy)

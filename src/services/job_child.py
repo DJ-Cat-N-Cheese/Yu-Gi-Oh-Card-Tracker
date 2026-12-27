@@ -18,7 +18,7 @@ log goes to stderr; the server writes every line into its own log.
 * Stopping keeps the scheduler's rule: SIGTERM cancels the job like the app's stop does, so it ends at its next
   ``check`` and never between a write and its history entry.
 * A source's back-off is passed on (``SourceError`` with ``retry_at``), so the scheduler waits as before.
-* ``OPENYUGI_JOBS_IN_PROCESS=1`` runs them in the server again.
+* Windows, packaged builds and ``OPENYUGI_JOBS_IN_PROCESS=1`` keep these jobs in the server.
 """
 
 from __future__ import annotations
@@ -33,6 +33,8 @@ import uuid
 from dataclasses import replace
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
+from src.core import live
+
 logger = logging.getLogger(__name__)
 
 CHILD_ENV = "OPENYUGI_JOB_CHILD"
@@ -43,7 +45,9 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 
 
 def enabled() -> bool:
-    """Off with OPENYUGI_JOBS_IN_PROCESS=1, and inside a child itself."""
+    """Packaged executables cannot run -m. Windows cannot cancel this child via SIGTERM."""
+    if getattr(sys, "frozen", False) or sys.platform == "win32":
+        return False
     return os.environ.get(IN_PROCESS_ENV, "").lower() not in ("1", "true", "yes") and not os.environ.get(CHILD_ENV)
 
 
@@ -155,7 +159,11 @@ def in_child(key: str, local_run: Callable[..., Awaitable[Optional[Dict[str, Any
                 proc.kill()
                 await proc.wait()
             await asyncio.wait([log_task], timeout=5)
-        if "result" in last:
+            # The server cannot hear the child's price audit entries. Even a failed
+            # or cancelled job can have saved a day before stopping.
+            if key in ("prices_cardmarket", "prices_tcgplayer", "thin_prices"):
+                live.publish("changes", "changed", {"areas": ["app"]})
+        if "result" in last and proc.returncode == 0:
             return last["result"]
         if last.get("source"):
             retry = parse_iso(last["retry_at"]) if last.get("retry_at") else None
