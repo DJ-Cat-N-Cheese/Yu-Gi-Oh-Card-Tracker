@@ -1,7 +1,7 @@
 import { expect as plain, type Locator, type Page, type Request, type Route } from "@playwright/test";
 
 import type { components } from "../../src/api/schema";
-import { expectAccessible, expectNoSidewaysScroll, later, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
+import { animationsDone, expectAccessible, expectNoSidewaysScroll, later, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
 import { chooseKind, entriesOf, entryOf, line, list, message, ownName, product, record, row, send } from "./helpers";
 
@@ -1068,4 +1068,35 @@ test("what is typed right after Add another item stays", async ({ page }) => {
   await page.keyboard.type(" Dragon 2");
   await page.getByRole("option", { name: "Silent Dragon 2", exact: true }).click();
   await expect(window.getByLabel("Printing")).toBeVisible();
+});
+
+test("the reply to a closed expense leaves the reopened form alone", async ({ page }) => {
+  const shop = ownName("Club");
+  const window = dialog(page, "Add entry");
+  await open(page, shop);
+  const [asked, release] = [later(), later()];
+  await page.route("**/ledger/transactions?*", async (route) => {
+    const saved = await route.fetch();
+    asked.resolve();
+    await release.promise;
+    await route.fulfill({ response: saved });
+  }, { times: 1 });
+  await button(page, "Add entry").click();
+  await kind(window, "Expense");
+  const label = window.getByLabel("What for");
+  await label.fill("Membership");
+  await window.getByLabel("Paid").fill("12");
+  await window.getByLabel("Seller").fill(shop);
+  await button(window, "Save expense").click();
+  await asked.promise;
+  await button(window, "Cancel").click();
+  await expect(window).toHaveCount(0);
+  await button(page, "Add entry").click();
+  await label.fill("Another expense");
+  release.resolve();
+  await expect(page.locator(".toast", { hasText: "Expense saved" })).toBeVisible();
+  await animationsDone(page);
+  expect(await window.isVisible()).toBe(true);
+  await expect(label).toHaveValue("Another expense");
+  expect((await entriesOf(page, shop)).total).toBe(1);
 });

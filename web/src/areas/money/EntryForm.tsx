@@ -16,7 +16,7 @@ import { Segmented } from "../../ui/Segmented";
 import { useRate } from "../../ui/useRate";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
-import { useTellBusy } from "../../ui/useTellBusy";
+import { useCloseAfterSave, useTellBusy } from "../../ui/useTellBusy";
 import { type EntryDetail, type EntryInput, useCorrect, useRecord } from "./data";
 import { Decision } from "./Decision";
 import { type EntryType, differences, type FormLine, inputOf, linesOf, momentsOf, newLine, standsForPaid, totalOf } from "./formLines";
@@ -105,8 +105,9 @@ function Fields({ id, type, now, platforms, sells, onBusy, onClose, onAgain }: {
   const more = useAmount(options(before.other));
   const stated = useAmount({ ...options(0), start: cents(entry?.stated_total ?? undefined) });
 
-  const record = useRecord(onClose);
-  const correct = useCorrect(entry?.id ?? "", onClose);
+  const close = useCloseAfterSave(onClose);
+  const record = useRecord(close);
+  const correct = useCorrect(entry?.id ?? "", close);
   const change = entry ? correct : record;
   const [sent, setSent] = useState<EntryInput>();
   const { busy } = change;

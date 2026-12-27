@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
+import { animationsDone, change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
 import { addScan, CARD, printingsOf, type TestPrinting } from "./helpers";
 
 declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
@@ -987,3 +987,43 @@ test("an answer that never comes does not hide the copies for good", async ({ pa
   await expect(page.getByText("Loading your copies")).toBeAttached();
   await expect(copies(page)).toBeVisible({ timeout: 8000 });
 });
+
+for (const edit of [false, true]) {
+  const title = edit ? "Edit copy" : "Add copy";
+  test(`the reply to a closed ${title} leaves the reopened form alone`, async ({ page }) => {
+    const { first } = await start(page);
+    await page.goto(at(first));
+    const open = edit ? copies(page).getByRole("listitem").filter({ hasText: "Blue Binder" }).getByRole("button", { name: /^Edit / }) : page.getByRole("button", { name: title });
+    const form = page.getByRole("dialog", { name: title });
+    const field = form.getByLabel(edit ? "Condition" : "Set code");
+    const save = form.getByRole("button", { name: edit ? "Save copy" : "Add", exact: true });
+    const fill = async (second: boolean) => {
+      await open.click();
+      if (edit) await field.selectOption(second ? "Played" : "Good");
+      else {
+        await form.getByLabel("Printing").selectOption("Not in this list");
+        await field.fill(second ? "SECOND-EN099" : "FIRST-EN099");
+        await form.getByLabel("Rarity").selectOption("Common");
+      }
+    };
+    await fill(false);
+    const [asked, release] = [later(), later()];
+    await page.route(edit ? "**/batch?*" : "**/cards?*", async (route) => {
+      const saved = await route.fetch();
+      asked.resolve();
+      await release.promise;
+      await route.fulfill({ response: saved });
+    }, { times: 1 });
+    await save.click();
+    await asked.promise;
+    await page.keyboard.press("Escape");
+    await expect(form).toHaveCount(0);
+    await fill(true);
+    await expect(save).not.toHaveAttribute("aria-busy", "true");
+    const typed = await field.inputValue();
+    release.resolve();
+    await done(page, edit ? "2 copies changed" : "1 copy added");
+    await animationsDone(page);
+    await expect(field).toHaveValue(typed);
+  });
+}

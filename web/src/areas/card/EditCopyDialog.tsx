@@ -8,6 +8,7 @@ import { entryOf, groupOf, type Library } from "../../data/library";
 import { useFormCollection } from "../../data/openCollection";
 import { sayDone } from "../../data/undo";
 import { Button } from "../../ui/Button";
+import { useCloseAfterSave, useTellBusy } from "../../ui/useTellBusy";
 import { Dialog } from "../../ui/Dialog";
 import { CheckBox, Select, TextField } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
@@ -87,6 +88,7 @@ function EditForm({ library, file, card, stack, id, merges, onMerges, onBusy, on
   const set = (changes: Partial<CopyForm>) => setForm({ ...chosen, ...changes });
   const all = start.form.quantity;
   const storageKept = form.storage === "" || storages.some(({ name }) => name === form.storage);
+  const close = useCloseAfterSave(onDone);
   const change = useCollectionChange<{ form: CopyForm }>({
     send: ({ form: wanted }, once) => {
       return takeChange(take(api.POST("/api/v1/collections/{filename}/batch", {
@@ -95,19 +97,17 @@ function EditForm({ library, file, card, stack, id, merges, onMerges, onBusy, on
       })));
     },
     onSaved: (saved, { form: wanted }) => {
-      onBusy(false);
       sayDone(client, wanted.storage !== start.form.storage && wanted.storage ? `Moved ${counted(wanted.quantity, "copy")} to ${wanted.storage}` : `${counted(wanted.quantity, "copy")} changed`, saved);
-      onDone();
+      close();
     },
-    onNotSaved: () => onBusy(false),
   });
+  useTellBusy(change.busy, onBusy);
   const twin = equalStack(library, stack, form, stacksOfCard(library, card));
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!merges && !fieldsReady(event.currentTarget, byHand.fields)) return;
     if (JSON.stringify(form) === JSON.stringify(start.form)) return onDone();
     if (twin !== undefined && !merges) return onMerges(true);
-    onBusy(true);
     change.run({ form });
   };
   if (merges && twin !== undefined) {

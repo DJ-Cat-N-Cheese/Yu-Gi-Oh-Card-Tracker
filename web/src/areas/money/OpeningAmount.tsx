@@ -13,7 +13,7 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { fieldsReady } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
-import { useTellBusy } from "../../ui/useTellBusy";
+import { useCloseAfterSave, useTellBusy } from "../../ui/useTellBusy";
 import { reasonOf, type ResultLine, sayMoney, type Schemas } from "./data";
 import { amount, copies, lineWords, textOf } from "./words";
 
@@ -58,13 +58,14 @@ function Form({ id, totals: now, collection: opened, onBusy, onDone }: { id: str
     },
   });
   const preview = asked === wanted ? data : undefined;
+  const close = useCloseAfterSave(onDone);
   const change = useChange({
     send: ({ token, value, date }: { token: string; value: string; date: string }, once) =>
       take(api.POST("/api/v1/ledger/opening-amount", { body: { amount: value, date, collections, preview: false, token }, headers: once })) as Promise<Schemas["OpeningAmountSaved"]>,
     refreshes: ["purchases", "sealed", "collections"],
     onSaved: (done) => {
       sayMoney(client, done ? `Opening amount shared over ${copies(done.copies)}` : "Opening amount saved", done);
-      onDone();
+      close();
     },
     onNotSaved: () => void refetch(),
   });
