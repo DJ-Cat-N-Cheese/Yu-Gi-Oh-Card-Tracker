@@ -129,15 +129,10 @@ export function Component() {
     if (!library || !file) return;
     const copies = new Map(picks.map((one) => [one.stack, one.copies]));
     const [back, done] = [putBack(library, picks), withoutSaved(library, picks)];
-    let isBack = false;
     setPicked(NOTHING);
     move.move(library, [...copies.keys()], target, (stack) => copies.get(stack)!, {
-      onNotSaved: () => {
-        if (isBack) return;
-        isBack = true;
-        setPickedOf(file, back);
-      },
-      onDone: () => isBack && setPickedOf(file, done), // tried again
+      // Set them aside again before retrying a refusal. A lost reply never selects what stayed behind.
+      onRefusal: (refused) => setPickedOf(file, refused ? back : done),
     });
   };
 

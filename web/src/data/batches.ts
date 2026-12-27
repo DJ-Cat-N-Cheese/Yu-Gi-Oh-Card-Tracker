@@ -26,8 +26,8 @@ export interface Batch {
   /** After each part. */
   onPart?: (saved: CollectionChange | undefined) => void;
   onDone?: () => void;
-  /** It was refused, or nobody knows. Trying again can come to this once more, or to `onDone`. */
-  onNotSaved?: () => void;
+  /** True when no part was saved. False before retrying that refusal. A lost reply alone says neither. */
+  onRefusal?: (refused: boolean) => void;
 }
 /** The server names the card itself where it can. */
 const about = (cards: string | undefined, { text, saved }: NotSaved): string => (cards && saved === "no" && !text.includes(cards) ? `${cards}: ${text}` : text);
@@ -60,7 +60,7 @@ export function useBatches(shown?: Shown) {
   const jobOf = useRef(new WeakMap<Part, Job>());
   const sent = useRef<Job>(undefined);
   /** The last one that was not saved, as long as only the note says so. */
-  const inNote = useRef<{ batch: Batch; text: string }>(undefined);
+  const inNote = useRef<{ batch: Batch; text: string; done: number }>(undefined);
   const again = useRef(false); // an earlier one, whose result was not known
   const [progress, setProgress] = useState<{ done: number; total: number }>();
   const [waiting, setWaiting] = useState(0);
@@ -122,7 +122,7 @@ export function useBatches(shown?: Shown) {
       end(job, false);
       const { batch, done } = job;
       const text = about(batch.cards, problem);
-      batch.onNotSaved?.();
+      if (problem.saved === "no" && done === 0) batch.onRefusal?.(true);
       setRefused(batch.cards);
       if (problem.saved === "no" && done > 0) {
         const lines = batch.operations.length.toLocaleString("en-US");
@@ -132,12 +132,12 @@ export function useBatches(shown?: Shown) {
       if (problem === NO_CONNECTION && others > 0) {
         queue.current.forEach((one) => {
           end(one, false);
-          one.batch.onNotSaved?.();
+          if (one.done === 0) one.batch.onRefusal?.(true);
         });
         queue.current = [];
         say(`${problem.text} These were ${others + 1} changes.`, { bad: true });
       } else if (others > 0 && !isSame(batch, queue.current[0]!.batch)) say(text, { bad: true }); // the note goes when the next one is sent
-      else if (problem.saved === "no") inNote.current = { batch, text };
+      else if (problem.saved === "no") inNote.current = { batch, text, done };
       goOn(part, false);
     },
   });
@@ -168,6 +168,7 @@ export function useBatches(shown?: Shown) {
     again: () => {
       if (sent.current || again.current || !change.problem) return;
       again.current = true;
+      if (inNote.current?.done === 0) inNote.current.batch.onRefusal?.(false);
       inNote.current = undefined;
       change.again();
     },

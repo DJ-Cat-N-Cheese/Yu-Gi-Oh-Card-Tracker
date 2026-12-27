@@ -28,11 +28,53 @@ test("two pages and an agent change the same collection, and everybody sees ever
   for (const each of [page, other]) each.on("request", (request) => void (loaded += request.url().endsWith("/compact") ? 1 : 0));
 
   await page.getByRole("button", { name: "Add a copy of the first card" }).click();
-  await expect(figures(other)).toContainText("2 copies");
+  for (const each of [page, other]) await expect(figures(each)).toContainText("2 copies");
   await other.getByRole("button", { name: "Add a copy of the first card" }).click();
+  // No revision may be missing when the next change arrives. The other order is tested below.
+  for (const each of [page, other]) await expect(figures(each)).toContainText("3 copies");
   await add(page, file, ANOTHER);
   for (const each of [page, other]) await expect(figures(each)).toContainText("4 copies");
   expect(loaded, news.join("\n")).toBe(0); // only the changes were sent
+});
+
+test("when an agent gets in first and the news is late, the missing revision is loaded", async ({ page, context }) => {
+  const file = await ownCollection(page, "Overlapping", [COPY]);
+  const other = await context.newPage();
+  const waiting: (() => void)[] = [];
+  let ready = false;
+  let hold = true;
+  let delayed = 0;
+  await page.routeWebSocket(/\/api\/v1\/live/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      if (ready && hold) {
+        if ((JSON.parse(String(message)) as { topic: string }).topic === `collection:${file}`) delayed += 1;
+        waiting.push(() => socket.send(message));
+      }
+      else socket.send(message);
+      ready = true;
+    });
+  });
+  await openSignedIn(page, "/dev/components?part=library");
+  await other.goto("/dev/components?part=library");
+  await expect.poll(() => ready).toBe(true);
+  for (const each of [page, other]) await expect(figures(each)).toContainText("1 copy");
+
+  // Commit the agent's change while the page's POST is in flight. Its reply skips one revision.
+  await page.route("**/collections/*/cards?response=summary", async (route) => {
+    await add(page, file, ANOTHER);
+    await route.continue();
+  });
+  const reload = page.waitForResponse("**/collections/*/compact");
+  await page.getByRole("button", { name: "Add a copy of the first card" }).click();
+  expect((await reload).ok()).toBe(true);
+  await expect(figures(page)).toContainText("3 copies");
+  await expect.poll(() => delayed).toBe(2);
+  hold = false;
+  for (const send of waiting) send();
+  await add(page, file);
+  for (const each of [page, other]) await expect(figures(each)).toContainText("4 copies");
 });
 
 test("what changed while the connection was away is there afterwards", async ({ page, context }) => {

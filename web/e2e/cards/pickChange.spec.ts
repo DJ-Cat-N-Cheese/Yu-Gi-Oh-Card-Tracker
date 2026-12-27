@@ -151,3 +151,42 @@ test("a late answer leaves the selection of another collection alone, and equal 
   expect(now).toContain("5 DS18-DE024 DE Near Mint Blue");
   expect(now).toHaveLength(3);
 });
+
+for (const refused of [false, true]) {
+  test(`a move whose reply was lost${refused ? " on retry" : ""} never selects the copies left behind`, async ({ page }) => {
+    const file = await start(page, "Lost move");
+    const before = await copiesIn(page, file);
+    await tick(page, "DS18-EN024").check();
+    await bar(page).getByRole("button", { name: /^3 copies/ }).click();
+    await dialog(page, "3 copies selected").getByRole("button", { name: "One less" }).click();
+    await dialog(page, "2 copies selected").getByRole("button", { name: "Done" }).click();
+    const committed: Route[] = [];
+    await page.route("**/batch?*", async (route) => {
+      expect((await route.fetch()).ok()).toBe(true);
+      committed.push(route);
+    }, { times: 1 });
+    if (refused) await page.route("**/batch?*", (route) => route.fulfill({ status: 422, json: { detail: "Not now" } }), { times: 1 });
+    await act(page, "Move");
+    await dialog(page, "Move 2 copies to").getByRole("button", { name: /^No storage/ }).click();
+    const again = page.locator("main").getByRole("button", { name: "Try again" });
+    if (refused) {
+      await expect(bar(page)).toContainText("2 copies");
+      await again.click();
+    }
+    await expect.poll(() => committed.length).toBe(1);
+    await expect(bar(page)).toContainText("Tap cards to select them");
+    await committed[0]!.abort();
+    await expect(again).toBeVisible();
+    await expect(bar(page)).toContainText("Tap cards to select them");
+    await expect(bar(page).getByRole("button", { name: "Remove" })).toBeHidden();
+    const after = await copiesIn(page, file);
+    expect(after).toContain("1 DS18-EN024 EN Near Mint Blue");
+    expect(after).toContain("2 DS18-EN024 EN Near Mint -");
+    await again.click();
+    await expect(again).toBeHidden();
+    await expect(bar(page)).toContainText("Tap cards to select them");
+    expect(await copiesIn(page, file)).toEqual(after);
+    await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+    await expect.poll(() => copiesIn(page, file)).toEqual(before);
+  });
+}
