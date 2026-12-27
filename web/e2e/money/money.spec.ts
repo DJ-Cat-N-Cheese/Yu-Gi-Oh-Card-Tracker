@@ -740,8 +740,10 @@ test("ordered copies arrive, and one that got lost on the way brings money back"
   await row(page, shop).click();
   await button(list(page), "Arrived").click();
   const arrived = dialog(page, "What arrived?");
+  const first = arrived.getByRole("textbox", { name: /7, of 2$/ });
+  await expect(first).toBeVisible();
   await expectAccessible(page, "[role=dialog]");
-  await arrived.getByRole("textbox", { name: /7, of 2$/ }).fill("3");
+  await first.fill("3");
   await button(arrived, "Save").click();
   await expect(arrived.getByText("Enter a number up to 2")).toBeVisible();
   await arrived.getByRole("textbox", { name: /7, of 2$/ }).fill("1");
