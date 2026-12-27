@@ -103,6 +103,8 @@ test("another merge arriving where a finger is aimed never changes which sources
   expect(older.ok()).toBe(true);
   const { merge_id } = await older.json() as { merge_id: string };
   await page.reload();
+  await page.getByLabel("Second collection", { exact: true }).selectOption(second);
+  await expect(page.getByText("4 copies together")).toBeVisible();
   const button = page.getByRole("button", { name: new RegExp(`merged into ${together}$`) });
   await button.scrollIntoViewIfNeeded();
   const box = (await button.boundingBox())!;
@@ -122,7 +124,8 @@ test("another merge arriving where a finger is aimed never changes which sources
   await expect.poll(() => sent).toEqual([merge_id]);
   await expect(toast(page, "Deleted")).toBeVisible();
   await expect(button).toHaveCount(0);
-  await expect(page.getByText("No longer available", { exact: true })).toBeVisible();
+  await expect(page.getByText("No longer available", { exact: true })).toHaveCount(2);
+  await expect(page.getByLabel("Second collection", { exact: true })).toHaveValue("");
   expect(await next.boundingBox()).toEqual(place);
   const left = await files(page);
   expect(left).not.toContain(first);

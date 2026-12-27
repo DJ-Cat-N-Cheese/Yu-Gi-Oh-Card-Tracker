@@ -9,4 +9,4 @@
 /* Keep the exact space when another device makes a merge disappear under the pointer. */
 .merge-gone { display: grid; }
 .merge-gone > span { grid-area: 1 / 1; }
-.merge-gone > [aria-hidden], .cards-merged .row:has(.merge-gone) button { visibility: hidden; }
+.merge-unavailable, .merge-gone > [aria-hidden], .cards-merged .row:has(.merge-gone) button { visibility: hidden; }
