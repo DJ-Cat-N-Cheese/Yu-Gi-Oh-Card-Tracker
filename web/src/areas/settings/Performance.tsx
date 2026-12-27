@@ -54,7 +54,7 @@ export function Performance() {
         <dt>Low Memory mode</dt><dd>{data.low_memory ? "on" : "off"}</dd>
         <dt>Expensive jobs at once</dt><dd>{data.heavy_limit}</dd>
         <dt>Running now</dt><dd>{data.running.length ? data.running.join(", ") : "none"}</dd>
-        <dt>Server process</dt><dd>{data.server_mb.toLocaleString("en-US")} MB</dd>
+        <dt>Server process</dt><dd>{data.server_mb === null ? "not known on this system" : `${data.server_mb.toLocaleString("en-US")} MB`}</dd>
       </dl>
     </>
   );

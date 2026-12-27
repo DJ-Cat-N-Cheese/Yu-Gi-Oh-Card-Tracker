@@ -53402,9 +53402,16 @@
             "description": "Expensive jobs running now"
           },
           "server_mb": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Server Mb",
-            "description": "Memory of the server process (resident set)"
+            "description": "Memory of the server process (resident set); null where the system does not say"
           }
         },
         "type": "object",

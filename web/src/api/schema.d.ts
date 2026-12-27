@@ -14889,9 +14889,9 @@ export interface components {
             running: string[];
             /**
              * Server Mb
-             * @description Memory of the server process (resident set)
+             * @description Memory of the server process (resident set); null where the system does not say
              */
-            server_mb: number;
+            server_mb: number | null;
         };
         /** MergeRequest */
         MergeRequest: {

@@ -23,7 +23,7 @@ class MemoryStatus(BaseModel):
     cpus: float
     heavy_limit: int = Field(description="Expensive jobs that may run at the same time")
     running: List[str] = Field(description="Expensive jobs running now")
-    server_mb: int = Field(description="Memory of the server process (resident set)")
+    server_mb: Optional[int] = Field(description="Memory of the server process (resident set); null where the system does not say")
 
 
 class MemoryModeUpdate(BaseModel):

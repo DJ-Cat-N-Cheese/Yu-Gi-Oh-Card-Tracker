@@ -56,7 +56,7 @@ def limits() -> Limits:
     if memory is None:
         try:
             memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-        except (ValueError, OSError):
+        except (ValueError, OSError, AttributeError):  # Windows has no os.sysconf
             memory = None
     cpus = float(len(os.sched_getaffinity(0))) if hasattr(os, "sched_getaffinity") else float(os.cpu_count() or 1)
     quota = _read("/sys/fs/cgroup/cpu.max").split()
@@ -138,7 +138,7 @@ def heavy_sync(what: str) -> Iterator[None]:
         _holding.reset(mark)
         _release_slot(token)
         release()
-        logger.info("Heavy work %s: %.1f s, server %d → %d MB", what, time.monotonic() - started, before, rss_mb())
+        logger.info("Heavy work %s: %.1f s, server %s → %s MB", what, time.monotonic() - started, before, rss_mb())
 
 
 @contextlib.asynccontextmanager
@@ -175,7 +175,7 @@ async def heavy(what: str, on_wait: Optional[Callable[[str], None]] = None) -> A
 def _released(what: str, seconds: float, before: int) -> None:
     try:
         release()
-        logger.info("Heavy work %s: %.1f s, server %d → %d MB", what, seconds, before, rss_mb())
+        logger.info("Heavy work %s: %.1f s, server %s → %s MB", what, seconds, before, rss_mb())
     except Exception:  # never let the clean-up of finished work fail anything
         logger.debug("Releasing memory after %s failed", what, exc_info=True)
 
@@ -201,11 +201,12 @@ def under_pressure() -> bool:
 # ---------------------------------------------------------------- process memory
 
 
-def rss_mb() -> int:
+def rss_mb() -> Optional[int]:
+    """The server process's resident memory; ``None`` where the system does not say (no ``/proc``: macOS, Windows)."""
     for line in _read("/proc/self/status").splitlines():
         if line.startswith("VmRSS:"):
             return int(line.split()[1]) // 1024
-    return 0
+    return None
 
 
 def _libc() -> Optional[Any]:

@@ -134,3 +134,21 @@ def test_a_finished_job_is_not_held_up_or_cancelled_by_the_clean_up(monkeypatch)
     finally:
         gate.set()
     assert seen == ["finished"] and mb.running() == {}
+
+
+def test_without_proc_the_server_memory_is_unknown_and_nothing_breaks(monkeypatch, caplog):
+    """Windows has no /proc, no cgroups and no os.sysconf: no limit is found, the server's memory is not known, Low Memory
+    mode stays off in auto, and heavy work still runs and is logged."""
+    monkeypatch.setattr(mb, "_read", lambda path: "")
+    monkeypatch.delattr(mb.os, "sysconf", raising=False)
+    monkeypatch.setattr(mb, "_mode_setting", lambda: "auto")
+    assert mb.rss_mb() is None and mb.limits().memory is None
+    assert mb.summary()["server_mb"] is None and mb.low_memory() is False
+
+    async def run():
+        async with mb.heavy("test"):
+            pass
+
+    with caplog.at_level("INFO", logger=mb.logger.name):
+        asyncio.run(run())
+    assert "server None → None MB" in caplog.text and "Logging error" not in caplog.text
