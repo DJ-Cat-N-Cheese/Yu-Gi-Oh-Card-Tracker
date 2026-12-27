@@ -8,7 +8,7 @@ import { Note } from "./Note";
 import { useInSight } from "./useInSight";
 
 /** Says that a change failed, whether it may have been saved all the same, and offers to try again. Stands at the form. */
-export function NotSavedNote({ change }: { change: Change }) {
+export function NotSavedNote({ change, allowDismiss = false }: { change: Change; allowDismiss?: boolean }) {
   const note = useRef<HTMLDivElement>(null);
   // On a page the note stands beside what was pressed. In a window the end of the form may be out of sight.
   useInSight(note, change.problem, { only: ".dialog" });
@@ -31,6 +31,7 @@ export function NotSavedNote({ change }: { change: Change }) {
             change.problem.conflict ? <Button small onClick={change.dismiss}>OK</Button>
             : error instanceof ApiError && error.code === "own_changes_damaged" ? <ButtonLink small to="/updates">Updates</ButtonLink> : <>
               <Button small busy={change.busy} onClick={change.again}>{change.problem.look ? "Do it again" : "Try again"}</Button>
+              {allowDismiss && !isLocked && <Button small look="quiet" disabled={change.busy} onClick={change.dismiss}>Dismiss</Button>}
               {change.problem.look && <Button small disabled={change.busy} onClick={change.settle}>It is saved</Button>}
             </>
           }

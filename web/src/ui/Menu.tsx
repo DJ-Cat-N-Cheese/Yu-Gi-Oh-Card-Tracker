@@ -27,15 +27,20 @@ interface MenuButtonProps {
   children?: ReactNode;
   icon?: IconShape;
   small?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 /** A button that opens a menu: below it, or above if there is no room. */
-export function MenuButton({ label, entries, children, icon = "more", small = false }: MenuButtonProps) {
+export function MenuButton({ label, entries, children, icon = "more", small = false, onOpenChange }: MenuButtonProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const show = (next: HTMLElement | null) => {
+    setAnchor(next);
+    onOpenChange?.(next !== null);
+  };
   const common = {
     "aria-haspopup": "menu",
     "aria-expanded": anchor !== null,
-    onClick: (event: MouseEvent<HTMLElement>) => setAnchor(anchor ? null : event.currentTarget),
+    onClick: (event: MouseEvent<HTMLElement>) => show(anchor ? null : event.currentTarget),
   } as const;
   return (
     <>
@@ -47,7 +52,7 @@ export function MenuButton({ label, entries, children, icon = "more", small = fa
       ) : (
         <IconButton {...common} icon={icon} label={label} />
       )}
-      <MenuAt anchor={anchor} label={label} entries={entries} onClose={() => setAnchor(null)} />
+      <MenuAt anchor={anchor} label={label} entries={entries} onClose={() => show(null)} />
     </>
   );
 }

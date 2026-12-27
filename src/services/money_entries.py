@@ -29,7 +29,7 @@ from src.services.ledger.results import extra_shares
 from src.services.ledger.service import ORDER_CHANGES, ORDER_TIMES, Amount, Complete, ConflictError, Draft, LedgerService, NotFoundError, Outcome, TransactionInput, _describe, check_revision, with_revision
 from src.services.order_copies import with_price
 from src.services.order_times import Moments, OrderTimes, corrected, moments_of
-from src.services.sellers import Sellers
+from src.services.sellers import Sellers, same_site
 from src.services.purchase_models import PurchaseItem, PurchaseOrder
 from src.services.purchase_orders import KIND, PLATFORMS, OrderRecord, Orders, card_ref, stated, to_float, to_minor, tx_total, write
 from src.services.purchases_service import PurchasesService
@@ -305,7 +305,7 @@ class MoneyEntries:
         needle = " ".join(query.lower().split())
         if seller is not None:
             site, names = Sellers(self).names(seller)
-            everything = [e for e in everything if e.type == "buy" and _same(e.platform) == site and e.counterparty.strip() in names]
+            everything = [e for e in everything if e.type == "buy" and e.counted and same_site(e.platform, site) and e.counterparty.strip() in names]
         fits = [e for e in everything if (platform is None or _same(e.platform) == _same(platform)) and (not needle or needle in _text(e))]
         dated = [e for e in fits if _in_time(e, since, until)] if since or until else fits
         counts: Counter = Counter(e.type for e in dated)

@@ -111,6 +111,31 @@ for (const hears of [true, false]) {
   });
 }
 
+test("a press queued behind a successful Undo never goes to a replacement collection", async ({ page }) => {
+  await silent(page);
+  const { file, copy } = await start(page, "Queued while renamed", 2);
+  await takeOne(page, file, copy, 1);
+  const [saved, release] = [waiting(), waiting()];
+  await page.route("**/api/v1/undo", async (route) => {
+    const answer = await route.fetch();
+    saved.resolve();
+    await release.promise;
+    await route.fulfill({ response: answer });
+  }, { times: 1 });
+  await plus(page, copy);
+  await saved.promise;
+  await plus(page, copy);
+  const kept = `${nameOf(file)} kept`;
+  await change(page, "POST", `${pathOf(file)}/rename`, { new_name: kept });
+  await change(page, "POST", "/collections", { name: nameOf(file) });
+  const reply = page.waitForResponse("**/batch?*");
+  release.resolve();
+  await reply;
+  expect(await state(page, file)).toEqual([]);
+  await expect(page.getByText(/^Not saved/).first()).toBeVisible();
+  expect(await state(page, `${kept}.json`)).toEqual([[2, 350]]);
+});
+
 for (const when of ["during the tap", "without news"] as const) {
   test(`another device adds one ${when}: both count`, async ({ page }) => {
     if (when === "without news") await silent(page);
@@ -128,6 +153,35 @@ for (const when of ["during the tap", "without news"] as const) {
 }
 
 for (const isSaved of [true, false]) {
+  test(`a second tap waits for the lost answer to putting a copy back, saved: ${isSaved}`, async ({ page }) => {
+    const { file, copy } = await start(page, `Lost before retry ${isSaved}`, 1);
+    await takeOne(page, file, copy, 0);
+    const keys: string[] = [];
+    let added = 0;
+    await page.route("**/batch?*", async (route) => {
+      added++;
+      await route.continue();
+    });
+    await page.route("**/api/v1/undo", async (route) => {
+      keys.push(route.request().headers()["idempotency-key"]!);
+      if (keys.length > 1) return route.continue();
+      if (isSaved) await route.fetch();
+      await route.abort("connectionreset");
+    });
+    await plus(page, copy);
+    const again = page.locator(".toast").getByRole("button", { name: "Try again" });
+    await expect(again).toBeVisible();
+    await plus(page, copy);
+    await expect(tileOf(page, copy.set_code).getByRole("button", { name: /^Add / })).toHaveAccessibleName(/2 copies in the collection/);
+    expect(added).toBe(0);
+    await again.click();
+    await comesTo(page, file, 2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys).toEqual([keys[0], keys[0]]);
+    expect(added).toBe(1);
+    await expect(toast(page, "Cannot be undone")).toHaveCount(0);
+  });
+
   test(`the answer to a tap is lost, ${isSaved ? "but it was saved" : "and nothing was saved"}: it never counts twice`, async ({ page }) => {
     const { file, copy } = await start(page, `Lost ${isSaved}`, 2);
     await takeOne(page, file, copy, 1);

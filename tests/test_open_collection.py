@@ -478,3 +478,47 @@ def test_the_storage_for_new_cards_follows_a_merge_and_its_undo(web):
     assert target(web) == ("All.json", None) and storages() == (other, other, "Box")
     web("POST", f"/collections/merges/{made['merge_id']}/undo")
     assert target(web) == ("beta.json", None) and storages() == ("Box", "Box", "Box")
+
+
+def test_storage_undo_keeps_a_waiting_card_deliberately_moved_away_and_back(boxes):
+    deleted = delete_old(boxes)
+    boxes("POST", "/collections/beta.json/storage", {"name": "Third", "type": "Box"}, 201)
+    scan = scanning.scan_session
+    scan.edit(["ready"], {"storage": "Third"})
+    scan.edit(["ready"], {"storage": "Other"})
+    scan.edit(["asked"], {"condition": "Good"})
+    scan._state = None  # reopen the saved session
+    boxes("POST", "/undo", {"operation_id": deleted})
+    assert places(boxes)["cards"] == ["Other", "Old", "Other"]
+    scan.undo()  # the condition, not the storage
+    assert places(boxes)["cards"] == ["Other", "Old", "Other"]
+
+
+def test_storage_undo_returns_waiting_cards_when_the_merge_is_undone(boxes):
+    deleted = delete_old(boxes)
+    made = merge(boxes, "beta", "Gamma")
+    boxes("POST", "/undo", {"operation_id": deleted})
+    # The storage is back in beta, not in All. No scan should point to a missing storage.
+    assert target(boxes) == ("All.json", None)
+    assert places(boxes)["cards"] == ["Other"] * 3
+    scanning.scan_session._state = None  # reopen the saved session
+    boxes("POST", f"/collections/merges/{made['merge_id']}/undo")
+    assert target(boxes) == ("beta.json", None)
+    assert places(boxes)["cards"] == ["Old", "Old", "Other"]
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_a_source_storage_can_be_renamed_around_undo_while_merged(boxes, when):
+    deleted = delete_old(boxes)
+    boxes("POST", "/collections/Alpha.json/storage", {"name": "Other", "type": "Box"}, 201)
+    made = merge(boxes, "Alpha", "beta")
+    if when == "before":
+        boxes("PATCH", "/collections/beta.json/storage/Other", {"name": "Third"})
+    boxes("POST", "/undo", {"operation_id": deleted})
+    if when == "after":
+        boxes("PATCH", "/collections/beta.json/storage/Other", {"name": "Third"})
+    assert places(boxes)["cards"] == ["Other (beta)"] * 3
+    scanning.scan_session._state = None
+    boxes("POST", f"/collections/merges/{made['merge_id']}/undo")
+    now = places(boxes)
+    assert (now["scans"], now["cards"]) == ("Old", ["Old", "Old", "Third"])

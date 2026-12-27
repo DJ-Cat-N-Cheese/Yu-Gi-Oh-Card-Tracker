@@ -197,7 +197,7 @@ export function Component() {
               />
             )}
           </div>
-          <div className="add-note"><NotSavedNote change={add} /><NotSavedNote change={add.many} /><PartsSaved progress={add.many.progress} /></div>
+          <div className="add-note"><NotSavedNote change={add} allowDismiss /><NotSavedNote change={add.many} /><PartsSaved progress={add.many.progress} /></div>
           {unlisted.length > 0 && (
             <p className="small">
               No printing is known of {unlisted.slice(0, MOST_NAMED).map((card, index) => <span key={card}>{index > 0 && ", "}<Link to={`${cardAddress(library.cards.id[card]!)}?add=1`}>{library.cards.name[card]}</Link></span>)}

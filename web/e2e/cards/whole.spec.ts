@@ -91,6 +91,40 @@ test("a rename keeps the collection open, also only with other capitals, and Und
   await expect(page.locator(".figures")).toContainText("3 copies");
 });
 
+test("the Delete menu item stays under the pointer when another collection goes away", async ({ page }) => {
+  const other = await makeCollection(page, "Elsewhere");
+  const file = await ownCollection(page, "Whole", [{ ...CARD, quantity: 3 }], ["Box"]);
+  // Leave enough space for the menu to change height.
+  const extra = Array.from({ length: 3 }, (_, index) => `Demo ${index}.json`);
+  await page.route("**/api/v1/collections", async (route) => {
+    const answer = await route.fetch();
+    const { collections } = await answer.json() as { collections: string[] };
+    await route.fulfill({ response: answer, json: { collections: [...extra, ...collections.filter((name) => name === other || name === file)] } });
+  });
+  const live = page.waitForEvent("websocket");
+  await openSignedIn(page, "/cards");
+  await live;
+  await expect(page.locator(".figures")).toContainText("3 copies");
+  await chooser(page).click();
+  const item = page.getByRole("menuitem", { name: "Delete", exact: true });
+  const gone = page.getByRole("menuitemcheckbox", { name: nameOf(other) });
+  await expect(gone).toBeEnabled();
+  await item.hover();
+  await page.mouse.down();
+  await change(page, "DELETE", `/collections/${encodeURIComponent(other)}`, undefined);
+  await expect.poll(async () => await gone.count() > 0 && await gone.isEnabled()).toBe(false);
+  await page.mouse.up();
+  await expect(dialog(page)).toContainText("3 copies and 1 storage");
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await chooser(page).click();
+  await expect(item).toBeVisible();
+  await expect(gone).toHaveCount(0);
+  await item.focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog(page)).toContainText("3 copies and 1 storage");
+  expect(await files(page)).toContain(file);
+});
+
 test("deleting says what goes, and Undo brings it back and opens it again", async ({ page }) => {
   const file = await start(page);
   await task(page, "Delete");

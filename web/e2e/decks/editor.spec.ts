@@ -65,6 +65,10 @@ test("the move button stays under the finger when the card text arrives", async 
   const move = window.getByRole("button", { name: "To Side Deck" });
   await move.click({ trial: true });
   await page.evaluate(() => document.fonts.ready);
+  // The dialog opens and the trial press briefly scales the button itself. Measure only the text change.
+  await move.evaluate((button) => Promise.all([...button.getAnimations(), ...button.closest("[role=dialog]")!.getAnimations()]
+    .filter((one) => one.effect?.getComputedTiming().endTime !== Infinity)
+    .map((one) => one.finished.catch(() => undefined))));
   const before = (await move.boundingBox())!;
   text.resolve();
   await expect(window.getByText("Fictional text of card 13.")).toBeVisible();

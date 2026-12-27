@@ -12,7 +12,7 @@ from src.services import printing_moves
 from src.services.ledger.service import ConflictError
 from src.services.review_desk import Answer
 from src.services.scan_saving import ScanSaver
-from src.services.scan_session import LikelyPrinting, NewPrinting, PictureKept, Proposal, ScanItem, SessionState, UndoEntry
+from src.services.scan_session import LikelyPrinting, NewPrinting, PictureKept, Proposal, ScanItem, SessionState, StorageReturn, UndoEntry
 from tests.scan_helpers import Scanner, seen, shows, value
 from tests.test_catalog_auto import env  # noqa: F401 (fixtures)
 from tests.test_catalog_base import run
@@ -30,12 +30,12 @@ FIRST = pytest.mark.parametrize("first", ["scan", "repair"])
 # Fields that never name a printing of the catalog. ``read_code``: what is printed on the card, whatever the catalog says.
 NO_PRINTING = {
     "id", "order", "revision", "person_revision", "created_at", "changed_at", "state", "source", "name", "language", "first_edition", "condition",
-    "storage", "position", "quantity", "certain", "question", "note", "for_all", "device", "laid_at", "laid_clearly", "unseen", "slot_due", "slot_shown",
+    "storage", "storage_choice", "position", "quantity", "certain", "question", "note", "for_all", "device", "laid_at", "laid_clearly", "unseen", "slot_due", "slot_shown",
     "derived", "read_code", "code_of_another", "looks_first", "looks_other", "evidence", "other_languages", "copy_of", "is_copy", "seen_again", "asked",
     "skipped", "edited", "review_entry", "from_import", "operation_id", "collection", "new_printing", "pictures_due", "taken_again", "leaving",
     "picture_problem", "picture_note", "product", "product_pack", "product_order", "product_note", "filed", "corrected", "scan_of"}
 NO_PRINTING_IN_SESSION = {"version", "revision", "order", "settings", "captures", "results", "gone", "joined", "last_seen", "laid", "cleared", "taken_over",
-                          "older_held", "kept_files", "hide_scans"}
+                          "older_held", "kept_files", "hide_scans", "storage_returns"}
 NO_PRINTING_IN_STEP = {"id", "at", "scope", "summary", "after", "captures", "by_scanner", "slot", "same", "device", "operation_id", "about"}
 
 
@@ -189,8 +189,13 @@ def test_everything_in_a_session_that_can_name_a_printing_follows(shop, scanner,
     assert {"before", "saved_from"} | NO_PRINTING_IN_STEP == set(UndoEntry.model_fields)
     assert set(LikelyPrinting.model_fields) == {*wrong, "read"} and set(Proposal.model_fields) == {*wrong, "read", "language", "first_edition"}
     assert set(NewPrinting.model_fields) == {"operation_id", "card_id", "set_code", "rarity", "image_id"}
-    line = {**OPEN, **filled}
+    assert set(StorageReturn.model_fields) == {"names", "only"}
+    pending = StorageReturn(names=[("Box", "Binder")])
+    line = {**OPEN, **filled, "storage": "Box", "storage_choice": 1}
     with scanner.session.change("Scanned", by_person=False) as draft:
+        draft.state.settings.collection = "merged.json"
+        draft.state.settings.before_merge = "source.json"
+        draft.state.storage_returns.append(pending.model_copy(deep=True))
         one, read = draft.add("one", **line), draft.add("again", **line)
         del draft.state.items["again"]
         draft.see_again(one, read)
@@ -204,9 +209,11 @@ def test_everything_in_a_session_that_can_name_a_printing_follows(shop, scanner,
     fix(shop)
     assert no_wrong_name(scanner)
     now = scanner.items()[0]
+    assert now.storage_choice == 1 and scanner.session.state.storage_returns == [pending]
     assert now.codes == (REAL[0], "ABC-EN001") and [one.read for one in now.likely] == [True, False]
     undo(shop)
     assert [i.model_dump(include=set(filled)) for i in scanner.items()] == before
+    assert scanner.items()[0].storage_choice == 1 and scanner.session.state.storage_returns == [pending]
 
 
 @HOW

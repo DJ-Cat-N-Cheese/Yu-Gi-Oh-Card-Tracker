@@ -256,3 +256,28 @@ def test_cards_whose_printing_is_called_otherwise_since_do_not_come_twice(shop, 
     assert view.plan.known_again == (KEPT if change == "inner id" else KEPT.replace("Its cards were kept.", "Its cards are only there in another printing. They are only added if you choose it at their line."))
     save(imports, view)
     assert shop.copies() == before
+
+
+def test_discarding_an_import_without_a_purchase_does_not_forget_the_document(shop, imports):  # noqa: F811
+    view = read(imports, ARRIVED, collection="main.json", record_purchase=False)
+    save(imports, view)
+    there = shop.copies()
+    imports.delete(view.draft.id)
+    same = read(imports, ARRIVED, collection="main.json")
+    assert same.plan.block_reason == "This order was saved before, so its cards may be there already."
+    assert same.plan.duplicate_of is None and not imports._entries().purchases.list_orders()
+    with pytest.raises(ConflictError):
+        save(imports, same)
+    assert shop.copies() == there
+    other = read(imports, ARRIVED.replace("1900000001", "1900000002"), collection="main.json")
+    assert other.plan.block_reason is None
+
+
+def test_an_undone_import_without_a_purchase_does_not_block_the_document(shop, imports):  # noqa: F811
+    view = read(imports, ARRIVED, collection="main.json", record_purchase=False)
+    before = shop.copies()
+    done = save(imports, view)
+    imports.delete(view.draft.id)
+    imports.operations.undo(done.operation_id)
+    assert shop.copies() == before
+    assert read(imports, ARRIVED, collection="main.json").plan.block_reason is None

@@ -37,7 +37,7 @@ test("without an answer the focus goes to Try again, and back when it is known",
   const more = row(page).getByRole("button", { name: "One more" });
   await more.focus();
   await page.keyboard.press("Enter");
-  const again = page.getByRole("button", { name: "Try again" });
+  const again = page.getByRole("button", { name: "Try again", exact: true });
   await expect(again).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(again).toHaveCount(0);
@@ -83,7 +83,7 @@ test("after 15 seconds without an answer it can be asked again", async ({ page }
   await expect(page.getByText("This could not be loaded yet. Nothing is lost.")).toBeVisible();
   await expectAccessible(page);
   hang = false;
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(page.locator(".tile")).toHaveCount(1);
 });
 

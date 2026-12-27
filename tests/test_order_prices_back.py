@@ -132,3 +132,68 @@ def test_through_the_api(shop, box, api, monkeypatch):  # noqa: F811
     answer = api("DELETE", f"/purchases/{order}?remove_cards=false&restore_prices=true")
     assert answer.status_code == 200, answer.text
     assert (answer.json()["prices_restored"], answer.json()["prices_kept"]) == (2, 0) and box.stacks() == before
+
+
+@pytest.mark.parametrize("with_cards", [False, True])
+def test_a_whole_stack_keeps_the_order_history_when_moved(shop, box, with_cards):  # noqa: F811
+    box.hold((2, "Box", 1.0 if with_cards else None, None, None))
+    order = box.order(mode="add" if with_cards else "prices_only", default_storage="Box")
+    for place in ("Shelf", "Binder"):
+        shop.change(lambda c: setattr(c.cards[0].variants[0].entries[0], "storage_location", place))
+    priced = box.stacks()
+    done = box.delete(order, cards=with_cards)
+    assert done["warnings"] == []
+    assert box.stacks() == {"Binder": (2, 2.0 if with_cards else 0, 2 if with_cards else 0, None)}
+    shop.operations.undo(done["operation_id"])
+    assert box.stacks() == priced
+
+
+def test_another_stack_with_the_same_price_is_not_evidence_of_a_move(shop, box):  # noqa: F811
+    box.hold((2, "Box", None, None, None))
+    order = box.order()
+
+    def copy(collection):
+        entries = collection.cards[0].variants[0].entries
+        entries.append(entries[0].model_copy(update={"storage_location": "Case"}))
+
+    shop.change(copy)
+    shop.change(lambda c: c.cards[0].variants[0].entries.pop(0))
+    before = box.stacks()
+    assert box.shown(order) == (0, 2)
+    assert box.delete(order)["prices_kept"] == 2
+    assert box.stacks() == before
+
+
+def test_replacing_a_stack_with_an_identical_one_keeps_the_new_price(shop, box):  # noqa: F811
+    box.hold((2, "Box", None, None, None))
+    order = box.order()
+    original = shop.store.load_collection("main.json").model_copy(deep=True).cards
+    shop.change(lambda c: c.cards.clear())
+    shop.change(lambda c: c.cards.extend(original))
+    before = box.stacks()
+    assert before == {"Box": (2, 6.4, 2, "2026-11-03")}
+    assert box.shown(order) == (0, 2)
+    assert box.delete(order)["prices_kept"] == 2
+    assert box.stacks() == before
+
+
+def test_a_separate_unpriced_copy_added_to_the_same_stack_keeps_the_price_traceable(shop, box):  # noqa: F811
+    box.hold((3, "Box", None, None, None))
+    order = box.order()
+    shop.change(lambda c: setattr(c.cards[0].variants[0].entries[0], "quantity", 4))
+    assert box.shown(order) == (2, 0)
+    assert box.delete(order)["prices_restored"] == 2
+    assert box.stacks() == {"Box": (4, 0, 0, None)}
+
+
+def test_priced_copies_taken_out_and_replaced_before_a_move_are_not_the_order(shop, box):  # noqa: F811
+    box.hold((2, "Box", None, None, None))
+    order = box.order()
+    for quantity in (1, 2):
+        shop.change(lambda c: setattr(c.cards[0].variants[0].entries[0], "quantity", quantity))
+    shop.change(lambda c: setattr(c.cards[0].variants[0].entries[0], "storage_location", "Other"))
+    before = box.stacks()
+    assert before == {"Other": (2, 6.4, 2, "2026-11-03")}
+    assert box.shown(order) == (0, 2)
+    assert box.delete(order)["prices_kept"] == 2
+    assert box.stacks() == before

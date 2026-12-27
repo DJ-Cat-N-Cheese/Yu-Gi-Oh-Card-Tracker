@@ -388,7 +388,11 @@ delete the other variant first.
 
 Every save also writes `data/db/overlay.last-good.json`, and so does the first reading of a file that came another way
 (with a backup, or changed by hand), but only if nothing is missing in it that the copy has. If a save takes away or
-replaces something, the former copy stays as `overlay.last-good-<time>.json` (the last five). A file counts as damaged
+replaces something, the former copy stays as `overlay.last-good-<time>.json` (the last five).
+OpenYuGi keeps up to five versions changed outside the app separately as `overlay.last-good-<time>-external.json`.
+Both histories stay on this device. Recovery looks for the newest valid copy across both histories if the current
+copy is damaged. To restore a specific earlier version, inspect the file first, then use the overlay import
+(`PUT /api/v1/db/overlay`). A file counts as damaged
 if it cannot be read, has a wrong type or an unknown key anywhere, or is gone. If it can be read but lacks own changes
 that the copy has, that is a question: OpenYuGi says how many are missing, and you choose **Use the last good copy** or
 **Keep it as it is** (both with Undo). There is no question if OpenYuGi took them away itself, here or on another device:

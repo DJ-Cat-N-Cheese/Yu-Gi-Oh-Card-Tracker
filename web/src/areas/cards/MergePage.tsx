@@ -89,29 +89,41 @@ async function bringBack(client: QueryClient, id: string, names: string): Promis
     void refresh(client, AFTER);
   }
 }
+
+// Each combination of names and available actions gets its own place on this visit.
+// A source can change, disappear or come back while a finger is aimed at the next
+// Delete. The old row then keeps its exact space, with no action left in it.
+const placeOf = ({ merge_id, file, left, back, changed }: Schemas["OpenMerge"]) => JSON.stringify([merge_id, file, left, back, changed]);
+
 /** Earlier merges whose old collections are still there, so their copies count twice. */
 function Earlier() {
   const client = useQueryClient();
   const { data } = useQuery(mergesQuery);
+  const [rows, setRows] = useState<ReadonlyMap<string, Schemas["OpenMerge"]>>(new Map());
   if (!data || data.merges.length === 0) return null;
+  const live = new Map(data.merges.map((merge) => [placeOf(merge), merge]));
+  const listed = new Set(data.merges.map((merge) => merge.merge_id));
+  if ([...live.keys()].some((place) => !rows.has(place))) setRows(new Map([...rows, ...live]));
   return (
     <section className="cards-merged">
       <h2>Merged, and the old ones still count</h2>
       <List label="Earlier merges">
-        {data.merges.map(({ merge_id: id, file, left, back, changed }) => {
+        {[...rows].map(([place, { merge_id: id, file, left, back, changed }]) => {
           const names = left.map(collectionName).join(" and ");
           const missing = back.map(collectionName).join(" and ");
           const there = `${names} ${left.length === 1 ? "is" : "are"} still there`;
           const what = left.length === 1 ? "Delete the old one" : "Delete the two old ones";
+          const gone = !live.has(place);
+          const detail = changed.length > 0 ? `${changed.map(collectionName).join(" and ")} changed since the merge. Look at it, then delete it from the menu of the collection.` : left.length === 0 ? `${missing} can be brought back` : missing ? `${there}, ${missing} is missing` : there;
           return (
             <Row
-              key={id}
+              key={place}
               title={collectionName(file)}
-              detail={changed.length > 0 ? `${changed.map(collectionName).join(" and ")} changed since the merge. Look at it, then delete it from the menu of the collection.` : left.length === 0 ? `${missing} can be brought back` : missing ? `${there}, ${missing} is missing` : there}
+              detail={gone ? <span className="cards-merge-gone"><span aria-hidden="true">{detail}</span><span>{listed.has(id) ? "Details changed" : "No longer listed"}</span></span> : detail}
               actions={
                 <>
-                  {missing && <Button small aria-label={`Bring back the old collections: ${missing}`} onClick={() => void bringBack(client, id, missing)}>Bring back the old collections</Button>}
-                  {changed.length === 0 && left.length > 0 && <Button small aria-label={`${what}: ${names}, merged into ${collectionName(file)}`} onClick={() => deleteOld(client, id, names)}>{what}</Button>}
+                  {missing && <Button small disabled={gone} aria-label={`Bring back the old collections: ${missing}`} onClick={() => void bringBack(client, id, missing)}>Bring back the old collections</Button>}
+                  {changed.length === 0 && left.length > 0 && <Button small disabled={gone} aria-label={`${what}: ${names}, merged into ${collectionName(file)}`} onClick={() => deleteOld(client, id, names)}>{what}</Button>}
                 </>
               }
             />
@@ -147,8 +159,19 @@ function MergeForm({ files, start }: { files: string[]; start: string }) {
   const [copiesOne, copiesTwo] = [sum(one), sum(two)];
   // The lines are there from the start, so that nothing moves when the numbers come.
   const counting = loaded.some(({ isLoading }) => isLoading);
-  const copiesOf = (at: 0 | 1) => (loaded[at]?.isLoading ? "Counting the copies" : loaded[at]?.data && counted(sum(loaded[at].data)!, "copy"));
+  // The selected file can disappear just before the collection list catches up.
+  // Keep the hint in its line rather than adding a warning above the deletion buttons.
+  const gone = loaded.map(({ error }, at) => error instanceof ApiError && error.status === 404 ||
+    (at === 0 ? wantedFirst !== first : wantedSecond !== second));
+  const copiesOf = (at: 0 | 1) => gone[at] ? "No longer available" : loaded[at]?.isLoading ? "Counting the copies" : loaded[at]?.data && counted(sum(loaded[at].data)!, "copy");
   const same = one && two && !wrongSecond ? one.storages.filter((storage) => two.storages.some((other) => other.name === storage.name)).map((storage) => storage.name) : [];
+
+  // The list of common storages can span several lines. Reserve those exact lines
+  // until the user chooses again, without showing or announcing outdated names.
+  const lostPair = wantedFirst && wantedSecond && wantedFirst !== wantedSecond && gone.some(Boolean);
+  const storageHint = wrongSecond ? undefined : same.length > 0 ? `In both: ${same.join(", ")}` : counting ? "Looking for them" : "There are none";
+  const [lastHint, setLastHint] = useState(storageHint);
+  if (!lostPair && lastHint !== storageHint) setLastHint(storageHint);
 
   const change = useChange<Request, Schemas["MergedCollection"]>({
     send: (body, once) => take(api.POST("/api/v1/collections/merge", { body, headers: once })),
@@ -194,7 +217,7 @@ function MergeForm({ files, start }: { files: string[]; start: string }) {
         <Select label="First collection" value={first} error={shown ? wrong : undefined} hint={copiesOf(0)} onChange={(event) => setFirst(event.target.value)}>{options}</Select>
         <Select label="Second collection" value={second} error={shown ? wrongSecond : undefined} hint={copiesOf(1)} onChange={(event) => setSecond(event.target.value)}>{options}</Select>
         <TextField label="Name of the new collection" autoComplete="off" {...name.props} error={name.props.error ?? taken} />
-        <Select label="Storages with the same name" value={sameStorage} hint={wrongSecond ? undefined : same.length > 0 ? `In both: ${same.join(", ")}` : counting ? "Looking for them" : "There are none"} onChange={(event) => setSameStorage(event.target.value as Request["same_storage"])}>
+        <Select label="Storages with the same name" value={sameStorage} hint={lostPair ? <span className="cards-merge-unavailable" aria-hidden="true">{lastHint}</span> : storageHint} onChange={(event) => setSameStorage(event.target.value as Request["same_storage"])}>
           <option value="rename">Keep both, the second one gets a new name</option>
           <option value="first">One storage, described as in the first</option>
           <option value="second">One storage, described as in the second</option>
@@ -203,8 +226,8 @@ function MergeForm({ files, start }: { files: string[]; start: string }) {
           <option value="average">Average price, the total stays right</option>
           <option value="first">Price of the first collection</option>
         </Select>
-        {loaded.some(({ error }) => error) && <Note kind="warn">A collection could not be loaded, so its numbers are missing here. It can still be merged.</Note>}
-        {!wrongSecond && (counting || (copiesOne !== undefined && copiesTwo !== undefined)) && <p role="status">{counting ? "Counting the copies" : <><b>{counted(copiesOne! + copiesTwo!, "copy")}</b> together</>}</p>}
+        {loaded.some(({ error }, at) => error && !gone[at]) && <Note kind="warn">A collection could not be loaded, so its numbers are missing here. It can still be merged.</Note>}
+        {lostPair ? <p role="status">Choose two collections</p> : !wrongSecond && (counting || (copiesOne !== undefined && copiesTwo !== undefined)) && <p role="status">{counting ? "Counting the copies" : <><b>{counted(copiesOne! + copiesTwo!, "copy")}</b> together</>}</p>}
         <NotSavedNote change={change} />
         <div className="cards-merge-actions">
           <ButtonLink to="/cards">Cancel</ButtonLink>

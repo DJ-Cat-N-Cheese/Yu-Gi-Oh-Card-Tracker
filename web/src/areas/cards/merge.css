@@ -6,3 +6,7 @@
 /* Two buttons after an interruption: on a phone they go below the text. */
 .cards-merged .row { flex-wrap: wrap; }
 .cards-merged .txt { flex-basis: 160px; }
+/* Keep the exact space when another device makes a merge disappear under the pointer. */
+.cards-merge-gone { display: grid; }
+.cards-merge-gone > span { grid-area: 1 / 1; }
+.cards-merge-unavailable, .cards-merge-gone > [aria-hidden], .cards-merged .row:has(.cards-merge-gone) button { visibility: hidden; }

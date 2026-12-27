@@ -93,6 +93,46 @@ test("the two old ones can be deleted from the message, and come back", async ({
   await expect(page.locator(".figures")).toContainText("1 copy");
 });
 
+test("another merge arriving where a finger is aimed never changes which sources are deleted", async ({ page }) => {
+  const { first, second, together } = await start(page);
+  const a = await makeCollection(page, "Third", [{ ...CARD }], ["Box"]);
+  const b = await makeCollection(page, "Fourth", [{ ...CARD }], ["Box"]);
+  const older = await page.request.post("/api/v1/collections/merge", {
+    data: { first, second, name: together }, headers: { "X-OpenYuGi-Client": "web" },
+  });
+  expect(older.ok()).toBe(true);
+  const { merge_id } = await older.json() as { merge_id: string };
+  await page.reload();
+  await page.getByLabel("Second collection", { exact: true }).selectOption(second);
+  await expect(page.getByText("4 copies together")).toBeVisible();
+  const button = page.getByRole("button", { name: new RegExp(`merged into ${together}$`) });
+  await button.scrollIntoViewIfNeeded();
+  const box = (await button.boundingBox())!;
+  const newer = nameOf(a).replace("Third", "Together");
+  await change(page, "POST", "/collections/merge", { first: a, second: b, name: newer });
+  const next = page.getByRole("button", { name: new RegExp(`merged into ${newer}$`) });
+  await expect(next).toBeVisible();
+  const place = await next.boundingBox();
+  const sent: string[] = [];
+  await page.route("**/delete-sources", async (route) => {
+    const id = route.request().url().split("/").at(-2)!;
+    sent.push(id);
+    if (id !== merge_id) return route.abort();
+    await route.continue();
+  });
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(() => sent).toEqual([merge_id]);
+  await expect(toast(page, "Deleted")).toBeVisible();
+  await expect(button).toHaveCount(0);
+  await expect(page.getByText("No longer available", { exact: true })).toHaveCount(2);
+  await expect(page.getByLabel("Second collection", { exact: true })).toHaveValue("");
+  expect(await next.boundingBox()).toEqual(place);
+  const left = await files(page);
+  expect(left).not.toContain(first);
+  expect(left).not.toContain(second);
+  expect(left).toEqual(expect.arrayContaining([a, b]));
+});
+
 test("the old ones can be deleted later too, and a lost answer is not called a failure", async ({ page }) => {
   const { first, second, together } = await start(page);
   await page.getByLabel("Second collection").selectOption(second);
@@ -194,4 +234,52 @@ test("a name that another device took meanwhile is said at the field, and nothin
   await expect(page.getByText("There is a collection with this name").first()).toBeVisible();
   await expect(field(page)).toHaveValue(together);
   await expect(page.getByLabel("Second collection", { exact: true })).toHaveValue(second);
+});
+
+test("an earlier merge can report a changed source just before disappearing without moving the next Delete", async ({ page }) => {
+  const { first, second, together } = await start(page);
+  const old = { merge_id: "old", file: `${together}.json`, left: [first, `Large binder of trade cards ${second}`], back: [], changed: [] as string[] };
+  const next = { ...old, merge_id: "next", file: "Other result.json", left: ["Third.json", "Fourth.json"] };
+  let merges = [old, next];
+  await page.route("**/api/v1/collections/merges", (route) => route.fulfill({ json: { merges } }));
+  await page.reload();
+  const earlier = page.getByRole("button", { name: new RegExp(`merged into ${together}$`) });
+  const button = page.getByRole("button", { name: /merged into Other result$/ });
+  await earlier.scrollIntoViewIfNeeded();
+  await expect(button).toBeVisible();
+  const place = await button.boundingBox();
+  merges = [{ ...old, changed: [first] }, next];
+  await change(page, "POST", `/collections/${encodeURIComponent(first)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
+  await expect(page.getByText(`${nameOf(first)} changed since the merge`)).toBeVisible();
+  await expect(earlier).toHaveCount(0);
+  expect(await button.boundingBox()).toEqual(place);
+  merges = [next];
+  await change(page, "POST", `/collections/${encodeURIComponent(second)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
+  await expect(page.getByText("No longer listed")).toHaveCount(2);
+  expect(await button.boundingBox()).toEqual(place);
+});
+
+test("one long source disappearing cannot retarget a press on a different merge", async ({ page }) => {
+  const { first } = await start(page);
+  const rows = [3, 2, 1, 0].map((n) => ({
+    merge_id: String(n), file: `Together${n}.json`, back: [], changed: [],
+    left: [n === 3 ? `${"Wide ".repeat(21)}A.json` : `Upper ${n}.json`, `Second collection number ${n}.json`],
+  }));
+  await page.route("**/api/v1/collections/merges", (route) => route.fulfill({ json: { merges: rows } }));
+  await page.reload();
+  const button = page.getByRole("button", { name: /merged into Together1$/ });
+  await button.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().y - window.innerHeight * 0.75));
+  const box = (await button.boundingBox())!;
+  const sent: string[] = [];
+  await page.route("**/delete-sources", (route) => {
+    sent.push(route.request().url().split("/").at(-2)!);
+    return route.abort();
+  });
+  rows[0]!.left.shift();
+  await change(page, "POST", `/collections/${encodeURIComponent(first)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
+  await expect(page.getByRole("button", { name: /^Delete the old one: .*merged into Together3$/ })).toBeVisible();
+  const after = await button.boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(() => sent).toEqual(["1"]);
+  expect(after).toEqual(box);
 });

@@ -113,3 +113,12 @@ def test_a_word_about_sellers_waits_for_the_operations_before_the_journal(world,
     monkeypatch.setattr(combined, "list", watched)
     {"join": lambda: mine.join(ids), "apart": lambda: mine.apart(ids), "separate": lambda: mine.separate(ids[0])}[what]()
     assert seen and all(seen)
+
+
+def test_seller_list_and_count_use_the_same_platform_spelling(world, service, api):  # noqa: F811
+    for index, platform in enumerate(("-", "___", "", "Card Market", "CARD-MARKET", "Other"), 1):
+        bought(api, "Fictional Shop", line(index), platform=platform)
+    groups = sellers(api)["sellers"]
+    assert sorted(group["orders"] for group in groups) == [1, 2, 3]
+    for group in groups:
+        assert listed(api, seller=group["id"])["total"] == group["orders"]

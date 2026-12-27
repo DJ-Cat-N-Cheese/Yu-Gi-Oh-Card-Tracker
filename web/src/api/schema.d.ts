@@ -5598,7 +5598,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Storage Image */
+        /**
+         * Get Storage Image
+         * @description The picture wins if the storage exists. Otherwise an older name ending in /image returns the storage as JSON.
+         */
         get: operations["get_storage_image_api_v1_collections__filename__storage__name__image_get"];
         put?: never;
         /**
@@ -38760,7 +38763,10 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["StorageWithCount"];
+                    "image/*": string;
+                };
             };
             /** @description The request was refused */
             "4XX": {

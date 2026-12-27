@@ -23,6 +23,29 @@ export function SignInPage() {
   );
 }
 
+/** WebKit can ignore focus while a lazy style sheet is on its way. Give the field another
+ * chance as each sheet settles, unless the person has already gone on to something else. */
+function returnTo(field: HTMLElement): void {
+  if (!field.isConnected || field === document.body) return;
+  field.focus({ preventScroll: true });
+  if (document.activeElement !== document.body) return;
+  const waiting = [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].filter((link) => !link.sheet);
+  if (!waiting.length) return;
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const options = { signal: controller.signal, capture: true };
+  for (const event of ["pointerdown", "keydown", "focusin", "pagehide"]) window.addEventListener(event, cancel, options);
+  let left = waiting.length;
+  const ready = () => {
+    if (field.isConnected && document.activeElement === document.body) field.focus({ preventScroll: true });
+    if (--left === 0 || !field.isConnected || document.activeElement !== document.body) cancel();
+  };
+  for (const link of waiting) {
+    link.addEventListener("load", ready, options);
+    link.addEventListener("error", ready, options);
+  }
+}
+
 /**
  * Covers the page when its session has ended. The page and its open windows stay below, untouched and out of
  * reach, so nothing typed is lost; the focus returns to where it was.
@@ -35,7 +58,7 @@ export function SignInAgain() {
     element?.showModal();
     return () => {
       element?.close();
-      if (before instanceof HTMLElement) before.focus({ preventScroll: true });
+      if (before instanceof HTMLElement) returnTo(before);
     };
   }, [before]);
   return createPortal(

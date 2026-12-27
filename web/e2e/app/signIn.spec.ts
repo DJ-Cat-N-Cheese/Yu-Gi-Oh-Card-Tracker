@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { ACCOUNT, openSignedIn, signIn } from "./helpers";
+import { ACCOUNT, later, openSignedIn, signIn } from "./helpers";
 
 const name = "User name";
 const password = "Password";
@@ -103,6 +103,39 @@ test("nothing typed is lost when the session ends, on the page", async ({ page }
   await signInAgain(page);
   await expect(field).toHaveValue("Bought at the fair, two are damaged");
   await expect(field).toBeFocused();
+});
+
+test("signing back in gives the field its focus even when another style sheet is still loading", async ({ page }) => {
+  await page.clock.install();
+  await openSignedIn(page, "/dev/components?part=fields");
+  const field = page.getByLabel("Notes");
+  await field.fill("Bought at the fair");
+  await endElsewhere(page);
+  await noticeIt(page);
+  const [started, release] = [later(), later()];
+  await page.route("**/late.css", async (route) => {
+    started.resolve();
+    await release.promise;
+    await route.fulfill({ contentType: "text/css", body: ".late { color: green }" });
+  });
+  await page.route("**/api/v1/session", async (route) => {
+    if (route.request().method() === "POST") {
+      // As when the page loads the styles of another part while signing in.
+      await page.evaluate(() => {
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = "/late.css";
+        document.head.append(link);
+      });
+      await started.promise;
+    }
+    await route.continue();
+  });
+  await signInAgain(page);
+  release.resolve();
+  await expect(field).toBeFocused();
+  await page.keyboard.type(" today");
+  await expect(field).toHaveValue("Bought at the fair today");
 });
 
 test("nothing typed is lost when the session ends, in an open window", async ({ page }) => {

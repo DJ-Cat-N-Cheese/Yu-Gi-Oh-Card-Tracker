@@ -77,8 +77,8 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
             "twice; if recorded as a purchase, also record_purchase: false)"))] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Read an order, list or backup into a draft. Nothing is added yet. Next: import_rows for lines that need a
-        decision, import_correct, then show the user `saves`, `money` and `warnings` and call import_save."""
+        """Draft an order, list or backup. Review open lines with import_rows and import_correct. Show `saves`, `money` and `warnings` before
+        import_save."""
         body = given(text=text, content_base64=content_base64, filename=filename or None, options=options)
         r = await call("POST", "/imports", json=body, request_id=request_id)
         return changed(r, "Read into a draft; nothing is saved yet", draft=_draft(r.data), undo=None)
@@ -92,9 +92,8 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         options: Annotated[Optional[Dict[str, Any]], Field(description="As for import_start; arrived: false while it is on its way")] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """The confirmation of any other shop, read by you, into a draft. Not for Cardmarket: give its PDF or text to import_start.
-        Leave out what the confirmation does not name; never guess. Nothing is saved yet: show the user the draft and what is open, and call
-        import_save only when the user says so. Sent again, the same order stays one."""
+        """Draft an order from another shop’s confirmation. For Cardmarket use import_start with PDF or text. Omit unknowns, never guess.
+        Show the draft and open questions. Call import_save only on approval. Resending keeps one order."""
         r = await call("POST", "/imports/orders", json=given(order=order, options=options), request_id=request_id)
         return changed(r, "Read into a draft; nothing is saved yet", draft=_draft(r.data), undo=None)
 
@@ -123,9 +122,8 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         token: Annotated[Optional[str], Field(description="Of the preview the user agreed to. Without it nothing is saved")] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE with `token` (cards can leave the collection), else a preview: change an order after a message from the seller
-        ("I do not have X any more", "Y is German", "Z instead of X"), with its cards and money. First call without token: what
-        happens, in words, or `questions`; ask the user, never guess. Then the same order, changes and answers with the `token` save exactly this."""
+        """DESTRUCTIVE with `token` (cards may leave). Preview seller changes to an order, cards and money without a token. Ask the user
+        about `questions`, never guess. Save the same order, changes and answers with the approved token."""
         body = {"order": order, "changes": changes, **given(answers=answers, token=token)}
         r = await call("POST", "/money/orders/change", json=body, request_id=request_id if token else None)
         if not r.data["saved"]:
@@ -138,8 +136,8 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
 
     @tool(read_only=True, foreign=True, needs=("GET", "/money/sellers", "sellers"))
     async def purchases_sellers(limit: LIMIT = 50, offset: OFFSET = 0) -> Dict[str, Any]:
-        """Sellers, the last order first: orders, copies, spent, usual days until sent and in transit, copies that did not come.
-        null: not known. `alike`: ids that may be the same seller; the user decides that in the app."""
+        """Sellers by latest order, with orders, copies, spending, dispatch and transit days, missing copies. Null means unknown. The user
+        resolves possible matches (`alike` IDs) in the app."""
         data = (await call("GET", "/money/sellers")).data
         return {**page(data["sellers"], "sellers", limit, offset), "alike": data["alike"], "orders_without_seller": data["orders_without_seller"]}
 
@@ -221,8 +219,8 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         request_id: NEW_ID,
         keep_open_lines: Annotated[bool, Field(description="Save what is ready; open lines stay in the draft. Not for orders")] = False,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE if `saves.removed` is not 0 (then it removes cards): save a draft into the collection and as a purchase,
-        exactly as import_get shows it, or nothing. Show the user `saves` first."""
+        """DESTRUCTIVE if `saves.removed` is nonzero (removes cards). Show `saves` first. Save the exact import_get preview to collection and
+        purchases or nothing."""
         body = {"revision": revision, "base": base, "unresolved": "keep" if keep_open_lines else "stop"}
         r = await call("POST", f"/imports/{seg(import_id)}/commit", json=body, request_id=request_id)
         return changed(r, "Saved the import", saved=r.data["summary"], transaction_id=r.data["transaction_id"], state=r.data["draft"]["state"])
@@ -292,8 +290,7 @@ def add_ledger_tools(tool: Callable[..., Any], call: Call, api: OpenYuGiApi) -> 
             "storages: one to turn into sealed stock, see info_describe_route('POST', '/sealed/old-storages/convert')"))] = None,
         limit: LIMIT = 30, offset: OFFSET = 0, request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Orders of an older OpenYuGi that are not among the purchases yet, and sealed products kept as storages: lists them;
-        with token or convert takes them over."""
+        """List legacy orders missing from purchases and sealed stock stored as boxes. Migrate with token or convert."""
         if what == "storages":
             if convert is None:
                 return (await call("GET", "/sealed/old-storages")).data

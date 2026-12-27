@@ -17,7 +17,7 @@ from src.services.ledger.money import convert
 from src.services.operations import Operations
 from src.services.sealed.yugioh import check_language
 from src.services.stack_history import (
-    Printing, Stack, as_named_now, certain_copies, changes_of, departures, moment_of, only_cards, own_copies_only, printing_now, refilled, renames, row_stack,
+    Printing, Stack, as_named_now, certain_copies, changes_of, departures, intact_stack, moment_of, only_cards, own_copies_only, printing_now, refilled, renames, row_stack,
     without_undone,
 )
 
@@ -86,7 +86,7 @@ class Given:
 
     file: str  # as it is called today
     printing: Printing  # likewise
-    stack: Stack
+    stack: Optional[Stack]  # None when the stack was split or replaced
     label: str
     copies: int  # so many got it
     before: Dict[str, Any]
@@ -105,6 +105,8 @@ def given(operations: Operations, tx: Transaction) -> List[Given]:
         for part in (full, *full["more"]):
             names = _names(part["collection"], row["at"])
             named = renames(rows, set(names))
+            changes = changes_of(names[-1], row["at"])
+            later = [change for change in as_named_now(without_undone(changes, rows), named) if change.get("correlation_id") != row["group"]]
             for stack in part["stacks"]:
                 before, after, data = stack["before"], stack["after"], stack["card_data"]
                 if not before or not after or after["quantity"] < before["quantity"]:
@@ -121,7 +123,9 @@ def given(operations: Operations, tx: Transaction) -> List[Given]:
                 other = price - (old.unit or 0.0)  # a price that was replaced makes the stack dearer or cheaper by this much per copy
                 changed = round((total - priced * price) / other) if price and old.priced and abs(other) > 0.000001 else 0
                 copies = max(1, priced + changed) if known else new.priced - old.priced or 1
-                out.append(Given(names[-1], printing_now((data["card_id"], data["variant_id"]), moment_of(row["at"]), named), where, data.get("name") or "",
+                printing = printing_now((data["card_id"], data["variant_id"]), moment_of(row["at"]), named)
+                place = intact_stack(where, after["quantity"], printing, later, priced=new.priced)
+                out.append(Given(names[-1], printing, place, data.get("name") or "",
                                  copies, before, after, Cost(old.priced + own.priced, old.total + own.total) if known else None))
     return out
 
@@ -195,8 +199,11 @@ def take_out(collection: Collection, filename: str, tx: Transaction, shares: Ite
     named = renames(rows, {filename, *(change["entity_id"] for change in changes)})
     history = only_cards(as_named_now(without_undone(changes, rows), named), {put.printing[0] for _, put, _ in mine})
     others, sure = own_copies_only(rows), {}  # type: ignore[var-annotated]
+    dated = {}
     for put in {put for _, put, _ in mine}:
         later = [one for one in history if moment_of(one["timestamp"]) >= moment_of(put.at) and one.get("correlation_id") != put.group]
+        if put.dated:
+            dated[put] = intact_stack(put.stack, put.dated[1] + put.copies, put.printing, later)
         sure[put] = {} if put.stack in refilled(put.printing, later, others) else certain_copies({put.stack: put.copies}, put.printing, later, others)
     removed, stayed = 0, {}  # type: ignore[var-annotated]
     for line, put, wanted in mine:
@@ -212,7 +219,7 @@ def take_out(collection: Collection, filename: str, tx: Transaction, shares: Ite
                 rest -= take
                 # Only this order supplied the date. Clear it only when its additions have all
                 # left the original stack and nobody has put another date there since.
-                if stack == put.stack and put.dated == (entry.purchase_date, entry.quantity) and not sum(sure[put].values()):
+                if stack == dated.get(put) and put.dated == (entry.purchase_date, entry.quantity) and not sum(sure[put].values()):
                     entry.purchase_date = None
                 if not entry.quantity:
                     remove_entry(variant, entry)
