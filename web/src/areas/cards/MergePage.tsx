@@ -114,7 +114,7 @@ function Earlier() {
             <Row
               key={id}
               title={collectionName(file)}
-              detail={gone ? <span className="merge-gone"><span aria-hidden="true">{detail}</span><span>No longer listed</span></span> : detail}
+              detail={gone ? <span className="cards-merge-gone"><span aria-hidden="true">{detail}</span><span>No longer listed</span></span> : detail}
               actions={
                 <>
                   {missing && <Button small disabled={gone} aria-label={`Bring back the old collections: ${missing}`} onClick={() => void bringBack(client, id, missing)}>Bring back the old collections</Button>}
@@ -212,7 +212,7 @@ function MergeForm({ files, start }: { files: string[]; start: string }) {
         <Select label="First collection" value={first} error={shown ? wrong : undefined} hint={copiesOf(0)} onChange={(event) => setFirst(event.target.value)}>{options}</Select>
         <Select label="Second collection" value={second} error={shown ? wrongSecond : undefined} hint={copiesOf(1)} onChange={(event) => setSecond(event.target.value)}>{options}</Select>
         <TextField label="Name of the new collection" autoComplete="off" {...name.props} error={name.props.error ?? taken} />
-        <Select label="Storages with the same name" value={sameStorage} hint={lostPair ? <span className="merge-unavailable" aria-hidden="true">{lastHint}</span> : storageHint} onChange={(event) => setSameStorage(event.target.value as Request["same_storage"])}>
+        <Select label="Storages with the same name" value={sameStorage} hint={lostPair ? <span className="cards-merge-unavailable" aria-hidden="true">{lastHint}</span> : storageHint} onChange={(event) => setSameStorage(event.target.value as Request["same_storage"])}>
           <option value="rename">Keep both, the second one gets a new name</option>
           <option value="first">One storage, described as in the first</option>
           <option value="second">One storage, described as in the second</option>
