@@ -31,18 +31,23 @@ function useCollectionInAddress(files: string[] | undefined, choose: (file: stri
 export function CollectionChooser({ path }: { path: string }) {
   const { file, files, from, choose, countFrom } = useOpenCollection();
   useCollectionInAddress(files, choose);
+  // Keep the choices in place while the menu is open. If one goes away, disable it immediately.
+  const [held, setHeld] = useState<{ file: string | null; choices: string[] }>();
+  const choices = held && held.file === file ? held.choices : files;
   const [task, setTask] = useState<CollectionTask>();
   const { module: parts, failed } = windows.useWindows(task !== undefined);
   // The page of one set counts like the list of sets.
-  const others = (COUNTS_FROM[`/${path.split("/")[1]}`] ?? []).filter((one) => one !== "all" || (files?.length ?? 0) > 1);
+  const others = (COUNTS_FROM[`/${path.split("/")[1]}`] ?? []).filter((one) => one !== "all" || (choices?.length ?? 0) > 1);
   const isCard = path.startsWith("/cards/"); // its copies can be changed, so it is about one collection
   const now = !isCard && from !== "open" && others.includes(from) ? from : "open";
   useCollectionGone((gone, next, isDeleted) => say(goneText(gone, now === "open" ? next : undefined, isDeleted ? undefined : "is not there any more")));
-  if (file === undefined || !files) return null;
+  if (file === undefined || !files || !choices) return null;
   const close = () => setTask(undefined);
   const name = now === "open" ? (file ? collectionName(file) : "No collection yet") : WORDS[now];
-  const entries: MenuEntry[] = files.map((other) => ({
+  const available = new Set(files);
+  const entries: MenuEntry[] = choices.map((other) => ({
     label: collectionName(other),
+    disabled: !available.has(other),
     checked: now === "open" && other === file,
     onSelect: () => {
       if (other !== file || from !== "open") choose(other);
@@ -51,12 +56,13 @@ export function CollectionChooser({ path }: { path: string }) {
   if (others.length > 0 && !isCard) {
     entries.push("line", ...others.map((one) => ({
       label: WORDS[one],
+      disabled: one === "all" && files.length < 2,
       ...(one === "none" && { hint: "Nothing counts as owned" }),
       checked: now === one,
       onSelect: () => countFrom(one),
     })));
   }
-  if (files.length > 0) entries.push("line");
+  if (choices.length > 0) entries.push("line");
   entries.push({ label: "New collection", icon: "plus", onSelect: () => setTask("new") });
   if (file && now === "open") {
     entries.push(
@@ -66,10 +72,10 @@ export function CollectionChooser({ path }: { path: string }) {
     );
   }
   entries.push({ label: "Deleted collections", icon: "undo", onSelect: () => setTask("deleted") });
-  if (files.length > 1) entries.push("line", { label: "Merge collections", icon: "copies", to: "/collections/merge" });
+  if (choices.length > 1) entries.push("line", { label: "Merge collections", disabled: files.length < 2, icon: "copies", to: "/collections/merge" });
   return (
     <div className={path === "/cards" || (files.length > 1 && ON_PHONE.has(path)) ? "chooser chooser--phone" : "chooser"}>
-      <MenuButton label={`Collection: ${name}`} entries={entries}>
+      <MenuButton key={file} label={`Collection: ${name}`} entries={entries} onOpenChange={(open) => setHeld(open ? { file, choices: files } : undefined)}>
         <span className="chooser-name">{name}</span>
       </MenuButton>
       {task && (parts ? <parts.CollectionWindow task={task} file={file} onClose={close} /> : <Waiting title="Collection" failed={failed} onClose={close} />)}
