@@ -104,6 +104,42 @@ test("a second press while the answer is on its way does nothing", async ({ page
   await expect(page.locator(".toast")).toHaveCount(0);
 });
 
+for (const path of ["/review", "/scan"]) {
+  test(`the next question only appears when it can be answered in ${path}`, async ({ page }) => {
+    await emptySession(page, "Two answers");
+    await scanned(page, { number: 7 }, { number: 7, shows: "sameCardEditionUnclear" });
+    await page.goto(path);
+    if (path === "/scan") await look(page, 1);
+    const yes = page.getByRole("button", { name: /^Yes, one more copy/ });
+    const unlimited = page.locator(".review-words").getByRole("button", { name: /^Unlimited/ });
+    await expect(yes).toBeVisible();
+    let release!: () => void;
+    const held = new Promise<void>((done) => { release = done; });
+    let requests = 0;
+    await page.route(/\/resolve$|\/review\/batch$/, async (route) => {
+      requests++;
+      const response = await route.fetch();
+      if (requests === 1) await held;
+      await route.fulfill({ response });
+    });
+    const edition = page.waitForResponse(async (response) =>
+      /\/review\/items\/[^/?]+$/.test(response.url()) && (await response.json()).question === "edition");
+    await yes.click();
+    try {
+      await edition; // live update, before the answer to our own request
+      await page.keyboard.press("2");
+      await expect(yes).toHaveAttribute("aria-busy", "true");
+      await expect(unlimited).toHaveCount(0);
+      expect(requests).toBe(1);
+    } finally {
+      release();
+    }
+    await unlimited.click();
+    await expect.poll(async () => items(page)).toMatchObject([{ state: "ready" }, { state: "ready", first_edition: false }]);
+    expect(requests).toBe(2);
+  });
+}
+
 test("a further question about the same card follows in the same window", async ({ page }) => {
   await emptySession(page, "Decide two");
   await scanned(page, { number: 7 }, { number: 7, shows: "sameCardEditionUnclear" });
