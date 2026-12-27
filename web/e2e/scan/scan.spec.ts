@@ -233,9 +233,13 @@ test("a blocked camera says how to allow it", async ({ page }) => {
   await emptySession(page, "Blocked");
   await fakeCamera(page, { refuse: "NotAllowedError" });
   await page.goto("/scan");
+  await expect(page.getByRole("button", { name: "Start scanning" })).toBeVisible();
+  expect(await page.evaluate(() => window.fakeCamera.asked)).toBe(0);
   await page.getByRole("button", { name: "Start scanning" }).click();
   await expect(line(page)).toHaveText("The browser blocks the camera");
   await expect(page.getByText("Allow the camera for this address")).toBeVisible();
+  await expect(page.getByText("Try HTTPS or localhost")).toHaveCount(0);
+  expect(await page.evaluate(() => window.fakeCamera.asked)).toBe(1);
   await expectNoSidewaysScroll(page);
 });
 
@@ -251,11 +255,32 @@ test("a camera whose picture the browser does not play goes off again", async ({
   expect(await page.evaluate(() => [window.fakeCamera.asked, window.fakeCamera.stopped])).toEqual([1, 1]);
 });
 
+test("the scan button is available when the browser has no camera API, and a failed attempt keeps pictures available", async ({ page }) => {
+  await emptySession(page, "Camera unavailable");
+  await fakeCamera(page, { none: true });
+  const attempts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/scan/session/camera") attempts.push(request.url());
+  });
+  await page.goto("/scan");
+  await expect(page.getByRole("button", { name: "Start scanning" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Scan from a picture" })).toBeVisible();
+  await expect(page.getByText("Try HTTPS or localhost")).toHaveCount(0);
+  await page.getByRole("button", { name: "Start scanning" }).click();
+  await expect(line(page)).toHaveText("Live camera unavailable at this address");
+  await expect(page.getByText("Try HTTPS or localhost")).toBeVisible();
+  await expect(page.getByText("Allow the camera for this address")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Scan from a picture" })).toBeVisible();
+  expect(attempts).toEqual([]);
+});
+
 test("without a live camera, pictures work as files", async ({ page }) => {
   await emptySession(page, "Files");
   await fakeCamera(page, { none: true });
   await page.goto("/scan");
-  await expect(page.getByText("needs an address with https")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start scanning" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Scan from a picture" })).toBeVisible();
   await change(page, "POST", "/scan/session/camera", { device_id: "other", name: "Another phone", take_over: true });
   const files = [await pictureFile(page, 71), await pictureFile(page, 72), await pictureFile(page, 73, "unreadable")];
   await page.getByLabel("Pictures of cards").first().setInputFiles(files);

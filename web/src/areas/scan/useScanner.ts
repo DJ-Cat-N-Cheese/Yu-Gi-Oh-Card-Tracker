@@ -220,8 +220,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   const start = async (device?: string) => {
     signals.start(); // in the tap, or browsers allow no sound
     capturer.restart();
-    await camera.start(device);
-    await holdCamera(false);
+    if (await camera.start(device)) await holdCamera(false);
   };
   const pause = (next: boolean) => change({ paused: next });
 

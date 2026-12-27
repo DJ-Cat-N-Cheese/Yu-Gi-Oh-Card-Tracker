@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
+import { fakeCamera } from "../scan/fakeCamera";
 import { expectAccessible, expectNoSidewaysScroll, signIn } from "./helpers";
 
 declare const Buffer: { from: (text: string, kind?: string) => never }; // no Node types are installed
@@ -48,6 +49,31 @@ async function openLab(page: Page, state: object = {}): Promise<void> {
   await page.goto("/scan/lab");
   await expect(page.locator("h1")).toHaveText("Scan lab");
 }
+
+test("the lab offers the camera even when the browser has no camera API", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: undefined }));
+  await openLab(page);
+  await expect(page.getByRole("button", { name: "Open camera" })).toBeVisible();
+  await expect(page.getByText("Try HTTPS or localhost")).toHaveCount(0);
+  await page.getByRole("button", { name: "Open camera" }).click();
+  await expect(page.getByText("Live camera unavailable at this address.")).toBeVisible();
+  await expect(page.getByText("Try HTTPS or localhost")).toBeVisible();
+  await expect(page.getByText("The browser does not allow the camera.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Open camera" })).toBeEnabled();
+  await expect(page.getByLabel("Choose a picture")).toBeAttached();
+});
+
+test("the lab gives permission guidance only after the browser refuses the camera", async ({ page }) => {
+  await fakeCamera(page, { refuse: "NotAllowedError" });
+  await openLab(page);
+  await expect(page.getByRole("button", { name: "Open camera" })).toBeVisible();
+  expect(await page.evaluate(() => window.fakeCamera.asked)).toBe(0);
+  await page.getByRole("button", { name: "Open camera" }).click();
+  await expect(page.getByText("The browser does not allow the camera.")).toBeVisible();
+  await expect(page.getByText("Try HTTPS or localhost")).toHaveCount(0);
+  expect(await page.evaluate(() => window.fakeCamera.asked)).toBe(1);
+  await expect(page.getByLabel("Choose a picture")).toBeAttached();
+});
 
 test("a picture, what the scanner makes of it, and keeping it with the right answer", async ({ page }) => {
   await openLab(page, { benchmark: RESULT });

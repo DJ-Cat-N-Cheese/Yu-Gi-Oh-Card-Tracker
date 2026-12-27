@@ -11,7 +11,7 @@ import { SOUND } from "./icons";
 import { ItemPrinting, ItemProduct, ItemThumb, Place } from "./ItemRow";
 import { nameOrState } from "./list";
 import { NotFromHere } from "./ProductPanel";
-import { cameraPossible, type Camera } from "../../ui/useCamera";
+import type { Camera } from "../../ui/useCamera";
 import type { Scanner } from "./useScanner";
 
 interface CameraViewProps {
@@ -47,7 +47,7 @@ export function CameraView({ scanner, video, library, rotation, sound, onSound, 
               {line.action && <Button small onClick={() => scanner.act(line.action!.does)}>{line.action.label}</Button>}
             </div>
           </div>
-          {camera.status === "blocked" && <BlockedHelp />}
+          {(camera.status === "blocked" || camera.status === "unavailable" || camera.status === "none" || camera.status === "gone") && <CameraHelp scanner={scanner} />}
           {latest && (
             <div className="scan-latest" key={latest.id}>
               <ItemThumb item={latest} />
@@ -75,14 +75,8 @@ export function CameraView({ scanner, video, library, rotation, sound, onSound, 
 function StartView({ scanner }: { scanner: Scanner }) {
   return (
     <div className="scan-start">
-      {cameraPossible() ? (
-        <Button look="main" onClick={() => void scanner.start()}><Icon name="camera" />Start scanning</Button>
-      ) : (
-        <>
-          <p>The live camera needs an address with https. Single pictures work here too.</p>
-          <PictureButton scanner={scanner} look="main" />
-        </>
-      )}
+      <Button look="main" onClick={() => void scanner.start()}><Icon name="camera" />Start scanning</Button>
+      <PictureButton scanner={scanner} look="quiet" />
     </div>
   );
 }
@@ -105,8 +99,14 @@ export function PictureButton({ scanner, look, wide }: { scanner: Scanner; look?
   );
 }
 
-function BlockedHelp() {
-  return <p className="scan-help">Allow the camera for this address in the browser: the sign beside the address, then “Camera”. On a phone also in its settings, under the browser.</p>;
+function CameraHelp({ scanner }: { scanner: Scanner }) {
+  return (
+    <div className="scan-help">
+      {scanner.camera.status === "blocked" && <p>Allow the camera for this address in the browser: the sign beside the address, then “Camera”. On a phone also in its settings, under the browser.</p>}
+      {scanner.camera.status === "unavailable" && <p>Try HTTPS or localhost if the app runs on this device, or scan from a picture.</p>}
+      <PictureButton scanner={scanner} look="quiet" />
+    </div>
+  );
 }
 
 /** The whole picture, upright: nothing of it is cut off. */

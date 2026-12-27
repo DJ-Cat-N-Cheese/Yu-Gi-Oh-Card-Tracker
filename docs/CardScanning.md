@@ -21,7 +21,7 @@ Put cards under a camera one after the other. OpenYuGi recognises each one on yo
 ## What you need
 
 * **A Mac, or Windows or Linux with more patience.** On a Mac recognition uses the text reader that is part of macOS. From the source it also needs the Xcode command line tools (`xcode-select --install`); the packaged app brings the helper along. Accurate reading needs **18 GB of free disk space**, because macOS prepares it once; with less, a simpler reader works and more cards need your confirmation. Windows and Linux use docTR: about three seconds per picture on a fast computer, about 3 GB of memory while scanning, and more cards that you confirm.
-* **A camera** with 1080p or more, near enough that you can read the small set code in the picture. Browsers allow the camera only on `localhost` or over HTTPS.
+* **A camera** with 1080p or more, near enough that you can read the small set code in the picture. OpenYuGi always offers the camera; the browser decides whether it is available and asks for permission. Browsers normally allow live camera access on `localhost` or over HTTPS; single pictures also work on HTTP.
 * **Even light from the side.** The most common trouble is a lamp reflected on the lower edge of the card, where the set code is.
 * **Card pictures** in `data/images`. A name is accepted only together with the artwork or the printed set code.
 
@@ -69,7 +69,7 @@ One photo can be sent to `POST /api/v1/scan`, see [REST API](API.md#photo-scan).
 
 For developers, on the page **Scan lab** (`/scan/lab`, a session or key with the scope `admin`). It is off until the
 private folder exists on the computer that runs the scanner: `mkdir -m 700 ~/.openyugi-field-preview` (macOS and Linux
-only). Open the camera there; browsers allow it only with https or on the computer itself.
+only). Open the camera there; the browser decides whether it is allowed for that address.
 
 * **Take picture** asks the scanner about the present picture. During a recording the picture and the answer are kept
   with it.
