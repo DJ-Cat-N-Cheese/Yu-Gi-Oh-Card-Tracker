@@ -318,7 +318,7 @@ test("test hand: draw, draw one, mulligan, new hand", async ({ page }) => {
   await expectAccessible(page);
   await shot(page, "hand", true);
   await page.getByRole("tab", { name: "Deck", exact: true }).click();
-  await expect(page.getByRole("tabpanel", { name: "Deck" })).toBeVisible(); // before, the other press would mean the tab that is still open
+  await expect(page.getByRole("tabpanel", { name: "Deck" })).toBeVisible();
   await page.getByRole("tab", { name: "Test hand" }).click();
   await expect(hand).toHaveCount(6); // still there
   await page.getByRole("button", { name: "New hand" }).click();
@@ -483,4 +483,18 @@ test("a card picture that came too late shows without a reload", async ({ page }
   here = true;
   await page.clock.runFor(2500);
   await expect(card(page, 3).locator("img")).toBeVisible();
+});
+
+test("two tab presses before the next screen keep the last choice", async ({ page }) => {
+  await openDeck(page, "Light", undefined, "?tab=hand&keep=1");
+  const hand = page.getByRole("tab", { name: "Test hand" });
+  await expect(hand).toHaveAttribute("aria-selected", "true");
+  await hand.evaluate((tab) => {
+    const deck = tab.closest('[role="tablist"]')!.querySelector<HTMLElement>('[role="tab"]')!;
+    deck.click();
+    (tab as HTMLElement).click();
+  });
+  await expect(page).toHaveURL(/tab=hand&keep=1/);
+  await expect(hand).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Draw a hand" })).toBeVisible();
 });

@@ -9,11 +9,12 @@ export function useAddressTab<Value extends string>(values: readonly Value[], fi
   const [params, setParams] = useAddress();
   const [start] = useState(first);
   const wanted = params.get("tab");
+  // The tabs ignore a press on the selected tab, so the selection must follow each press immediately.
   const choose = (next: Value) =>
     setParams((before) => {
       const address = new URLSearchParams(before);
       address.set("tab", next);
       return address;
-    }, { replace: true, preventScrollReset: true });
+    }, { replace: true, preventScrollReset: true, flushSync: true });
   return [values.find((value) => value === wanted) ?? start, choose];
 }
