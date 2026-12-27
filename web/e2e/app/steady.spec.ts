@@ -190,7 +190,7 @@ test("the last copy is removed and the answer is lost: the row stays until it is
   await row(page).getByRole("button", { name: "One less" }).click();
   await expect(page.getByText("Trying again is safe")).toBeVisible();
   await expect(row(page).getByRole("textbox")).toHaveValue("0");
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(page.getByText(/^You have no copy of this card( here)?\.$/)).toBeVisible();
   await page.locator(".toast", { hasText: "removed" }).getByRole("button", { name: "Undo" }).click();
   await expect(tab(page, 1)).toBeVisible();

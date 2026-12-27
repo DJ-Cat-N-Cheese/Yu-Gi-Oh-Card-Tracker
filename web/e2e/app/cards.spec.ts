@@ -176,7 +176,7 @@ test.describe("Collection", () => {
     await expect(page.getByRole("heading", { name: "Your cards could not be loaded" })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText("The disk is full.")).toBeVisible();
     await page.unroute("**/compact");
-    await page.getByRole("button", { name: "Try again" }).click();
+    await page.getByRole("button", { name: "Try again", exact: true }).click();
     await expect(wall(page)).toHaveCount(1);
   });
 });
@@ -266,7 +266,7 @@ test.describe("Card", () => {
     await copies(page).getByRole("button", { name: "One more" }).click();
     await expect(page.getByText("Trying again is safe")).toBeVisible();
     await expect(copies(page).getByRole("textbox")).toBeDisabled();
-    await page.getByRole("button", { name: "Try again" }).click();
+    await page.getByRole("button", { name: "Try again", exact: true }).click();
     await expect(page.getByText("Trying again is safe")).toHaveCount(0);
     await expect(copies(page).getByRole("textbox")).toHaveValue("2");
     const stored = await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json() as { entries: { quantity: number[] } };

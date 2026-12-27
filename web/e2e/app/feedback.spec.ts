@@ -83,7 +83,7 @@ test("after 15 seconds without an answer it can be asked again", async ({ page }
   await expect(page.getByText("This could not be loaded yet. Nothing is lost.")).toBeVisible();
   await expectAccessible(page);
   hang = false;
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(page.locator(".tile")).toHaveCount(1);
 });
 
