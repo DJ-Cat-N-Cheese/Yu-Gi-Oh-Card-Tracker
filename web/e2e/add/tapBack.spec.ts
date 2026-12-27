@@ -128,6 +128,35 @@ for (const when of ["during the tap", "without news"] as const) {
 }
 
 for (const isSaved of [true, false]) {
+  test(`a second tap waits for the lost answer to putting a copy back, saved: ${isSaved}`, async ({ page }) => {
+    const { file, copy } = await start(page, `Lost before retry ${isSaved}`, 1);
+    await takeOne(page, file, copy, 0);
+    const keys: string[] = [];
+    let added = 0;
+    await page.route("**/batch?*", async (route) => {
+      added++;
+      await route.continue();
+    });
+    await page.route("**/api/v1/undo", async (route) => {
+      keys.push(route.request().headers()["idempotency-key"]!);
+      if (keys.length > 1) return route.continue();
+      if (isSaved) await route.fetch();
+      await route.abort("connectionreset");
+    });
+    await plus(page, copy);
+    const again = page.locator(".toast").getByRole("button", { name: "Try again" });
+    await expect(again).toBeVisible();
+    await plus(page, copy);
+    await expect(tileOf(page, copy.set_code).getByRole("button", { name: /^Add / })).toHaveAccessibleName(/2 copies in the collection/);
+    expect(added).toBe(0);
+    await again.click();
+    await comesTo(page, file, 2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys).toEqual([keys[0], keys[0]]);
+    expect(added).toBe(1);
+    await expect(toast(page, "Cannot be undone")).toHaveCount(0);
+  });
+
   test(`the answer to a tap is lost, ${isSaved ? "but it was saved" : "and nothing was saved"}: it never counts twice`, async ({ page }) => {
     const { file, copy } = await start(page, `Lost ${isSaved}`, 2);
     await takeOne(page, file, copy, 1);

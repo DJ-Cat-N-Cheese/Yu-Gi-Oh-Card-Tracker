@@ -10,7 +10,7 @@ import { entryOf, type Library } from "../../data/library";
 import { usePreferences, useRememberChoice, withStorage } from "../../data/preferences";
 import { reload } from "../../data/refresh";
 import { fileNow, renamesFromNow } from "../../data/renames";
-import { sayDone, sayWithUndo, takeBackNow } from "../../data/undo";
+import { putBackTap, sayDone, sayWithUndo, takeBackNow } from "../../data/undo";
 import { counted } from "../../ui/Figures";
 import { closeMessage, say } from "../../ui/say";
 import { addedOf, forgetOuts, type Out, rememberAdded, takeLastOut } from "./added";
@@ -275,7 +275,7 @@ export function useAddCopies(file: string) {
       const refuse = () => { isRefused = true; };
       savingStarted();
       const instead = { ofChange: outs.at(-1)!.id, nameNow: renamesFromNow() };
-      void holdingNews(takeBackNow(client, outs.map(({ id }) => id), refuse, refuse)).then((isBack) => {
+      void putBackTap(client, instead.ofChange, refuse).then((isBack) => {
         // Refused, or taken back before: nothing came of it. After a lost answer nobody knows that, and "Try again" goes on with the Undo.
         const rest: Step[] = isRefused ? [{ ...first, operation: add, instead }] : [];
         if (isBack) forgetCertain(first.file); // it was loaded
