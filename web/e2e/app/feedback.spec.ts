@@ -37,7 +37,7 @@ test("without an answer the focus goes to Try again, and back when it is known",
   const more = row(page).getByRole("button", { name: "One more" });
   await more.focus();
   await page.keyboard.press("Enter");
-  const again = page.getByRole("button", { name: "Try again" });
+  const again = page.getByRole("button", { name: "Try again", exact: true });
   await expect(again).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(again).toHaveCount(0);
