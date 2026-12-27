@@ -112,6 +112,15 @@ class ConfigManager:
             self.config["bulk_add_page_size"] = bulk_add_page_size
             self.save_config()
 
+    def get_low_memory_mode(self) -> str:
+        """Low Memory mode (src/services/memory_budget.py): auto, on or off."""
+        return self.config.get("low_memory_mode", "auto")
+
+    def set_low_memory_mode(self, mode: str) -> None:
+        with self._lock:
+            self.config["low_memory_mode"] = mode
+            self.save_config()
+
     def get_language(self) -> str:
         return self.config.get("language", "en")
 

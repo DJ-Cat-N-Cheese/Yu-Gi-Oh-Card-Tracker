@@ -2833,6 +2833,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Memory Status
+         * @description Low Memory mode, the limits found and the expensive jobs running now.
+         */
+        get: operations["get_memory_status_api_v1_settings_memory_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Memory Mode
+         * @description Choose Low Memory mode: ``auto`` (on with 6 GB or less), ``on`` or ``off``. Takes effect for the next job.
+         */
+        patch: operations["set_memory_mode_api_v1_settings_memory_patch"];
+        trace?: never;
+    };
     "/api/v1/money/entries": {
         parameters: {
             query?: never;
@@ -14821,6 +14845,53 @@ export interface components {
              */
             vocabulary: string;
             features: components["schemas"]["Features"];
+        };
+        /** MemoryModeUpdate */
+        MemoryModeUpdate: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "auto" | "on" | "off";
+        };
+        /**
+         * MemoryStatus
+         * @description What the app found about its container and how it runs expensive work (``docs/Memory.md``).
+         */
+        MemoryStatus: {
+            /**
+             * Mode
+             * @description The owner's choice; auto: on with 6 GB or less
+             * @enum {string}
+             */
+            mode: "auto" | "on" | "off";
+            /**
+             * Low Memory
+             * @description Whether Low Memory mode is in effect now
+             */
+            low_memory: boolean;
+            /**
+             * Memory Limit Mb
+             * @description The container's (cgroup) or machine's memory, if known
+             */
+            memory_limit_mb?: number | null;
+            /** Cpus */
+            cpus: number;
+            /**
+             * Heavy Limit
+             * @description Expensive jobs that may run at the same time
+             */
+            heavy_limit: number;
+            /**
+             * Running
+             * @description Expensive jobs running now
+             */
+            running: string[];
+            /**
+             * Server Mb
+             * @description Memory of the server process (resident set)
+             */
+            server_mb: number;
         };
         /** MergeRequest */
         MergeRequest: {
@@ -31367,6 +31438,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LiveNews"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_memory_status_api_v1_settings_memory_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryStatus"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_memory_mode_api_v1_settings_memory_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryModeUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryStatus"];
                 };
             };
             /** @description The request was refused */

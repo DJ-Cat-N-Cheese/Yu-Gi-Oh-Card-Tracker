@@ -62,6 +62,10 @@ def parse_options(arguments: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(arguments)
 
 
+from src.services import memory_budget  # noqa: E402
+
+memory_budget.configure_allocator()  # before any thread: fewer glibc heaps that keep freed memory
+
 if __name__ == "__main__":  # before anything of the app reads the data
     multiprocessing.freeze_support()
     _options = parse_options()
