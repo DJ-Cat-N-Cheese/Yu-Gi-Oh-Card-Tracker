@@ -93,6 +93,43 @@ test("the two old ones can be deleted from the message, and come back", async ({
   await expect(page.locator(".figures")).toContainText("1 copy");
 });
 
+test("another merge arriving where a finger is aimed never changes which sources are deleted", async ({ page }) => {
+  const { first, second, together } = await start(page);
+  const a = await makeCollection(page, "Third", [{ ...CARD }], ["Box"]);
+  const b = await makeCollection(page, "Fourth", [{ ...CARD }], ["Box"]);
+  const older = await page.request.post("/api/v1/collections/merge", {
+    data: { first, second, name: together }, headers: { "X-OpenYuGi-Client": "web" },
+  });
+  expect(older.ok()).toBe(true);
+  const { merge_id } = await older.json() as { merge_id: string };
+  await page.reload();
+  const button = page.getByRole("button", { name: new RegExp(`merged into ${together}$`) });
+  await button.scrollIntoViewIfNeeded();
+  const box = (await button.boundingBox())!;
+  const newer = nameOf(a).replace("Third", "Together");
+  await change(page, "POST", "/collections/merge", { first: a, second: b, name: newer });
+  const next = page.getByRole("button", { name: new RegExp(`merged into ${newer}$`) });
+  await expect(next).toBeVisible();
+  const place = await next.boundingBox();
+  const sent: string[] = [];
+  await page.route("**/delete-sources", async (route) => {
+    const id = route.request().url().split("/").at(-2)!;
+    sent.push(id);
+    if (id !== merge_id) return route.abort();
+    await route.continue();
+  });
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(() => sent).toEqual([merge_id]);
+  await expect(toast(page, "Deleted")).toBeVisible();
+  await expect(button).toHaveCount(0);
+  await expect(page.getByText("No longer available", { exact: true })).toBeVisible();
+  expect(await next.boundingBox()).toEqual(place);
+  const left = await files(page);
+  expect(left).not.toContain(first);
+  expect(left).not.toContain(second);
+  expect(left).toEqual(expect.arrayContaining([a, b]));
+});
+
 test("the old ones can be deleted later too, and a lost answer is not called a failure", async ({ page }) => {
   const { first, second, together } = await start(page);
   await page.getByLabel("Second collection").selectOption(second);
