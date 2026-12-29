@@ -1,5 +1,5 @@
 import { useIsMutating } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button, ButtonLink } from "../../ui/Button";
 import { Note } from "../../ui/Note";
@@ -16,9 +16,19 @@ const REMOVES = ["replace", "subtract"];
 /** Saves exactly what is shown. As long as a correction is on its way, the button waits for it. */
 export function SaveButton({ draft, save, wide = false }: { draft: Draft; save: Save; wide?: boolean }) {
   const waiting = useIsMutating() > 0;
+  // A press while something else is being saved is kept and carried out then, unless the import is another one by then.
+  const [pressed, setPressed] = useState<{ revision: number }>();
+  const done = useRef(pressed);
+  const { revision, base } = draft;
+  const { run } = save;
+  useEffect(() => {
+    if (waiting || done.current === pressed) return;
+    done.current = pressed;
+    if (pressed?.revision === revision) run({ revision, base });
+  }, [pressed, waiting, revision, base, run]);
   if (draft.block_reason || draft.state !== "ready") return null;
   return (
-    <Button look={REMOVES.includes(draft.options.mode) ? "confirm" : "main"} wide={wide} busy={save.busy || waiting} onClick={() => save.run({ revision: draft.revision, base: draft.base })}>
+    <Button look={REMOVES.includes(draft.options.mode) ? "confirm" : "main"} wide={wide} busy={save.busy || (waiting && pressed !== undefined)} onClick={() => (waiting ? setPressed({ revision }) : run({ revision, base }))}>
       {saveLabel(draft)}
     </Button>
   );

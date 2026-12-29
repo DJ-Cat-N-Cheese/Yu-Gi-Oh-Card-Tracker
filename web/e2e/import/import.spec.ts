@@ -1,7 +1,7 @@
 import { expect as plain, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone, signIn } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, later, openSignedIn, signIn } from "../app/helpers";
 import { copiesIn } from "../scan/session";
 import { draftOf, makeImport, order, ownFile, rowsOf, TABLE } from "./draft";
 
@@ -656,4 +656,45 @@ test("the kind of a file can be said when it is not recognized", async ({ page }
   await page.locator('input[type="file"]').setInputFiles(text);
   await expect(page).toHaveURL(/\/import\/imp-/);
   await expect(page.getByText("4 rows read: 1 to decide.")).toBeVisible();
+});
+
+test("a press on Import waits while something else from this tab is being saved", async ({ page }) => {
+  const file = await ownFile(page, "Waits", [], ["Blue Binder"]);
+  const id = await makeImport(page, file, TABLE);
+  const [sent, held] = [later(), later()];
+  // Something that leaves this import and its collection alone; the server itself hears nothing of it.
+  await page.route("**/api/v1/settings/app", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const now = await route.fetch({ method: "GET", postData: "" });
+    sent.resolve();
+    await held.promise;
+    await route.fulfill({ response: now }).catch(() => undefined);
+  });
+  await openSignedIn(page, "/settings?tab=general");
+  const language = page.getByLabel("Language of card texts");
+  if (!(await language.isVisible())) await page.locator("summary", { hasText: "General" }).click();
+  await language.selectOption("de");
+  await sent.promise;
+  await page.evaluate((to) => {
+    history.pushState({}, "", to);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, `/import/${id}`);
+  await saveButton(page, "Import 4 copies").click();
+  held.resolve();
+  await expect(message(page).getByText(/4 copies added/)).toBeVisible();
+});
+
+test("a file that is chosen before the open collection is known goes into it", async ({ page }) => {
+  await ownFile(page, "Early", [], []);
+  const held = later();
+  await page.route("**/api/v1/collections", async (route) => {
+    if (route.request().method() === "GET") await held.promise;
+    await route.fallback();
+  });
+  await openSignedIn(page, "/import");
+  const sent = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/api/v1/imports"));
+  await page.locator("input[type=file]").setInputFiles({ name: "cards.csv", mimeType: "text/csv", buffer: Buffer.from(TABLE) });
+  await page.waitForTimeout(500);
+  held.resolve();
+  expect((await sent).postDataJSON().options?.collection).toContain("Early");
 });
