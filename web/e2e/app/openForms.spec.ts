@@ -344,7 +344,7 @@ test("columns: a chosen column stays when another device reads the file with oth
   await changedElsewhere(page, DRAFT, '"quantity":"Many"', () => read({ name: "Card", set_code: "", quantity: "Many" }));
   await expect(page.getByLabel("Set code", { exact: true })).toHaveValue("Code");
   await expect(page.getByLabel("Copies", { exact: true })).toHaveValue("Many");
-  await page.getByRole("button", { name: /^Read all/ }).click();
+  await page.getByRole("button", { name: "Read the row" }).click();
   await expect(page).toHaveURL(new RegExp(`/import/${id}$`));
   expect(((await draftOf(page, id)) as unknown as { csv: { column_map: Record<string, string> } }).csv.column_map).toMatchObject({ name: "Card", set_code: "Code", quantity: "Many" });
 });
