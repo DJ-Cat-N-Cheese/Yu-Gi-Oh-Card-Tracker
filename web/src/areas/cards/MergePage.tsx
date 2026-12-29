@@ -93,9 +93,10 @@ async function bringBack(client: QueryClient, id: string, names: string): Promis
 type OpenMerge = Schemas["OpenMerge"];
 
 // What is said of a merge and which buttons it has can change under a finger, on another device. So a merge has one row,
-// which keeps at least the space it had: an old sentence stays in it unseen, and a button that no longer applies too.
-const detailOf = ({ left, back, changed }: OpenMerge): string => {
-  if (changed.length > 0) return `${changed.map(collectionName).join(" and ")} changed since the merge. Look at it, then delete it from the menu of the collection.`;
+// which keeps the space it had: an old sentence stays in it unseen and gives the height, a new one stands over it, and a
+// button that no longer applies stays too. A sentence that is new while the page is open is short, so that it fits.
+const detailOf = ({ left, back, changed }: OpenMerge, isShort = false): string => {
+  if (changed.length > 0) return `${changed.map(collectionName).join(" and ")} changed since the merge${isShort ? "" : ". Look at it, then delete it from the menu of the collection."}`;
   const names = left.map(collectionName).join(" and ");
   const missing = back.map(collectionName).join(" and ");
   if (left.length === 0) return `${missing} can be brought back`;
@@ -122,7 +123,7 @@ function Earlier() {
           const { file, left, back, changed } = merge ?? first;
           const gone = !merge;
           const was = detailOf(first);
-          const detail = detailOf(merge ?? first);
+          const detail = detailOf(merge ?? first, first.changed.length === 0);
           // As first shown where it no longer applies, so that its button keeps its space.
           const old = left.length > 0 ? left : first.left;
           const missing = (back.length > 0 ? back : first.back).map(collectionName).join(" and ");

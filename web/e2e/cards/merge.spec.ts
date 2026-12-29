@@ -262,6 +262,22 @@ test("an earlier merge can report a changed source just before disappearing with
   expect(await button.boundingBox()).toEqual(place);
 });
 
+test("a merge with short names that changes keeps the next Delete where it is", async ({ page }) => {
+  const { first } = await start(page);
+  const old = { merge_id: "old", file: "Both.json", left: ["Main.json", "Trade.json"], back: [] as string[], changed: [] as string[] };
+  const next = { ...old, merge_id: "next", file: "Other result.json", left: ["Third.json", "Fourth.json"] };
+  let merges = [old, next];
+  await page.route("**/api/v1/collections/merges", (route) => route.fulfill({ json: { merges } }));
+  await page.reload();
+  const button = page.getByRole("button", { name: /merged into Other result$/ });
+  await button.scrollIntoViewIfNeeded();
+  const place = await button.boundingBox();
+  merges = [{ ...old, changed: ["Main.json"] }, next];
+  await change(page, "POST", `/collections/${encodeURIComponent(first)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
+  await expect(page.getByText("Main changed since the merge").filter({ visible: true })).toBeVisible();
+  expect(await button.boundingBox()).toEqual(place);
+});
+
 test("one long source disappearing cannot retarget a press on a different merge", async ({ page }) => {
   const { first } = await start(page);
   const rows = [3, 2, 1, 0].map((n) => ({

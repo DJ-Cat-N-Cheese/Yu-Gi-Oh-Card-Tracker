@@ -6,7 +6,10 @@
 /* Two buttons after an interruption: on a phone they go below the text. */
 .cards-merged .row { flex-wrap: wrap; }
 .cards-merged .txt { flex-basis: 160px; }
-/* Keep the exact space when another device makes a merge disappear under the pointer. */
+/* Keep the exact space when another device changes a merge or makes it disappear under the pointer. */
 .cards-merge-gone, .cards-merge-was { display: grid; }
 .cards-merge-gone > span, .cards-merge-was > span { grid-area: 1 / 1; }
+.cards-merged .txt .cards-merge-gone, .cards-merged .txt .cards-merge-was { display: block; position: relative; }
+.cards-merged .txt .cards-merge-gone > span, .cards-merged .txt .cards-merge-was > span { display: block; }
+.cards-merged .txt .cards-merge-gone > span + span, .cards-merged .txt .cards-merge-was > span + span { position: absolute; inset: 0; overflow: hidden; }
 .cards-merge-unavailable, .cards-merge-gone > [aria-hidden], .cards-merge-was > [aria-hidden], .cards-merged .row:has(.cards-merge-gone) button { visibility: hidden; }
