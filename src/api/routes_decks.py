@@ -23,7 +23,7 @@ from src.api import common
 from src.api.common import ADMIN, _io_bound, bad_request, conflict, make_router, not_found
 from src.api.errors import ApiError
 from src.api.models import (
-    DeckContent,
+    DeckSaveRequest,
     DeckCreateRequest,
     DeckDuplicateRequest,
     DeckMoveRequest,
@@ -516,13 +516,18 @@ async def get_deck(filename: str, response: Response, folder: str = FOLDER_QUERY
 
 @router.put("/decks/{filename}", response_model=DeckPage)
 async def save_deck(
-    filename: str, request: DeckContent, response: Response, folder: str = FOLDER_QUERY,
+    filename: str, request: DeckSaveRequest, response: Response, folder: str = FOLDER_QUERY,
     if_match: Optional[str] = Header(None, description="The deck's `revision` you last saw. If it was changed since, "
                                                        "nothing is saved: 412 with the deck as it is now in `current` "
                                                        "(null: it is gone)"),
 ) -> DeckPage:
-    """Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids)."""
+    """Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids). Replacing needs all three
+    lists; a new deck needs at least one."""
     folder, filename = _deck_path(filename, folder)
+    missing = [part for part in ("main", "extra", "side") if part not in request.model_fields_set]
+    if missing and (len(missing) == 3 or await _io_bound(_deck_exists, folder, filename)):
+        raise HTTPException(status_code=422, detail=f"Nothing was saved. Send the list {', '.join(missing)} too; "
+                                                    "an empty list is sent as []")
     deck = Deck(name=filename[:-4], main=request.main, extra=request.extra, side=request.side)
     expected = _expected(if_match)
     if expected is None and not await _io_bound(_deck_exists, folder, filename):

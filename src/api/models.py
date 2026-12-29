@@ -1,6 +1,6 @@
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.core.models import Collection, CollectionCard, StorageDefinition
 from src.core.utils import LANGUAGE_COUNTRY_MAP
@@ -394,7 +394,13 @@ class DeckContent(BaseModel):
     side: List[CardId] = Field(default_factory=list, max_length=MAX_SECTION)
 
 
-class DeckCreateRequest(DeckContent):
+class DeckSaveRequest(DeckContent):
+    """Cards sent to be saved: what is not understood is refused, so that a misspelled list empties nothing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class DeckCreateRequest(DeckSaveRequest):
     name: str = Field(..., min_length=1, max_length=120, description="Deck name (`.ydk` added)")
     folder: str = Field("main", description="Folder path, e.g. `Tournament/2026`; `main` is the root")
 

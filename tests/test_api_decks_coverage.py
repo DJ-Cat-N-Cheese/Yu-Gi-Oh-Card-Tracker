@@ -194,3 +194,26 @@ def test_a_folder_changes_only_while_it_is_as_it_was_seen(client, env):
     assert "A" in [node["path"] for node in client.get(path).json()]
     renamed = client.post(f"{path}/rename", json={**late, "expected": {"color": "#111111"}}).json()
     assert (renamed["path"], renamed["color"], renamed["description"]) == ("B", "#222222", "Mine")
+
+
+@pytest.mark.parametrize("body", [{"mian": [2]}, {}, {"bogus": 1}, {"main": [2]}, {"main": [2], "extra": [], "sidee": [1]}])
+def test_a_body_that_is_not_understood_leaves_the_deck_alone(client, env, body):
+    _create(client, main=(1, 1, 2), side=(1001,))
+    before = client.get("/api/v1/decks/Dragons").json()
+    r = client.put("/api/v1/decks/Dragons", json=body)
+    assert r.status_code == 422, r.text
+    assert client.get("/api/v1/decks/Dragons").json() == before
+
+
+def test_the_missing_list_of_a_replaced_deck_is_named_and_a_new_deck_needs_one(client, env):
+    _create(client)
+    assert "extra, side" in client.put("/api/v1/decks/Dragons", json={"main": [2]}).text
+    assert client.put("/api/v1/decks/New", json={}).status_code == 422
+    assert client.get("/api/v1/decks/New").status_code == 404
+    made = client.put("/api/v1/decks/New", json={"main": [2]})
+    assert made.status_code == 200 and made.json()["extra"] == []
+
+
+def test_a_new_deck_with_a_misspelled_list_is_refused(client, env):
+    assert client.post("/api/v1/decks", json={"name": "Typo", "mian": [2]}).status_code == 422
+    assert client.get("/api/v1/decks/Typo").status_code == 404
