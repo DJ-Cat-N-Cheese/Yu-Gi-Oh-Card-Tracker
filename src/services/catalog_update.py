@@ -25,6 +25,7 @@ Field rules (conservative, see ``docs/Catalog.md``):
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import html
 import json
@@ -32,12 +33,15 @@ import logging
 import os
 import re
 import tempfile
+import zlib
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from src.core import rarities
 from src.core.file_locks import lock_for
-from src.services.sources import write_atomic
+from src.core.process_lock import LockTimeout, catalog_lock_file
+from src.services.offload import turn
+from src.services.sources import read_or_put_aside, write_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +88,7 @@ def _read_json(path: str) -> Optional[Any]:
 
 
 KEEP_APPLIED = 50  # applies in ``applied.json``; each older one is in a file of its own
+WAIT_FOR_BACKUP = 120.0  # seconds: a backup copies all files that belong together
 
 
 # --------------------------------------------------------------------------- Yugipedia records
@@ -955,10 +960,11 @@ class UpdateJob:
         for lang in languages:
             if any(i["language"] == lang and i["category"] in ("new_card", "new_printing") for i in picked):
                 fresh[lang] = await staging.fetch(lang, budget=0) or []
-        result = await apply_items(picked, fresh, self._service())
-        undo = result.pop("undo", [])
-        if undo:
-            await io_bound(self._save_undo, {"id": undo[0]["id"], "at": _now(), "parts": undo})
+        async with self._no_backup_meanwhile():
+            result = await apply_items(picked, fresh, self._service())
+            undo = result.pop("undo", [])
+            if undo:
+                await io_bound(self._save_undo, {"id": undo[0]["id"], "at": _now(), "parts": undo})
         result["undo_id"] = undo[0]["id"] if undo else None
         failed = {(s.get("card_id"), s.get("field")) for s in result["skipped"] if s.get("field")}
         done = {i["id"] for i in picked if (i["card_id"], i.get("field")) not in failed}
@@ -972,16 +978,30 @@ class UpdateJob:
 
     # ----------------------------------------------------------------------- undo
 
+    @contextlib.asynccontextmanager
+    async def _no_backup_meanwhile(self):
+        """A backup has the own changes and the ways back of the same moment."""
+        path = catalog_lock_file(os.path.dirname(self._service()._get_db_file("en")))
+        async with contextlib.AsyncExitStack() as held:
+            try:
+                await held.enter_async_context(turn(path, WAIT_FOR_BACKUP))
+            except LockTimeout:
+                raise RuntimeError("A backup is being made at the moment; try again after it") from None
+            yield
+
+    def _records(self) -> List[Dict[str, Any]]:
+        return read_or_put_aside(self._undo_path())
+
     def _undo_path(self) -> str:
         return os.path.join(self.cache_dir, "applied.json")
 
     def applied(self) -> List[Dict[str, Any]]:
         """Applies that can be undone, newest last (summaries only)."""
         return [{"id": a["id"], "at": a["at"], "undone": a.get("undone"),
-                 "summary": "; ".join(p["summary"] for p in a["parts"])} for a in (_read_json(self._undo_path()) or [])]
+                 "summary": "; ".join(p["summary"] for p in a["parts"])} for a in self._records()]
 
     def _save_undo(self, record: Dict[str, Any]) -> None:
-        records = _read_json(self._undo_path()) or []
+        records = self._records()
         records.append(record)
         for old in records[:-KEEP_APPLIED]:
             stamp, name = (re.sub(r"[^0-9A-Za-z-]", "", str(old[key])) for key in ("at", "id"))
@@ -998,8 +1018,12 @@ class UpdateJob:
         for name in sorted(os.listdir(folder), reverse=True) if os.path.isdir(folder) else []:
             if not name.endswith(f"_{apply_id}.json.gz" if apply_id else ".json.gz"):
                 continue
-            with gzip.open(os.path.join(folder, name), "rb") as handle:
-                record = json.loads(handle.read())
+            try:
+                with gzip.open(os.path.join(folder, name), "rb") as handle:
+                    record = json.loads(handle.read())
+            except (OSError, EOFError, ValueError, zlib.error) as exc:
+                logger.error("An older apply cannot be read and is left where it is: %s (%s)", name, exc)
+                continue
             if not record.get("undone"):
                 return os.path.join(folder, name), record
         return "", None
@@ -1009,7 +1033,13 @@ class UpdateJob:
         Cards changed again since the apply are left alone and listed under ``kept``."""
         from src.services.async_utils import io_bound
 
-        records = await io_bound(_read_json, self._undo_path()) or []
+        async with self._no_backup_meanwhile():
+            return await self._undo(apply_id)
+
+    async def _undo(self, apply_id: Optional[str]) -> Dict[str, Any]:
+        from src.services.async_utils import io_bound
+
+        records = await io_bound(self._records)
         open_records = [r for r in records if not r.get("undone")]
         record = next((r for r in open_records if r["id"] == apply_id), None) if apply_id else (
             open_records[-1] if open_records else None)

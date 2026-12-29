@@ -1537,13 +1537,23 @@ class CatalogRepair:
             self._save(record)
             if self.count(record["changes"]):
                 last = self._listed(record)
-            for old in self._records()[KEEP_REPAIRS:-1]:
-                shutil.rmtree(os.path.dirname(self._record_path(old["id"])))
+            self._drop_old()
         shown = {q["id"]: q for q in questions}
         if stamp:  # what was there at the start and what was written: an edit made meanwhile is looked at next time
             stamp = {**stamp, **{path: file["after"] for path, file in record["files"].items()}}
         write_json(self._path("repair.json"), {
             "stamp": stamp, "last": last, "questions": list(shown.values())})
+
+    def _drop_old(self) -> None:
+        """Only the last corrections keep their copies of the files, the first one and those that an answer made."""
+        try:
+            held = self.updates.answers.held()
+        except OSError as exc:  # then nothing is removed
+            logger.warning("The answers cannot be read, so no copies of old corrections are removed: %s", exc)
+            return
+        for old in self._records()[KEEP_REPAIRS:-1]:
+            if old["id"] not in held:
+                shutil.rmtree(os.path.dirname(self._record_path(old["id"])))
 
     def _note_slips(self, record: Mapping[str, Any]) -> None:
         """If somebody enters one of these again, it stays."""

@@ -2,7 +2,7 @@
 answer changed is as before. An answer that comes while the catalog is being checked waits; the check that follows
 carries out one after the other, each as a correction of its own.
 
-``answers.json`` in the catalog store keeps the last ones. An answer is noted with its questions before its first write
+``answers.json`` in the catalog store keeps the last ones, and every older one is in a file of its own in ``answers/``. An answer is noted with its questions before its first write
 and marked as done at the end. If the app was stopped in between, :meth:`CatalogAnswers.resume` takes a half answer
 about an update back, so its questions are open again; one about existing entries is ended by the next check, or by the
 same answer. An undo is noted before it begins, and ended there too.
@@ -11,15 +11,20 @@ same answer. An undo is noted before it begins, and ended there too.
 from __future__ import annotations
 
 import asyncio
+import gzip
+import json
 import logging
+import os
 import uuid
-from typing import Any, Dict, Iterable, List, Mapping, Sequence
+import zlib
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set
 
 from src.core.file_locks import lock_for
+from src.services import catalog_repair
 from src.services.catalog_auto import MANY
 from src.services.catalog_repair import NOT_COUNTED, RepairRefused
 from src.services.offload import io_bound
-from src.services.sources import Unreadable, iso, now, read_original, write_json
+from src.services.sources import Unreadable, iso, now, read_or_put_aside, write_atomic, write_json
 
 logger = logging.getLogger(__name__)
 KEEP = 50
@@ -27,6 +32,11 @@ KEEP = 50
 
 class AlreadyTakenBack(RepairRefused):
     pass
+
+
+def _is_open(record: Mapping[str, Any]) -> bool:
+    """Something is still to be done with it, so it stays in the list."""
+    return not record.get("undone") and bool(record.get("waiting") or record.get("begun") or not record.get("done"))
 
 
 class CatalogAnswers:
@@ -43,12 +53,39 @@ class CatalogAnswers:
         return self.store.path("answers")
 
     def _records(self) -> List[Dict[str, Any]]:
-        return read_original(self.path, list) or []
+        return read_or_put_aside(self.path)
 
     def _save(self, record: Mapping[str, Any]) -> None:
         with lock_for(self.path):
             others = [r for r in self._records() if r["id"] != record["id"]]
-            write_json(self.path, [*others, record][-KEEP:])
+            listed = [*others, record]
+            old = [r for r in listed[:-KEEP] if not _is_open(r)]
+            for one in old:  # written there before it leaves the list
+                name = f"{''.join(c for c in one['at'] if c.isalnum())}_{one['id']}.{one['about']}.json.gz"
+                write_atomic(os.path.join(self._older_folder, name), gzip.compress(json.dumps(one, ensure_ascii=False).encode("utf-8"), 6))
+            write_json(self.path, [r for r in listed if r not in old])
+
+    @property
+    def _older_folder(self) -> str:
+        return os.path.splitext(self.path)[0]
+
+    def _older(self, ending: str) -> List[Dict[str, Any]]:
+        """The older answers whose file name ends like this."""
+        folder, found = self._older_folder, []
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+            if not name.endswith(ending):
+                continue
+            try:
+                with gzip.open(os.path.join(folder, name), "rb") as handle:
+                    found.append(json.loads(handle.read()))
+            except (OSError, EOFError, ValueError, zlib.error) as exc:
+                logger.error("An older answer cannot be read and is left where it is: %s (%s)", name, exc)
+        return found
+
+    def held(self) -> Set[str]:
+        """The corrections that answers made which can still be taken back: their copies of the files stay."""
+        records = {r["id"]: r for r in [*self._older(".repair.json.gz"), *self._records()]}
+        return {repair for r in records.values() if not r.get("undone") for repair in r.get("repairs") or ()}
 
     def _begin(self, about: str, questions: Sequence[Mapping[str, Any]], **more: Any) -> Dict[str, Any]:
         """Noted before the first write: whatever happens then, there is a way back."""
@@ -188,7 +225,11 @@ class CatalogAnswers:
     # the way back --------------------------------------------------------------------
 
     def _record(self, answer_id: str) -> Dict[str, Any]:
-        found = next((r for r in self._records() if r["id"] == answer_id), None)
+        found: Optional[Dict[str, Any]] = next((r for r in self._records() if r["id"] == answer_id), None)
+        if found is None:  # an older one comes back into the list while it is taken back
+            found = next((r for about in ("updates", "repair") for r in self._older(f"_{answer_id}.{about}.json.gz")), None)
+            if found is not None and not found.get("undone"):
+                self._save(found)
         if found is None:
             raise LookupError("This answer is not known any more")
         return found
@@ -235,6 +276,12 @@ class CatalogAnswers:
         """An answer that the next run carries out can only go back before that run."""
         if record["about"] == "repair":
             keys = set(record["keys"])
+            for repair_id in record["repairs"]:
+                try:
+                    self.updates.repair.record(repair_id)
+                except LookupError:  # it had nothing to correct, or an older version removed its copies
+                    if sum(r["at"] >= record["at"] for r in self.updates.repair._records()) >= catalog_repair.KEEP_REPAIRS:
+                        raise RepairRefused("Too long ago to be taken back") from None
             for repair in self.updates.repair._records():
                 ids = {c["id"] for c in repair["changes"] if c["kind"] not in NOT_COUNTED}
                 if repair["state"] != "done" or repair["id"] in record["repairs"] or not ids & keys:
