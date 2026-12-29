@@ -875,8 +875,11 @@ def record_variant_edit(lang_doc: Dict[str, Any], card_id: int, original: ApiCar
 
 def is_hiding(op: Mapping[str, Any]) -> bool:
     """A deletion that is in force. One with ``until`` (a printing removed because it was not out, #631) ends by itself
-    on that day, and the printing is back."""
-    return op.get("op") == "delete" and (op.get("until") or "9999") > date.today().isoformat()
+    on that day, and the printing is back. So does an own addition that is hidden until then (``hidden_until``)."""
+    today = date.today().isoformat()
+    if op.get("op") == "add":
+        return (op.get("hidden_until") or "") > today
+    return op.get("op") == "delete" and (op.get("until") or "9999") > today
 
 
 def record_variant_delete(lang_doc: Dict[str, Any], card_id: int, variant: ApiCardSet) -> None:
@@ -1178,7 +1181,7 @@ def apply_overlay(
         # Adds
         present = {s.variant_id for s in sets}
         for vid, op in variants_ops.items():
-            if op.get("op") != "add" or vid in present:
+            if op.get("op") != "add" or vid in present or is_hiding(op):
                 continue
             data = dict(op.get("data") or {})
             data["variant_id"] = vid

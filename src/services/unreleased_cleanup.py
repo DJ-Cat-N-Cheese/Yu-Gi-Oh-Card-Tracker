@@ -144,7 +144,9 @@ async def remove(language: str, variant_ids: Optional[Sequence[str]] = None) -> 
 def _hide(doc: Dict[str, Any], cards: Iterable[Any], chosen: Sequence[Entry]) -> None:
     index = {(c.id, s.variant_id): s for c in cards for s in c.card_sets}
     for entry in chosen:
+        op = ((doc["cards"].get(str(entry.card_id)) or {}).get("variants") or {}).get(entry.variant_id)
+        if op and op.get("op") == "add":  # added by hand or by an import: kept, or it would not come back
+            op["hidden_until"] = entry.released
+            continue
         catalog_overlay.record_variant_delete(doc, entry.card_id, index[entry.card_id, entry.variant_id])
-        op = (doc["cards"][str(entry.card_id)].get("variants") or {}).get(entry.variant_id)
-        if op:  # none for one added by hand or by an import: that one is simply gone
-            op["until"] = entry.released
+        doc["cards"][str(entry.card_id)]["variants"][entry.variant_id]["until"] = entry.released

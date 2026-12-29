@@ -148,3 +148,21 @@ def test_a_deck_keeps_a_card_that_would_be_left_without_a_printing(clean, env): 
     env.updates.store.save_announced([{"set_code": "DEL-EN071", "rarity": "Common", "released": DAY}])
     env.owned.cards.add(3)
     assert rows(clean)["DEL-EN071"].in_use
+
+
+def test_a_removed_printing_that_was_added_by_hand_comes_back_on_its_day(clean, env, monkeypatch):  # noqa: F811
+    """R1-06: what a set import added is the usual unreleased printing."""
+    env.updates.store.save_announced([{"set_code": "NEW-EN001", "rarity": "Common", "released": DAY}])
+    added = run(env.service.add_card_variant(1, "Invented New", "NEW-EN001", "Common", image_id=1))
+    assert added is not None
+    assert run(clean.remove("en", [added.variant_id]))[0] == 1
+    assert "NEW-EN001" not in [s["set_code"] for s in _reloaded(env.service)[1]["card_sets"]] and "NEW-EN001" not in rows(clean)
+    from datetime import date as real
+
+    class Later(real):
+        @classmethod
+        def today(cls):
+            return real(2030, 6, 1)
+
+    monkeypatch.setattr(catalog_overlay, "date", Later)
+    assert "NEW-EN001" in [s["set_code"] for s in _reloaded(env.service)[1]["card_sets"]]
