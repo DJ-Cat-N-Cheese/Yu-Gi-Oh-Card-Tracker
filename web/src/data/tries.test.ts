@@ -135,3 +135,8 @@ test("in a message too, a lost answer is not called a refusal", () => {
   expect(failedText(new ConnectionError(), "Not deleted")).toBe("The connection broke off before the answer came. Trying again is safe: nothing is done twice.");
   expect(failedText(taken, "Not deleted")).toBe("Not deleted. The name is taken.");
 });
+
+test("a storage that is gone: the same request can never succeed, so nothing offers to repeat it", () => {
+  const error = new ApiError(409, { detail: "This collection has no storage called Box A.", code: "storage_missing" }, RESULT);
+  expect(failOnce(error).problem).toMatchObject({ saved: "no", conflict: true, text: "Not saved. This collection has no storage called Box A." });
+});
