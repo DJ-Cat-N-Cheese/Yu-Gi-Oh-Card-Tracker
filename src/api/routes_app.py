@@ -168,7 +168,7 @@ async def get_compact_collection(filename: str, if_none_match: str = Header(""))
     except ValueError as error:
         raise common.bad_request(str(error)) from error
     corrected = printing_names.version()  # the codes shown can change while the file does not
-    etag = f"{revision}.{corrected}" if corrected else revision
+    etag = f"{revision}~{corrected}" if corrected else revision
     headers = {"ETag": f'"{etag}"', "Cache-Control": "private, no-cache"}
     if etag in common.etags(if_none_match):
         return Response(status_code=304, headers=headers)

@@ -1,16 +1,19 @@
 """A set code corrected by hand is shown on what names that printing, and nothing is rewritten (#687)."""
 
+import asyncio
 import json
 
 import pytest
 
 import src.services.ygo_api as ygo_api
+from src.api import common
 from src.core.models import Collection
 from src.core.utils import generate_variant_id
 from src.services import printing_names
 from src.services.app_data import collection_columns
 from src.services.collection_editor import CollectionEditor
 from tests.api_coverage_helpers import client, env, make_card  # noqa: F401
+from src.web import live
 from tests.test_api_collections_coverage import _seed
 
 URL = "/api/v1/collections/main.json"
@@ -140,3 +143,73 @@ def test_a_purchase_shows_the_new_code_in_its_words_too(catalog):
     assert printing_names._rewrite(answer, None, printing_names.index())
     assert line["label"] == line["item"]["label"] == "Test Dragon ALP-EN011" and info["set_code"] == "ALP-EN011"
     assert other["label"] == "Test Dragon ALP-EN001"
+
+
+def answering(messages):
+    async def app(scope, receive, send):
+        for message in messages:
+            if isinstance(message, BaseException):
+                raise message
+            await send(message)
+    return app
+
+
+def through(path, messages):
+    """What leaves the layer, message by message."""
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(printing_names.ShownNames(answering(messages))({"type": "http", "path": path}, None, send))
+    return sent
+
+
+def answer(extra=b""):
+    body = json.dumps({"card_id": 1, "variants": [{"variant_id": EN, "set_code": "ALP-EN001", "rarity": RARITY, "image_id": 1001}]}).encode() + extra
+    start = {"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json"), (b"etag", b'"abc"'),
+                                                                     (b"content-length", str(len(body)).encode())]}
+    return [start, {"type": "http.response.body", "body": body}]
+
+
+def test_without_a_correction_every_message_passes_as_it_is(catalog):
+    messages = [answer()[0], {"type": "http.response.body", "body": b'{"variant', "more_body": True},
+                {"type": "http.response.body", "body": b'_id": 1}'}]
+    sent = through("/api/v1/collections/main.json", messages)
+    assert len(sent) == 3 and all(one is other for one, other in zip(sent, messages))
+
+
+@pytest.mark.parametrize("path, changed", [
+    ("/api/v1/collections/x/history.json", True), ("/api/v1/collections/a/export.json", True), ("/api/v1/collections/db", True),
+    ("/api/v1/collections/main.json/storage/a/export", True), ("/api/v1/collections/updates.json/cards", True), ("/api/v1/scan/session", True),
+    ("/api/v1/db/cards/1", False), ("/api/v1/app/catalog/3/printings", False), ("/api/v1/collections/main.json/export", False),
+    ("/api/v1/collections/main.json/compact", False), ("/api/v1/history", False), ("/api/v1/updates", False), ("/api/v1/backup/export", False)])
+def test_the_route_decides_and_not_a_name_in_the_address(catalog, path, changed):
+    correct(catalog, set_code="ALP-EN011")
+    assert (b"ALP-EN011" in through(path, answer())[-1]["body"]) is changed
+
+
+def test_a_changed_answer_has_a_tag_of_its_own_that_still_names_the_revision(catalog):
+    correct(catalog, set_code="ALP-EN011")
+    start = through("/api/v1/collections/main.json", answer())[0]
+    etag = dict(start["headers"])[b"etag"].decode()
+    assert etag == f'"abc~{printing_names.version()}"' and common._Revision(etag, None).expected == ["abc"]
+
+
+def test_an_answer_that_breaks_off_keeps_its_error_and_sends_nothing_half(catalog):
+    correct(catalog, set_code="ALP-EN011")
+    start, body = answer()
+    for error in (RuntimeError("gone"), asyncio.CancelledError()):
+        with pytest.raises(type(error)):
+            through("/api/v1/collections/main.json", [start, {**body, "more_body": True}, error])
+    by_path = {"type": "http.response.pathsend", "path": "somewhere"}
+    assert through("/api/v1/collections/main.json", [start, by_path]) == [start, by_path]
+
+
+def test_the_live_channel_tells_the_same_code_as_the_page(catalog):
+    correct(catalog, set_code="ALP-EN011")
+    channel = live.Channel()
+    stack = {"card_id": 1, "variant_id": EN, "set_code": "ALP-EN001", "rarity": RARITY, "image_id": 1001}
+    channel.publish("collection:main.json", "changed", {"changed": [stack]})
+    events, _ = channel.read(0, ["collection"])
+    assert json.loads(events[0].text)["data"]["changed"][0]["set_code"] == "ALP-EN011" and stack["set_code"] == "ALP-EN001"

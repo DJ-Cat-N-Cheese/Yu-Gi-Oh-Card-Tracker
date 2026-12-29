@@ -15,6 +15,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.core import rarities
 from src.core.utils import generate_variant_id, language_of_code
+from src.services.async_utils import io_bound
 
 logger = logging.getLogger(__name__)
 
@@ -37,23 +38,38 @@ class Index(NamedTuple):
 _kept: Tuple[Any, Index] = (None, Index({}, []))
 
 
-def index() -> Index:
-    """Kept until the overlay file changes."""
-    global _kept
-    from src.services.ygo_api import overlay_path, ygo_service
+def _stamp() -> Optional[Tuple[str, int, int]]:
+    from src.services.ygo_api import overlay_path
 
     try:
         stat = os.stat(overlay_path())
     except OSError:
+        return None
+    return overlay_path(), stat.st_mtime_ns, stat.st_size
+
+
+def _ready() -> Optional[Index]:
+    """The index, if nothing has to be read for it."""
+    stamp = _stamp()
+    if stamp is None:
         return Index({}, [])
-    stamp = overlay_path(), stat.st_mtime_ns, stat.st_size
-    if _kept[0] == stamp:
-        return _kept[1]
+    return _kept[1] if _kept[0] == stamp else None
+
+
+def index() -> Index:
+    """Kept until the overlay file changes."""
+    global _kept
+    from src.services.ygo_api import ygo_service
+
+    ready, stamp = _ready(), _stamp()
+    if ready is not None:
+        return ready
     try:
         languages = ygo_service.overlay.load()["languages"]
     except (OSError, ValueError) as exc:  # a damaged file is asked about on the page Card catalog
         logger.warning("The corrections of the card catalog cannot be read: %s", exc)
-        return Index({}, [])
+        _kept = stamp, Index({}, [])  # asked again when the file changes
+        return _kept[1]
     found = Index({}, [])
     for language, document in sorted(languages.items(), key=lambda one: one[0] != "en"):
         found.renames.extend((language, rule["old"], rule["new"]) for rule in document.get("set_rules", ()) if rule["op"] == "rename")
@@ -150,48 +166,84 @@ def _walk(node: Any, card_id: Optional[int], found: Index) -> Tuple[bool, Dict[s
     return changed, renamed
 
 
-# What these answer is the catalog itself (which is corrected already), a record of the past, or a file as it is stored.
-_AS_STORED = ("/db/", "/catalog", "/history", "/changelog", "/export", "/backup", "/updates", "/compact")
+def _changed(content: bytes, found: Index) -> Optional[bytes]:
+    """The JSON ``content`` with the corrected names, if it names a corrected printing."""
+    if b'"variant_id"' not in content:
+        return None
+    document = json.loads(content)
+    if not _rewrite(document, None, found):
+        return None
+    return json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def shown_data(data: Any) -> Any:
+    """``data`` as it is told to pages, with the corrected names; ``data`` itself stays as it is."""
+    found = index()
+    if not found:
+        return data
+    changed = _changed(json.dumps(data, ensure_ascii=False, default=str).encode(), found)
+    return data if changed is None else json.loads(changed)
+
+
+# These routes answer with the catalog itself (which is corrected already), a record of the past, or a file as it is stored.
+_AS_STORED_AREAS = {"db", "catalog", "history", "backup", "updates"}
+_AS_STORED = {("app", "catalog"), ("prices", "history"), ("scan", "session", "export")}
+_AS_STORED_OF_ONE = {("collections", "compact"), ("collections", "export"), ("collections", "changelog"), ("decks", "export")}
+# Above this, an answer is rewritten beside the event loop.
+_LARGE = 64 * 1024
+
+
+def _shows_names(path: str) -> bool:
+    """Decided by the route: a collection or a storage may be called anything."""
+    if not path.startswith("/api/v1/"):
+        return False
+    parts = tuple(path[len("/api/v1/"):].split("/"))
+    return not (parts[0] in _AS_STORED_AREAS or parts[:2] in _AS_STORED or parts[:3] in _AS_STORED
+                or len(parts) == 3 and (parts[0], parts[2]) in _AS_STORED_OF_ONE)
 
 
 class ShownNames:
-    """Gives the JSON answers of the API the corrected codes, without touching anything that is stored."""
+    """Gives the JSON answers of the API the corrected codes, without touching anything that is stored. It works on
+    what is not compressed yet. Without corrections every message passes as it is."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        path = scope.get("path", "")
-        if scope["type"] != "http" or not path.startswith("/api/v1/") or any(part in path for part in _AS_STORED):
+        if scope["type"] != "http" or not _shows_names(scope.get("path", "")):
             await self.app(scope, receive, send)
             return
-        held: List[Message] = []
+        held: Optional[Message] = None
+        found, mark = Index({}, []), ""
         body = bytearray()
-        is_json = False
 
         async def rewrite(message: Message) -> None:
-            nonlocal is_json
+            nonlocal held, found, mark
             if message["type"] == "http.response.start":
-                is_json = dict(message["headers"]).get(b"content-type", b"").startswith(b"application/json")
-                if is_json:
-                    held.append(message)
+                ready = _ready()
+                found = await io_bound(index) if ready is None else ready
+                if found and dict(message["headers"]).get(b"content-type", b"").startswith(b"application/json"):
+                    held, mark = message, version()
                     return
-            elif is_json:
-                body.extend(message.get("body", b""))
-                if not message.get("more_body"):
-                    await finish()
-                return
+            elif held is not None:
+                if message["type"] == "http.response.body":
+                    body.extend(message.get("body", b""))
+                    if not message.get("more_body"):
+                        await finish(held)
+                    return
+                await send(held)  # a file that is sent by its path, say: not for us
+                held = None
             await send(message)
 
-        async def finish() -> None:
+        async def finish(start: Message) -> None:
             content = bytes(body)
-            found = index()
-            if found and b'"variant_id"' in content:
-                document = json.loads(content)
-                if _rewrite(document, None, found):
-                    content = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
-            headers = [(name, value) for name, value in held[0]["headers"] if name != b"content-length"]
-            await send({**held[0], "headers": [*headers, (b"content-length", str(len(content)).encode())]})
+            changed = await io_bound(_changed, content, found) if len(content) > _LARGE else _changed(content, found)
+            headers = [(name, value) for name, value in start["headers"] if name != b"content-length"]
+            if changed is not None:
+                content = changed
+                # Another answer needs another tag; what a change is compared with stands before the mark.
+                headers = [(name, value[:-1] + f'~{mark}"'.encode() if name == b"etag" else value) for name, value in headers]
+            await send({**start, "headers": [*headers, (b"content-length", str(len(content)).encode())]})
             await send({"type": "http.response.body", "body": content})
 
         await self.app(scope, receive, rewrite)
