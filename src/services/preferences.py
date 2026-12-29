@@ -6,6 +6,9 @@ import json
 import re
 import logging
 import os
+import shutil
+import time
+import uuid
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from src.core import live
@@ -226,7 +229,16 @@ def update_preferences(changes: Dict[str, Any]) -> Dict[str, Any]:
     return stored
 
 
+def _keep_damaged() -> None:
+    """A file that cannot be read is written over next: a copy of it stays beside it."""
+    aside = f"preferences.damaged-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}.json"
+    shutil.copyfile(preferences_path(), os.path.join(persistence_module.DATA_DIR, aside))  # if that fails, nothing is written
+    logger.error("The last choices are damaged; kept as %s", aside)
+
+
 def _store(stored: Dict[str, Any]) -> None:
+    if _stored() is None:
+        _keep_damaged()
     before = load_preferences()
     persistence._atomic_write_text(preferences_path(), lambda file: json.dump(stored, file, indent=2, ensure_ascii=False))
     if any(before.get(name) != stored.get(name) for name in ("collection", "replaced_collection")):
