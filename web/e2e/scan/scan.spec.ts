@@ -763,6 +763,7 @@ test("Undo after Yes takes back the answer, then the card laid down before it", 
   await expect(recent(page)).toHaveCount(1);
   await lay(page, 66);
   await expect(recent(page)).toHaveCount(2);
+  await page.waitForTimeout(500); // a press just after a line came in means what was there before
   await page.getByRole("button", { name: /^Yes,/ }).click();
   await expect.poll(async () => (await items(page)).map(({ state }) => state)).toEqual(["ready", "ready"]);
   await undoButton(page).click();
