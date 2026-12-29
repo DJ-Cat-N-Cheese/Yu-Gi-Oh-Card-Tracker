@@ -298,3 +298,22 @@ test("a copy that was sold is asked about, and nothing is guessed", async ({ pag
   await expect(button(window, "Save 1 change")).toBeEnabled();
   expect((await entryOf(page, id)).not_received).toBe(0);
 });
+
+test("a recorded order, read again from a page that says it is on its way: both buttons still work", async ({ page }) => {
+  await openSignedIn(page, "/import");
+  const file = await ownFile(page, "Way");
+  const [reference, seller] = [numbered(), ownName("Unterwegs")];
+  await page.goto(`/import/${await makeImport(page, file, purchase(reference, seller))}`);
+  await button(page, "Import 4 copies").click();
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+  const onItsWay = purchase(reference, seller).replace("Arrived 09.11.2026 12:10", "Sent 06.11.2026 17:30").replace("Arrived: 09.11.2026 12:10", "Not yet arrived");
+
+  for (const name of ["Add the cards anyway", "Only fill in prices"]) {
+    const id = await makeImport(page, file, onItsWay);
+    await page.goto(`/import/${id}`);
+    await button(page, name).click();
+    // Whoever takes the cards or their prices has them: nothing is said about copies on their way.
+    await expect.poll(async () => (await draftOf(page, id)).options).toMatchObject({ record_purchase: false, arrived: true });
+    expect((await draftOf(page, id)).block_reason ?? "").not.toMatch(/on their way|have arrived/);
+  }
+});

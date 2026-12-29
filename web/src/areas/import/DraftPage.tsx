@@ -250,10 +250,10 @@ function Duplicate({ draft }: { draft: Draft }) {
       </>
     );
   }
-  const anyway = <Button small look="quiet" busy={change.busy} onClick={() => change.run({ draft: { options: { mode: "add", record_purchase: false, again: true } } })}>Add the cards anyway</Button>;
+  const anyway = <Button small look="quiet" busy={change.busy} onClick={() => change.run({ draft: { options: { mode: "add", record_purchase: false, again: true, arrived: true } } })}>Add the cards anyway</Button>;
   return (
     <>
-      <Note kind="warn" action={<><Button small busy={change.busy} onClick={() => change.run({ draft: { options: { mode: "prices_only", record_purchase: false } } })}>Only fill in prices</Button>{anyway}</>}>This order is recorded already. It is not added again.</Note>{other}
+      <Note kind="warn" action={<><Button small busy={change.busy} onClick={() => change.run({ draft: { options: { mode: "prices_only", record_purchase: false, arrived: true } } })}>Only fill in prices</Button>{anyway}</>}>This order is recorded already. It is not added again.</Note>{other}
       <NotSavedNote change={change} />
     </>
   );
