@@ -136,9 +136,6 @@ export function isJust(loaded: Collection, change: Schemas["CollectionChange"], 
 interface Waiting {
   batch: Batch;
   done: number;
-  wheres: readonly Where[];
-  /** In the order they were made, over all pages. */
-  made: number;
 }
 /** What one page still waits for, the oldest first: only that one can have been sent. */
 interface Mover {
@@ -154,9 +151,12 @@ const movers = new Set<Mover>();
 /** By the file: without and with those moves. */
 const shown = new Map<string, { before: Collection; now: Collection }>();
 const tops = new Map<string, OnTop>();
+/** What each batch moves, kept while the batch is: one that left the queue without an answer comes back when tried again. */
+const moving = new WeakMap<Batch, { wheres: readonly Where[]; made: number }>();
+/** In the order they were made, over all pages. */
 let made = 0;
 
-const waitingFor = (file: string) => [...movers].flatMap((mover) => mover.waiting.map((one, at) => ({ ...one, done: Math.max(one.done, at === 0 ? mover.heard : 0) }))).filter(({ batch }) => batch.file === file).toSorted((a, b) => a.made - b.made);
+const waitingFor = (file: string) => [...movers].flatMap((mover) => mover.waiting.map((one, at) => ({ ...one, done: Math.max(one.done, at === 0 ? mover.heard : 0), ...moving.get(one.batch)! }))).filter(({ batch }) => batch.file === file).toSorted((a, b) => a.made - b.made);
 
 function on(client: QueryClient, file: string): void {
   const before = client.getQueryData<Collection>(collectionKey(file));
@@ -186,7 +186,7 @@ function listen(client: QueryClient, file: string): void {
         const [first] = mover.waiting;
         if (!first || first.batch.file !== file || mover.heard > first.done) continue;
         const upTo = first.done + MOST_AT_ONCE;
-        if (!isJust(loaded, change, first.wheres.slice(first.done, upTo))) continue;
+        if (!isJust(loaded, change, moving.get(first.batch)!.wheres.slice(first.done, upTo))) continue;
         mover.heard = upTo;
         return;
       }
@@ -215,9 +215,13 @@ export function useMove() {
       off(client, file);
       if (!isSaved) refused.current.add(file);
       const own = mover.current;
-      own.waiting = left.map(({ batch, done }) => ({ ...own.waiting.find((one) => one.batch === batch)!, done }));
+      own.waiting = left.map(({ batch, done }) => ({ batch, done }));
       own.heard = 0;
       if (own.waiting.length === 0) movers.delete(own);
+      else {
+        movers.add(own); // a change that was tried again brings its job back
+        for (const { batch } of own.waiting) listen(client, batch.file);
+      }
       on(client, file);
       const top = tops.get(file);
       if (top && waitingFor(file).length === 0) {
@@ -256,7 +260,8 @@ export function useMove() {
       ...(after?.onRefusal && { onRefusal: after.onRefusal }),
     };
     off(client, file);
-    mover.current.waiting = [...mover.current.waiting, { batch, done: 0, wheres: moves, made: made++ }];
+    moving.set(batch, { wheres: moves, made: made++ });
+    mover.current.waiting = [...mover.current.waiting, { batch, done: 0 }];
     movers.add(mover.current);
     listen(client, file);
     on(client, file);
