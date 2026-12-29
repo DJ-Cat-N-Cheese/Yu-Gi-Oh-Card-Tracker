@@ -54,6 +54,8 @@ class KeptEdits(BaseModel):
     state: Literal["not_saved", "maybe_saved", "busy", "not_opened", "damaged"] = Field(
         ..., description="busy: the collection is in use elsewhere. not_opened: the disk refuses the file. Both pass: ask again later")
     kept_at: Optional[str] = None
+    why: Optional[str] = Field(None, description="Of `not_opened`: the reason the disk gives")
+    file: Optional[str] = Field(None, description="Of `not_opened`: where the file lies")
     stacks: List[KeptStack] = Field(..., description=f"At most {SHOWN_STACKS}")
     stack_count: int
     other_changes: bool = Field(..., description="Also a storage, or the collection's name or description")
@@ -90,7 +92,8 @@ def _time(seconds: Optional[float]) -> Optional[str]:
 def _describe(kept: Dict[str, Any]) -> KeptEdits:
     known = {"name": kept["name"], "collection": kept["collection"], "stacks": [], "stack_count": 0, "other_changes": False}
     if kept["problem"]:
-        return KeptEdits(**known, state=kept["problem"])
+        where = _where(kept["name"]) if kept["problem"] == "not_opened" else None
+        return KeptEdits(**known, state=kept["problem"], why=kept["why"], file=where)
     known["state"] = "maybe_saved" if kept["interrupted"] else "not_saved"
     try:
         found = unsaved_edits.changes(common.persistence_manager(), kept["name"])
@@ -109,13 +112,17 @@ def _known(name: str) -> Dict[str, Any]:
     raise _gone()
 
 
+def _where(name: str) -> str:
+    return os.path.abspath(os.path.join(common.persistence_manager().data_dir, name))
+
+
 def _readable(name: str) -> Dict[str, Any]:
     """To save or discard them: not while nobody can say what they are, only because something is in the way."""
     kept = _known(name)
     if kept["problem"] == "busy":
         raise CollectionBusyError(kept["collection"] or name)
     if kept["problem"] == "not_opened":
-        raise ApiError(409, "The file with these edits cannot be opened right now, so nothing was changed. Try again in a moment.", "kept_edits_not_opened")
+        raise ApiError(409, f"The file with these edits cannot be opened ({kept['why']}), so nothing was changed. It is {_where(name)}.", "kept_edits_not_opened")
     return kept
 
 
@@ -179,7 +186,8 @@ async def list_kept_edits() -> KeptEditsList:
 
 @router.get("/recovery/{name}/file", response_class=FileResponse, responses={200: {"content": {"application/json": {}}}})
 async def download_kept_edits(name: str) -> FileResponse:
-    await _io_bound(_known, name)
+    if (await _io_bound(_known, name))["problem"] == "not_opened":
+        await _io_bound(_readable, name)  # says why
     return FileResponse(os.path.join(common.persistence_manager().data_dir, name), media_type="application/json", filename=f"{name}.json")
 
 

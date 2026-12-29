@@ -13767,6 +13767,16 @@ export interface components {
             /** Kept At */
             kept_at?: string | null;
             /**
+             * Why
+             * @description Of `not_opened`: the reason the disk gives
+             */
+            why?: string | null;
+            /**
+             * File
+             * @description Of `not_opened`: where the file lies
+             */
+            file?: string | null;
+            /**
              * Stacks
              * @description At most 200
              */

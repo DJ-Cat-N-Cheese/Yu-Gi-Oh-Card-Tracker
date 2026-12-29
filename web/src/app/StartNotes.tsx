@@ -25,6 +25,7 @@ type KeptEdits = components["schemas"]["KeptEdits"];
 type KeptStack = components["schemas"]["KeptStack"];
 
 const WAITING_POLL_MS = 3000;
+const PUT_AWAY = "openyugi-unsaved-put-away"; // files that this browser does not mention while the disk refuses them
 /** Nobody can say yet what these edits are, but soon: they are neither saved nor discarded before that. */
 const isWaiting = ({ state }: KeptEdits) => state === "busy" || state === "not_opened";
 /** The file has another name while its edits are being saved. */
@@ -45,17 +46,42 @@ export default function StartNotes() {
   const [opened, setOpened] = useState<string>();
   const { data: kept } = useQuery(keptEditsQuery);
   const one = kept?.files.find(({ name }) => fileOf(name) === opened);
+  const [putAway, setPutAway] = useState(readPutAway);
+  const putItAway = (name: string) => {
+    const all = [...new Set([...putAway, fileOf(name)])];
+    localStorage.setItem(PUT_AWAY, JSON.stringify(all));
+    setPutAway(all);
+  };
   return (
     <>
       <BackupNote />
-      {kept?.files.map((file) => (
+      {kept?.files.filter((file) => file.state !== "not_opened" || !putAway.includes(fileOf(file.name))).map((file) => (
         <div key={fileOf(file.name)} className="shell-note" role="status">
-          <Note kind="warn" action={isWaiting(file) ? <LookAgain small /> : <Button small onClick={() => setOpened(fileOf(file.name))}>View</Button>}>{sentence(file)}</Note>
+          <Note
+            kind="warn"
+            action={isWaiting(file) ? (
+              <>
+                <LookAgain small />
+                {file.state === "not_opened" && <Button small onClick={() => putItAway(file.name)}>Put away</Button>}
+              </>
+            ) : <Button small onClick={() => setOpened(fileOf(file.name))}>View</Button>}
+          >
+            {sentence(file)}
+          </Note>
         </div>
       ))}
       {one && <KeptEditsDialog key={opened} edits={one} onClose={() => setOpened(undefined)} />}
     </>
   );
+}
+
+function readPutAway(): string[] {
+  try {
+    const names: unknown = JSON.parse(localStorage.getItem(PUT_AWAY) ?? "[]");
+    return Array.isArray(names) ? names.filter((one) => typeof one === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 function LookAgain({ small }: { small?: boolean }) {
@@ -69,11 +95,11 @@ function LookAgain({ small }: { small?: boolean }) {
   return <Button look={small ? undefined : "main"} small={small} busy={busy} onClick={() => void look()}>Try again</Button>;
 }
 
-function sentence({ name, collection, state, kept_at }: KeptEdits) {
+function sentence({ name, collection, state, kept_at, why, file }: KeptEdits) {
   if (!collection) return <>The file {name} holds edits that were not saved, but it cannot be read.</>;
   const title = <b>{collectionName(collection)}</b>;
   if (state === "busy") return <>The collection {title} is in use, so its unsaved edits cannot be shown yet. OpenYuGi keeps trying.</>;
-  if (state === "not_opened") return <>The unsaved edits of {title} cannot be opened right now. OpenYuGi keeps trying.</>;
+  if (state === "not_opened") return <>The unsaved edits of {title} cannot be opened right now ({why}). The file is {file}. OpenYuGi keeps trying.</>;
   const which = <>Edits of {title}{kept_at && ` made ${timeWords(kept_at)}`}</>;
   return state === "maybe_saved" ? <>{which} may already be saved: the last attempt did not finish.</> : <>{which} were not saved when OpenYuGi stopped.</>;
 }

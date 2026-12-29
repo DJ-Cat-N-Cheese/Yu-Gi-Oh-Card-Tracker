@@ -149,6 +149,34 @@ for (const [when, refusal] of [["the save finds it in use", BUSY], ["it is in us
   });
 }
 
+test("a note about a file that the disk refuses says why and where, and can be put away", async ({ page }) => {
+  const file = await makeCollection(page, "Refused by the disk", [WIZARD]);
+  await keep(page, file, { quantity: "5" });
+  const list = "**/api/v1/recovery";
+  await page.route(list, async (route) => {
+    const answer = await route.fetch();
+    const { files } = (await answer.json()) as { files: { collection: string }[] };
+    const refused = { state: "not_opened", why: "Permission denied", file: "/somewhere/refused.unsaved", stacks: [], stack_count: 0 };
+    return route.fulfill({ json: { files: files.map((one) => (one.collection === file ? { ...one, ...refused } : one)) } });
+  });
+  await openSignedIn(page, "/");
+  const note = page.locator(".shell-note", { hasText: "/somewhere/refused.unsaved" });
+  await expect(note).toContainText("Permission denied");
+  await expectAccessible(page);
+  await note.getByRole("button", { name: "Put away" }).click();
+  await expect(note).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(note).toHaveCount(0);
+  // It can be opened again: then it is mentioned again, and discarded here so that no test after this one sees it.
+  await page.unroute(list);
+  await page.reload();
+  await noteOf(page, file).getByRole("button", { name: "View" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Discard" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Discard for good" }).click();
+  await expect(noteOf(page, file)).toHaveCount(0);
+});
+
 test("a damaged file is only discarded after a question, and can be downloaded", async ({ page }) => {
   const file = await makeCollection(page, "Damaged file", [WIZARD]);
   await keep(page, file, { quantity: "5", damaged: "true" });
