@@ -261,7 +261,8 @@ def test_an_earlier_change_can_be_undone_and_later_ones_stay(app, log):
 def test_an_undo_that_would_lose_cards_is_refused(app, log):
     added = _change(app, "POST", "/cards", {**ENTRY, "quantity": 3})
     _change(app, "PATCH", "/entries", {"entry": ENTRY, "changes": {"quantity": 1}})
-    assert _undo(app, added, 409)["code"] == "undo_refused"  # trying again will not help
+    refused = _undo(app, added, 409)
+    assert (refused["code"], refused["field"]) == ("conflict", "undo_id")  # the pages: trying again will not help
     assert _stacks(app)[(1, None)].quantity == 1
 
 

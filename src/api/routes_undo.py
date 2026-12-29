@@ -82,7 +82,7 @@ async def guarded(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         try:
             return func(*args, **kwargs)
         except UndoError as exc:  # trying again changes nothing
-            raise _error(409, "undo_refused", str(exc)) from None
+            raise _error(409, "conflict", str(exc), field="undo_id") from None
         except SaveConflictError as exc:
             raise ConflictError(str(exc)) from None
         except combined.OperationPending as exc:

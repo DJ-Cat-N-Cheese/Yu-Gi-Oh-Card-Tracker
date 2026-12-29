@@ -37,7 +37,7 @@ function changedText({ code, current, message, field }: ApiError): string {
   return copies === 0 ? "Not saved. Look at the copies there are now." : `Not saved. Now ${copies.toLocaleString("en-US")} ${copies === 1 ? "copy" : "copies"}. Try again.`;
 }
 
-const FINAL = new Set(["name_taken", "code_taken", "validation_failed", "undo_refused", "already_undone", "source_waiting"]);
+const FINAL = new Set(["name_taken", "code_taken", "validation_failed", "already_undone", "source_waiting"]);
 const CONFLICTS = new Set(["stack_changed", "revision_changed", "session_changed", "item_changed", "state_changed"]);
 
 const blobs = new WeakMap<Blob, number>();
@@ -75,7 +75,7 @@ function judge(before: NotSaved | undefined, error: unknown): NotSaved {
   // Refused on the way, for example because the session had ended: that says nothing about the earlier try.
   if (before && !error.answersKey) return { ...before, text: before.look ? LOOK : OPEN, error };
   if (CONFLICTS.has(error.code)) return { saved: "no", look: false, conflict: true, text: changedText(error), error };
-  return { saved: "no", look: false, final: FINAL.has(error.code), text: error.status === 401 ? "Not saved, because your session had ended." : `Not saved. ${error.message}`, error };
+  return { saved: "no", look: false, final: FINAL.has(error.code) || (error.code === "conflict" && error.field === "undo_id"), text: error.status === 401 ? "Not saved, because your session had ended." : `Not saved. ${error.message}`, error };
 }
 
 /** For a button that saves nothing of yours: "Not saved." would only raise a question. */
