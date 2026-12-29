@@ -337,3 +337,11 @@ test("the pictures at the top do not wait for the card list", async ({ page }) =
   await page.reload();
   await expect(page.locator(".home-fan img")).toHaveCount(2); // those of the last time
 });
+
+test("a card without a picture shows the usual sign in the fan, not a broken picture", async ({ page }) => {
+  await page.route("**/media/cards/**", (route) => route.fulfill({ status: 404, body: "" }));
+  await ownCollection(page, "NoPictures", [DRAGON, KNIGHT]);
+  await openSignedIn(page, "/");
+  await expect(page.locator(".home-fan img")).toHaveCount(2);
+  await expect.poll(() => page.locator(".home-fan img").evaluateAll((all) => all.every((one) => (one as HTMLImageElement).naturalWidth > 0))).toBe(true);
+});

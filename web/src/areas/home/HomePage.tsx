@@ -17,6 +17,7 @@ import { lastFan, rememberFan } from "../../data/recent";
 import { overviewQuery, rowPicture } from "../../data/rowPicture";
 import { Button, ButtonLink } from "../../ui/Button";
 import { CardTile } from "../../ui/CardTile";
+import { SmallPicture } from "../../ui/CatalogPicture";
 import { counted, valueNotes } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
@@ -108,7 +109,7 @@ function Fan({ library, top }: { library: Library | undefined; top: Result | und
   if (pictures.length === 0) return null; // an empty collection
   return (
     <div className="home-fan" aria-hidden="true">
-      {pictures.map((image, place) => <span key={place} className={`home-fan-${place}`}>{image !== undefined && <img key={image} src={cardPicture(image)} alt="" decoding="async" />}</span>)}
+      {pictures.map((image, place) => <span key={place} className={`home-fan-${place}`}>{image !== undefined && <SmallPicture key={image} address={cardPicture(image)} decoding="async" />}</span>)}
     </div>
   );
 }
