@@ -196,6 +196,11 @@ class VariantResolver:
         prefixes = self._set_name_prefixes.get((name or "").strip().lower(), set())
         return next(iter(prefixes)) if len(prefixes) == 1 else None
 
+    def has_set_prefix(self, prefix: str) -> bool:
+        """Whether a set of the catalog has this code, e.g. "LOB"."""
+        self._ensure_set_name_index()
+        return any(prefix.strip().upper() in prefixes for prefixes in self._set_name_prefixes.values())
+
     def infer_set_prefix(self, set_name: Optional[str] = None, url: Optional[str] = None) -> Optional[str]:
         """Resolve a set name or Cardmarket URL slug to its set code prefix using the cached index."""
         index = self._ensure_set_name_index()
@@ -450,6 +455,8 @@ class VariantResolver:
 
         candidates: List[Tuple[ApiCard, ApiCardSet]] = []
         base_card: Optional[ApiCard] = None
+        # A file of ours names the printing by code and id: its letters stay, whatever the catalog calls that code.
+        written = (record.set_code or "").strip().upper() if record.allow_unlisted_variant and record.variant_id and record.rarity else ""
 
         # 1. Resolve card by explicit card_id or passcode
         if record.card_id is not None:
@@ -525,7 +532,7 @@ class VariantResolver:
                         code_filtered = self._filter_by_set_code(candidates, record.set_code)
                         if code_filtered:
                             candidates = code_filtered
-                        else:
+                        elif not written:
                             return FailedImportRow(
                                 reason=f"Set code '{record.set_code}' not found for card '{base_card.name}' (format-safe match)",
                                 source_line=record.source_line,
@@ -552,6 +559,12 @@ class VariantResolver:
                             candidates = sn_filtered
 
         candidates = _dedupe_variant_pairs(candidates)
+
+        if written and not any(s.set_code.strip().upper() == written for _, s in candidates):
+            cards = {c.id: c for c, _ in candidates} or ({base_card.id: base_card} if base_card else {})
+            if len(cards) == 1:
+                return self._build_resolved(record, next(iter(cards.values())), None, set_code_override=written,
+                                            rarity_override=normalize_rarity(record.rarity))
 
         if not candidates:
             if base_card is not None and record.allow_unlisted_variant and record.set_code and record.rarity:

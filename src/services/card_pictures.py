@@ -20,7 +20,7 @@ from src.core.rarities import RARITIES
 from src.core.utils import extract_language_code
 from src.services import image_sync
 from src.services.image_manager import image_manager
-from src.services.scanner.catalog_print import is_limited_edition_code
+from src.core.limited_editions import is_limited_edition_code
 
 logger = logging.getLogger(__name__)
 

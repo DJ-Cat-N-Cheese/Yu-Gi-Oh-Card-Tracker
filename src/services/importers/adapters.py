@@ -19,6 +19,7 @@ from src.services.importers.models import (
     parse_bool,
     parse_price,
 )
+from src.services.importers.traits import FIRST, LIMITED, editions_in, read_traits
 
 
 def _decode_bytes(content: bytes) -> str:
@@ -66,13 +67,34 @@ def _parse_storage_definitions(raw_defs: Any, failed_rows: List[FailedImportRow]
     return defs
 
 
-# "Export as JSON/CSV" of the Cards page: ``price`` is what the printing was worth then, not what anybody paid.
-SHOWN_PRICE_NOT_IMPORTED = ("The column price is what a card was worth when the list was exported, not what you paid for it; "
-                            "it is not imported.")
+# "Export as JSON/CSV" of the Cards page: ``price_today`` (before: ``price``) is what the printing was worth then, not what anybody paid.
+SHOWN_PRICE_NOT_IMPORTED = "Prices not imported: this looks like an OpenYuGi export, where the price is the market price."
+OLDER_COLUMNS = frozenset(("name", "card_id", "set_code", "rarity", "language", "condition", "first_edition", "quantity", "storage",
+                           "position", "price", "currency"))
 
 
-SHOWN_COLUMNS = ("name", "card_id", "set_code", "rarity", "language", "condition", "first_edition", "quantity", "storage", "position", "price",
-                 "currency")
+# One column or field says one field of a storage. Each line of a storage says it again.
+STORAGE_COLUMNS = {"storage_type": "type", "storage_layout": "layout_type", "storage_pages": "pages", "storage_rows": "rows",
+                   "storage_columns": "cols", "storage_dividers": "dividers", "storage_description": "description",
+                   "storage_set_code": "set_code", "storage_image": "image_path"}
+SHOWN_COLUMNS = ("name", "card_id", "set_code", "rarity", "language", "condition", "first_edition", "quantity", "storage", "position", "price_today",
+                 "currency", "purchase_price", "priced_quantity", "purchase_date", "market_value", "scanned_at", "variant_id", "image_id",
+                 *STORAGE_COLUMNS)
+def storages_of_lines(lines: List[Dict[str, Any]]) -> Tuple[List[StorageDefinition], List[FailedImportRow]]:
+    """The storages that lines of an exported list describe; a storage without any word about it is left to be made as usual."""
+    found: Dict[str, Dict[str, Any]] = {}
+    for line in lines:
+        name = str(line.get("storage") or "").strip()
+        said = {field: line.get(column) for column, field in STORAGE_COLUMNS.items() if line.get(column) not in (None, "", [])}
+        if name and said and name not in found:
+            if isinstance(said.get("dividers"), str):
+                try:
+                    said["dividers"] = json.loads(said["dividers"])
+                except ValueError:
+                    pass  # said as it is below
+            found[name] = {"name": name, **said}
+    failed: List[FailedImportRow] = []
+    return _parse_storage_definitions(list(found.values()), failed), failed
 
 
 def _is_session(payload: Any) -> bool:
@@ -496,9 +518,11 @@ class ScanExportAdapter(ImportAdapter):
             )
 
         shown = any(isinstance(item, dict) and item.get("price") is not None for item in data)
+        storages, broken = storages_of_lines([item for item in data if isinstance(item, dict)])
         return AdapterParseResult(
             records=records,
-            failed_rows=failed_rows,
+            failed_rows=failed_rows + broken,
+            storage_definitions=storages,
             source_format=self.format_name,
             warnings=[SHOWN_PRICE_NOT_IMPORTED] if shown else [],
         )
@@ -514,13 +538,13 @@ class CardmarketAdapter(ImportAdapter):
 
     format_name = "cardmarket"
 
-    # Wants list patterns: e.g. "3x Blue-Eyes White Dragon (LOB) [NM]" or "2 Dark Magician (SDY)"
+    # Wants list patterns: e.g. "3x Blue-Eyes White Dragon (LOB) [NM]" or "2 Dark Magician (SDY) [1st Edition] [DE]"
     WANTS_LINE_REGEX = re.compile(
         r"^(?P<qty>\d+)\s*x?\s+(?P<name>[^(\[\n]+?)"
-        r"(?:\s*\((?P<set_hint>[^)]+)\))?"
-        r"(?:\s*\[(?P<cond>[^\]]+)\])?"
+        r"(?P<rest>(?:\s*(?:\([^()]*\)|\[[^\[\]]*\]))*)"
         r"\s*$"
     )
+    BRACKETS = re.compile(r"\(([^()]*)\)|\[([^\[\]]*)\]")
 
     def can_handle(self, content: bytes, filename: str = "") -> bool:
         lower = filename.lower()
@@ -551,7 +575,24 @@ class CardmarketAdapter(ImportAdapter):
                 continue
 
             match = self.WANTS_LINE_REGEX.match(line)
-            if not match:
+            set_hints: List[str] = []
+            traits: List[str] = []
+            square: List[str] = []
+            codes: List[str] = []
+            for found in self.BRACKETS.finditer(match.group("rest") if match else ""):
+                round_, content = found.group(1), (found.group(1) or found.group(2) or "").strip()
+                if not content or re.fullmatch(r"n\s*/\s*a|n\.a\.?|-+", content, re.IGNORECASE):
+                    continue
+                if round_ is None:
+                    square.append(content)
+                    continue
+                said = read_traits([content])
+                # Round brackets hold the set. "(DE)" or "(SE)" can be one, so only words that are no code count as traits.
+                wordy = not all(re.fullmatch(r"[A-Za-z]{2,3}", part.strip()) for part in re.split(r"[,;|/]", content))
+                (traits if wordy and not said.unknown else set_hints).append(content)
+                if not wordy and not said.unknown:
+                    codes.append(content)  # a set, unless no set has it: only the catalog can tell
+            if not match or len(set_hints) > 1:
                 failed_rows.append(
                     FailedImportRow(
                         reason="Unrecognized Cardmarket wants list line",
@@ -563,11 +604,16 @@ class CardmarketAdapter(ImportAdapter):
 
             qty = int(match.group("qty"))
             name = match.group("name").strip()
-            set_hint = (match.group("set_hint") or "").strip()
-            cond_hint = (match.group("cond") or "").strip()
+            set_hint = set_hints[0] if set_hints else ""
+            # A square bracket that says nothing known is kept: it may name a set, which only the catalog can tell.
+            unknown = [content for content in square if not any(vars(read_traits([content]))[what] for what in ("condition", "edition", "language", "rarity"))
+                       and not read_traits([content]).twice]
+            said = read_traits(traits + [content for content in square if content not in unknown])
 
             set_code = set_hint if "-" in set_hint else None
             set_prefix = set_hint if (set_hint and "-" not in set_hint) else None
+            notes = list(said.twice)
+            notes += [f"{part[:40]!r} in brackets is not known; nothing is taken from it." for part in said.unknown]
 
             records.append(
                 ImportRecord(
@@ -576,9 +622,17 @@ class CardmarketAdapter(ImportAdapter):
                     name=name,
                     set_code=set_code,
                     set_prefix=set_prefix,
+                    rarity=said.rarity,
                     quantity=qty,
-                    condition=normalize_condition(cond_hint) if cond_hint else "Near Mint",
-                    raw_data={"condition": cond_hint} if cond_hint else {},
+                    condition=said.condition or "Near Mint",
+                    language=said.language or "EN",
+                    language_said=said.language is not None,
+                    first_edition=said.edition == FIRST,
+                    edition_said=said.edition,
+                    brackets_unknown=unknown,
+                    brackets_codes=codes[0] if codes and codes[0] == set_hint else None,
+                    notes=notes,
+                    raw_data={key: value for key, value in (("condition", said.condition), ("language", said.language)) if value},
                 )
             )
 
@@ -753,6 +807,8 @@ CSV_PRESETS: Dict[str, Dict[str, List[str]]] = {
         "priced_quantity": ["priced_quantity", "priced quantity"],
         "market_value": ["market_value", "market value", "market price"],
         "purchase_date": ["purchase_date", "purchase date", "date", "date bought"],
+        "variant_id": ["variant_id"],
+        "scanned_at": ["scanned_at"],
         "comment": ["comment", "comments", "notes"],
     },
 }
@@ -950,10 +1006,16 @@ class CsvColumnMapperAdapter(ImportAdapter):
             raw_lang = get_val("language")
             raw_first_ed = get_val("first_edition")
 
-            # Also check condition string for embedded '1st Edition' (common in TCGPlayer)
-            first_ed = parse_bool(raw_first_ed, default=False)
-            if not first_ed and raw_cond and ("1st" in raw_cond.lower() or "first" in raw_cond.lower()):
-                first_ed = True
+            # The edition has a column of its own, or stands in the condition (common in TCGPlayer).
+            editions = editions_in(raw_first_ed or "") or editions_in(raw_cond or "")
+            edition = editions[0] if len(editions) == 1 else None
+            first_ed = edition == FIRST if editions else parse_bool(raw_first_ed, default=False)
+            notes: List[str] = []
+            if len(editions) > 1:
+                notes.append(f"The file says both {' and '.join(editions)}; it is not taken as 1st Edition.")
+                first_ed = False
+            elif not editions and raw_first_ed and not (parse_bool(raw_first_ed, default=False) or not parse_bool(raw_first_ed, default=True)):
+                notes.append(f"The edition {raw_first_ed[:40]!r} is not known; it is not taken as 1st Edition.")
 
             records.append(
                 ImportRecord(
@@ -968,10 +1030,13 @@ class CsvColumnMapperAdapter(ImportAdapter):
                     set_name=set_name,
                     rarity=rarity,
                     image_id=_safe_int(get_val("image_id")),
+                    variant_id=get_val("variant_id"),
                     quantity=qty,
                     condition=normalize_condition(raw_cond),
                     language=normalize_language(raw_lang),
                     first_edition=first_ed,
+                    edition_said=edition,
+                    notes=notes,
                     storage_location=get_val("storage_location"),
                     purchase_price=parse_price(get_val("purchase_price")),
                     priced_quantity=_safe_int(get_val("priced_quantity")),

@@ -25,7 +25,7 @@ from src.core.persistence import revision_of
 from src.core.utils import REGION_TO_LANGUAGE_MAP
 from src.services import printing_names
 from src.services import app_data, preferences, scanner
-from src.services.scanner.catalog_print import LIMITED_EDITION_CODES
+from src.core.limited_editions import LIMITED_EDITION_CODES
 from src.services.search_service import search_service
 from src.services.updates import shown_prices
 from src.services.ygo_api import ygo_service

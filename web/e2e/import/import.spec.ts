@@ -816,3 +816,15 @@ test("the number that keeps the import from being saved is brought into view", a
   await saveButton(page, /^Import \d+ copies/).click();
   await expect(page.getByText("Enter a whole number from 1 to 100,000")).toBeInViewport({ ratio: 1 });
 });
+
+test("an older list of the Cards page: its price is said to be left out, without unfolding, and can be chosen", async ({ page }) => {
+  const older = "name,card_id,set_code,rarity,language,condition,first_edition,quantity,storage,position,price,currency\r\n" +
+    "Emerald Dragon 5,1005,DS1-EN005,Common,EN,Near Mint,false,1,,,9.50,EUR\r\n";
+  const id = await makeImport(page, await ownFile(page, "Older", [], []), older);
+  await page.goto(`/import/${id}`);
+  await expect(page.getByText("Prices not imported: this looks like an OpenYuGi export, where the price is the market price.")).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await page.getByRole("link", { name: "Choose the column", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Columns", level: 1 })).toBeVisible();
+});

@@ -140,26 +140,34 @@ function Export({ file, onClose }: Props) {
   const { library, error, retry } = useLibrary(file);
   const [wanted, setWanted] = useState(false);
   const name = collectionName(file);
+  /** As it is stored; only read. */
+  const stored = () => take(api.GET("/api/v1/collections/{filename}", { params: { path: { filename: file } } }));
   const all = async () => {
     try {
-      saveFile(`${name}.json`, JSON.stringify(await take(api.GET("/api/v1/collections/{filename}", { params: { path: { filename: file } } })), null, 2), "application/json");
+      saveFile(`${name}.json`, JSON.stringify(await stored(), null, 2), "application/json");
     } catch (problem) {
       say(`${name} was not exported. ${messageOf(problem)}`, { bad: true, action: { label: "Try again", run: () => void all() } });
     }
   };
-  const table = () => {
+  const table = async () => {
     if (!library) {
       setWanted(true);
       if (error) retry();
       return;
     }
-    saveFile(`${name}.csv`, asCsv(exportLines(library, evaluate(library, { filter: { ...EMPTY_FILTER, owned: "owned" }, sort: { key: "name", descending: false }, view: "stacks" }))), "text/csv");
+    try {
+      const kept = await stored();
+      const stacks = evaluate(library, { filter: { ...EMPTY_FILTER, owned: "owned" }, sort: { key: "name", descending: false }, view: "stacks" });
+      saveFile(`${name}.csv`, asCsv(exportLines(library, stacks, kept)), "text/csv");
+    } catch (problem) {
+      say(`${name} was not exported. ${messageOf(problem)}`, { bad: true, action: { label: "Try again", run: () => void table() } });
+    }
   };
   return (
     <Dialog open onClose={onClose} title={`Export ${name}`}>
       <List label="Formats">
         <Row title="Everything, JSON" detail="Cards, storages, positions and what you paid. Import can read it again." actions={<Button look="quiet" small aria-label="Save everything, JSON" onClick={() => void all()}>Save</Button>} />
-        <Row title="Table, CSV" detail={error && wanted ? `Could not be loaded. ${messageOf(error)}` : "A line for each kind of copy, with today’s price. For a spreadsheet."} actions={<Button look="quiet" small aria-label="Save table, CSV" busy={wanted && !library && !error} onClick={table}>Save</Button>} />
+        <Row title="Table, CSV" detail={error && wanted ? `Could not be loaded. ${messageOf(error)}` : "A line for each kind of copy, with today’s price. For a spreadsheet."} actions={<Button look="quiet" small aria-label="Save table, CSV" busy={wanted && !library && !error} onClick={() => void table()}>Save</Button>} />
       </List>
     </Dialog>
   );

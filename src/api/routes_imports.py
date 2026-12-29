@@ -240,6 +240,7 @@ class ImportOut(ImportHead):
     new_storages: List[str]
     warnings: List[str]
     ignored_lines: List[str]  # lines of the document that are no articles
+    price_note: Optional[str]  # why a price of the file is not taken as paid; also among the warnings
     earlier: Optional[EarlierOut]
     block_reason: Optional[str]  # why it cannot be saved yet
     block_code: Optional[Literal["recorded", "again", "known_again", "currency", "rate"]] = Field(
@@ -273,7 +274,7 @@ class ImportOut(ImportHead):
                            rows_without_price=money.unknown_price_rows, rows_in_other_currencies=money.other_currency_rows),
             earlier=EarlierOut(id=view.earlier.id, saved=view.earlier.operation_id is not None, at=view.earlier.updated_at) if view.earlier else None,
             preview=PreviewOut(before=plan.copies_before, after=plan.copies_after), present=PresentOut.model_validate(plan.present), new_storages=plan.new_storages,
-            warnings=plan.warnings, ignored_lines=draft.ignored_lines, block_reason=plan.block_reason, block_code=getattr(plan.block_reason, "code", None), operation_id=draft.operation_id, dated=draft.dated,
+            warnings=plan.warnings, ignored_lines=draft.ignored_lines, price_note=draft.price_note, block_reason=plan.block_reason, block_code=getattr(plan.block_reason, "code", None), operation_id=draft.operation_id, dated=draft.dated,
             replayed=replayed)
 
 
