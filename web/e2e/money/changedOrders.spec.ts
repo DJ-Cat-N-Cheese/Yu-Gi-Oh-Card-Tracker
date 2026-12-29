@@ -114,6 +114,10 @@ test("before saving: German, another card, one missing, a gift and a tip", async
   await expect(page.getByRole("region", { name: "Rows" })).toHaveCount(0);
   await expect(page.getByText("Where the cards go")).toHaveCount(0);
   await expect(page.getByRole("link", { name: /^View (the row|all)/ })).toBeVisible();
+  // Whoever wants the cards of it all the same says so with one press.
+  await button(page, "Add the cards anyway").click();
+  await expect(page.getByText("The cards of this order are added, also if they are there already.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Import \d/ }).first()).toBeVisible();
 });
 
 test("a saved order: one change of everything, seen before it is saved, and one Undo", async ({ page }) => {
