@@ -363,3 +363,18 @@ test("materials and counters on a card, by its buttons", async ({ page }) => {
   await choose(page, "Detach 1 material");
   await expect.poll(async () => (await now(page, duel)).p1.grave.map(({ id }) => id)).toEqual([under[0]!.id]);
 });
+
+test("a game that has ended is not asked for again, so New game stays where it is", async ({ page }) => {
+  await twoDecks(page);
+  await openSignedIn(page, "/playtest?duel=gone");
+  const button = page.getByRole("button", { name: "New game" });
+  await expect(button).toBeVisible();
+  const asked = later();
+  await page.route("**/playtest/duels/gone", () => asked.resolve()); // never answered
+  const other = page.waitForResponse("**/api/v1/playtest/duels");
+  await change(page, "POST", "/decks", { name: `Elsewhere ${Date.now()}`, main: [], extra: [], side: [] });
+  await other;
+  await page.waitForTimeout(500);
+  await expect(page.getByText("This game has ended")).toBeVisible();
+  await expect(button).toBeVisible();
+});
