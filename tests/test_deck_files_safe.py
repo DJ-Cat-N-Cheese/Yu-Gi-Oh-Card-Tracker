@@ -136,7 +136,7 @@ def test_a_deck_is_found_in_any_case_and_keeps_its_details(client, env, asked): 
     params = {"folder": "tour"}
     assert client.get(f"{API}/decks/{asked}", params=params).json()["filename"] == "Blue.ydk"
     assert client.patch(f"{API}/decks/{asked}/metadata", params=params, json={"tags": ["t"]}).json()["key"] == "Tour/Blue.ydk"
-    assert client.put(f"{API}/decks/{asked}", params=params, json={"main": [2]}).json()["filename"] == "Blue.ydk"
+    assert client.put(f"{API}/decks/{asked}", params=params, json={"main": [2], "extra": [], "side": []}).json()["filename"] == "Blue.ydk"
     assert client.post(f"{API}/decks/{asked}/move", params=params, json={"destination_folder": "main"}).status_code == 200
     assert notes_after_restart(env) == {"main/Blue.ydk": "mine"}
     assert client.delete(f"{API}/decks/{asked}").status_code == 200
@@ -481,7 +481,7 @@ def test_a_deck_that_has_such_a_name_keeps_working(client, env):  # noqa: F811
     make(client, "Good", notes="mine")
     (env.tmp / "decks" / "What?.ydk").write_text("#main\n1\n")
     deck = client.get(f"{API}/decks/What%3F").json()
-    assert client.put(f"{API}/decks/What%3F", json={"main": [1, 2], "extra": [], "side": [], "revision": deck["revision"]}).status_code == 200
+    assert client.put(f"{API}/decks/What%3F", json={"main": [1, 2], "extra": [], "side": []}, headers={"If-Match": f"\"{deck['revision']}\""}).status_code == 200
     assert client.post(f"{API}/decks/What%3F/duplicate", json={}).status_code in (200, 201)
     assert client.post(f"{API}/decks/What%3F/rename", json={"new_name": "What"}).status_code == 200
     assert decks_on_disk(env) == ["Good.ydk", "What.ydk", "What? (Copy).ydk"]

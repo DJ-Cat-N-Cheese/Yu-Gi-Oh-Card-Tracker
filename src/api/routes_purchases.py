@@ -6,10 +6,11 @@ Kept in its own router module (the collection API lives in ``routes.py``).
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.api import common
 from src.api.common import make_router
@@ -41,17 +42,51 @@ def _not_found(order_id: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Order {order_id} not found")
 
 
+def _day(value: Optional[date]) -> Optional[str]:
+    return value and value.isoformat()
+
+
 def _duplicate(error: DuplicateOrderError) -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT,
                          detail={"message": "Order already recorded", "existing_id": error.existing_id})
 
 
+# What an answer adds to an order: sent back with it, it says nothing.
+_ANSWERED = ("id", "source", "status", "attachments", "import_fingerprint", "created_at", "updated_at", "items_total", "item_count",
+             "operation_id", "undo_id", "replayed", "warnings")  # these four of what a POST or PUT answers
+
+
+class PurchaseItemRequest(PurchaseItem):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PurchaseOrderRequest(PurchaseOrderInput):
+    """An order as a caller sends it: what is not understood is refused, not left out."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: List[PurchaseItemRequest] = Field(default_factory=list, max_length=5000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_answered(cls, data: Any) -> Any:
+        return {key: value for key, value in data.items() if key not in _ANSWERED} if isinstance(data, dict) else data
+
+    @model_validator(mode="after")
+    def _says_something(self) -> "PurchaseOrderRequest":
+        words = (self.seller, self.external_order_id, self.notes)
+        if not self.items and not any((word or "").strip() for word in words) and self.total is None and not self.shipping and not self.fees:
+            raise ValueError("an order needs items, an amount (total, shipping or fees), a seller, an order number or a note")
+        return self
+
+
 @router.get("/purchases")
 async def list_purchases(
-    platform: Optional[str] = None, seller: Optional[str] = None, since: Optional[str] = None,
-    until: Optional[str] = None, card_id: Optional[int] = None, q: Optional[str] = None,
+    platform: Optional[str] = None, seller: Optional[str] = None, since: Optional[date] = None,
+    until: Optional[date] = None, card_id: Optional[int] = None, q: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Orders (newest first) with totals per currency for the same filters."""
+    since, until = _day(since), _day(until)
     orders = await _call(purchases_service.list_orders, platform=platform, seller=seller, since=since,
                             until=until, card_id=card_id, query=q)
     summary = await _call(purchases_service.spend_summary, since=since, until=until, platform=platform)
@@ -59,9 +94,9 @@ async def list_purchases(
 
 
 @router.get("/purchases/summary")
-async def spend_summary(since: Optional[str] = None, until: Optional[str] = None,
+async def spend_summary(since: Optional[date] = None, until: Optional[date] = None,
                         platform: Optional[str] = None) -> Dict[str, Any]:
-    return await _call(purchases_service.spend_summary, since=since, until=until, platform=platform)
+    return await _call(purchases_service.spend_summary, since=_day(since), until=_day(until), platform=platform)
 
 
 class CardPurchase(PurchaseItem):
@@ -161,7 +196,7 @@ def _create(data: PurchaseOrderInput, allow_duplicate: bool, request_id: Optiona
 
 
 @router.post("/purchases", status_code=status.HTTP_201_CREATED)
-async def create_purchase(data: PurchaseOrderInput, allow_duplicate: bool = False, key: Optional[str] = IdempotencyKey) -> Dict[str, Any]:
+async def create_purchase(data: PurchaseOrderRequest, allow_duplicate: bool = False, key: Optional[str] = IdempotencyKey) -> Dict[str, Any]:
     """Record an order. 409 if the platform's order id was already recorded (``allow_duplicate`` overrides).
     Undo it with ``POST /undo`` and the ``operation_id`` of the answer."""
     try:
@@ -173,8 +208,15 @@ async def create_purchase(data: PurchaseOrderInput, allow_duplicate: bool = Fals
 
 
 @router.put("/purchases/{order_id}")
-async def update_purchase(order_id: str, data: PurchaseOrderInput) -> Dict[str, Any]:
+async def update_purchase(order_id: str, data: PurchaseOrderRequest) -> Dict[str, Any]:
+    """Replace an order. One that has items, ``shipping`` or ``fees`` needs them again; ``[]`` and 0 take them off."""
     try:
+        now = await _call(purchases_service.get_order, order_id)
+        if "items" not in data.model_fields_set and now.items:
+            raise HTTPException(status_code=422, detail="Nothing was saved. Send the items of the order too; [] takes them all off")
+        for name in ("shipping", "fees"):
+            if name not in data.model_fields_set and getattr(now, name):
+                raise HTTPException(status_code=422, detail=f"Nothing was saved. Send the {name} of the order too; 0 takes it off")
         return (await _call(purchases_service.update_order, order_id, await _call(_validated, data, order_id))).public()
     except KeyError:
         raise _not_found(order_id) from None

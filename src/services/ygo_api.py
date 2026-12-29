@@ -95,6 +95,10 @@ def _read_cards_file(path: str) -> List[ApiCard]:
     return parse_cards_data(_drained(raw or []))
 
 
+class _NoSuchEdit(Exception):
+    """There is none of the own changes that were to be forgotten."""
+
+
 class CatalogMigrationDeferred(RuntimeError):
     """The overlay migration needs the upstream database, which is unreachable."""
 
@@ -1378,25 +1382,26 @@ class YugiohService:
             cards = doc.get("cards") or {}
             entry = cards.get(str(card_id))
             if not entry:
-                return
+                raise _NoSuchEdit
             if entry.get("card") is not None:
                 raise ValueError("This is a custom card: its local record is the card itself. "
                                  "Edit its details or delete the card instead.")
             if variant_id is not None:
-                if (entry.get("variants") or {}).pop(variant_id, None) is not None:
-                    found["variant"] = True
+                if (entry.get("variants") or {}).pop(variant_id, None) is None:
+                    raise _NoSuchEdit
                 return
             keys = ["fields", "variants", "deleted"] if part == "all" else [part]
-            for key in keys:
-                if key in entry:
-                    found[key] = True
-                    entry.pop(key)
+            if not [entry.pop(key) for key in keys if key in entry]:
+                raise _NoSuchEdit
 
         what = f"variant {variant_id}" if variant_id else part
-        await self._record_overlay(language, mutate, summary=f"Forgot local {what} edits of card {card_id}")
-        if found and os.path.exists(self._get_db_file(language)):
+        try:
+            await self._record_overlay(language, mutate, summary=f"Forgot local {what} edits of card {card_id}")
+        except _NoSuchEdit:  # nothing is written, and nothing enters the history
+            return False
+        if os.path.exists(self._get_db_file(language)):
             await self.save_card_database(await self._reload_view(language), language)  # records the change
-        return bool(found)
+        return True
 
     @audited("Resolve possible deletions")
     @_catalog_mutation

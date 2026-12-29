@@ -763,6 +763,10 @@ def _extract_verified(bundle: zipfile.ZipFile, item: Dict[str, Any], target: str
         os.remove(part)
         raise BackupError(f"checksum mismatch while extracting {item['path']}")
     os.replace(part, target)
+    if item["path"].startswith("decks/"):  # the file's time is when the deck was last changed
+        with suppress(OSError, OverflowError, ValueError):
+            changed = time.mktime((*bundle.getinfo(DATA_PREFIX + item["path"]).date_time, 0, 0, -1))
+            os.utime(target, (changed, changed))
 
 
 def _keep_price_days(data_dir: str, staging: str) -> Tuple[int, bool]:

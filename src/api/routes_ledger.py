@@ -9,7 +9,7 @@ from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.common import ADMIN
-from src.api.ledger_common import NAMES, IdempotencyKey, _error, answer, call, change_fields, ledger_router
+from src.api.ledger_common import NAMES, IdempotencyKey, _error, answer, call, change_fields, keep_extras, ledger_router
 from src.api.ledger_views import (
     BalanceOut, LedgerStatus, LotList, LotOut, OperationList, OperationOut, RemovedOut, RepairLineOut, RepairOut,
     TransactionChange, TransactionList, TransactionOut, UndoOut, eur,
@@ -80,7 +80,12 @@ async def _with_collection_note(outcome: Outcome, transaction_id: str) -> dict:
 @router.put("/ledger/transactions/{transaction_id}", response_model=TransactionChange, dependencies=NAMES)
 async def correct_transaction(transaction_id: str, data: TransactionInput, revision: Optional[int] = None,
                               allow_duplicate: bool = False, key: Optional[str] = IdempotencyKey) -> TransactionChange:
-    """Replace a transaction. Send each kept line with its ``id``, and ``revision`` to notice changes made elsewhere."""
+    """Replace a transaction. Send each kept line with its ``id``, and ``revision`` to notice changes made elsewhere.
+    422 if it has ``extras`` and they are left out; ``[]`` empties them."""
+    if "extras" not in data.model_fields_set and not await call(ledger.ledger_service.has_answered, key):  # a repeat is answered as before
+        now = await call(ledger.ledger_service.get, transaction_id)
+        if revision in (None, now.revision):  # else it is answered as changed meanwhile
+            keep_extras(data, now.extras)
     outcome = await call(ledger.ledger_service.update, transaction_id, data, revision=revision, request_id=key,
                          allow_duplicate=allow_duplicate, complete=complete)
     fields = await _with_collection_note(outcome, transaction_id)

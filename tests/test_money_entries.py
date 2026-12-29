@@ -560,3 +560,48 @@ def test_entries_follow_every_change_though_unchanged_orders_are_kept(service, a
     assert entry(api, "plain")["note"] == seen["note"] and service._all(to_look=True) == fresh()
     ok(api("DELETE", "/purchases/plain", remove_cards=False))
     assert "plain" not in service._all(to_look=True).shown and service._all(to_look=True) == fresh()
+
+
+FEE = {"kind": "shipping", "amount": "1.50"}
+
+
+def left_out(api, path, body, **params):  # noqa: F811
+    refused = api("PUT", path, {key: value for key, value in body.items() if key != "extras"}, **params)
+    assert refused.status_code == 422 and "the list extras" in refused.text and "[]" in refused.text, refused.text
+
+
+@pytest.mark.parametrize("route", ["/ledger/transactions", "/money/entries"])
+def test_extras_left_out_of_a_replaced_entry_are_not_dropped(world, service, api, route):  # noqa: F811
+    made = record(api, "buy", line(1, 1, "2.00"), extras=[FEE])
+    path = f"{route}/{made['id']}"
+    body = {"type": "buy", "date": made["date"], "lines": [{**line(1, 1, "2.00"), "id": "1"}]}
+    left_out(api, path, body)
+    left_out(api, path, body, revision=made["revision"])
+    assert entry(api, made["id"])["extras"]
+    assert api("PUT", path, body, revision=made["revision"] + 1).status_code == 409
+    ok(api("PUT", path, {**body, "extras": []}))
+    assert entry(api, made["id"])["extras"] == []
+    ok(api("PUT", path, body))  # there is nothing to lose
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_the_postage_of_an_old_order_is_not_dropped_with_left_out_extras(service, api, moved):  # noqa: F811
+    if moved:
+        move(api)
+    seen = entry(api, "plain")
+    body = sent(seen)
+    left_out(api, "/money/entries/plain", body)
+    assert entry(api, "plain") == seen
+
+
+@pytest.mark.parametrize("route", ["/ledger/transactions", "/money/entries"])
+def test_a_repeated_correction_gets_its_answer_although_extras_were_added_since(world, service, api, route):  # noqa: F811
+    made = record(api, "buy", line(1, 1, "2.00"))
+    path = f"{route}/{made['id']}"
+    body = {"type": "buy", "date": made["date"], "note": "a word", "lines": [{**line(1, 1, "2.00"), "id": "1"}]}
+    first = ok(api("PUT", path, body, key="repeated-correction"))
+    ok(api("PUT", path, {**body, "extras": [FEE]}))
+    again = ok(api("PUT", path, body, key="repeated-correction"))
+    assert again["operation_id"] == first["operation_id"] and entry(api, made["id"])["extras"]
+    assert api("PUT", path, body, key="another-correction").status_code == 422
+    assert api("PUT", path, {**body, "note": "other"}, key="repeated-correction").status_code == 409

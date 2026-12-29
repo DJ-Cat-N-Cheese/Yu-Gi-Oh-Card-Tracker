@@ -151,7 +151,9 @@ takes the whole change back, also much later (the answer's own `operation_id` un
 deck is the latest change of its cards, if it still is as that change left it.
 
 Decks have a `revision` in the answer and in `ETag`. `PUT /decks/{name}` with an old one as `If-Match` answers 412 with
-the deck as it is now in `current`.
+the deck as it is now in `current`. Replacing needs `main`, `extra` and `side` (empty lists as `[]`), a new deck at least
+one of them. What `GET` answers for a deck can be sent back: its other fields are ignored (`If-Match` alone guards against
+overwriting). A field that is not known is refused (422) and nothing is saved.
 
 **What you saw (`expected_quantity`).** Changing one stack does not need the revision of the whole collection. Give the
 stack's `expected_quantity`; if it has another number of copies now, nothing is changed and the answer is 409 with
@@ -352,7 +354,7 @@ Whole tables as columns, for clients that keep a copy:
 ### Money
 
 - `GET /money/entries`
-- `GET/PUT /money/entries/{id}`
+- `GET/PUT /money/entries/{id}` (`PUT` needs `extras` if the entry has any: 422 that names the list; `[]` empties it)
 - `POST /money/entries/{id}/arrived`
 - `GET /money/entries/{id}/documents/{number}`
 - `GET /money/sale-options` (see "Money" below)
@@ -375,7 +377,7 @@ Whole tables as columns, for clients that keep a copy:
 ### Ledger
 
 - `GET/POST /ledger/transactions`
-- `GET/PUT/DELETE /ledger/transactions/{id}`
+- `GET/PUT/DELETE /ledger/transactions/{id}` (`PUT` needs `extras` if the transaction has any: 422 that names the list; `[]` empties it)
 - `POST /ledger/transactions/{id}/receive`
 - `GET /ledger/results`
 - `GET /ledger/items/{ref}`
@@ -417,7 +419,7 @@ Whole tables as columns, for clients that keep a copy:
 
 - `GET /catalog/products?q=&set=&type=` (finds products in the lists of Cardmarket and TCGplayer; its fields go into `POST /sealed/products`)
 - `GET/POST /sealed/products` (`offer`: the cheapest offer where no `price` is known; it is in no sum)
-- `GET/PUT/PATCH/DELETE /sealed/products/{id}` (`PUT ?revision=` with the revision you looked at: 409 `revision_changed` if the product changed since, `current` holds it as it is now and in `seen` as you saw it; `PATCH`: only the given fields, null empties one)
+- `GET/PUT/PATCH/DELETE /sealed/products/{id}` (`PUT ?revision=` with the revision you looked at: 409 `revision_changed` if the product changed since, `current` holds it as it is now and in `seen` as you saw it; `PUT` needs `set_codes` and `fixed_cards` if they hold something: 422 that names the list, `[]` empties it; `PATCH`: only the given fields, null empties one)
 - `GET/POST/DELETE /sealed/products/{id}/image` (the own picture, sent like that of a storage; undo works; the file of an earlier one stays. The photo of a converted storage becomes it)
 - `POST /sealed/products/{id}/stock`
 - `POST /sealed/products/{id}/unpack` (case into boxes)
@@ -722,11 +724,11 @@ Record entries with `POST /ledger/transactions`; delete a purchase with `DELETE 
 
 ## Purchases (`/api/v1/purchases`)
 
-- `GET /purchases` (read): orders, newest first, plus totals; filters `platform`, `seller`, `since`, `until`, `card_id`, `q`.
+- `GET /purchases` (read): orders, newest first, plus totals; filters `platform`, `seller`, `since`, `until` (YYYY-MM-DD; another form is 422), `card_id`, `q`.
 - `GET /purchases/summary`, `GET /purchases/{id}`, `GET /purchases/cards/{card_id}?variant_id=…&collection=…` (purchase history and cost basis;
   with `collection` each row has `here`: how many of its copies lie in that collection now, by the rule of `GET /ledger/results`).
-- `POST /purchases` (write): record an order; 409 when the platform's order id was already recorded (`?allow_duplicate=true` overrides; orders whose import was undone are ignored). Card items with a price and an order date also become `purchase` price points. An item's `collection` must name an existing collection (422 otherwise); `condition` and `language` use the collection API's values. Recording an order adds no cards: an item is linked for `remove_cards` only when it is sent with `"added_to_collection": true` (the caller added those cards itself). With an `Idempotency-Key`, repeating the request records it once.
-- `PUT /purchases/{id}` (write): replace an order's fields.
+- `POST /purchases` (write): record an order. It needs items, an amount (`total`, `shipping` or `fees`), a `seller`, an order number (`external_order_id`) or `notes`; a field that is not known is 422. 409 when the platform's order id was already recorded (`?allow_duplicate=true` overrides; orders whose import was undone are ignored). Card items with a price and an order date also become `purchase` price points. An item's `collection` must name an existing collection (422 otherwise); `condition` and `language` use the collection API's values. Recording an order adds no cards: an item is linked for `remove_cards` only when it is sent with `"added_to_collection": true` (the caller added those cards itself). With an `Idempotency-Key`, repeating the request records it once.
+- `PUT /purchases/{id}` (write): replace an order's fields. What `GET`, `POST` or `PUT` answers can be sent back. An order with items, `shipping` or `fees` needs them again (`[]` or `0` takes them off).
 - `DELETE /purchases/{id}?remove_cards=true|false` (write): `remove_cards` is required. `release_sales=true` also deletes an order whose copies were sold: the sales stay, their cost becomes unknown, and copies of it reported missing or lost are forgotten; opened copies still refuse. `true` also removes the cards the order added to its collections; `false` keeps them. Only copies that are certainly of this order are removed: from the storage of the item, or where the history shows they were moved. For an imported order that is where the import, "Arrived" or a scan put them; `removable` of each line of `GET /money/entries/{id}` says how many are looked for, without the sold ones. If copies came to that storage after some had left it, nobody can tell them apart, and they stay. Copies that cannot be found for certain stay and are named in `warnings`. Orders whose import was undone (`"status": "undone"`) never remove cards. The order's purchase price points are removed with it. All of it is one operation: `POST /undo` with the `operation_id` of the answer brings back order, cards (condition, language, edition, price, date, place) and price points. If the same stacks were changed since, the undo answers 409, names the change to undo first, and everything stays as it is. If another price was recorded for the same day, or the order was recorded again since, `warnings` of the undo says so. Accepts `Idempotency-Key`.
 
 The ledger is the only store ([Ledger.md](Ledger.md)): every purchase recorded there is listed here too, with `source: "ledger"` if it did not come through this route. An order without a date or without items is kept as a note and does not count as copies or cost. `unit_price` 0 means "unknown" unless `total` equals the sum of all items, shipping and fees. An order whose copies were sold or opened cannot be deleted (409, nothing is changed) unless `release_sales` says so for the sold ones. Orders of the older file `data/purchases/purchases.json` are listed until they are moved; that file is never written. Order PDFs are in `data/purchases/attachments/`.

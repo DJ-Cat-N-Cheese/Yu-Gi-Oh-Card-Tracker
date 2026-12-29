@@ -272,6 +272,9 @@ class ProductService:
                 product.stored_in = now.stored_in
             if revision not in (None, revision_of(now)) and revision_of(product) != revision_of(now):
                 raise ProductChanged(self._earlier(product_id, revision), now)
+            emptied = [name for name in ("set_codes", "fixed_cards") if getattr(now, name) and name not in data.model_fields_set]
+            if emptied:  # a sender who does not know of a list must not empty it
+                raise ValueError(f"Nothing was saved. Send the list {', '.join(emptied)} too; an empty list is sent as [] and empties it")
             self._check(draft, product)
             draft.put("product", product_id, product)
             return {"id": product_id}
