@@ -3,7 +3,10 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, take } from "../../api/client";
 import { ApiError } from "../../api/errors";
 import { collectionIsSaved } from "../../data/preferences";
+import { counted } from "../../ui/Figures";
+import { say } from "../../ui/say";
 import type { CaptureMeta } from "./capture";
+import { keptPictures } from "./keptPictures";
 import { laying } from "./laying";
 import { Outbox } from "./outbox";
 
@@ -25,6 +28,13 @@ export const mayPass = (error: unknown): boolean => !(error instanceof ApiError)
 export const outbox = new Outbox({
   send, mayPass, onAnswer: ({ placement, capture_id: id }, item) => laying.became(placement ?? id, item),
   after: (seconds, run) => void setTimeout(run, seconds * 1000),
+  keep: keptPictures,
+  // Its line stands again until the server has it, as before the page was loaded again.
+  onKept: (picture, { card, placement, capture_id: id }) => {
+    const key = placement ?? id;
+    if (card && !laying.now().some((one) => one.key === key)) laying.add(key, Promise.resolve(picture));
+  },
+  onTooOld: (count) => say(`${counted(count, "picture")} from more than a day ago not sent. Scan those cards again.`, { bad: true }),
 });
 if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", (event) => {

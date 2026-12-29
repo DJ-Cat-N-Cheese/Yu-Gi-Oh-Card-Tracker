@@ -510,6 +510,25 @@ test("cards laid down while the line is cut all arrive when it is back", async (
   await expect.poll(async () => (await items(page)).map(({ name }) => String(name).split(" ").at(-1)), { timeout: 40_000 }).toEqual(["60", "61", "62", "63", "64"]);
 });
 
+test("a card whose picture was not sent yet is still there after the page is loaded again", async ({ page }) => {
+  const file = await emptySession(page, "Loaded again");
+  await startScanning(page);
+  let cut = true;
+  await page.route("**/api/v1/scan/captures", (route) => (cut ? route.abort("connectionreset") : route.fallback()));
+  await lay(page, 60);
+  await expect(recent(page).first()).toContainText("Sending picture");
+  page.on("dialog", (dialog) => void dialog.accept()); // the browser asks before the page is left
+  await page.reload();
+  await expect(recent(page).first()).toContainText("Sending picture");
+  cut = false;
+  await expect(recent(page).first()).toContainText("EN060", { timeout: 40_000 });
+  await expect(recent(page)).toHaveCount(1);
+  await page.reload(); // sent: nothing is left that would be sent again
+  await expect(recent(page)).toHaveCount(1);
+  await page.getByRole("button", { name: "Save 1 card" }).click();
+  await expect.poll(() => copiesIn(page, file)).toBe(1);
+});
+
 test("a card every 1.2 seconds on a slow line: none is lost, none is twice, also when the page is left", async ({ page }) => {
   await emptySession(page, "Slow line");
   await startScanning(page);
