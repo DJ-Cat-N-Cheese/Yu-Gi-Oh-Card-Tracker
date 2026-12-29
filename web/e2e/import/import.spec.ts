@@ -776,3 +776,25 @@ test("a wrong number of copies keeps the import from being saved, also on a phon
   await expect(message(page).getByText(/added/)).toHaveCount(0);
   expect(await copiesIn(page, file)).toBe(0);
 });
+
+test("a wrong number in one row does not stop the window of another row", async ({ page }) => {
+  const id = await makeImport(page, await ownFile(page, "Other row", [], ["Blue Binder"]), TABLE);
+  await page.goto(`/import/${id}/rows`);
+  await page.getByRole("textbox", { name: "Copies of Crimson Dragon 3" }).fill("1,5");
+  await page.getByRole("button", { name: /^Hollow Dragon 4/ }).first().click();
+  const window = page.getByRole("dialog", { name: "Hollow Dragon 4" });
+  await window.getByLabel("Copies", { exact: true }).fill("2");
+  await window.getByRole("button", { name: "Keep", exact: true }).click();
+  await expect(window).toBeHidden();
+});
+
+test("the number that keeps the import from being saved is brought into view", async ({ page }) => {
+  test.skip(!isPhone(page), "the button stays beside the rows on a wider screen");
+  const lines = Array.from({ length: 30 }, (_, at) => `Crimson Dragon 3;DS13-EN003;Ultra Rare;1;English;Near Mint;${at + 1},00;Blue Binder`);
+  const id = await makeImport(page, await ownFile(page, "Far", [], ["Blue Binder"]), [TABLE.split("\n")[0], ...lines].join("\n"));
+  await page.goto(`/import/${id}/rows`);
+  await page.getByRole("textbox", { name: "Copies of Crimson Dragon 3" }).nth(12).fill("1,5");
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await saveButton(page, /^Import \d+ copies/).click();
+  await expect(page.getByText("Enter a whole number from 1 to 100,000")).toBeInViewport({ ratio: 1 });
+});

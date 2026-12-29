@@ -449,10 +449,10 @@ function StorageView({ name }: { name: string }) {
           {single !== undefined && <span className="storage-chosen">{nameOf(single)}</span>}
           {most > 1 && <Stepper label={`How many copies of ${nameOf(single!)}`} value={copies ?? most} min={1} max={most} onChange={setPart} />}
           {elsewhere
-            ? <Button small look="main" onClick={() => toTarget({ to: name })}>Put in here</Button>
+            ? <Button small data-saves look="main" onClick={() => toTarget({ to: name })}>Put in here</Button>
             : (
               <>
-                <Button small look="main" onClick={() => setWindow("move")}>{asPages ? "Other storage" : "Move"}</Button>
+                <Button small data-saves look="main" onClick={() => setWindow("move")}>{asPages ? "Other storage" : "Move"}</Button>
                 <Button small data-saves onClick={() => toTarget({ to: null })}>Take out</Button>
               </>
             )}

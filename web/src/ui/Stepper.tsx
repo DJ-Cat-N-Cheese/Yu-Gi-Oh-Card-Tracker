@@ -91,17 +91,21 @@ export function Stepper({ label, value, min = 0, max = 9999, isChange = false, d
     const own = root.current;
     const button = event.target instanceof Element ? event.target.closest("button") : null;
     if (!isWrong || !button || !own || own.contains(button)) return;
-    const saves = button.matches('[type="submit"], .btn--main, .btn--danger, .btn--confirm, [data-saves]');
-    // A window saves what is in it. On a page the button that saves can stand anywhere, on a phone in a bar of its own.
+    // A number belongs to the window or the part of the page it is in; a button of a page that saves it from elsewhere,
+    // such as a bar on a phone, is marked. A window over a page saves what is in the window.
     const around = own.closest("dialog, [role=dialog]");
-    if (around ? !around.contains(button) : !saves && !own.closest("form, section, main")?.contains(button)) return;
+    const isNear = around ? around.contains(button) : !button.closest("dialog, [role=dialog]") && (button.matches("[data-saves]") || !!own.closest("form, section, main")?.contains(button));
+    if (!isNear) return;
     // The number keeps the focus, or its message would come now and move the button away from under the pointer.
     if (event.type === "mousedown") return event.preventDefault();
-    if (!saves) return;
+    // In a window the main button saves. On a page it often only opens one, so there the saving ones are marked.
+    if (!button.matches(around ? '[type="submit"], .btn--main, .btn--danger, .btn--confirm, [data-saves]' : '[type="submit"], [data-saves]')) return;
     event.preventDefault();
     event.stopPropagation();
     setSaid(true);
     own.querySelector("input")?.focus();
+    // Once the message is there. A field that still has the focus, or WebKit, does not scroll by itself.
+    requestAnimationFrame(() => own.scrollIntoView({ block: "center" }));
   });
   useEffect(() => {
     const onPress = (event: Event) => stop(event);

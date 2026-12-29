@@ -28,7 +28,7 @@ export function SaveButton({ draft, save, wide = false }: { draft: Draft; save: 
   }, [pressed, run]);
   if (draft.block_reason || draft.state !== "ready") return null;
   return (
-    <Button look={REMOVES.includes(draft.options.mode) ? "confirm" : "main"} wide={wide} busy={save.busy || changing || pressed?.due === false} onClick={() => (waiting ? setPressed({ shown: { revision, base }, due: false }) : run({ revision, base }))}>
+    <Button data-saves look={REMOVES.includes(draft.options.mode) ? "confirm" : "main"} wide={wide} busy={save.busy || changing || pressed?.due === false} onClick={() => (waiting ? setPressed({ shown: { revision, base }, due: false }) : run({ revision, base }))}>
       {saveLabel(draft)}
     </Button>
   );
