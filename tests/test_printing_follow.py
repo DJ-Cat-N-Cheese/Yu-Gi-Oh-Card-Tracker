@@ -88,3 +88,17 @@ def test_purchases_follow_too(owner):
     owner.ledger.record(TransactionInput(type="buy", date="2026-11-01", lines=[{"item": item, "quantity": 1, "amount": "2.00"}]))
     owner.correct("ALP-EN011")
     assert {lot.item.info["set_code"] for lot in owner.ledger.book().lots.values()} == {"ALP-EN011"}
+
+
+@pytest.mark.parametrize("listed, meant", [
+    (("DS11-A012", "DS11-E012", "DS11-EN012"), "DS11-EN012"),
+    (("DS11-A012", "DS11-E012"), "DS11-E012"),
+])
+def test_a_code_without_letters_prefers_the_en_printing_and_takes_an_asian_one_last(listed, meant, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.services.scan_printings import Printings
+
+    printings = Printings(dict)
+    monkeypatch.setattr(printings, "of", lambda _: [SimpleNamespace(set_code=code) for code in listed])
+    assert printings.lettered(1, "DS11-012") == meant

@@ -67,6 +67,12 @@ def _family(code: str) -> Optional[Tuple[str, str]]:
     return (parsed[0], parsed[2]) if parsed else None
 
 
+def _rank(code: str) -> int:
+    """EN before older forms of English, and Asian English last."""
+    region = (_parse_set_code(code) or ("", "", ""))[1]
+    return 0 if region == "EN" else 2 if region in ("A", "AE") else 1
+
+
 def same_printing(one: str, other: str) -> bool:
     """The same code, or that of another region."""
     one, other = code_of(one), code_of(other)
@@ -136,13 +142,14 @@ class Printings:
 
     def lettered(self, card_id: Optional[int], code: str) -> str:
         """``DS11-012`` means DS11-EN012 if the catalog has only that: a code without letters is no printing of its own unless
-        the catalog lists it. English first, because that is how the catalog names a printing. Any other code stays as it is."""
+        the catalog lists it. English first, because that is how the catalog names a printing, the EN code before an older
+        form (LOB-E001) and an Asian print last. Any other code stays as it is."""
         if not without_letters(code):
             return code
         known = {p.set_code for p in self.of(card_id)}
         if code in known:
             return code
-        sisters = sorted((one for one in known if language_of_code(one) and _family(one) == _family(code)), key=lambda one: (language_of_code(one) != "EN", one))
+        sisters = sorted((one for one in known if language_of_code(one) and _family(one) == _family(code)), key=lambda one: (language_of_code(one) != "EN", _rank(one), one))
         return sisters[0] if sisters else code
 
     def on_copy(self, card_id: int, typed: str, language: str) -> str:
