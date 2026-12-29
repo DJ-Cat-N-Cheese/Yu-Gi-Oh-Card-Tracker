@@ -755,18 +755,24 @@ class AuditLog:
         names = [n for n in os.listdir(self.directory) if _MONTH_FILE.fullmatch(n)]
         return [os.path.join(self.directory, n) for n in sorted(names, reverse=True)]
 
-    def iter_entries(self, newest_first: bool = True) -> Iterator[Dict[str, Any]]:
-        """Stream entries without loading whole files into memory."""
+    def iter_entries(self, newest_first: bool = True, unreadable: Optional[List[str]] = None) -> Iterator[Dict[str, Any]]:
+        """Stream entries without loading whole files into memory. With ``unreadable`` a file that cannot be read is
+        named there and the others are read all the same."""
         files = self._month_files()
-        if newest_first:
-            for path in files:
-                for raw in _iter_lines_reverse(path):
-                    entry = _parse_line(raw, path)
-                    if entry is not None:
-                        yield entry
-        else:
-            for path in reversed(files):
-                yield from _read_jsonl(path)
+        for path in files if newest_first else reversed(files):
+            try:
+                if newest_first:
+                    for raw in _iter_lines_reverse(path):
+                        entry = _parse_line(raw, path)
+                        if entry is not None:
+                            yield entry
+                else:
+                    yield from _read_jsonl(path)
+            except OSError as exc:
+                if unreadable is None:
+                    raise
+                logger.warning("The history file %s cannot be read: %s", os.path.basename(path), exc)
+                unreadable.append(path)
 
     def get(self, entry_id: str) -> Optional[Dict[str, Any]]:
         needle = f'"id":"{entry_id}"'

@@ -338,14 +338,18 @@ are not local edits; they come from their sources.
 **Taking a change back.** `POST /api/v1/db/edits/{id}/undo`. The last 50 changes are in `data/catalog/edits.json`.
 A change of a set (rename, delete, correction) stays listed on **Card catalog → Changed** and can be taken back however
 long ago it was: it is kept in `data/catalog/set_edits.json`, which is never shortened. It is refused, and named, only if
-something newer stands on it: a later change of the same set, or an own printing of the set that was added or changed
-since. What else was changed later stays, and so does an own printing that was removed since. For a change that an older
-version forgot, the way back is read from the history; if the history does not have it, the line says that it cannot be
-taken back. A deleted own card is listed there too and comes back the same way. Own changes of single cards and printings
-are given up on the page of the card at any age.
+something newer stands on it: a later change of the same set (also under its new code), of the same value or printing,
+or, for a change of its name or code, an own printing of the set that was added or changed since. A change that a later
+one covers is not taken back before that one, so it never comes back with it. What else was changed later stays, and so
+does an own printing that was removed since. For a change that an older version forgot, the way back is read from the
+history; if the history does not have it, or it cannot be written down, the line says that it cannot be taken back. A
+deleted own card is listed there too and comes back the same way. Own changes of single cards and printings are given up
+on the page of the card at any age. A change whose way back cannot be written down (full disk, read-only folder) is not
+made, and the app says so.
 
 A backup has all these files, also those of the reviewed update, from the same moment as the own changes. A damaged one
-is kept beside as `<name>.damaged-<checksum>`, the log says so, and a new one begins.
+is kept beside as `<name>.damaged-<checksum>`, the log says so, and a new one begins. A history file that cannot be read
+costs only what stands in it. While a damaged file of answers is there, no copies of corrections are removed.
 
 ## Base file and view
 

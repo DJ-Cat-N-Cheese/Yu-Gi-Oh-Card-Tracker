@@ -15,7 +15,7 @@ from src.api import routes_catalog, routes_db
 from src.api.auth import Principal, get_principal
 from src.api.errors import ApiError, install_error_handlers
 from src.services import app_data, card_pictures, catalog_edits, set_pictures
-from src.services.catalog_edits import AlreadyUndone, EditRefused
+from src.services.catalog_edits import AlreadyUndone, EditRefused, NotNoted
 from tests.test_catalog_auto import _restore_rows, env  # noqa: F401 (fixtures)
 from tests.test_catalog_base import _base, _normal, _reloaded, _view, run
 
@@ -109,7 +109,8 @@ def test_on_top_of_earlier_changes_only_the_last_one_goes(hand, name):
 
 
 def test_a_card_that_was_changed_again_is_not_half_undone(hand):
-    first, later = hand.do("rarity"), hand.do("fields")
+    hand.changes["again"] = lambda: hand.service.update_card_fields(1, {"desc": "Again"})
+    first, later = hand.do("fields"), hand.do("again")
     view = _view(hand.service)
     with pytest.raises(EditRefused, match="First Dragon was changed since"):
         run(hand.edits.undo(first))
@@ -196,12 +197,35 @@ def test_an_undo_that_was_interrupted_can_be_repeated(hand, monkeypatch, step):
     assert _reloaded(hand.service) == view
 
 
-def test_a_change_counts_even_if_its_undo_cannot_be_noted(hand, monkeypatch):
-    def full(*_):
+@pytest.mark.parametrize("name", NAMES)
+def test_a_change_whose_way_back_cannot_be_written_down_is_not_made(hand, monkeypatch, name):
+    def full(*_, **__):
         raise OSError(28, "No space left on device")
 
+    base, view, overlay = _base(hand.service), _view(hand.service), hand.service.overlay.language("en")
     monkeypatch.setattr(catalog_edits, "write_json", full)
-    assert hand.do("fields") is None and _view(hand.service)[1]["desc"] == "Mine"
+    with pytest.raises(NotNoted, match="Nothing was changed"):
+        hand.do(name)
+    assert _view(hand.service) == view and _base(hand.service) == base
+    assert _normal(_reloaded(hand.service)) == _normal(view)
+    now = hand.service.overlay.language("en")
+    assert (now.get("cards"), now.get("set_rules")) == (overlay.get("cards"), overlay.get("set_rules"))
+
+
+def test_a_change_of_a_set_needs_the_file_that_keeps_it_for_good(hand, monkeypatch):
+    real = catalog_edits.write_json
+
+    def full(path, *args, **kwargs):
+        if path == hand.edits.sets_path:
+            raise OSError(28, "No space left on device")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(catalog_edits, "write_json", full)
+    assert hand.do("fields")  # this one does not need it
+    view = _view(hand.service)
+    with pytest.raises(NotNoted):
+        hand.do("rename set")
+    assert _view(hand.service) == view and run(hand.edits.own("en"))["sets"] == []
 
 
 def test_artwork_that_would_make_two_equal_printings_is_named(hand):

@@ -33,7 +33,7 @@ from src.services.catalog_duplicates import DuplicatePasscodeError
 from src.services import catalog_overlay, deck_rules
 from src.services.catalog_base import CatalogGuardError
 from src.services.banlist_service import banlist_service, revision_of
-from src.services.catalog_edits import AlreadyUndone, EditRefused, edited_parts
+from src.services.catalog_edits import AlreadyUndone, EditRefused, NotNoted, edited_parts
 from src.services.sources import SOURCES, SourceError, Unreadable, now, reason
 from src.services import card_pictures, catalog_migration, set_pictures, unreleased_cleanup, updates
 from src.services.image_sync import MAX_IMAGE_BYTES
@@ -280,7 +280,7 @@ async def _saved(language: str, summary: str, work: Any) -> Any:
         return await updates.catalog_updates.edits.change(language, summary, work)
     except catalog_overlay.OverlayError as exc:
         raise _overlay_unreadable(exc) from exc
-    except DuplicatePasscodeError as exc:
+    except (DuplicatePasscodeError, NotNoted) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
@@ -576,6 +576,8 @@ async def update_undo(request: UpdateUndoRequest = Body(UpdateUndoRequest())) ->
         return await update_job.undo(request.apply_id)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except catalog_overlay.OverlayError as exc:
         raise _overlay_unreadable(exc) from exc
 

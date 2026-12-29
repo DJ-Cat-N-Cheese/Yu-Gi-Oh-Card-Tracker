@@ -207,3 +207,115 @@ def test_after_a_damaged_file_of_set_changes_the_ways_back_are_found_again(hand)
     run(hand.edits.undo(edit))
     assert _undo_id(hand.edits)
     assert any(name.startswith("set_edits.json.damaged-") for name in os.listdir(os.path.join(str(hand.env.tmp), "catalog")))
+
+
+def _set_names(hand, card_id=2):
+    return sorted((s["set_code"], s["set_name"]) for s in _view(hand.service)[card_id]["card_sets"])
+
+
+def test_an_old_correction_does_not_take_a_newer_one_along_over_a_new_code(hand):
+    hand.changes["one"] = lambda: hand.service.edit_set("ALP", "Alpha", {"name": "Alpha Strike"})
+    hand.changes["code"] = lambda: hand.service.bulk_update_set_prefix("ALP", "ALX")
+    hand.changes["two"] = lambda: hand.service.edit_set("ALX", "Alpha Strike", {"name": "Alpha Final"})
+    first, code, second = hand.do("one"), hand.do("code"), hand.do("two")
+    names = _set_names(hand)
+    with pytest.raises(EditRefused, match="Alpha Final was changed since"):
+        run(hand.edits.undo(first))
+    assert _set_names(hand) == names and ("ALX-EN005", "Alpha Final") in names
+    for edit in (second, code, first):
+        run(hand.edits.undo(edit))
+    assert ("ALP-EN005", "Alpha") in _set_names(hand)
+
+
+def test_card_changes_are_taken_back_after_an_older_set_change_was(hand):
+    hand.changes["add"] = lambda: hand.service.add_card_variant(1, "Gamma", "GAM-EN841", "Common", image_id=1)
+    hand.changes["gone"] = lambda: hand.service.bulk_delete_set("GAM")
+    hand.changes["remove"] = lambda: hand.service.delete_card_variant(1, hand.printing(1, "ALP-EN001"))
+    before = _normal(_view(hand.service))
+    add, gone, remove = hand.do("add"), hand.do("gone"), hand.do("remove")
+    for edit in (gone, remove, add):
+        run(hand.edits.undo(edit))
+    assert _normal(_view(hand.service)) == before
+
+
+def test_a_change_that_a_later_deletion_covers_is_not_undone_and_does_not_come_back(hand):
+    hand.changes["rarity"] = lambda: hand.service.bulk_add_rarity_to_set("ALP", "Secret Rare")
+    before = _normal(_view(hand.service))
+    rarity, deleted = hand.do("rarity"), hand.do("delete set")
+    with pytest.raises(EditRefused, match="ALP was changed since"):
+        run(hand.edits.undo(rarity))
+    run(hand.edits.undo(deleted))
+    run(hand.edits.undo(rarity))
+    assert _normal(_view(hand.service)) == before
+
+
+def test_a_value_set_back_and_forth_is_not_overwritten_by_an_old_undo(hand):
+    for name, text in (("one", "A"), ("two", "B"), ("three", "A")):
+        hand.changes[name] = lambda text=text: hand.service.update_card_fields(1, {"desc": text})
+    one, two, three = hand.do("one"), hand.do("two"), hand.do("three")
+    with pytest.raises(EditRefused, match="First Dragon was changed since"):
+        run(hand.edits.undo(one))
+    assert _view(hand.service)[1]["desc"] == "A"
+
+
+def test_a_date_is_taken_back_after_an_own_printing_came_into_the_set(hand):
+    run(hand.service.fetch_all_sets())
+    hand.changes["date"] = lambda: hand.service.edit_set("ALP", "Alpha", {"date": "2001-02-03"})
+    hand.changes["add"] = lambda: hand.service.add_card_variant(1, "Alpha", "ALP-EN050", "Common", image_id=1)
+    date, add = hand.do("date"), hand.do("add")
+    run(hand.edits.undo(date))
+    assert run(hand.edits.own("en"))["sets"] == [] and any(s["set_code"] == "ALP-EN050" for s in _view(hand.service)[1]["card_sets"])
+
+
+def _unwritable_sets_file(edits, monkeypatch):
+    real = catalog_edits.write_json
+
+    def full(path, *args, **kwargs):
+        if path == edits.sets_path:
+            raise OSError(28, "No space left on device")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(catalog_edits, "write_json", full)
+
+
+def test_no_undo_is_offered_for_a_way_back_that_cannot_be_kept(hand, monkeypatch):
+    hand.do("rename set")
+    _later(hand)
+    _old_installation(hand)
+    _, edits = _device(hand)
+    with monkeypatch.context() as broken:
+        _unwritable_sets_file(edits, broken)
+        assert _undo_id(edits) is None
+    run(edits.undo(_undo_id(edits)))  # once it can be written again
+
+
+def _unreadable_month(name="2999-01.jsonl"):
+    os.makedirs(os.path.join(audit.directory, name))  # opening it fails
+
+
+def test_an_unreadable_history_file_costs_only_what_stands_in_it(hand):
+    hand.do("rename set")
+    hand.changes["other"] = lambda: hand.service.bulk_update_set_prefix("BET", "BEX")
+    hand.do("other")
+    _later(hand)
+    _old_installation(hand)  # "rename set" is only in the history now, "other" nowhere else either
+    _unreadable_month()
+    _, edits = _device(hand)
+    lines = run(edits.own("en"))["sets"]
+    assert [bool(line["undo_id"]) for line in lines] == [True, True]
+
+
+def test_an_unreadable_history_does_not_take_the_known_ways_back(hand, monkeypatch):
+    hand.do("rename set")
+    hand.changes["older"] = lambda: hand.service.bulk_update_set_prefix("BET", "BEX")
+    hand.do("older")
+    _, edits = _device(hand)
+    kept = edits._set_records()
+    edits._replace(kept[1]["id"])  # one way is known, the other one would have to come from the history
+    os.remove(edits.path)
+
+    def unreadable(**_):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(audit, "iter_entries", unreadable)
+    assert [bool(line["undo_id"]) for line in run(edits.own("en"))["sets"]] == [True, False]

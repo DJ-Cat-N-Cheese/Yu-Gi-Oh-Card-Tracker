@@ -69,8 +69,8 @@ class CatalogAnswers:
     def _older_folder(self) -> str:
         return os.path.splitext(self.path)[0]
 
-    def _older(self, ending: str) -> List[Dict[str, Any]]:
-        """The older answers whose file name ends like this."""
+    def _older(self, ending: str, strict: bool = False) -> List[Dict[str, Any]]:
+        """The older answers whose file name ends like this. ``strict``: one that cannot be read is an error."""
         folder, found = self._older_folder, []
         for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
             if not name.endswith(ending):
@@ -80,11 +80,18 @@ class CatalogAnswers:
                     found.append(json.loads(handle.read()))
             except (OSError, EOFError, ValueError, zlib.error) as exc:
                 logger.error("An older answer cannot be read and is left where it is: %s (%s)", name, exc)
+                if strict:
+                    raise OSError(f"An answer cannot be read: {name}") from exc
         return found
 
     def held(self) -> Set[str]:
-        """The corrections that answers made which can still be taken back: their copies of the files stay."""
-        records = {r["id"]: r for r in [*self._older(".repair.json.gz"), *self._records()]}
+        """The corrections that answers made which can still be taken back: their copies of the files stay. ``OSError``
+        if not all answers can be read, also after a damaged file was put aside: then no copy may go."""
+        listed = self._records()
+        folder, name = os.path.split(self.path)
+        if any(one.startswith(f"{name}.damaged-") for one in os.listdir(folder)):
+            raise OSError(f"A damaged file of answers is kept beside {name}")
+        records = {r["id"]: r for r in [*self._older(".repair.json.gz", strict=True), *listed]}
         return {repair for r in records.values() if not r.get("undone") for repair in r.get("repairs") or ()}
 
     def _begin(self, about: str, questions: Sequence[Mapping[str, Any]], **more: Any) -> Dict[str, Any]:

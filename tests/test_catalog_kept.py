@@ -228,3 +228,75 @@ def test_an_own_card_that_an_older_version_deleted_is_found_in_the_history(hand,
     assert _line(edits, taken_back) is None  # it was never deleted, its making was taken back
     run(edits.undo(_line(edits, card_id)["undo_id"]))
     assert card_id in _view(service)
+
+
+def _deleted_long_ago(hand, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(catalog_edits, "KEEP", 1)
+    card_id = _own_card(hand)
+    _delete(hand, card_id)
+    hand.do("fields")
+    return card_id
+
+
+@pytest.mark.parametrize("blob", [{"path": "blobs/00-00.json.gz", "sha256": ""}, None])
+def test_one_broken_history_entry_does_not_hide_the_deleted_own_cards(hand, monkeypatch, blob):  # noqa: F811
+    card_id = _deleted_long_ago(hand, monkeypatch)
+    later = _own_card(hand)
+    run(hand.service.delete_card(later))  # as an older version: only the history has it
+    audit.record("catalog_overlay", "en", "update", metadata={"stats": {"truncated": True}, **({"blob": blob} if blob else {})},
+                 summary="Deleted card Broken")
+    _, edits = _device(hand)
+    assert _line(edits, card_id)["undo_id"] and _line(edits, later)["undo_id"]
+
+
+def test_a_deletion_by_an_older_version_is_found_also_after_the_first_look(hand, monkeypatch):  # noqa: F811
+    first = _deleted_long_ago(hand, monkeypatch)
+    _, edits = _device(hand)
+    assert _line(edits, first)
+    service, _ = _device(hand)
+    later = run(service.create_custom_card({"name": "Gone Later", "type": "Trap Card"})).id
+    run(service.delete_card(later))  # downgraded: no note of the way back
+    _, edits = _device(hand)
+    assert _line(edits, later)["undo_id"] and _line(edits, first)["undo_id"]
+    assert len([r for r in edits._set_records() if str(first) in r["before"]]) == 1  # not noted twice
+    run(edits.undo(_line(edits, later)["undo_id"]))
+    _, edits = _device(hand)
+    assert not _line(edits, later)["deleted"]
+
+
+@pytest.mark.parametrize("broken", ["list", "older"])
+def test_no_copies_are_removed_while_answers_cannot_be_read(world, monkeypatch, broken):  # noqa: F811
+    monkeypatch.setattr(catalog_answers, "KEEP", 1)
+    _after_an_earlier_correction(world)
+    answers, path = world.updates.answers, world.updates.store.path("answers")
+    run(answers.about_repair(FIRST))
+    held = world.repair.repairs()[0]["id"]
+    if broken == "list":
+        _damage(path)
+    else:
+        run(answers.about_repair(SECOND))  # the first answer moves to a file of its own
+        folder = os.path.join(os.path.dirname(path), "answers")
+        [name] = os.listdir(folder)
+        _damage(os.path.join(folder, name))
+    monkeypatch.setattr(catalog_repair, "KEEP_REPAIRS", 0)
+    if broken == "list":
+        run(answers.about_repair(SECOND))  # the damaged list is put aside and a new one begun
+    world.repair._drop_old()
+    assert os.path.isdir(os.path.dirname(world.repair._record_path(held)))
+
+
+def test_the_undo_of_an_apply_says_that_it_has_to_wait(svc, tmp_path, monkeypatch):  # noqa: F811
+    from fastapi import HTTPException
+
+    from src.api import routes_catalog
+
+    job = cu.UpdateJob(cache_dir=str(tmp_path / "catalog_update"), service=svc)
+    _seed_cache(job.cache_dir, FRESH, YP)
+    run(job.check(languages=["en"], max_requests=0))
+    run(job.apply(categories=["rename"]))
+    monkeypatch.setattr(cu, "update_job", job)
+    monkeypatch.setattr(cu, "WAIT_FOR_BACKUP", 0.1)
+    with one_turn(catalog_lock_file(os.path.dirname(svc._get_db_file("en"))), 1):
+        with pytest.raises(HTTPException) as refused:
+            run(routes_catalog.update_undo(routes_catalog.UpdateUndoRequest()))
+    assert refused.value.status_code == 409 and "catalog update" in refused.value.detail

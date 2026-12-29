@@ -986,7 +986,7 @@ class UpdateJob:
             try:
                 await held.enter_async_context(turn(path, WAIT_FOR_BACKUP))
             except LockTimeout:
-                raise RuntimeError("A backup is being made at the moment; try again after it") from None
+                raise RuntimeError("A backup or a catalog update is running at the moment; try again after it") from None
             yield
 
     def _records(self) -> List[Dict[str, Any]]:

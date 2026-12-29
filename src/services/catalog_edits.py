@@ -14,8 +14,9 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import time
 import uuid
-from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Set, Tuple, TypeVar
+from typing import Any, Awaitable, Callable, Dict, Iterator, List, Mapping, Optional, Set, Tuple, TypeVar
 
 from src.core.audit import audit
 from src.core.file_locks import lock_for
@@ -24,7 +25,7 @@ from src.services.catalog_base import json_items
 from src.services.catalog_overlay import EDITABLE_VARIANT_FIELDS, _set_field
 from src.services.catalog_sets import name_key
 from src.services.offload import io_bound
-from src.services.sources import iso, now, read_or_put_aside, write_json
+from src.services.sources import iso, now, parse_iso, read_or_put_aside, write_json
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -40,6 +41,10 @@ class EditRefused(ValueError):
 
 class AlreadyUndone(EditRefused):
     pass
+
+
+class NotNoted(EditRefused):
+    """The change was not made, because there would be no way back."""
 
 
 def _prefixes(rules: List[Mapping[str, Any]]) -> Set[str]:
@@ -95,18 +100,25 @@ def _title(rule: Mapping[str, Any]) -> str:
     return rule.get("old") or rule["prefix"]
 
 
-def _contradicts(mine: Mapping[str, Any], later: Mapping[str, Any]) -> bool:
-    """Whether the later rule stands on the earlier one, so that the earlier one cannot go alone."""
-    if not _prefixes([mine]) & _prefixes([later]):
-        return False
+def _built_on(mine: Mapping[str, Any], later_rules: List[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:
+    """The first later rule that stands on ``mine``, so that ``mine`` cannot go alone."""
     if mine["op"] != "edit":
-        return True
-    if later["op"] != "edit":
-        return later["op"] == "delete"  # a new code does not touch a name, a day or a picture
-    renamed = mine["data"].get("name", mine["name"])
-    if name_key(later["name"]) not in {name_key(mine["name"]), name_key(renamed)}:
-        return False  # another set with this code
-    return name_key(renamed) != name_key(mine["name"]) or bool(set(mine["data"]) & set(later["data"]) - {"name"})
+        return next((later for later in later_rules if _prefixes([mine]) & _prefixes([later])), None)
+    prefix, renamed = mine["prefix"], mine["data"].get("name", mine["name"])
+    names = {name_key(mine["name"]), name_key(renamed)}
+    for later in later_rules:
+        if prefix not in _prefixes([later]):
+            continue
+        if later["op"] == "rename":
+            if later["old"] == prefix:
+                prefix = later["new"]  # the same set under its new code
+        elif later["op"] == "delete":
+            return later
+        elif mine.get("id") and later.get("id") == mine["id"] or name_key(later["name"]) in names:
+            if name_key(renamed) != name_key(mine["name"]) or set(mine["data"]) & set(later["data"]) - {"name"}:
+                return later
+            names.add(name_key(later["data"].get("name", later["name"])))
+    return None
 
 
 def _is_of(op: Mapping[str, Any], rules: List[Mapping[str, Any]]) -> bool:
@@ -139,9 +151,18 @@ def _entry(parts: Mapping[Tuple[str, ...], Any]) -> Dict[str, Any]:
     return entry
 
 
+def _changed(record: Mapping[str, Any]) -> Set[Tuple[str, Tuple[str, ...]]]:
+    """The single own changes (:func:`_parts`) that this change made different, by card."""
+    found = set()
+    for cid, noted in record["after"].items():
+        before, after = _parts(record["before"][cid]), _parts(noted)
+        found |= {(cid, key) for key in {*before, *after} if before.get(key) != after.get(key)}
+    return found
+
+
 def _reverted(cards: Mapping[str, Any], record: Mapping[str, Any]) -> Tuple[Entries, Set[str]]:
-    """The entries of a change of a set without it, and the cards where something newer stands in the way. What was
-    removed since stays removed, and what the change did not touch stays as it is now."""
+    """The entries without the change, and the cards where something newer stands in the way. What was removed since
+    stays removed, and what the change did not touch stays as it is now."""
     entries, clashes = {}, set()
     for cid, noted in record["after"].items():
         before, after, current = _parts(record["before"][cid]), _parts(noted), _parts(cards.get(cid))
@@ -163,6 +184,7 @@ class CatalogEdits:
     def __init__(self, updates: Any) -> None:
         self.updates = updates
         self._unfindable: Set[Tuple[str, str]] = set()  # set rules that the history does not explain
+        self._looked: Set[str] = set()  # languages whose deleted own cards were looked for since the start
 
     @property
     def service(self) -> Any:
@@ -190,39 +212,48 @@ class CatalogEdits:
             found = {}
         for record in self._records():  # an older version marks an undo only here
             undone = record["undone"] or (found.get(record["id"]) or {}).get("undone")
+            found.pop(record["id"], None)  # so that they are in the order of this file
             found[record["id"]] = {**record, "undone": undone}
         return found
 
     def _keep(self, records: List[Dict[str, Any]]) -> None:
         """Note those that have a line of their own (:func:`_is_listed`) and are not kept yet."""
-        try:
-            with lock_for(self.sets_path):
-                kept = self._set_records()
-                have = {r["id"] for r in kept}
-                new = [{**r, "rules": [[], _own_rules(r)] if r["rules"] else None} for r in records if r["id"] not in have and _is_listed(r)]
-                if new:
-                    write_json(self.sets_path, [*kept, *new], compact=True)
-        except OSError as exc:
-            logger.error("A change cannot be kept for later: %s", exc)
+        with lock_for(self.sets_path):
+            kept = self._set_records()
+            have = {r["id"] for r in kept}
+            new = [{**r, "rules": [[], _own_rules(r)] if r["rules"] else None} for r in records if r["id"] not in have and _is_listed(r)]
+            if new:
+                write_json(self.sets_path, [*kept, *new], compact=True)
+
+    def _replace(self, record_id: str, *by: Dict[str, Any]) -> None:
+        with lock_for(self.sets_path):
+            kept = self._set_records()
+            write_json(self.sets_path, [*(r for r in kept if r["id"] != record_id), *by], compact=True)
 
     async def change(self, language: str, summary: str, work: Callable[[], Awaitable[T]]) -> Tuple[T, Optional[str]]:
-        """Do ``work`` and note how to take it back. The name of the change is None if nothing changed."""
+        """Do ``work`` and note how to take it back. The name of the change is None if nothing changed. If that cannot
+        be noted, the change is taken back at once and :class:`NotNoted` says so."""
         service = self.service
         await self.updates.answers.resume()
         async with service._catalog_write(language):
             await service.load_card_database(language)  # may still write to the overlay itself
             before = copy.deepcopy(await io_bound(service.overlay.language, language))
+            record = None
             try:
                 result = await work()
             finally:  # also what was done before an error can be taken back
-                try:
-                    record = await io_bound(self._note, language, summary, before)
-                except OSError as exc:  # the change itself is saved
-                    logger.error("A change of the card database cannot be undone, because it could not be noted: %s", exc)
-                    record = None
-        return result, record
+                record = await io_bound(self._record_of, language, summary, before)
+                if record:
+                    try:
+                        await io_bound(self._note, record)
+                    except OSError as exc:
+                        logger.error("A change of the card database is taken back, because it could not be noted: %s", exc)
+                        await self._put_back(record, f"Not made: {summary}")
+                        raise NotNoted("Nothing was changed, because the way to take it back could not be written down. "
+                                       "Look whether the disk is full or the data folder cannot be written.") from exc
+        return result, record["id"] if record else None
 
-    def _note(self, language: str, summary: str, before: Mapping[str, Any]) -> Optional[str]:
+    def _record_of(self, language: str, summary: str, before: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         after = self.service.overlay.language(language)
         old, new = before.get("cards") or {}, after.get("cards") or {}
         rules_before, rules_after = before.get("set_rules") or [], after.get("set_rules") or []
@@ -231,15 +262,22 @@ class CatalogEdits:
             touched |= _of_sets(new, _prefixes(rules_after[len(rules_before):]))
         elif not touched:
             return None
-        record = {"id": f"ce-{uuid.uuid4().hex}", "at": iso(now()), "language": language, "summary": summary, "undone": None,
-                  "rules": None if rules_before == rules_after else [[], rules_after[len(rules_before):]],
-                  "before": {cid: old.get(cid) for cid in sorted(touched)}, "after": {cid: new.get(cid) for cid in sorted(touched)}}
+        return copy.deepcopy({
+            "id": f"ce-{uuid.uuid4().hex}", "at": iso(now()), "n": time.time_ns(), "language": language, "summary": summary,
+            "undone": None, "rules": None if rules_before == rules_after else [[], rules_after[len(rules_before):]],
+            "before": {cid: old.get(cid) for cid in sorted(touched)}, "after": {cid: new.get(cid) for cid in sorted(touched)}})
+
+    def _note(self, record: Dict[str, Any]) -> None:
         with lock_for(self.path):
-            listed = [*self._records(), copy.deepcopy(record)]
+            listed = [*self._records(), record]
             if any(_is_listed(r) for r in [record, *listed[:-KEEP]]):
                 self._keep(listed)  # before anything is dropped
-            write_json(self.path, listed[-KEEP:])
-        return record["id"]
+            try:
+                write_json(self.path, listed[-KEEP:])
+            except OSError:
+                if _is_listed(record):
+                    self._replace(record["id"])
+                raise
 
     async def undo(self, edit_id: str) -> Dict[str, Any]:
         record = await io_bound(self._find, edit_id)
@@ -250,15 +288,18 @@ class CatalogEdits:
                 raise AlreadyUndone("This change is taken back already")
             await service.load_card_database(language)
             if await io_bound(self._check, record):
-                await io_bound(lambda: service.overlay.update(language, lambda doc: self._restore(doc, record),
-                                                              summary=f"Undo: {record['summary']}"))
-                cards = await service._reload_view(language)
-                self._own_printings_as_noted(cards, record, service.overlay.language(language).get("cards") or {})
-                await service.save_card_database(cards, language)
-                if record["rules"]:
-                    await io_bound(service._refresh_set_views)
+                await self._put_back(record, f"Undo: {record['summary']}")
             await io_bound(self._mark, edit_id)
         return {"id": edit_id, "summary": record["summary"]}
+
+    async def _put_back(self, record: Mapping[str, Any], summary: str) -> None:
+        service, language = self.service, record["language"]
+        await io_bound(lambda: service.overlay.update(language, lambda doc: self._restore(doc, record), summary=summary))
+        cards = await service._reload_view(language)
+        self._own_printings_as_noted(cards, record, service.overlay.language(language).get("cards") or {})
+        await service.save_card_database(cards, language)
+        if record["rules"]:
+            await io_bound(service._refresh_set_views)
 
     @staticmethod
     def _own_printings_as_noted(cards: List[Any], record: Mapping[str, Any], entries: Mapping[str, Any]) -> None:
@@ -291,6 +332,26 @@ class CatalogEdits:
                 if any(r["id"] == edit_id for r in listed):
                     write_json(path, [{**r, "undone": iso(now())} if r["id"] == edit_id else r for r in listed], compact=compact)
 
+    def _newer(self, record: Mapping[str, Any]) -> List[Dict[str, Any]]:
+        """The changes made after this one that still stand, oldest first."""
+        def made(one: Mapping[str, Any]) -> Tuple[int, int]:
+            at = parse_iso(one["at"])
+            return int(at.timestamp()) if at else 0, one.get("n", 0)
+
+        everything = sorted(self._all().values(), key=made)
+        at = next(at for at, one in enumerate(everything) if one["id"] == record["id"])
+        return [one for one in everything[at + 1:] if not one["undone"] and one["language"] == record["language"]]
+
+    def _check_newer(self, record: Mapping[str, Any]) -> None:
+        """A later change of the same value, printing or own card stands on this one, also if it looks the same now."""
+        mine = _changed(record)
+        for later in self._newer(record):
+            both = mine & _changed(later)
+            if both:
+                own = _own_rules(later)
+                what = _title(own[0]) if own else self._name(min((cid for cid, _ in both), key=int), record["language"])
+                raise EditRefused(f"{what} was changed since; undo that first")
+
     def _check(self, record: Mapping[str, Any]) -> bool:
         """Whether something is left to do: not if a stop of the app came between the undo and its note."""
         service = self.service
@@ -299,8 +360,8 @@ class CatalogEdits:
         before, after = record["before"], record["after"]
 
         own = _own_rules(record)
+        entries, clashes = _reverted(cards, record)
         if own:
-            entries, clashes = _reverted(cards, record)
             here = [rule for rule in own if rule in rules]
             if not here and all(cards.get(cid) == entry for cid, entry in entries.items()):
                 return False
@@ -308,18 +369,29 @@ class CatalogEdits:
                 raise EditRefused(f"{_title(own[0])} was changed since; undo that first")
             # Changes of other sets since then do not matter.
             last = max(at for at, rule in enumerate(rules) if rule in own)
-            for later in reversed(rules[last + 1:]):
-                if any(_contradicts(mine, later) for mine in own):
+            for mine in own:
+                later = _built_on(mine, rules[last + 1:])
+                if later:
                     raise EditRefused(f"{_title(later)} was changed since; undo that first")
+            self._check_newer(record)
+            # A day or a picture says nothing about the printings.
+            named = [rule for rule in own if rule["op"] != "edit" or "name" in rule["data"]]
             for cid, entry in cards.items():  # an own printing that came into the set later, or was changed again
                 noted = [_parts(part.get(cid)) for part in (before, after)]
-                if any(_is_of(op, own) and all(op != parts.get(("variants", vid)) for parts in noted)
+                if any(_is_of(op, named) and all(op != parts.get(("variants", vid)) for parts in noted)
                        for vid, op in (entry.get("variants") or {}).items()):
                     clashes.add(cid)
         else:
-            if all(cards.get(cid) == entry for cid, entry in before.items()):
+            self._check_newer(record)
+            if all(_parts(cards.get(cid)).get(key) == _parts(before[cid]).get(key) for cid, key in _changed(record)):
                 return False
-            clashes = {cid for cid, entry in after.items() if cards.get(cid) != entry}
+            for cid, key in _changed(record):
+                current = _parts(cards.get(cid))
+                if current.get(key) not in (_parts(before[cid]).get(key), _parts(after[cid]).get(key)):
+                    clashes.add(cid)
+                # An own card goes only with everything that was made of it since.
+                if key == ("card",) and not (before[cid] or {}).get("card") and set(current) - set(_parts(after[cid])):
+                    clashes.add(cid)
         if clashes:
             raise EditRefused(f"{self._name(min(clashes, key=int), record['language'])} was changed since; undo that first")
         gone = [(int(cid), {"variant_id": vid, **(entry["variants"][vid].get("data") or {})})
@@ -344,7 +416,7 @@ class CatalogEdits:
     @staticmethod
     def _restore(doc: Dict[str, Any], record: Mapping[str, Any]) -> None:
         cards = doc.setdefault("cards", {})
-        for cid, entry in (_reverted(cards, record)[0] if _own_rules(record) else record["before"]).items():
+        for cid, entry in _reverted(cards, record)[0].items():
             if entry is None:
                 cards.pop(cid, None)
             else:
@@ -379,30 +451,35 @@ class CatalogEdits:
         try:
             ways = {_key(rule): r["id"] for r in self._all().values() if not r["undone"] and r["language"] == language
                     for rule in (_own_rules(r) if r["rules"] else [])}
-            missing = [rule for rule in rules if _key(rule) not in ways and (language, _key(rule)) not in self._unfindable]
-            if missing:
-                found = self._from_history(language, missing)
-                self._keep(found)
-                ways.update({_key(rule): r["id"] for r in found for rule in _own_rules(r)})
-                self._unfindable.update((language, _key(rule)) for rule in missing if _key(rule) not in ways)
         except (OSError, ValueError) as exc:
             logger.warning("The changes by hand cannot be read: %s", exc)
             return {}
+        missing = [rule for rule in rules if _key(rule) not in ways and (language, _key(rule)) not in self._unfindable]
+        if missing:
+            skipped: List[str] = []
+            try:
+                found = self._from_history(language, missing, skipped)
+                self._keep(found)  # only what is kept can be taken back
+            except (OSError, ValueError) as exc:
+                logger.warning("The changes of sets cannot be read from the history: %s", exc)
+                return ways
+            ways.update({_key(rule): r["id"] for r in found for rule in _own_rules(r)})
+            if not skipped:
+                self._unfindable.update((language, _key(rule)) for rule in missing if _key(rule) not in ways)
         return ways
 
     def _deleted_cards(self, language: str, there: Set[str]) -> List[Dict[str, Any]]:
-        """A line for each own card that was deleted and can be brought back. The history is read for those of older
-        versions, once."""
+        """A line for each own card that was deleted and can be brought back."""
         try:
             known = self._all()
-            if f"scanned-{language}" not in known:
-                found = self._deleted_from_history(language)
-                self._keep([*found, {"id": f"scanned-{language}", "scan": True, "at": iso(now()), "language": language, "summary": "",
-                                     "undone": iso(now()), "rules": None, "before": {}, "after": {}}])
-                known.update({r["id"]: r for r in found})
         except (OSError, ValueError) as exc:
             logger.warning("The deleted own cards cannot be read: %s", exc)
             return []
+        if language not in self._looked:
+            try:
+                known.update({r["id"]: r for r in self._look_for_deleted(language, known)})
+            except (OSError, ValueError) as exc:
+                logger.warning("The deleted own cards cannot be read from the history: %s", exc)
         lines: Dict[str, Dict[str, Any]] = {}
         for record in sorted(known.values(), key=lambda r: r["at"], reverse=True):
             if record["undone"] or record["language"] != language:
@@ -414,13 +491,42 @@ class CatalogEdits:
                                   "is_own": True, "deleted": True, "fields": [], "added": 0, "edited": 0, "removed": 0, "undo_id": record["id"]}
         return list(lines.values())
 
-    def _deleted_from_history(self, language: str) -> List[Dict[str, Any]]:
-        found: List[Dict[str, Any]] = []
-        seen: Set[str] = set()  # the newest removal of a card says whether it was deleted or its making taken back
-        for entry in audit.iter_entries():
+    def _look_for_deleted(self, language: str, known: Mapping[str, Mapping[str, Any]]) -> List[Dict[str, Any]]:
+        """Own cards that an older version deleted, from the history: all of it once, then what came since the last look.
+        It may have been at work again meanwhile."""
+        mark = f"scanned-{language}"
+        started, skipped = iso(now()), []  # type: str, List[str]
+        since = parse_iso(known[mark]["at"]) if mark in known else None
+        deleted = [(cid, parse_iso(r["at"])) for r in known.values() if r["language"] == language for cid in _deleted_own(r)]
+        found = [r for r in self._deleted_from_history(language, since, skipped)
+                 if not any(cid in r["before"] and abs((at - parse_iso(r["at"])).total_seconds()) <= 5 for cid, at in deleted)]
+        self._keep(found)
+        if not skipped:  # else it is read again after the next start
+            self._replace(mark, {"id": mark, "scan": True, "at": started, "language": language, "summary": "", "undone": started,
+                                 "rules": None, "before": {}, "after": {}})
+        self._looked.add(language)
+        return found
+
+    @staticmethod
+    def _history(language: str, skipped: List[str]) -> Iterator[Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]]:
+        """What the history says about the own changes, newest first. What cannot be read is left out and noted."""
+        for entry in audit.iter_entries(unreadable=skipped):
             if entry.get("entity_type") != "catalog_overlay" or entry.get("entity_id") != language:
                 continue
-            before, after = _told(entry)
+            try:
+                before, after = _told(entry)
+            except (AttributeError, OSError, ValueError) as exc:
+                logger.warning("The history entry %s of the changes by hand cannot be read: %s", entry.get("id"), exc)
+                skipped.append(str(entry.get("id")))
+                continue
+            yield entry, before, after
+
+    def _deleted_from_history(self, language: str, since: Any, skipped: List[str]) -> List[Dict[str, Any]]:
+        found: List[Dict[str, Any]] = []
+        seen: Set[str] = set()  # the newest removal of a card says whether it was deleted or its making taken back
+        for entry, before, after in self._history(language, skipped):
+            if since and parse_iso(entry["timestamp"]) < since:
+                break
             for place, old in before.items():
                 cid = place[len("cards/"):]
                 if place.startswith("cards/") and cid not in seen and (old or {}).get("card") and not after.get(place):
@@ -430,22 +536,15 @@ class CatalogEdits:
                                       "undone": None, "rules": None, "before": {cid: old}, "after": {cid: None}})
         return found
 
-    def _from_history(self, language: str, rules: List[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    def _from_history(self, language: str, rules: List[Mapping[str, Any]], skipped: List[str]) -> List[Dict[str, Any]]:
         """The changes that added these set rules, as far as the history still tells them."""
         wanted = {_key(rule) for rule in rules}
         cards = self.service.overlay.language(language).get("cards") or {}
         later: Set[str] = set()  # cards whose own entries were changed after the entry that is looked at
         found: List[Dict[str, Any]] = []
-        for entry in audit.iter_entries():
+        for entry, before, after in self._history(language, skipped):
             if not wanted:
                 break
-            if entry.get("entity_type") != "catalog_overlay" or entry.get("entity_id") != language:
-                continue
-            try:
-                before, after = _told(entry)
-            except (AttributeError, OSError, ValueError) as exc:
-                logger.warning("The history of the changes by hand cannot be read: %s", exc)
-                break  # what came before cannot be judged without it
             touched = {place[len("cards/"):] for place in {*before, *after} if place.startswith("cards/")}
             old, new = before.get("set_rules") or [], after.get("set_rules") or []
             own = new[len(old):] if new[:len(old)] == old else []
