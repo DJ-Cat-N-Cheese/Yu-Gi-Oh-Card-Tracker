@@ -78,3 +78,26 @@ test("a link that names the part keeps it", async ({ page }) => {
   await expect(mine(page)).toHaveText("My copies 1");
   await expect(chosen(page)).toHaveText(/^Printings/);
 });
+
+test("a moment after opening nothing switches by itself", async ({ page }) => {
+  const { tell } = await lateNews(page, false);
+  await page.waitForTimeout(2500); // longer than the page follows what it hears
+  tell();
+  await expect(mine(page)).toHaveText("My copies 1");
+  await expect(chosen(page)).toHaveText(/^Printings/);
+});
+
+test("a press means what was seen: a button that has just appeared does not take it", async ({ page }) => {
+  const changes: string[] = [];
+  const { tell } = await lateNews(page, false);
+  page.on("request", (request) => { if (request.method() !== "GET" && request.url().includes("/api/v1/collections/")) changes.push(request.url()); });
+  tell();
+  const more = page.getByRole("button", { name: "One more" });
+  await more.waitFor();
+  const box = (await more.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); // the finger was on its way to what stood there
+  await page.waitForTimeout(1500); // a press is sent a moment later
+  expect(changes).toEqual([]);
+  await more.click(); // seen by now
+  await expect.poll(() => changes.length).toBe(1);
+});
