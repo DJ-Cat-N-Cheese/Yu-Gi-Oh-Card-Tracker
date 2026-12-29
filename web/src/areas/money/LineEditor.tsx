@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type Ref, useEffect, useImperativeHandle, useState } from "react";
 
+import { ConnectionError } from "../../api/errors";
 import { signOf } from "../../data/currency";
 import type { Library } from "../../data/library";
 import { collectionName } from "../../data/openCollection";
@@ -169,8 +170,8 @@ function useSale({ line, item, quantity, cents, about, collection, isSaving, isU
   // very sale, and only the same request again is not done twice. Who changes the form gets the present state.
   const asks = JSON.stringify(question);
   const [sent, setSent] = useState<{ asks: string; data: Schemas["SaleOptionsOut"] | undefined }>();
-  // After a failure it asks again by itself, as the server may only be starting anew.
-  const { data: loaded, error, isFetching, refetch } = useQuery({ ...saleOptionsQuery(question), enabled: enabled && sent?.asks !== asks, refetchInterval: ({ state }) => (state.status === "error" ? ASK_AGAIN_MS : false) });
+  // Without an answer it asks again by itself, as the server may only be starting anew. A refusal stays as it is.
+  const { data: loaded, error, isFetching, refetch } = useQuery({ ...saleOptionsQuery(question), enabled: enabled && sent?.asks !== asks, refetchInterval: ({ state }) => (state.error instanceof ConnectionError ? ASK_AGAIN_MS : false) });
   // Snapshot only the editor present when saving starts. A line opened while waiting still needs its own answer.
   const [wasSaving, setWasSaving] = useState(isSaving);
   if (wasSaving !== isSaving) setWasSaving(isSaving);

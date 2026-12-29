@@ -464,3 +464,21 @@ test("the sale window loads the purchases again by itself once the server answer
   await expect(note).toHaveCount(0, { timeout: 10_000 });
   await expect(window.getByRole("radio", { name: /bought 1 Dec 2026/ })).toBeVisible();
 });
+
+test("a refusal that will not change by itself is not asked again and again", async ({ page }) => {
+  await emptySession(page, "Refused");
+  await noSealed(page);
+  const id = await product(page, "Demo Box");
+  let asked = 0;
+  await page.route("**/api/v1/money/sale-options*", (route) => {
+    asked++;
+    return route.fulfill({ status: 422, json: { code: "invalid", detail: "This product cannot be sold" } });
+  });
+  await page.clock.install();
+  await page.goto(`/money/purchases?sell=${id}`);
+  const note = dialog(page).getByText("The purchases could not be loaded.");
+  await expect.poll(async () => { await page.clock.runFor(2000); return note.count(); }).toBe(1);
+  const before = asked;
+  await page.clock.runFor(30_000);
+  expect(asked).toBe(before);
+});
