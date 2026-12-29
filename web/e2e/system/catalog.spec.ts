@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-import { change, expectAccessible, expectNoSidewaysScroll, later, openSignedIn, ownPreferences, signIn } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, later, openSignedIn, ownCollection, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
 
 declare const process: { pid: number; env: Record<string, string | undefined> }; // no Node types are installed
@@ -401,4 +401,23 @@ test("printings that are not out are listed and removed, and a refusal says why"
   await window.getByRole("alert").getByRole("button", { name: "Try again" }).click();
   await done(page, "1 printing removed");
   await expect(list).toHaveCount(1);
+});
+
+test("a corrected code shows on open pages at once, and the old one again after Undo", async ({ page, context }) => {
+  const { id, code } = await ownCard(page, 1);
+  const [own] = (await stored(page, id)).card_sets as { variant_id: string }[];
+  await ownCollection(page, "Corrected", [{ card_id: id, set_code: `${code}-EN001`, rarity: "Common", variant_id: own!.variant_id }]);
+  await openSignedIn(page, "/cards");
+  const tile = page.locator(".wall:not(.wall--measure) .tile");
+  await expect(tile).toContainText(`${code}-EN001`);
+  // The correction is made elsewhere; the page with the cards is not loaded again.
+  const elsewhere = await context.newPage();
+  await open(elsewhere, { view: "printings", card: `${id}`, printing: printing(`${code}-EN001`) });
+  await editor(elsewhere).getByLabel("Set code").fill(`${code}-EN009`);
+  await editor(elsewhere).getByRole("button", { name: "Save", exact: true }).click();
+  await done(elsewhere, `${code}-EN009 saved`);
+  await expect(tile).toContainText(`${code}-EN009`);
+  await undo(elsewhere).click();
+  await expect(tile).toContainText(`${code}-EN001`);
+  await elsewhere.close();
 });

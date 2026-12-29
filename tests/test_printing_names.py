@@ -247,3 +247,11 @@ def test_a_waiting_scan_without_an_id_of_its_own_shows_the_new_code(catalog):
     line = {"card_id": 1, "variant_id": None, "set_code": "ALP-EN001", "rarity": RARITY, "image_id": 1001}
     assert printing_names._rewrite({"items": [line]}, None, printing_names.index())
     assert line["set_code"] == "ALP-EN011" and line["variant_id"] is None
+
+
+def test_a_correction_is_news_for_everything_that_shows_a_code():
+    channel = live.Channel()
+    channel._history_entry({"entity_type": "catalog_overlay"})
+    channel._tell_areas()
+    events, _ = channel.read(0, ["changes"])
+    assert {"app", "collections", "purchases", "scan", "review", "sealed"} <= set(json.loads(events[0].text)["data"]["areas"])

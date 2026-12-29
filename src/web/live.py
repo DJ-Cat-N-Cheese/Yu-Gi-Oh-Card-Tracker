@@ -30,9 +30,11 @@ CHANGES_WAIT_SECONDS = 0.25  # an import writes thousands of entries; pages hear
 # topic says it more exactly.
 _AREAS: Dict[str, str] = {
     "storage_image": "collections", "deck": "decks", "deck_folder": "decks", "purchase": "purchases", "exchange_rate": "purchases", "price": "app",
-    "card": "app", "catalog": "app", "catalog_overlay": "app", "banlist": "app", "images": "images",
+    "card": "app", "catalog": "app", "banlist": "app", "images": "images",
     "settings": "settings", "api_key": "keys", "backup": "settings", "import_draft": "imports",
 }
+# A code or rarity corrected in the card catalog is shown on what is owned, bought and scanned (``printing_names``).
+_NAMING = ("app", "collections", "purchases", "sealed", "scan", "review")
 # One entry of the ledger can be a purchase, products and what came out of them.
 _LEDGER = ("ledger", "sealed_product", "opening")
 
@@ -99,7 +101,10 @@ class Channel:
 
     def _history_entry(self, entry: Dict[str, Any]) -> None:
         entity = entry.get("entity_type", "")
-        areas = {"purchases", "sealed"} if entity in _LEDGER else {_AREAS.get(entity, "history")}
+        if entity == "catalog_overlay":
+            areas = set(_NAMING)
+        else:
+            areas = {"purchases", "sealed"} if entity in _LEDGER else {_AREAS.get(entity, "history")}
         with self._lock:
             first = not self._areas
             self._areas.update(areas)
