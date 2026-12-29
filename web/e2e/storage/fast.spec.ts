@@ -296,6 +296,17 @@ test("plus while the last copy is being saved brings it back and counts, every p
 });
 
 type Glides = Window & { glides: Promise<Animation> };
+/** In the page `glides` then resolves as soon as cards begin to glide. */
+const watchForGlides = (page: Page) => page.evaluate(() => {
+  (window as unknown as Glides).glides = new Promise((found) => {
+    new MutationObserver((_, observer) => {
+      const glide = document.getAnimations().find((one) => one instanceof Animation && (one.effect as KeyframeEffect).target?.matches(".tile"));
+      if (!glide) return;
+      observer.disconnect();
+      found(glide);
+    }).observe(document.querySelector("main")!, { childList: true, subtree: true });
+  });
+});
 
 /**
  * Six cards in a box; a right click takes the first one. `inPage` then runs in the page as soon as the others begin to glide,
@@ -311,16 +322,7 @@ async function takeFirstThen(page: Page, name: string, inPage: (place: { left: n
   const second = await stackOf(tiles.nth(1));
   const third = await stackOf(tiles.nth(2));
   const [left, top] = await middle(tiles.nth(1).locator(".art"));
-  await page.evaluate(() => {
-    (window as unknown as Glides).glides = new Promise((found) => {
-      new MutationObserver((_, observer) => {
-        const glide = document.getAnimations().find((one) => one instanceof Animation && (one.effect as KeyframeEffect).target?.matches(".tile"));
-        if (!glide) return;
-        observer.disconnect();
-        found(glide);
-      }).observe(document.querySelector("main")!, { childList: true, subtree: true });
-    });
-  });
+  await watchForGlides(page);
   const done = page.evaluate(inPage, { left, top });
   await page.mouse.click(x, y, { button: "right" });
   await done;
@@ -374,6 +376,44 @@ test("cards that have glided while the page was busy are meant where they are se
     target.dispatchEvent(new MouseEvent("contextmenu", at));
   });
   await expectTaken(page, cards);
+});
+
+test("a press where the place was empty, after the others have arrived there, takes the card that is seen", async ({ page }) => {
+  test.skip(!isWide(page), "a mouse");
+  const copies = await demoCopies(page, 6);
+  await stored(page, "Arrived", [{ name: "Staples", type: "Box" }], copies.map((copy) => ({ copy, storage: "Staples" })));
+  await openSignedIn(page, "/storage/Staples");
+  const tiles = page.locator(".wall:not(.wall--measure) .tile");
+  await expect(tiles).toHaveCount(6);
+  const [x, y] = await middle(tiles.first().locator(".art"));
+  const [left, top] = await middle(tiles.nth(3).locator(".art"));
+  const second = await stackOf(tiles.nth(1));
+  await watchForGlides(page);
+  // The first card and the fourth are taken. Then the second one glides to where the first was, away from the last press.
+  const done = page.evaluate(async ({ first, fourth }) => {
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- it runs in the page
+    const take = (clientX: number, clientY: number) => {
+      const target = document.elementFromPoint(clientX, clientY)!;
+      const at = { clientX, clientY, bubbles: true, cancelable: true, composed: true, button: 2, pointerType: "mouse" };
+      target.dispatchEvent(new PointerEvent("pointerdown", { ...at, buttons: 2 }));
+      target.dispatchEvent(new PointerEvent("pointerup", at));
+      target.dispatchEvent(new MouseEvent("contextmenu", at));
+    };
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector(".kept-place")) return;
+      observer.disconnect();
+      take(fourth.x, fourth.y);
+    }).observe(document.querySelector("main")!, { childList: true, subtree: true });
+    await (window as unknown as Glides).glides;
+    const begun = performance.now(); // or a moment before this
+    while (performance.now() < begun + 300); // they are there after 0.2 s; until 0.4 s a press elsewhere still means what was there
+    for (const one of document.getAnimations()) one.finish();
+    take(first.x, first.y);
+  }, { first: { x, y }, fourth: { x: left, y: top } });
+  await page.mouse.click(x, y, { button: "right" });
+  await done;
+  await expect(tiles).toHaveCount(3);
+  await expect(page.locator(`.wall:not(.wall--measure) [data-stack="${second}"]`)).toHaveCount(0);
 });
 
 test("an empty place closes soon although the mouse moves on it, and a press while the others glide there means none of them", async ({ page }) => {

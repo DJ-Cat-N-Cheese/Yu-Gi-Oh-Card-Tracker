@@ -192,11 +192,13 @@ class Guard {
     if (!(target instanceof Element && root.contains(target)) || target.closest(`.${GAP}`)) return undefined;
     let spot = series?.spot;
     if (!spot) {
-      if (this.passed >= (isNear(lastPress, place) ? GLIDE_MS : AIM_MS)) return undefined;
+      const passed = this.passed;
+      if (passed >= (isNear(lastPress, place) ? GLIDE_MS : AIM_MS)) return undefined;
       const list = root.getBoundingClientRect(); // the page may have been scrolled since
       const [x, y] = [clientX - list.x + before.list.x, clientY - list.y + before.list.y];
       const [key, old] = [...before.drawn].find(([, { box }]) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) ?? [];
-      if (!old) return { target: undefined, isDown: true };
+      // Where the place was empty there is nothing else to aim at, once the others have arrived there.
+      if (!old) return passed >= GLIDE_MS ? undefined : { target: undefined, isDown: true };
       spot = { key, x: x - old.box.x, y: y - old.box.y };
     }
     this.series = { spot, place, at }; // also if it hits what it means: the row may glide away before the next press
