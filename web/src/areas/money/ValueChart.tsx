@@ -46,7 +46,7 @@ export function ValueChart({ value, putIn, from, to }: Props) {
   const [low, high] = [steps[0]!, steps.at(-1)!];
   const left = Math.max(...steps.map((one) => tick(one).length)) * 7 + 12;
   // Room for the longest of the amounts written after the lines: about 8.5 per letter of their type.
-  const longest = Math.max(0, ...[value, putIn].map((points, at) => (points.length ? `${at ? "Put in" : "Value"} ${euro(points.at(-1)!.cents)}`.length : 0)));
+  const longest = Math.max(0, ...[value, putIn].map((points, line) => (points.length ? `${line ? "Put in" : "Value"} ${euro(points.at(-1)!.cents)}`.length : 0)));
   const right = Math.max(left + 40, width - (isPhone ? 10 : Math.max(LABELS, longest * 8.5 + 14)));
   const bottom = height - 26;
   const x = (day: number) => Math.round((left + ((day - from) / Math.max(1, to - from)) * (right - left)) * 10) / 10;
