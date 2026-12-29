@@ -202,6 +202,10 @@ class JobService:
         if time.monotonic() - run.told >= TELL_SECONDS:
             self._tell(run)
 
+    def tell_now(self, run: JobRun) -> None:
+        """For news that may be the last for a long time."""
+        self._tell(run)
+
     def end(self, run: JobRun, state: str = "done", error: Optional[str] = None) -> None:
         with self._wake:
             self._cancels.pop(run.id, None)

@@ -354,3 +354,10 @@ def test_a_source_that_does_not_answer_is_said_in_words():
 
     error = requests.ConnectionError("HTTPSConnectionPool(host='db.ygoprodeck.com', port=443): Max retries exceeded with url: /api/v7")
     assert jobs_module.plain_reason(error) == "The source did not answer. Try again later"
+
+
+def test_a_download_without_a_connection_is_no_answer():
+    import aiohttp
+
+    error = aiohttp.ClientConnectorDNSError.__new__(aiohttp.ClientConnectorDNSError)
+    assert jobs_module.reason(error) == "No answer"

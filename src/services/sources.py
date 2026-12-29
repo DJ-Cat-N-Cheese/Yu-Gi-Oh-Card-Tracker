@@ -440,9 +440,10 @@ PAUSED = "waiting after an error"
 
 def reason(exc: BaseException) -> str:
     """Why something failed, for people: no names of classes, addresses or hosts."""
+    import aiohttp
     import requests
 
-    if isinstance(exc, (requests.RequestException, ConnectionError, TimeoutError, asyncio.TimeoutError)):
+    if isinstance(exc, (requests.RequestException, aiohttp.ClientConnectionError, ConnectionError, TimeoutError, asyncio.TimeoutError)):
         return "No answer"
     if isinstance(exc, json.JSONDecodeError):
         return "The answer cannot be read"
