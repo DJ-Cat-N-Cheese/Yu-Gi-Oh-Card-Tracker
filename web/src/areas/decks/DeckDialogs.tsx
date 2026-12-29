@@ -137,7 +137,7 @@ function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder:
     if (file.size > 1_000_000) return setError("This file is too large for a deck.");
     setReading(true);
     try {
-      setSource({ ydk: await file.text(), name: deckName(file.name) });
+      setSource({ ydk: await file.text(), name: deckName(file.name.replace(/\.txt$/i, "")) });
     } catch {
       setError("This file cannot be read.");
       setWanted(false);
@@ -188,7 +188,7 @@ function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder:
           }}
         />
       )}
-      {from === "file" && <FileDrop label={source && "name" in source ? `${source.name}.ydk` : "Choose a .ydk file"} hint="Or drop it here" accept=".ydk,text/plain" onFiles={(files) => void read(files)} />}
+      {from === "file" && <FileDrop label={source && "name" in source ? `${source.name}.ydk` : "Choose a .ydk file"} hint="Or drop it here" accept=".ydk,.txt" onFiles={(files) => void read(files)} />}
       {from === "link" && (
         <TextField
           label="Link to the deck"

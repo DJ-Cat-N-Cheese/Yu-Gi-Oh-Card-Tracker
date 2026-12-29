@@ -55,6 +55,21 @@ test("a file is shown before it is saved, and keeps both if the name is taken", 
   await expect(page).toHaveURL(/\/Lantern%20\(?\d\)?$|\/Lantern.+$/);
 });
 
+test("a .txt file with a deck in it is taken, an empty one and notes are not", async ({ page }) => {
+  const folder = await ownDecks(page, ["Lantern"]);
+  await open(page, folder);
+  await page.getByRole("button", { name: isPhone(page) ? "More" : "Import", exact: true }).first().click();
+  if (isPhone(page)) await page.getByRole("menuitem", { name: "Import a file" }).click();
+  const dialog = page.getByRole("dialog");
+  const choose = (name: string, text: string) => dialog.locator("input[type=file]").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
+  await choose("empty.ydk", "");
+  await expect(dialog).toContainText("The file is empty.");
+  await choose("notes.txt", "Buy sleeves");
+  await expect(dialog).toContainText("The file has no card numbers in it.");
+  await choose("Harbour.txt", "#main\n1001\n");
+  await expect(dialog).toContainText("Harbour: 1 main, 0 extra, 0 side.");
+});
+
 test("deletes without a question, and Undo brings the deck back with its notes", async ({ page }) => {
   const folder = await ownDecks(page, ["Lantern", "Harbour"]);
   await change(page, "PATCH", `/decks/Lantern.ydk/metadata?folder=${encodeURIComponent(folder)}`, { tags: ["Local"] });
