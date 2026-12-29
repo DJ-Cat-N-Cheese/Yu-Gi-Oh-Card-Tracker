@@ -73,37 +73,45 @@ _LANGUAGE_ALIASES: Dict[str, str] = {
     "ger": "DE",
     "german": "DE",
     "deutsch": "DE",
+    "englisch": "EN",
     "fr": "FR",
     "fre": "FR",
     "french": "FR",
     "français": "FR",
+    "französisch": "FR",
     "francais": "FR",
     "it": "IT",
     "ita": "IT",
     "italian": "IT",
     "italiano": "IT",
+    "italienisch": "IT",
     "es": "ES",
     "sp": "ES",
     "spa": "ES",
     "spanish": "ES",
     "español": "ES",
+    "spanisch": "ES",
     "espanol": "ES",
     "pt": "PT",
     "por": "PT",
     "portuguese": "PT",
     "português": "PT",
+    "portugiesisch": "PT",
     "portugues": "PT",
     "jp": "JP",
     "ja": "JP",
     "jpn": "JP",
     "japanese": "JP",
+    "japanisch": "JP",
     "kr": "KR",
     "ko": "KR",
     "kor": "KR",
     "korean": "KR",
+    "koreanisch": "KR",
     "zh": "ZH",
     "cn": "ZH",
     "chinese": "ZH",
+    "chinesisch": "ZH",
     "ae": "AE",
     "asian english": "AE",
     "tc": "TC",
@@ -227,9 +235,11 @@ def parse_bool(raw: Any, default: bool = False) -> bool:
     text = str(raw).strip().lower()
     if not text:
         return default
+    if re.match(r"(not|non|no)[\s-]+(1st|first)", text):
+        return False
     if text in {"true", "1", "yes", "y", "first", "1st", "first edition", "1st edition", "first ed"}:
         return True
-    if text in {"false", "0", "no", "n", "unlimited", "unl", "limited"}:
+    if text in {"false", "0", "no", "n", "unlimited", "unlimited edition", "unlimitiert", "unl", "limited", "limited edition"}:
         return False
     if "1st" in text or "first" in text:
         return True
@@ -262,6 +272,9 @@ class ImportRecord(BaseModel):
     purchase_date: Optional[str] = None
     comment: Optional[str] = None
     allow_unlisted_variant: bool = False
+    notes: List[str] = Field(default_factory=list)  # what was assumed or not understood
+    edition_said: Optional[str] = None  # the edition as the file named it, see ``traits``
+    brackets_unknown: List[str] = Field(default_factory=list)  # of a card list: possibly the name of a set
     raw_data: Optional[Dict[str, Any]] = None
 
 

@@ -19,6 +19,7 @@ from src.services.importers.models import (
     parse_bool,
     parse_price,
 )
+from src.services.importers.traits import FIRST, LIMITED, editions_in, read_traits
 
 
 def _decode_bytes(content: bytes) -> str:
@@ -514,13 +515,13 @@ class CardmarketAdapter(ImportAdapter):
 
     format_name = "cardmarket"
 
-    # Wants list patterns: e.g. "3x Blue-Eyes White Dragon (LOB) [NM]" or "2 Dark Magician (SDY)"
+    # Wants list patterns: e.g. "3x Blue-Eyes White Dragon (LOB) [NM]" or "2 Dark Magician (SDY) [1st Edition] [DE]"
     WANTS_LINE_REGEX = re.compile(
         r"^(?P<qty>\d+)\s*x?\s+(?P<name>[^(\[\n]+?)"
-        r"(?:\s*\((?P<set_hint>[^)]+)\))?"
-        r"(?:\s*\[(?P<cond>[^\]]+)\])?"
+        r"(?P<rest>(?:\s*(?:\([^()]*\)|\[[^\[\]]*\]))*)"
         r"\s*$"
     )
+    BRACKETS = re.compile(r"\(([^()]*)\)|\[([^\[\]]*)\]")
 
     def can_handle(self, content: bytes, filename: str = "") -> bool:
         lower = filename.lower()
@@ -551,7 +552,21 @@ class CardmarketAdapter(ImportAdapter):
                 continue
 
             match = self.WANTS_LINE_REGEX.match(line)
-            if not match:
+            set_hints: List[str] = []
+            traits: List[str] = []
+            square: List[str] = []
+            for found in self.BRACKETS.finditer(match.group("rest") if match else ""):
+                round_, content = found.group(1), (found.group(1) or found.group(2) or "").strip()
+                if not content:
+                    continue
+                if round_ is None:
+                    square.append(content)
+                    continue
+                said = read_traits([content])
+                # Round brackets hold the set. "(DE)" or "(SE)" can be one, so only words that are no code count as traits.
+                wordy = not all(re.fullmatch(r"[A-Za-z]{2,3}", part.strip()) for part in re.split(r"[,;|/]", content))
+                (traits if wordy and not said.unknown else set_hints).append(content)
+            if not match or len(set_hints) > 1:
                 failed_rows.append(
                     FailedImportRow(
                         reason="Unrecognized Cardmarket wants list line",
@@ -563,11 +578,16 @@ class CardmarketAdapter(ImportAdapter):
 
             qty = int(match.group("qty"))
             name = match.group("name").strip()
-            set_hint = (match.group("set_hint") or "").strip()
-            cond_hint = (match.group("cond") or "").strip()
+            set_hint = set_hints[0] if set_hints else ""
+            # A square bracket that says nothing known is kept: it may name a set, which only the catalog can tell.
+            unknown = [content for content in square if not any(vars(read_traits([content]))[what] for what in ("condition", "edition", "language", "rarity"))
+                       and not read_traits([content]).twice]
+            said = read_traits(traits + [content for content in square if content not in unknown])
 
             set_code = set_hint if "-" in set_hint else None
             set_prefix = set_hint if (set_hint and "-" not in set_hint) else None
+            notes = list(said.twice)
+            notes += [f"{part[:40]!r} in brackets is not known; nothing is taken from it." for part in said.unknown]
 
             records.append(
                 ImportRecord(
@@ -576,9 +596,16 @@ class CardmarketAdapter(ImportAdapter):
                     name=name,
                     set_code=set_code,
                     set_prefix=set_prefix,
+                    rarity=said.rarity,
                     quantity=qty,
-                    condition=normalize_condition(cond_hint) if cond_hint else "Near Mint",
-                    raw_data={"condition": cond_hint} if cond_hint else {},
+                    condition=said.condition or "Near Mint",
+                    language=said.language or "EN",
+                    language_said=said.language is not None,
+                    first_edition=said.edition == FIRST,
+                    edition_said=said.edition,
+                    brackets_unknown=unknown,
+                    notes=notes,
+                    raw_data={key: value for key, value in (("condition", said.condition), ("language", said.language)) if value},
                 )
             )
 
@@ -950,10 +977,16 @@ class CsvColumnMapperAdapter(ImportAdapter):
             raw_lang = get_val("language")
             raw_first_ed = get_val("first_edition")
 
-            # Also check condition string for embedded '1st Edition' (common in TCGPlayer)
-            first_ed = parse_bool(raw_first_ed, default=False)
-            if not first_ed and raw_cond and ("1st" in raw_cond.lower() or "first" in raw_cond.lower()):
-                first_ed = True
+            # The edition has a column of its own, or stands in the condition (common in TCGPlayer).
+            editions = editions_in(raw_first_ed or "") or editions_in(raw_cond or "")
+            edition = editions[0] if len(editions) == 1 else None
+            first_ed = edition == FIRST if editions else parse_bool(raw_first_ed, default=False)
+            notes: List[str] = []
+            if len(editions) > 1:
+                notes.append(f"The file says both {' and '.join(editions)}; it is not taken as 1st Edition.")
+                first_ed = False
+            elif not editions and raw_first_ed and not (parse_bool(raw_first_ed, default=False) or not parse_bool(raw_first_ed, default=True)):
+                notes.append(f"The edition {raw_first_ed[:40]!r} is not known; it is not taken as 1st Edition.")
 
             records.append(
                 ImportRecord(
@@ -972,6 +1005,8 @@ class CsvColumnMapperAdapter(ImportAdapter):
                     condition=normalize_condition(raw_cond),
                     language=normalize_language(raw_lang),
                     first_edition=first_ed,
+                    edition_said=edition,
+                    notes=notes,
                     storage_location=get_val("storage_location"),
                     purchase_price=parse_price(get_val("purchase_price")),
                     priced_quantity=_safe_int(get_val("priced_quantity")),

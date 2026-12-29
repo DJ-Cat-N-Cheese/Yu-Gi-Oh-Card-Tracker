@@ -196,6 +196,11 @@ class VariantResolver:
         prefixes = self._set_name_prefixes.get((name or "").strip().lower(), set())
         return next(iter(prefixes)) if len(prefixes) == 1 else None
 
+    def has_set_prefix(self, prefix: str) -> bool:
+        """Whether a set of the catalog has this code, e.g. "LOB"."""
+        self._ensure_set_name_index()
+        return any(prefix.strip().upper() in prefixes for prefixes in self._set_name_prefixes.values())
+
     def infer_set_prefix(self, set_name: Optional[str] = None, url: Optional[str] = None) -> Optional[str]:
         """Resolve a set name or Cardmarket URL slug to its set code prefix using the cached index."""
         index = self._ensure_set_name_index()

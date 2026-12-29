@@ -3,7 +3,8 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from src.services.scanner import catalog_print, finish_evidence, localized
+from src.core import limited_editions
+from src.services.scanner import finish_evidence, localized
 
 
 @pytest.mark.parametrize("region,language", [
@@ -14,8 +15,8 @@ def test_the_code_names_the_language(region, language):
 
 
 def test_codes_that_only_exist_as_limited_edition():
-    assert catalog_print.is_limited_edition_code("CT13-EN012") and catalog_print.is_limited_edition_code("tlm-ense2")
-    assert not catalog_print.is_limited_edition_code("MAMO-EN050") and not catalog_print.is_limited_edition_code(None)
+    assert limited_editions.is_limited_edition_code("CT13-EN012") and limited_editions.is_limited_edition_code("tlm-ense2")
+    assert not limited_editions.is_limited_edition_code("MAMO-EN050") and not limited_editions.is_limited_edition_code(None)
 
 
 def test_a_finish_hint_counts_only_for_its_own_card_and_code():

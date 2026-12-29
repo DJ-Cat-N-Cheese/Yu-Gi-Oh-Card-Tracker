@@ -35,6 +35,8 @@ from src.services.importers.models import (
     matching_rarities, normalize_language,
 )
 from src.services.importers.resolver import VariantResolver
+from src.services.importers.traits import LIMITED, read_traits
+from src.core.limited_editions import is_limited_edition_code
 from src.services.ledger.money import MAX_MINOR, exponent, format_amount, parse_amount
 from src.services.order_times import Moments
 from src.services.sealed.products import type_from_text
@@ -218,6 +220,7 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
         _not_too_many(len(lines) - len(draft.ignored_lines))
         parsed = CardmarketAdapter()._parse_wants_list(text)
         for record in parsed.records:  # brackets may hold a set's name instead of its code
+            _set_in_brackets(record, resolver)
             prefix = resolver.prefix_of_set_name(record.set_prefix or record.set_code)
             if prefix:
                 record.set_prefix, record.set_code = prefix, None
@@ -228,7 +231,7 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
 def _kind_of(lower: str, text: str) -> Kind:
     if lower.endswith((".json", ".yaml", ".yml")) or (not lower and text.lstrip()[:1] in "{["):
         return "collection_backup"  # or a scan session: its content says which
-    if lower.endswith((".csv", ".tsv")) or (not lower and _looks_like_csv(text)):
+    if lower.endswith((".csv", ".tsv")) or (not lower and not re.match(r"\s*\d+\s*x?\s", text) and _looks_like_csv(text)):
         return "csv"
     if any(line.strip().endswith(":") and section_kind(line) for line in text.splitlines()):
         return "cardmarket_order"
@@ -412,10 +415,40 @@ def _language(row: Row, said: Optional[str]) -> str:
     return language or "EN"
 
 
+def _set_in_brackets(record: ImportRecord, resolver: VariantResolver) -> None:
+    """A square bracket of a card list that is no condition, language, edition or rarity: the set, or unknown."""
+    for content in record.brackets_unknown:
+        if record.set_prefix or record.set_code:
+            pass
+        elif resolver.prefix_of_set_name(content) or resolver.has_set_prefix(content):
+            record.set_prefix = content
+            continue
+        elif "-" in content and resolver._lookup_by_format_safe_set_code(content):
+            record.set_code = content
+            continue
+        if record.raw_data and record.raw_data.get("condition"):
+            record.notes.append(f"{content[:40]!r} in brackets is not known; nothing is taken from it.")
+        else:
+            record.notes.append(f"The condition {content[:40]!r} is not known; Near Mint is assumed.")
+
+
 def _condition(row: Row, said: Optional[str]) -> str:
-    if said and said.strip() and not normalize_condition(said, default=""):
+    condition = read_traits([said or ""]).condition or normalize_condition(said, default="")
+    if said and said.strip() and not condition:
         row.notes.append(f"The condition {said.strip()[:40]!r} is not known; Near Mint is assumed.")
-    return normalize_condition(said)
+    return condition or "Near Mint"
+
+
+def _check_edition(row: Row, said: Optional[str]) -> None:
+    """A list or table can name an edition that the chosen printing was never printed in."""
+    code = row.printing.set_code if row.printing else None
+    if code and is_limited_edition_code(code):
+        if row.first_edition:
+            row.first_edition = False
+            row.notes.append(f"{code} exists as a Limited Edition only, so it is not taken as 1st Edition.")
+    elif said == LIMITED:
+        row.notes.append(f"The file says Limited Edition, but {code} is not one; check the printing." if code
+                         else "The file says Limited Edition; check that the printing is one.")
 
 
 def _line_prices(draft: Draft) -> None:
@@ -576,6 +609,7 @@ def _add_records(draft: Draft, parsed: AdapterParseResult, resolver: VariantReso
         row = Row(id=number, kind="card", source_text=entry.source_line, name=entry.name or "", quantity=entry.quantity,
                   first_edition=entry.first_edition, storage=entry.storage_location, comment=entry.comment,
                   code=entry.set_prefix, priced_quantity=entry.priced_quantity if (entry.priced_quantity or 0) >= 0 else None)
+        row.notes += entry.notes
         row.language = entry.language = _language(row, _text(said.get("language", entry.language)))
         row.condition = _condition(row, _text(said.get("condition", entry.condition)))
         row.purchase_date = _noted(row, read_date(_text(entry.purchase_date)))
@@ -602,6 +636,8 @@ def _add_records(draft: Draft, parsed: AdapterParseResult, resolver: VariantReso
             row.scanned_at = _text(said.get("scanned_at")) or None
         row.storage_position = _text(said.get("storage_position")) or None
         _match(row, entry, resolver)
+        if draft.kind in ("csv", "card_list"):  # a backup and a scan session say what is there
+            _check_edition(row, entry.edition_said)
         draft.rows.append(row)
 
 
