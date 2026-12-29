@@ -54,8 +54,8 @@ export function collectionRenamed(client: QueryClient, from: string, to: string)
     ...old, ...(old.collection && { collection: now(old.collection) }), ...(old.former_collections && { former_collections: old.former_collections.map(now) }),
   });
   setCollections(client, (files) => [...files.filter((file) => file !== from && file !== to), to]);
-  // Renamed again while the message is still there: it goes on from the name that was said to be gone.
-  const earlier = renamed && renamed.to === from && isOpen(renamed.message) ? renamed : undefined;
+  // Renamed again while the message is still there and that one is open: it goes on from the name that was said to be gone.
+  const earlier = renamed && renamed.to === from && isOpen(renamed.message) && openNow(client) === to ? renamed : undefined;
   const left = goBackTo(from, to);
   if (!left && !earlier) return;
   if (left?.message !== undefined) closeMessage(left.message);
