@@ -8,6 +8,10 @@ import type { paths } from "./schema";
 /** The server accepts changes with the session cookie only together with this header. */
 export const CLIENT_HEADERS = { "X-OpenYuGi-Client": "web" };
 
+const answered = new Set<() => void>();
+/** Called with the answer to a change that this page sent; only such a request has a key of its own. */
+export const onOwnAnswer = (listener: () => void): void => void answered.add(listener);
+
 async function trackedFetch(request: Request): Promise<Response> {
   let response: Response;
   try {
@@ -72,6 +76,7 @@ const send = (method: string) => async (template: string, { params, body, header
     }),
   );
   const text = await wholeText(response);
+  if (all.has("Idempotency-Key")) answered.forEach((listener) => listener());
   if (response.ok) return { data: text ? JSON.parse(text) : undefined, response };
   let error: unknown = text;
   try {

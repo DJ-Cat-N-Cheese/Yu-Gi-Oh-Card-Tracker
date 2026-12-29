@@ -1127,3 +1127,16 @@ test("a tap just after a line from another device came in means the line that wa
   await tapped;
   await expect.poll(async () => (await places(page, file)).map((line) => line.slice(-2)).toSorted()).toEqual(["x1", "x1", "x2"]);
 });
+
+test("a tap on a line from another device that came in just after one's own tap means the line that was there", async ({ page, hasTouch }) => {
+  test.skip(!hasTouch, "a finger");
+  const { file, add, x, y } = await liveLines(page);
+  const tapped = tapAsRowComes(page, '[aria-label="My copies"] > li', { x, y });
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(30); // the line comes well within half a second of the tap
+  await add();
+  await tapped;
+  // Both taps meant the last line, which had two copies. The line of the other device keeps its one.
+  await expect.poll(async () => (await places(page, file)).map((line) => line.slice(-2)).toSorted()).toEqual(["x1", "x2"]);
+  await expect(copies(page).getByRole("listitem").filter({ hasText: "Mint" })).toHaveCount(1);
+});

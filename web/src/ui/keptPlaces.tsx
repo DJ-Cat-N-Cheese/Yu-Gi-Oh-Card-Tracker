@@ -1,5 +1,6 @@
-import { createContext, type HTMLAttributes, type ReactElement, type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, type HTMLAttributes, type ReactElement, type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import { ownShown, watchOwnShown } from "../data/own";
 import { Glide } from "./Glide";
 import { Rest } from "./rest";
 
@@ -76,23 +77,6 @@ export function useKeptPlaces(all: Rows) {
   const [order, setOrder] = useState<readonly string[]>();
   const root = useRef<HTMLElement>(null);
   const [gapHeight, setGapHeight] = useState(0);
-  /** For every place the row that is there now. */
-  const places = useMemo(() => {
-    if (!order || !keyAt) return undefined;
-    const rows = new Map(Array.from({ length: count }, (_, index) => [keyAt(index), index]));
-    const now = order.map((key) => rows.get(key));
-    // A row that comes in below all the others moves nothing, so it does not have to wait.
-    const last = Math.max(-1, ...now.filter((row) => row !== undefined));
-    if (last >= 0) for (let row = last + 1; row < count; row++) now.push(row);
-    return now.length === count && now.every((row, at) => row === at) ? undefined : now;
-  }, [order, count, keyAt]);
-  // Its place is kept from now on, so another one that comes in later does not push it down.
-  const added = order && places ? places.slice(order.length) : [];
-  if (order && added.length > 0) setOrder([...order, ...added.map((row) => keyAt!(row!))]);
-  const gaps = places?.filter((row) => row === undefined).length ?? 0;
-  const isKept = places !== undefined;
-
-  const keys = () => (keyAt ? Array.from({ length: count }, (_, index) => keyAt(index)) : []);
   const [rest] = useState(() => new Rest(({ isOn, hasPressed, keys: read }) => {
     if (!isOn) return setOrder(undefined);
     if (!hasPressed) return;
@@ -104,6 +88,31 @@ export function useKeptPlaces(all: Rows) {
       return stayed.length === before!.length ? before : stayed;
     });
   }));
+  /** For every place the row that is there now. */
+  const places = useMemo(() => {
+    if (!order || !keyAt) return undefined;
+    const rows = new Map(Array.from({ length: count }, (_, index) => [keyAt(index), index]));
+    const now = order.map((key) => rows.get(key));
+    // A row that comes in below all the others moves nothing, so it does not have to wait.
+    const last = Math.max(-1, ...now.filter((row) => row !== undefined));
+    if (last >= 0) for (let row = last + 1; row < count; row++) now.push(row);
+    return now.length === count && now.every((row, at) => row === at) ? undefined : now;
+  }, [order, count, keyAt]);
+  // An own change shows at once: what is kept from before it would leave a renamed row's place empty and its new one
+  // waiting. Only presses that take rows out keep their places, so that none of them reaches the next row.
+  const own = useSyncExternalStore(watchOwnShown, ownShown);
+  const [seenOwn, setSeenOwn] = useState(own);
+  if (seenOwn !== own) {
+    setSeenOwn(own);
+    if (!rest.hasPressed) setOrder(undefined);
+  }
+  // Its place is kept from now on, so another one that comes in later does not push it down.
+  const added = order && places ? places.slice(order.length) : [];
+  if (order && added.length > 0) setOrder([...order, ...added.map((row) => keyAt!(row!))]);
+  const gaps = places?.filter((row) => row === undefined).length ?? 0;
+  const isKept = places !== undefined;
+
+  const keys = () => (keyAt ? Array.from({ length: count }, (_, index) => keyAt(index)) : []);
   useLayoutEffect(() => {
     rest.sees(keys);
   });

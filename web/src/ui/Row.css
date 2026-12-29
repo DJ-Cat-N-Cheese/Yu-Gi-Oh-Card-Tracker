@@ -33,7 +33,10 @@
 @keyframes row-tint { from { background: var(--tint); } }
 
 /* The place of a row that has gone, until the pointer has rested; see keptPlaces.tsx */
-.kept-place { border-radius: 8px; background: var(--up2); opacity: .45; list-style: none; }
+.kept-place { display: grid; place-content: center; border-radius: 8px; background: color-mix(in srgb, var(--up2) 45%, transparent); list-style: none; }
+/* A place that stays says why. One that a press of one's own emptied has closed before. */
+.kept-place::after { content: "No longer listed"; color: var(--mute); font-size: .875rem; text-align: center; visibility: hidden; animation: kept-word 0s .7s forwards; }
+@keyframes kept-word { to { visibility: visible; } }
 
 /* Long lists: only what is in view is in the page */
 .wall-place { width: 100%; }

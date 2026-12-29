@@ -1,5 +1,6 @@
 import { Component, type ReactNode, type RefObject } from "react";
 
+import { isOwnDoing } from "../data/own";
 import { isNear, type Point, REST_MS } from "./rest";
 
 /** The neighbours are at their new place after this. Also without movement: so long a press may still mean what was there. */
@@ -10,14 +11,6 @@ export const AIM_MS = 400;
 const LATE_MS = 3000;
 /** If more has gone at once, it is another list and nothing glides. */
 const MOST_GONE = 12;
-
-/** So long after the person pressed or typed, a row that comes in is what they asked for, e.g. a line that opens. */
-const OWN_MS = 500;
-let actedAt = -Infinity;
-const acted = (event: Event): void => {
-  if (event.isTrusted) actedAt = performance.now();
-};
-if (typeof window !== "undefined") for (const name of ["click", "keydown"]) window.addEventListener(name, acted, true);
 
 type Drawn = Map<unknown, { element: Element; box: DOMRect }>;
 
@@ -82,7 +75,7 @@ export class Glide extends Component<GlideProps> {
     const order = new Map([...before.drawn.keys()].map((key, at) => [key, at]));
     if (stayed.some((key) => last > (last = order.get(key)!))) return; // sorted anew
     // Then what an earlier change left to guard is out of date too.
-    if (cameIn && performance.now() - actedAt < OWN_MS) return this.guard.stop();
+    if (cameIn && isOwnDoing()) return this.guard.stop();
     const moved = stayed.flatMap((key) => {
       const { element, box } = now.drawn.get(key)!;
       const old = before.drawn.get(key)!.box;

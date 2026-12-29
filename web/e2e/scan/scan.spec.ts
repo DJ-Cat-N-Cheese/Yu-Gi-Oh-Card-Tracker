@@ -378,6 +378,7 @@ test("the list: find, filter, change, remove and bring back", async ({ page }) =
   await dialog.getByLabel("Condition").selectOption("Good");
   await dialog.getByRole("button", { name: "Change", exact: true }).click();
   await expect(rows).toHaveCount(5);
+  await page.waitForTimeout(500); // a press just after a line came in from the server means what was there before
 
   await rows.filter({ hasText: "EN003" }).first().getByRole("checkbox").check();
   await rows.filter({ hasText: "EN003" }).last().getByRole("checkbox").check();
