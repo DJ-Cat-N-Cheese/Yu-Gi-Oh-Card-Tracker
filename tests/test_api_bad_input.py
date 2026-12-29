@@ -10,8 +10,8 @@ def orders(api):
     return api.client.get("/api/v1/purchases", headers=auth(api.keys["read"])).json()["orders"]
 
 
-@pytest.mark.parametrize("body", [{}, {"bogus": 1}, {"selr": "x"}, {"notes": "n"}, {"platform": "trade", "items": []},
-                                  {"seller": "  "}, {"seller": "x", "sent": 1},
+@pytest.mark.parametrize("body", [{}, {"bogus": 1}, {"selr": "x"}, {"notes": "  "}, {"platform": "trade", "items": []},
+                                  {"seller": "  "}, {"external_order_id": " "}, {"seller": "x", "sent": 1},
                                   {"items": [{"card_id": 1, "set_code": "AAA-EN001", "pric": 3}]}])
 def test_an_order_that_says_nothing_or_something_unknown_is_not_recorded(api, body):
     r = api.client.post("/api/v1/purchases", json=body, headers=auth(api.keys["write"]))
@@ -20,8 +20,9 @@ def test_an_order_that_says_nothing_or_something_unknown_is_not_recorded(api, bo
 
 
 @pytest.mark.parametrize("body", [{"seller": "Fictional Cards"}, {"total": 0}, {"shipping": 1.5},
+                                  {"external_order_id": "A-1"}, {"notes": "Parcel from the fair"},
                                   {"items": [{"card_id": 1, "set_code": "AAA-EN001"}]}])
-def test_an_order_with_items_an_amount_or_a_seller_is_recorded(api, body):
+def test_an_order_that_says_something_is_recorded(api, body):
     w = auth(api.keys["write"])
     made = api.client.post("/api/v1/purchases", json=body, headers=w)
     assert made.status_code == 201, made.text

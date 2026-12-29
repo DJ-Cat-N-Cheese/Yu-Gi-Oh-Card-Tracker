@@ -73,8 +73,9 @@ class PurchaseOrderRequest(PurchaseOrderInput):
 
     @model_validator(mode="after")
     def _says_something(self) -> "PurchaseOrderRequest":
-        if not self.items and not (self.seller or "").strip() and self.total is None and not self.shipping and not self.fees:
-            raise ValueError("an order needs items, an amount (total, shipping or fees) or a seller")
+        words = (self.seller, self.external_order_id, self.notes)
+        if not self.items and not any((word or "").strip() for word in words) and self.total is None and not self.shipping and not self.fees:
+            raise ValueError("an order needs items, an amount (total, shipping or fees), a seller, an order number or a note")
         return self
 
 
