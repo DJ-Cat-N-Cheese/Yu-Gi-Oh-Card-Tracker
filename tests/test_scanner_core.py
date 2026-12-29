@@ -3023,3 +3023,24 @@ def test_a_card_taken_for_the_one_before_is_its_own_once_the_code_of_that_one_is
     assert second.repeats == "item-1"
     changed = items(lay_a(session, reader, cards, A, "1", "cd"))
     assert (changed[-1].id, changed[-1].state, changed[-1].repeats) == (second.id, "ready", None)
+
+
+@pytest.mark.parametrize("laid_meanwhile", [False, True])
+def test_a_card_brought_back_after_it_was_removed_is_known_again_when_it_is_moved(table, laid_meanwhile):
+    """"Delete all" and then "Undo": the card still lies there, and moving it is no further copy."""
+    session, reader, cards = table
+    first = ready(session, reader, cards)
+    session.forget(first.id, again=True)
+    if laid_meanwhile:  # then it is that card that lies there, whatever comes back
+        reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
+        for name in "cd":
+            session.add_frame(photo(cards[10000002]), FrameMeta(name, placement="2", began="laid"))
+    session.forget(first.id)
+    assert (session._table.id == first.id) is not laid_meanwhile
+    if laid_meanwhile:
+        return
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    for name in "ef":
+        events = session.add_frame(photo(cards[10000001], (40, 30)), FrameMeta(name, placement="2", covered=.8, began="moved"))
+        assert not items(events)
+    assert list(session._known) == [first.id]

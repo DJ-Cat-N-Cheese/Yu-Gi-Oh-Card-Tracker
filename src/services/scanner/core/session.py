@@ -271,6 +271,7 @@ class ScanSession:
         self._second = SecondLook(self._look_again, self._second_reader)
         self._helper = False                    # somebody answers questions about what stays open
         self._asked: "OrderedDict[str, float]" = OrderedDict()      # items with a question, and how sharp its picture was
+        self._aside: Dict[Optional[str], str] = {}      # by device: the card on the table that was to be taken again
         self._questions: Dict[str, Question] = {}       # since the last ``take_questions``
         self._unread: "OrderedDict[str, _Unread]" = OrderedDict()   # the pictures of questions about cards without a name
 
@@ -280,6 +281,7 @@ class ScanSession:
 
     @_table.setter
     def _table(self, placed: _Placed) -> None:
+        self._aside.pop(self._device, None)
         self._tables[self._device] = placed
         self._tables.move_to_end(self._device)
         while len(self._tables) > self.DEVICES:
@@ -600,6 +602,7 @@ class ScanSession:
     def clear(self) -> None:
         """Forget all cards seen, for example when the collection changes."""
         self._tables.clear()
+        self._aside.clear()
         self._doubts.clear()
         self._known.clear()
         self._touched.clear()
@@ -633,10 +636,16 @@ class ScanSession:
             if placed.evidence is not None:
                 placed.evidence.release()
             if again:
-                placed.away, placed.thumbnail = True, None
+                placed.away = True
                 for device in [device for device, one in self._tables.items() if one is placed]:
                     del self._tables[device]
                     self._doubts.pop(device, None)
+                    self._aside[device] = item_id           # where it lay, in case the removal is undone
+            elif placed.away:                               # undone: it lies where it lay, unless another came
+                placed.away = False
+                for device in [device for device, one in self._aside.items() if one == item_id]:
+                    del self._aside[device]
+                    self._tables.setdefault(device, placed)
 
     def remember(self, items: Sequence[Known]) -> None:
         """After a restart: the items of this scan session that were not removed, oldest first.
@@ -717,13 +726,13 @@ class ScanSession:
         items = {i: placed for i, placed in self._known.items() if i in self._touched}
         self._touched = set()
         return cleared, items, dict(tables={device: placed.id for device, placed in self._tables.items()}, device=self._device,
-                                    answered=self._answered, doubts=self._doubts)
+                                    answered=self._answered, doubts=self._doubts, aside=self._aside)
 
     def restore(self, items: Dict[str, _Placed], rest: Dict[str, Any]) -> None:
         """Go on after ``changes``. The catalogue may be newer: cards are looked up again."""
         self._known, self._answered, self._doubts = OrderedDict(items), rest["answered"], rest["doubts"]
         self._touched, self._cleared = set(), False
-        self._device = rest["device"]
+        self._device, self._aside = rest["device"], dict(rest.get("aside", ()))
         self._tables = OrderedDict((device, self._known[i]) for device, i in rest["tables"].items() if i in self._known)
         for placed in self._known.values():
             if placed.card is None:
