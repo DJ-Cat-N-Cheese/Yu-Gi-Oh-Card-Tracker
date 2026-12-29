@@ -235,6 +235,16 @@ test("a table whose columns nobody knows is read after they are chosen", async (
   const id = await makeImport(page, file, "Aaa;Bbb;Ccc\nCrimson Dragon 3;DS13-EN003;2\nEmerald Dragon 5;DS15-EN005;1\n", {}, "cards.csv");
   await page.goto(`/import/${id}`);
   await page.getByRole("link", { name: "Choose the columns" }).click();
+  // The file is seen before anything is chosen, and the choices can be read.
+  const first = page.getByRole("region", { name: "First rows" });
+  await expect(first).toContainText("Aaa");
+  await expect(first).toContainText("DS15-EN005");
+  expect(await page.getByLabel("Name", { exact: true }).evaluate((select: HTMLSelectElement) => {
+    const style = getComputedStyle(select);
+    const pen = document.createElement("canvas").getContext("2d")!;
+    pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - pen.measureText("Not in the file").width;
+  })).toBeGreaterThan(2);
   await page.getByLabel("Name", { exact: true }).selectOption("Aaa");
   await page.getByLabel("Set code").selectOption("Bbb");
   await page.getByLabel("Copies", { exact: true }).selectOption("Ccc");

@@ -56,6 +56,8 @@ function Columns({ draft, csv }: { draft: Draft; csv: NonNullable<Draft["csv"]> 
     </Select>
   );
   const used = FIELDS.filter(({ id }) => chosen[id]);
+  // Until the card is named, the file is shown as it is: somebody has to see it to say what its columns are.
+  const shown = enough ? used.map(({ id, label }) => ({ id, label, header: chosen[id]! })) : headers.map((header) => ({ id: header, label: header, header }));
   const separator = csv.separator ?? ",";
   return (
     <Page title="Columns" intro={`${titleOf(draft)}, ${some(total, "row")}`}>
@@ -76,9 +78,9 @@ function Columns({ draft, csv }: { draft: Draft; csv: NonNullable<Draft["csv"]> 
         {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- wider than a phone, so the keyboard has to reach it to scroll */}
         <div className="import-sample" role="region" aria-label="First rows" tabIndex={0}>
           <table>
-            <thead><tr>{used.map(({ id, label }) => <th key={id} scope="col">{label}</th>)}</tr></thead>
+            <thead><tr>{shown.map(({ id, label }) => <th key={id} scope="col">{label}</th>)}</tr></thead>
             {/* oxlint-disable-next-line react/no-array-index-key -- lines have no name of their own and never move */}
-            <tbody>{(csv.sample_rows ?? []).map((line, at) => <tr key={at}>{used.map(({ id }) => <td key={id}>{line[chosen[id]!] || <span className="small">empty</span>}</td>)}</tr>)}</tbody>
+            <tbody>{(csv.sample_rows ?? []).map((line, at) => <tr key={at}>{shown.map(({ id, header }) => <td key={id}>{line[header] || <span className="small">empty</span>}</td>)}</tr>)}</tbody>
           </table>
         </div>
         {edited > 0 && <Note kind="warn">You corrected {edited === 1 ? "1 row" : `${number(edited)} rows`}. Reading the file again takes that back.</Note>}

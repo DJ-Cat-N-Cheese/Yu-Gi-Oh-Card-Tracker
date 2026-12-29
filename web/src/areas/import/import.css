@@ -5,7 +5,7 @@
 .import-aside { position: sticky; top: calc(var(--header) + 16px); }
 .import-main > div[role="alert"]:empty, .import-aside > div[role="alert"]:empty, .import-form > div[role="alert"]:empty, .import-foot > div[role="alert"]:empty, .import-start > div[role="alert"]:empty { display: none; }
 .import-pair, .import-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); align-items: start; gap: 14px; }
-.import-fields { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.import-fields { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); } /* "Not in the file" fits */
 .import-how { max-width: 560px; }
 .import-start > .import-how { align-items: end; }
 .import-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
