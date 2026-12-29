@@ -7,6 +7,7 @@ import inspect
 import json
 import os
 import threading
+import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List
 
@@ -1046,3 +1047,37 @@ def test_deck_rename_move_and_folder_operations_wait_for_the_deck_file_lock(pm, 
     entries = _all_entries()
     save_index = max(i for i, e in enumerate(entries) if e["entity_id"] == "Old/D.ydk" and e["action"] == "update")
     assert save_index < len(entries) - 1
+
+
+def test_a_text_search_finds_what_the_file_writes_with_a_backslash(audit_dir):
+    audit.record("collection", "main.json", "update", summary='Filed in "Trade" binder')
+    assert audit.query(text='in "trade"')["total"] == 1
+
+
+def _large_log(directory) -> None:
+    """100,000 entries in five months, with five rare ones among the oldest."""
+    for month in range(1, 6):
+        with open(directory / f"2026-{month:02}.jsonl", "w", encoding="utf-8") as handle:
+            for i in range(20000):
+                rare = month == 1 and i < 5
+                entry = {"schema_version": 1, "actor": {"kind": "user", "name": "local-user", "key_id": None},
+                         "source": "ui", "via": "ui", "entity_type": "banlist" if rare else "collection",
+                         "entity_id": f"Main.json/{i}", "action": "update", "summary": "Changed an invented card",
+                         "before": {"quantity": 1, "name": f"Invented Card {i}"}, "after": {"quantity": 2},
+                         "id": f"{month}-{i}", "timestamp": f"2026-{month:02}-01T00:00:00.{i % 1000:03}Z"}
+                handle.write(json.dumps(entry, separators=(",", ":")) + "\n")
+
+
+def test_a_filtered_first_page_of_a_large_log_is_fast(tmp_path, monkeypatch):  # #582
+    _large_log(tmp_path)
+    parsed = []
+    original = audit_module._parse_line
+    monkeypatch.setattr(audit_module, "_parse_line", lambda raw, path: parsed.append(1) or original(raw, path))
+    log = AuditLog(str(tmp_path))
+    start = time.perf_counter()
+    page = log.query(entity_type="banlist")
+    took = time.perf_counter() - start
+    assert page["total"] == 5 and len(page["items"]) == 5
+    assert len(parsed) == 5  # the other 99,995 lines are not parsed
+    # 200 ms on a developer's computer; a shared machine of GitHub is several times slower.
+    assert took < (1.0 if os.environ.get("CI") else 0.2), took
