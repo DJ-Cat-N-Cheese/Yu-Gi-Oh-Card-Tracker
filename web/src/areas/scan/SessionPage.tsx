@@ -206,8 +206,8 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
     );
   };
   const list = (id: string, label: string, some: readonly Group[], inPack: boolean) => (look === "tiles"
-    ? <VirtualWall id={id} label={label} count={some.length} render={(index) => tile(some[index]!, index)} />
-    : <VirtualList id={id} label={label} count={some.length} render={(index) => row(some[index]!, inPack)} />);
+    ? <VirtualWall id={id} label={label} count={some.length} keyAt={(index) => keptAs(some[index]!)} render={(index) => tile(some[index]!, index)} />
+    : <VirtualList id={id} label={label} count={some.length} keyAt={(index) => keptAs(some[index]!)} render={(index) => row(some[index]!, inPack)} />);
 
   // Beside the pictures there is no room on a phone, so it stands above them and stays there.
   const saving = chosen.length === 0 && <div className="scan-all-save"><SaveCards save={save} session={session} ready={ready} target={target} /></div>;
@@ -287,6 +287,9 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
     </Page>
   );
 }
+
+/** A line stays the same one when its card is recognized or another copy joins it: the key of its first card. */
+const keptAs = ({ items }: Group): string => items.reduce((first, item) => (item.created_at < first.created_at ? item : first)).id;
 
 function Filters({ options, question: { facets: chosen, ranges = {} }, onChange }: { options: Record<Facet, FacetOption[]>; question: ListQuestion; onChange: (name: Facet | RangeName, value: string | undefined) => void }) {
   return (

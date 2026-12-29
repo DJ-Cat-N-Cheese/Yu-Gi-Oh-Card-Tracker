@@ -1101,3 +1101,21 @@ test("the reply to a closed expense leaves the reopened form alone", async ({ pa
   await expect(label).toHaveValue("Another expense");
   expect((await entriesOf(page, shop)).total).toBe(1);
 });
+
+test("a purchase from another device does not come under a resting mouse", async ({ page, hasTouch }) => {
+  test.skip(hasTouch, "a mouse");
+  await openSignedIn(page, "/");
+  const [one, two, three] = [ownName("Resting one"), ownName("Resting two"), ownName("Resting three")];
+  const buy = (counterparty: string, date: string) => record(page, { type: "expense", counterparty, date, lines: [{ label: "Entry fee", quantity: 1, amount: "10.00" }] });
+  await buy(one, "2031-01-01");
+  await buy(two, "2031-01-02");
+  await page.goto("/purchases");
+  await row(page, new RegExp(one)).hover();
+  const read = page.waitForResponse((answer) => /\/money\/entries(\?|$)/.test(answer.url()));
+  await buy(three, "2031-02-01");
+  await read;
+  await page.waitForTimeout(500);
+  await expect(row(page, new RegExp(three))).toHaveCount(0);
+  await page.mouse.move(5, 5);
+  await expect(row(page, new RegExp(three))).toBeVisible();
+});

@@ -67,6 +67,9 @@ function useStayingRows({ count, render, keyAt }: Rows): Rows & { stay: Stay } {
  * Nothing moves under the finger: from the first press on, the rows keep their order. The place of one that goes stays,
  * empty, until a moment after the last press or until the mouse has left the list; then the others glide there. So fast
  * presses never reach the next card, and every press means the card that is seen there. `root` belongs on the list.
+ *
+ * A mouse on the list holds them without a press: what another device changes must not come under it. A new row waits
+ * until the mouse has left, and a row that goes leaves its place empty until then.
  */
 export function useKeptPlaces(all: Rows) {
   const { count, render, keyAt, stay } = useStayingRows(all);
@@ -78,12 +81,36 @@ export function useKeptPlaces(all: Rows) {
     if (!order || !keyAt) return undefined;
     const rows = new Map(Array.from({ length: count }, (_, index) => [keyAt(index), index]));
     const now = order.map((key) => rows.get(key));
+    // A row that comes in below all the others moves nothing, so it does not have to wait.
+    const last = Math.max(-1, ...now.filter((row) => row !== undefined));
+    if (last >= 0) for (let row = last + 1; row < count; row++) now.push(row);
     return now.length === count && now.every((row, at) => row === at) ? undefined : now;
   }, [order, count, keyAt]);
+  // Its place is kept from now on, so another one that comes in later does not push it down.
+  const added = order && places ? places.slice(order.length) : [];
+  if (order && added.length > 0) setOrder([...order, ...added.map((row) => keyAt!(row!))]);
   const gaps = places?.filter((row) => row === undefined).length ?? 0;
   const isKept = places !== undefined;
 
-  const [rest] = useState(() => new Rest(() => setOrder(undefined)));
+  const keys = () => (keyAt ? Array.from({ length: count }, (_, index) => keyAt(index)) : []);
+  const [rest] = useState(() => new Rest(({ isOn, hasPressed, keys: read }) => {
+    if (!isOn) return setOrder(undefined);
+    if (!hasPressed) return;
+    // Under the mouse the empty places close, but a row that has come in meanwhile still waits.
+    setOrder((before) => {
+      const now = read();
+      const stayed = before?.filter((key) => now.includes(key)) ?? [];
+      if (stayed.length === 0 || now.every((key) => stayed.includes(key))) return undefined;
+      return stayed.length === before!.length ? before : stayed;
+    });
+  }));
+  useLayoutEffect(() => {
+    rest.sees(keys);
+  });
+  // Also how the timer's order ends: the next hold starts anew.
+  useEffect(() => {
+    if (order === undefined) rest.freed();
+  }, [order, rest]);
   useEffect(() => {
     rest.changed(gaps >= 0 && isKept);
     return () => rest.stop();
@@ -105,6 +132,15 @@ export function useKeptPlaces(all: Rows) {
     };
   }, [isPressed]);
 
+  const hold = ({ pointerType }: { pointerType: string }) => {
+    if (pointerType !== "mouse") return;
+    rest.mouse(true);
+    if (order) return;
+    // As high as the empty place will be, if the row goes before it was ever pressed.
+    setGapHeight(root.current?.querySelector("li")?.offsetHeight ?? 0);
+    setOrder(keys());
+  };
+
   const list: HTMLAttributes<HTMLElement> = keyAt ? {
     onPointerDownCapture: (event) => {
       const row = event.target instanceof Element && event.currentTarget.contains(event.target) ? event.target.closest("li") : null;
@@ -115,8 +151,16 @@ export function useKeptPlaces(all: Rows) {
     },
     onPointerUpCapture: () => rest.released(),
     onPointerCancelCapture: () => rest.released(),
-    onPointerMove: (event) => event.pointerType === "mouse" && rest.moved(event.buttons),
-    onPointerLeave: ({ pointerType }) => pointerType === "mouse" && setOrder(undefined),
+    onPointerEnter: hold,
+    onPointerMove: (event) => {
+      hold(event);
+      if (event.pointerType === "mouse") rest.moved(event.buttons);
+    },
+    onPointerLeave: ({ pointerType }) => {
+      if (pointerType !== "mouse") return;
+      rest.mouse(false);
+      setOrder(undefined);
+    },
   } : {};
   return {
     count: places?.length ?? count,

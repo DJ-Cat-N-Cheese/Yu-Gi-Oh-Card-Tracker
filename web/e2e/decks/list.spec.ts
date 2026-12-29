@@ -187,3 +187,19 @@ test("a list that cannot be loaded says so and can be tried again", async ({ pag
     await expect(list).toBeVisible({ timeout: 1000 });
   }).toPass();
 });
+
+test("a deck made on another device does not come under a resting mouse", async ({ page, hasTouch }) => {
+  test.skip(hasTouch, "a mouse");
+  const folder = await ownDecks(page, ["Lantern", "Harbour"]);
+  await open(page, folder);
+  const rows = page.getByRole("list", { name: "Decks", exact: true }).locator(":scope > li");
+  await expect(rows).toHaveCount(2);
+  await rows.first().getByRole("button", { name: /^Favourite/ }).hover();
+  const read = page.waitForResponse((answer) => /\/api\/v1\/decks(\?|$)/.test(answer.url()));
+  await change(page, "POST", "/decks", { name: "Aaa", folder, main: [1001], extra: [], side: [] });
+  await read;
+  await page.waitForTimeout(500);
+  await expect(rows).toHaveCount(2);
+  await page.mouse.move(5, 5);
+  await expect(rows).toHaveCount(3);
+});
