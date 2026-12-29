@@ -41,7 +41,8 @@ from pydantic import BaseModel, Field, field_validator
 from src.core import live, work_done
 from src.core.audit import audit
 from src.core.persistence import persistence
-from src.core.utils import language_of_code
+from src.core.utils import generate_variant_id, language_of_code
+from src.services import printing_names
 from src.services.printing_moves import NAMES, chosen_now, told_apart
 from src.services.scan_core import CardSeen, CoreUnavailable, Known, PictureFailed, Reading, ScanCore
 from src.services.scan_printings import code_of
@@ -857,6 +858,18 @@ def _slot_shown(place: Mapping[str, Any]) -> Optional[Tuple[int, int]]:
 
 def summary_name(item: ScanItem) -> str:
     return " ".join(filter(None, (item.name or "an unknown card", item.set_code)))
+
+
+def _as_stored(item: ScanItem, changes: Dict[str, Any]) -> Dict[str, Any]:
+    """``changes`` without a code and rarity that only say back what this line's printing is shown as (#687)."""
+    code, rarity = changes.get("set_code"), changes.get("rarity", item.rarity)
+    same_printing = changes.get("variant_id", item.variant_id) == item.variant_id and changes.get("card_id", item.card_id) == item.card_id
+    if not code or not same_printing or not (item.card_id and item.set_code and item.rarity):
+        return changes
+    saved_as = item.variant_id or generate_variant_id(item.card_id, item.set_code, item.rarity, item.image_id)
+    if printing_names.shown(item.card_id, saved_as, item.set_code, item.rarity, item.image_id) != (code, rarity):
+        return changes
+    return {name: value for name, value in changes.items() if name not in ("set_code", "rarity")}
 
 
 def summary_of(word: str, items: Sequence[ScanItem]) -> str:
@@ -2200,8 +2213,10 @@ class ScanSession:
                                    current={"item_ids": unclear})
             for item in items if changes.keys() & {"language", "set_code"} else ():
                 self.refuse_contradiction(item, changes.get("card_id", item.card_id), changes.get("set_code", item.set_code), changes.get("language", item.language))
+            asked = changes
             with self.change(summary_of("Changed", items), undo="scan") as draft:
                 for item in items:
+                    changes = _as_stored(item, asked)
                     chosen = {"corrected": chosen_now(item.corrected)} if not changes.keys().isdisjoint(NAMES) else {}
                     if changes.get("storage", item.storage) != item.storage:
                         chosen["storage_choice"] = draft.state.revision + 1

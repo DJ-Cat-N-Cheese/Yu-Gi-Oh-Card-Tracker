@@ -64,14 +64,13 @@ def _ready() -> Optional[Index]:
 def index() -> Index:
     """Kept until the overlay file changes."""
     global _kept
-    from src.services.ygo_api import ygo_service
-
     ready, stamp = _ready(), _stamp()
     if ready is not None:
         return ready
-    try:
-        languages = ygo_service.overlay.load()["languages"]
-    except (OSError, ValueError) as exc:  # a damaged file is asked about on the page Card catalog
+    try:  # read as it is, without the store: names are asked for while other files are locked
+        with open(stamp[0], encoding="utf-8") as handle:
+            languages = dict(json.load(handle)["languages"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:  # a damaged file is asked about on the page Card catalog
         logger.warning("The corrections of the card catalog cannot be read: %s", exc)
         _kept = stamp, Index({}, [])  # asked again when the file changes
         return _kept[1]
@@ -224,6 +223,23 @@ def stored(card_id: int, variant_id: str, code: str, rarity: str, image_id: Opti
     return code, rarity
 
 
+def _reworded(label: Optional[str], old: str, new: str) -> Optional[str]:
+    return " ".join(new if word == old else word for word in label.split(" ")) if label else label
+
+
+def stored_item(item: Any, label: Optional[str]) -> Tuple[Any, Optional[str]]:
+    """A card as the ledger is to write it (``ItemRef``), and the words of its line: see :func:`stored`."""
+    info = item.info if item is not None and item.kind == "card" else {}
+    code = info.get("set_code")
+    if not code or not info.get("variant_id") or not isinstance(info.get("card_id"), int):
+        return item, label
+    written, rarity = stored(info["card_id"], info["variant_id"], code, info.get("rarity") or "", info.get("image_id"))
+    if (written, rarity) == (code, info.get("rarity") or ""):
+        return item, label
+    item = item.model_copy(update={"info": {**info, "set_code": written, "rarity": rarity}, "label": _reworded(item.label, code, written)})
+    return item, _reworded(label, code, written)
+
+
 def _rewrite(node: Any, card_id: Optional[int], found: Index) -> bool:
     return _walk(node, card_id, found)[0]
 
@@ -240,6 +256,8 @@ def _walk(node: Any, card_id: Optional[int], found: Index) -> Tuple[bool, Dict[s
                 renamed.update(codes)
         key = "rarity" if isinstance(node.get("rarity"), str) else "set_rarity"
         variant_id, code, rarity = node.get("variant_id"), node.get("set_code"), node.get(key)
+        if variant_id is None and "variant_id" in node and card_id is not None and isinstance(code, str) and isinstance(rarity, str):
+            variant_id = generate_variant_id(card_id, code, rarity, node.get("image_id"))  # as it would be saved
         if isinstance(variant_id, str) and isinstance(code, str):
             new, kind = shown(card_id, variant_id, code, rarity if isinstance(rarity, str) else "", node.get("image_id"), found)
             if new != code:
