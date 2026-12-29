@@ -62,11 +62,6 @@ def parse_options(arguments: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(arguments)
 
 
-if __name__ != "__mp_main__":  # a helper process of a running app, such as the scanner's, stays as it is
-    from src.services import memory_budget
-
-    memory_budget.configure_allocator()  # before any thread: fewer glibc heaps that keep freed memory
-
 if __name__ == "__main__":  # before anything of the app reads the data
     multiprocessing.freeze_support()
     _options = parse_options()
@@ -74,30 +69,37 @@ if __name__ == "__main__":  # before anything of the app reads the data
 elif __name__ != "__mp_main__":  # that is a helper process of a running app
     waiting_restore.before_start(__file__)
 
-try:
-    from src.core.logging_setup import setup_logging
-    from src.web.app import create_app
-    from src.web.data_guard import data_guard
-    from src.web.server import GracefulServer, server_config
-except ModuleNotFoundError as error:
-    if (error.name or "").split(".")[0] == "src":
-        raise
-    # After an update, or the wrong Python environment.
-    sys.exit(f"The Python package {error.name} is missing. Run this in the folder of OpenYuGi, then start it again:\n"
-             f"  {sys.executable} -m pip install -r requirements.txt")
+# The scanner's process and the like load this file again (as ``__mp_main__``). They need none of the app, which would
+# cost them its memory and seconds at their start.
+if __name__ != "__mp_main__":
+    from src.services import memory_budget
 
-app = create_app()
+    memory_budget.configure_allocator()  # before any thread: fewer glibc heaps that keep freed memory
+
+    try:
+        from src.core.logging_setup import setup_logging
+        from src.web.app import create_app
+        from src.web.data_guard import data_guard
+        from src.web.server import GracefulServer, server_config
+    except ModuleNotFoundError as error:
+        if (error.name or "").split(".")[0] == "src":
+            raise
+        # After an update, or the wrong Python environment.
+        sys.exit(f"The Python package {error.name} is missing. Run this in the folder of OpenYuGi, then start it again:\n"
+                 f"  {sys.executable} -m pip install -r requirements.txt")
+
+    app = create_app()
 
 
-class Server(GracefulServer):
-    """Opens the browser once the server really accepts connections."""
+    class Server(GracefulServer):
+        """Opens the browser once the server really accepts connections."""
 
-    open_url: str | None = None
+        open_url: str | None = None
 
-    async def startup(self, sockets=None) -> None:
-        await super().startup(sockets=sockets)
-        if self.started and self.open_url:
-            threading.Thread(target=webbrowser.open, args=(self.open_url,), daemon=True).start()
+        async def startup(self, sockets=None) -> None:
+            await super().startup(sockets=sockets)
+            if self.started and self.open_url:
+                threading.Thread(target=webbrowser.open, args=(self.open_url,), daemon=True).start()
 
 
 def on_a_desktop() -> bool:

@@ -17,6 +17,12 @@ const tiles = (page: Page) => page.locator("#content .wall:not(.wall--measure) .
 /** Scrolls until a card stands in the middle, as somebody would, and presses it. Says which one, and where the page stood. */
 async function pressOneInView(page: Page): Promise<{ href: string; place: number }> {
   await expect(tiles(page).first()).toBeVisible();
+  // In a long list the rows at this place come after the scroll, on a slow machine seconds after. The rows from before
+  // are "visible" too, and one of those would be gone when it is pressed.
+  await expect.poll(() => tiles(page).evaluateAll((all) => all.some((tile) => {
+    const { top, bottom } = tile.getBoundingClientRect();
+    return top < window.innerHeight && bottom > window.innerHeight / 2;
+  }))).toBe(true);
   const href = await tiles(page).evaluateAll((all) => {
     const middle = window.innerHeight / 2;
     const away = (tile: Element) => Math.abs(tile.getBoundingClientRect().top + tile.getBoundingClientRect().height / 2 - middle);
@@ -85,8 +91,6 @@ test("from the collection with many cards: the same place, search and choice are
   await expect(tiles(page).first()).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 20_000));
   await expect.poll(() => scrolled(page)).toBeGreaterThan(15_000);
-  await expect(tiles(page).nth(3)).toBeVisible();
-  await page.waitForTimeout(300); // the rows in view are measured
   const address = page.url();
   const { href, place } = await pressOneInView(page);
   await addOneCopy(page);
