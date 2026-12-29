@@ -1,0 +1,1 @@
+import{gn as e,yn as t}from"./DE9DKye2.js";var n=t(e(),1);function r(e,t){(0,n.useEffect)(()=>(t(e),()=>t(!1)),[e,t])}function i(e){let t=(0,n.useRef)(!1);return(0,n.useLayoutEffect)(()=>(t.current=!0,()=>{t.current=!1}),[]),()=>{t.current&&e()}}export{r as n,i as t};

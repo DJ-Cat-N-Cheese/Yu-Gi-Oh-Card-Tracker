@@ -1,0 +1,1 @@
+import{gn as e,t,yn as n}from"./DE9DKye2.js";var r=n(e(),1);function i(e,n){let[i,a]=t(),[o]=(0,r.useState)(n),s=i.get(`tab`);return[e.find(e=>e===s)??o,e=>a(t=>{let n=new URLSearchParams(t);return n.set(`tab`,e),n},{replace:!0,preventScrollReset:!0,flushSync:!0})]}export{i as t};
