@@ -214,3 +214,20 @@ test("a list that cannot be loaded says so and can be tried again", async ({ pag
     await expect(list).toBeVisible({ timeout: 1000 });
   }).toPass();
 });
+
+test("Move does not offer the place the decks are already in", async ({ page }) => {
+  const names = ["Stays Here", "Stays Too"].map((name) => `${name} ${test.info().project.name}`);
+  const folder = await ownDecks(page, names);
+  const moved = await page.request.post("/api/v1/decks/bulk-move", { headers: { "X-OpenYuGi-Client": "web" }, data: { decks: names.map((name) => ({ folder, filename: `${name}.ydk` })), destination_folder: "main" } });
+  expect(moved.ok()).toBe(true);
+  await open(page, "main");
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  for (const name of names) await row(page, name).click();
+  await page.getByRole("group", { name: "Selection" }).getByRole("button", { name: "Move" }).click();
+  const dialog = page.getByRole("dialog", { name: "Move" });
+  const where = dialog.getByLabel("Folder");
+  await expect(where).toBeVisible();
+  await expect(where.locator('option[value="main"]')).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Move", exact: true }).click();
+  await expect(page.locator(".toast-text").first()).toContainText("2 decks moved to");
+});
