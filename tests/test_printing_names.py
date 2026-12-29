@@ -129,3 +129,14 @@ def test_a_scan_or_an_import_of_the_corrected_printing_joins_the_stack(catalog):
     add("ALP-EN011", EN)
     add("ALP-EN011")
     assert [(v.variant_id, v.set_code, v.entries[0].quantity) for v in collection.cards[0].variants] == [(EN, "ALP-EN001", 3)]
+
+
+def test_a_purchase_shows_the_new_code_in_its_words_too(catalog):
+    correct(catalog, set_code="ALP-EN011")
+    info = {"card_id": 1, "variant_id": EN, "set_code": "ALP-EN001", "rarity": RARITY, "image_id": 1001}
+    line = {"label": "Test Dragon ALP-EN001", "item": {"label": "Test Dragon ALP-EN001", "info": info}}
+    other = {"label": "Test Dragon ALP-EN001", "item": None}
+    answer = {"lines": [line, other]}
+    assert printing_names._rewrite(answer, None, printing_names.index())
+    assert line["label"] == line["item"]["label"] == "Test Dragon ALP-EN011" and info["set_code"] == "ALP-EN011"
+    assert other["label"] == "Test Dragon ALP-EN001"

@@ -118,23 +118,36 @@ def former_code(card_id: int, variant_id: str, code: str, rarity: str, image_id:
 
 
 def _rewrite(node: Any, card_id: Optional[int], found: Index) -> bool:
-    changed = False
+    return _walk(node, card_id, found)[0]
+
+
+def _walk(node: Any, card_id: Optional[int], found: Index) -> Tuple[bool, Dict[str, str]]:
+    """Whether anything below ``node`` changed, and the codes that ``node`` itself is about."""
+    changed, renamed = False, {}
     if isinstance(node, dict):
         card_id = node["card_id"] if type(node.get("card_id")) is int else card_id
+        for name, value in node.items():
+            below, codes = _walk(value, card_id, found)
+            changed = changed or below
+            if name in ("item", "info"):
+                renamed.update(codes)
         key = "rarity" if isinstance(node.get("rarity"), str) else "set_rarity"
         variant_id, code, rarity = node.get("variant_id"), node.get("set_code"), node.get(key)
         if isinstance(variant_id, str) and isinstance(code, str):
-            name, kind = shown(card_id, variant_id, code, rarity if isinstance(rarity, str) else "", node.get("image_id"), found)
-            if name != code:
-                node["set_code"], changed = name, True
+            new, kind = shown(card_id, variant_id, code, rarity if isinstance(rarity, str) else "", node.get("image_id"), found)
+            if new != code:
+                node["set_code"], renamed[code], changed = new, new, True
             if isinstance(rarity, str) and kind != rarity:
                 node[key], changed = kind, True
-        for value in node.values():
-            changed = _rewrite(value, card_id, found) or changed
+        # A purchase names its printing in words as well, beside what says which one it is.
+        if isinstance(node.get("label"), str):
+            for old, new in renamed.items():
+                if old in node["label"].split():
+                    node["label"], changed = " ".join(new if word == old else word for word in node["label"].split(" ")), True
     elif isinstance(node, list):
         for value in node:
-            changed = _rewrite(value, card_id, found) or changed
-    return changed
+            changed = _walk(value, card_id, found)[0] or changed
+    return changed, renamed
 
 
 # What these answer is the catalog itself (which is corrected already), a record of the past, or a file as it is stored.
