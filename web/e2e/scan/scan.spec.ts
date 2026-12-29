@@ -551,6 +551,19 @@ test("a card whose picture was not sent yet is still there after the page is loa
   await expect.poll(() => copiesIn(page, file)).toBe(1);
 });
 
+/** Until the browser has written the picture down: only then can the next visit send it. */
+const expectKept = (page: Page) => expect.poll(() => page.evaluate(() => new Promise<number>((resolve, reject) => {
+  const opening = indexedDB.open("openyugi-scan", 1);
+  opening.addEventListener("error", () => reject(opening.error));
+  opening.addEventListener("success", () => {
+    const counting = opening.result.transaction("waiting-pictures").objectStore("waiting-pictures").count();
+    counting.addEventListener("success", () => {
+      opening.result.close();
+      resolve(counting.result);
+    });
+  });
+}))).toBe(1);
+
 /**
  * A line that is cut for as long as the page that is open now is there. It sends again by itself, and must not get through
  * just before it is left: then nothing is kept for the next one.
@@ -572,6 +585,7 @@ for (const [what, refused] of [["sent", false], ["told if the server will not ha
     });
     await lay(page, 60);
     await expect(recent(page).first()).toContainText("Sending picture");
+    await expectKept(page);
     page.on("dialog", (dialog) => void dialog.accept()); // the browser asks before the page is left
     await page.goto("/");
     if (refused) await expect(page.getByRole("region", { name: "Messages" })).toContainText("Scan that card again");
@@ -597,6 +611,7 @@ test("a browser whose storage is slow to answer when the app opens still sends w
   await page.route("**/api/v1/scan/captures", (route) => (cut() ? route.abort("connectionreset") : route.fallback()));
   await lay(page, 60);
   await expect(recent(page).first()).toContainText("Sending picture");
+  await expectKept(page);
   page.on("dialog", (dialog) => void dialog.accept());
   await page.goto("/");
   await expect.poll(async () => (await items(page)).map(({ set_code: code }) => code), { timeout: 40_000 }).toEqual([expect.stringMatching(/EN060$/)]);
