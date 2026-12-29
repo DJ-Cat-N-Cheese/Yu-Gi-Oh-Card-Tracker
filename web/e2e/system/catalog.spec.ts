@@ -370,3 +370,35 @@ test("a value taken over from the old version is given up for that of the source
   await expect.poll(async () => (await stored(page, id)).desc).toBe("An old text.");
   await change(page, "DELETE", `/db/cards/${id}/edits?part=fields`, undefined);
 });
+
+test("printings that are not out are listed and removed, and a refusal says why", async ({ page }) => {
+  const one = { card_id: 1, variant_id: "a", set_code: "HRB-EN001", set_name: "Harbor Lights", set_rarity: "Quarter Century Secret Rare", image_id: null, released: "2099-09-30" };
+  let items = [{ ...one, name: "Harbor Owl", in_use: false }, { ...one, name: "Harbor Heron", variant_id: "b", set_code: "HRB-EN002", in_use: true }];
+  let isRefused = true;
+  await page.route(/\/api\/v1\/db\/unreleased(\?|$)/, (route) => route.fulfill({ json: { items } }));
+  await page.route("**/api/v1/db/unreleased/remove**", (route) => {
+    if (isRefused) return route.fulfill({ status: 503, headers: { "X-OpenYuGi-Nothing-Saved": "true" }, json: { detail: "A file could not be read: it is damaged", code: "http_503" } });
+    expect(route.request().postDataJSON()).toEqual({ variant_ids: ["a"] });
+    items = items.slice(1);
+    return route.fulfill({ json: { removed: 1, undo_id: null } });
+  });
+  await open(page, { view: "changed" });
+  await page.getByRole("button", { name: "Look" }).click();
+  const window = page.getByRole("dialog", { name: "Not released yet" });
+  const list = window.getByRole("list", { name: "Not released yet" }).getByRole("listitem");
+  await expect(list).toHaveCount(2);
+  // The reason why a row cannot be picked stands where a narrow screen shows it.
+  await expect(list.nth(1)).toContainText(/in use · HRB-EN002/);
+  await expect(window.getByRole("checkbox")).toHaveCount(1);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page, "[role=dialog]");
+  await shot(page, "unreleased");
+  await list.first().locator(".check").click();
+  await expect(window.getByRole("checkbox", { name: "Select Harbor Owl, HRB-EN001" })).toBeChecked();
+  await window.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(window.getByRole("alert")).toContainText("A file could not be read: it is damaged");
+  isRefused = false;
+  await window.getByRole("alert").getByRole("button", { name: "Try again" }).click();
+  await done(page, "1 printing removed");
+  await expect(list).toHaveCount(1);
+});
