@@ -56,7 +56,7 @@ test("a storage is made with its pages and photo, edited, and comes back after d
   await openSignedIn(page, "/storage");
   await button(page, "New storage").click();
   const dialog = page.getByRole("dialog", { name: /storage|Edit|Delete/ });
-  await dialog.getByLabel("Name", { exact: true }).fill("blue");
+  await dialog.getByLabel("Name", { exact: true }).fill(" Blue ");
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(dialog.getByText("There is a storage with this name")).toBeVisible();
   await dialog.getByLabel("Name", { exact: true }).fill("Red");
@@ -87,6 +87,19 @@ test("a storage is made with its pages and photo, edited, and comes back after d
   await expect(toast(page, "Undone")).toBeVisible();
   expect(await places(page, file)).toEqual([expect.stringContaining(": Navy - x1")]);
   await expect(page.locator(".storage-name")).toHaveText(["Navy", "Red"]);
+});
+
+test("names that differ in signs, emoji or capitals are different storages, as the server has it", async ({ page }) => {
+  await stored(page, "Signs", [{ name: "Trades +" }, { name: "⭐" }, { name: "Binder A" }], []);
+  await openSignedIn(page, "/storage");
+  const dialog = page.getByRole("dialog", { name: "New storage" });
+  for (const name of ["Trades -", "🐉", "binder a."]) {
+    await button(page, "New storage").click();
+    await dialog.getByLabel("Name", { exact: true }).fill(name);
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+  await expect(page.locator(".storage-name")).toHaveCount(6);
 });
 
 test("an older storage with a slash in its name can be opened, renamed and deleted", async ({ page }) => {
