@@ -43,6 +43,9 @@
 .storage-slot button.tile-open { width: 100%; padding: 0; border: 0; background: none; text-align: inherit; font: inherit; }
 .storage-empty .tile-open { display: grid; place-content: center; justify-items: center; gap: 4px; aspect-ratio: 59/86; border: 1px dashed var(--line2); border-radius: var(--r-card); color: var(--mute); cursor: default; }
 .storage-empty button.tile-open { border: 1px dashed var(--act); color: var(--act); cursor: pointer; }
+/* A very wide binder on a phone: a slot number that does not fit is left out, and read out all the same. */
+.storage-empty .tile-open { container-type: inline-size; }
+@container (max-width: 40px) { .storage-empty small { display: none; } }
 .storage-here .art, .storage-cards [data-here] .art, .storage-picked .art { outline: 3px solid var(--act); outline-offset: 3px; }
 .storage-here.storage-empty .tile-open { border: 2px solid var(--act); }
 .storage-faded .art { opacity: .25; }

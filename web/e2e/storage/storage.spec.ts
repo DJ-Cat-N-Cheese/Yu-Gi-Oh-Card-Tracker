@@ -569,3 +569,11 @@ test("long words in a description wrap", async ({ page }) => {
   await expect(page.getByText(word)).toBeVisible();
   await expectNoSidewaysScroll(page);
 });
+
+test("slot numbers that do not fit are left out, and read out all the same", async ({ page }) => {
+  test.skip(!isPhone(page), "a narrow screen");
+  await stored(page, "Wide", [{ ...BINDER, rows: 2, cols: 20 }], []);
+  await openSignedIn(page, "/storage/Blue");
+  await expect(slot(page, "P1-S20")).toContainText("Page 1, slot 20, empty");
+  await expect(slot(page, "P1-S20").locator("small")).toBeHidden();
+});
