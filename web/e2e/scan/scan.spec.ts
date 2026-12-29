@@ -1341,3 +1341,15 @@ test("delete all by keyboard keeps the place on the page, and Undo pressed twice
     await expect(page.getByText("Cannot be undone")).toHaveCount(0);
   }
 });
+
+test("a press on Save that does not arrive is told where it was pressed, and the cards stay", async ({ page }) => {
+  const file = await emptySession(page, "Unheard");
+  await scanned(page, { number: 3 });
+  await page.route("**/api/v1/scan/session/commit", (route) => route.abort("connectionreset"));
+  await page.goto("/scan");
+  const save = page.getByRole("button", { name: /^Save \d/ });
+  await save.click();
+  await expect(page.getByRole("alert").filter({ hasText: /connection/i })).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeInViewport();
+  expect(await copiesIn(page, file)).toBe(0);
+});
