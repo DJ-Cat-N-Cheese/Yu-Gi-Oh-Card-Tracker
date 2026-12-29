@@ -448,3 +448,19 @@ test("purchases that cannot be read are said as under Money, with the way to the
   await expect(page.getByRole("link", { name: "Look at it" })).toBeVisible();
   await expect(page.getByText(/checksum/)).toHaveCount(0);
 });
+
+test("the sale window loads the purchases again by itself once the server answers", async ({ page }) => {
+  await emptySession(page);
+  await noSealed(page);
+  const id = await product(page, "Demo Box");
+  let down = true;
+  await page.route("**/api/v1/money/sale-options*", (route) => (down ? route.abort() : route.continue()));
+  await page.goto(`/money/purchases?sell=${id}`);
+  const window = dialog(page);
+  const note = window.getByText("The purchases could not be loaded.");
+  await expect(note).toBeVisible({ timeout: 15_000 });
+  await expect(window.getByRole("button", { name: "Try again" })).toBeVisible();
+  down = false;
+  await expect(note).toHaveCount(0, { timeout: 10_000 });
+  await expect(window.getByRole("radio", { name: /bought 1 Dec 2026/ })).toBeVisible();
+});
