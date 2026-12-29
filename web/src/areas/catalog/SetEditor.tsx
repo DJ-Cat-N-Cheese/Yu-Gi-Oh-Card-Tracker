@@ -3,6 +3,7 @@ import { type FormEvent, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { api, take } from "../../api/client";
+import { ApiError } from "../../api/errors";
 import { setAddress } from "../../data/addresses";
 import { useChange } from "../../data/change";
 import { type CardSet, type Library, rarityName } from "../../data/library";
@@ -100,6 +101,8 @@ function CodeForm({ library, code, printings, example, onRenamed }: About & { ex
       void navigate(onRenamed(), { replace: true, preventScrollReset: true });
     },
   });
+  const { error } = save.problem ?? {};
+  const refused = error instanceof ApiError && error.field === "new_prefix" ? error.message : undefined;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setChecked(true);
@@ -113,11 +116,14 @@ function CodeForm({ library, code, printings, example, onRenamed }: About & { ex
         autoCapitalize="characters"
         autoComplete="off"
         spellCheck={false}
-        error={checked ? wrong : undefined}
+        error={refused ?? (checked ? wrong : undefined)}
         hint={next !== code && !wrong ? `${example ? `${example} becomes ${next}${example.slice(code.length)}` : "Changes every printing"}, ${counted(printings, "printing")} in all${taken ? `. ${next} exists already` : ""}. Copies of these printings show the new code.` : undefined}
-        onChange={({ target }) => setTyped(target.value)}
+        onChange={({ target }) => {
+          setTyped(target.value);
+          if (refused) save.dismiss();
+        }}
       />
-      <NotSavedNote change={save} />
+      {!refused && <NotSavedNote change={save} />}
       <div className="catalog-actions"><Button look="main" type="submit" busy={save.busy} disabled={next === code || printings === 0}>Save</Button></div>
     </form>
   );

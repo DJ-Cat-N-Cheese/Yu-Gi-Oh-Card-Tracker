@@ -38,7 +38,7 @@ from src.services import card_pictures, catalog_migration, set_pictures, unrelea
 from src.services.image_sync import MAX_IMAGE_BYTES
 from src.services.remote_picture import TIMEOUT_SECONDS
 from src.services.update_scheduler import UpdatesOff
-from src.services.ygo_api import CatalogMigrationDeferred, VariantConflict, ygo_service
+from src.services.ygo_api import CatalogMigrationDeferred, CodeTaken, VariantConflict, ygo_service
 
 router = make_router("catalog")
 
@@ -769,6 +769,11 @@ async def forget_card_edits(card_id: int, part: Literal["fields", "variants", "a
              status_code=status.HTTP_201_CREATED, dependencies=ADMIN)
 async def add_variant(card_id: int, request: VariantCreate, language: str = Depends(_language)) -> Any:
     await _card(card_id, language)
+    if request.set_name:
+        try:
+            await ygo_service.refuse_new_set_under_taken_code(request.set_code, request.set_name, language)
+        except CodeTaken as exc:
+            raise ApiError(409, str(exc), "code_taken", field="set_code") from exc
     set_name = request.set_name or await ygo_service.get_set_name_by_code(request.set_code) or "Custom Set"
     try:
         variant, undo_id = await _saved(language, f"{request.set_code} added", lambda: ygo_service.add_card_variant(
@@ -1008,6 +1013,8 @@ async def rename_set_prefix(prefix: str, request: PrefixRename, language: str = 
                                       lambda: ygo_service.bulk_update_set_prefix(old, request.new_prefix, language))
     except VariantConflict as exc:
         raise _conflict(exc) from exc
+    except CodeTaken as exc:
+        raise ApiError(409, str(exc), "code_taken", field="new_prefix") from exc
     if not count:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No variants with this set prefix")
     return CountResponse(count=count, message=f"Renamed {count} variants from {old} to {request.new_prefix}", undo_id=undo_id)

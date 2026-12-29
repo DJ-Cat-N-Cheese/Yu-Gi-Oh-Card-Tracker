@@ -647,12 +647,12 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | `POST /api/v1/db/cards` | Add a custom card (`name`, `type`, optional `id`, text and stats) |
 | `PATCH /api/v1/db/cards/{id}` | Edit card fields (`name`, `desc`, `atk`, `def`, `level`, `archetype`, ...). Send the `undo` of the answer to `POST /api/v1/db/cards/{id}/undo` to take the edit back; `409` if the card was edited again |
 | `DELETE /api/v1/db/cards/{id}` | Delete a card (stays deleted after refreshes) |
-| `POST /api/v1/db/cards/{id}/variants` | Add a variant (`set_code`, `set_rarity`, optional `set_name`, `image_id`) |
+| `POST /api/v1/db/cards/{id}/variants` | Add a variant (`set_code`, `set_rarity`, optional `set_name`, `image_id`); `409` `code_taken` if `set_name` would be a new set with the code of another one |
 | `PATCH /api/v1/db/cards/{id}/variants/{variant_id}` | Edit a variant (`set_code`, `set_rarity`, `image_id`, `cardmarket_url`); `409` if it would duplicate another printing |
 | `DELETE /api/v1/db/cards/{id}/variants/{variant_id}` | Delete a variant |
 | `PATCH /api/v1/db/sets/{prefix}` | Correct the name or the day of one set (`{"set_name": "Name now", "name": "...", "date": "2002-03-08"}`). `set_name` tells sets with the same prefix apart |
 | `POST /api/v1/db/sets/{prefix}/picture` | Another picture for one set: form with `set_name` and `file` or `link` |
-| `POST /api/v1/db/sets/{prefix}/rename` | Rename a set prefix (`{"new_prefix": "LOB2"}`); `409` if it would duplicate printings |
+| `POST /api/v1/db/sets/{prefix}/rename` | Rename a set prefix (`{"new_prefix": "LOB2"}`); `409` if it would duplicate printings, or with `code_taken` if the new code belongs to another set |
 | `POST /api/v1/db/sets/{prefix}/rarities` | Add a rarity to every card of a set (`{"rarity": "Starlight Rare"}`) |
 | `DELETE /api/v1/db/sets/{prefix}` | Delete every variant of a set |
 | `POST /api/v1/db/import/card`, `POST /api/v1/db/import/set` | Import from Yugipedia (`{"url": ...}`). `warnings` says so if a set is not released yet; its `preview` has `released` |

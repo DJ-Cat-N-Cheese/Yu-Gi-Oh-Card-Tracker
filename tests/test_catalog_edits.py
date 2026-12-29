@@ -472,3 +472,35 @@ def test_a_card_is_corrected_only_while_it_is_as_it_was_seen(api, hand):
     assert _view(hand.service) == before
     assert _ok(api.patch(card, json={"archetype": "Mine", "expected": {"archetype": None}}))["desc"] == "Other device."
     assert _ok(api.patch(card, json={"desc": "As before."}))["desc"] == "As before."  # without it, as before
+
+
+def _everything(service):
+    from src.services import ygo_api
+
+    with open(ygo_api.SETS_FILE, encoding="utf-8") as sets:
+        return _view(service), service.overlay.language("en"), sets.read()
+
+
+@pytest.mark.parametrize("old, new, name", [("ALP", "BET", "Beta"), ("ALP", "bet", "Beta"), ("BET", "ALP", "Alpha")])
+def test_a_set_cannot_take_the_code_of_another_set(api, hand, old, new, name):
+    install_error_handlers(api.app)
+    run(hand.service.fetch_all_sets())
+    before = _everything(hand.service)
+    answer = api.post(f"/api/v1/db/sets/{old}/rename", json={"new_prefix": new})
+    assert answer.status_code == 409, answer.text
+    assert (answer.json()["detail"], answer.json()["code"], answer.json()["field"]) == (f"{new.upper()} is the code of {name}", "code_taken", "new_prefix")
+    assert _everything(hand.service) == before
+
+
+def test_a_new_set_cannot_take_the_code_of_another_set(api, hand):
+    install_error_handlers(api.app)
+    run(hand.service.fetch_all_sets())
+    before = _everything(hand.service)
+    path, printing = "/api/v1/db/cards/1/variants", {"set_code": "BET-009", "set_rarity": "Common"}
+    answer = api.post(path, json={**printing, "set_name": "Brand New"})
+    assert (answer.status_code, answer.json()["detail"], answer.json()["field"]) == (409, "BET is the code of Beta", "set_code")
+    assert _everything(hand.service) == before
+    _ok(api.post(path, json={**printing, "set_name": "beta"}))
+    # Alpha and its anniversary edition share a code at the source.
+    _ok(api.post(path, json={"set_code": "ALP-EN009", "set_rarity": "Common", "set_name": "Alpha (Anniversary Edition)"}))
+    _ok(api.post(path, json={"set_code": "NEW-EN009", "set_rarity": "Common", "set_name": "Brand New"}))
