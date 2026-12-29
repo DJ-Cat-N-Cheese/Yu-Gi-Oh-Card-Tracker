@@ -500,7 +500,7 @@ test("an empty place closes soon although the mouse moves on it, and a press whi
   test.skip(gliding === 0 && late > 200, "this machine draws the next picture only when the glide is over");
   expect(gliding, `after ${late} ms`).toBe(5);
   await expect(tiles).toHaveCount(5);
-  // Afterwards a press means the card that is there now: as soon as the glide has ended both by the clock, 200 ms after it began,
+  // Afterwards a press means the card that is there now: as soon as the glide has ended both by the clock, 200 ms after it was first seen,
   // and to the eye, on a busy machine later. Its last frame can come some ms before the clock. Seen and pressed in the same frame.
   await page.evaluate(([left, top, begun]) => new Promise<void>((resolve, reject) => {
     const since = performance.now();
@@ -516,7 +516,7 @@ test("an empty place closes soon although the mouse moves on it, and a press whi
       resolve();
     };
     look();
-  }), [x, y, closedAt] as const);
+  }), [x, y, closedAt + late] as const);
   await expect(tiles).toHaveCount(4);
   await expect.poll(() => count(page, file, ": Staples")).toBe(4);
 });
