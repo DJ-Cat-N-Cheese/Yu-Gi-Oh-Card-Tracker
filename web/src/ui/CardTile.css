@@ -51,6 +51,10 @@ button.tile-open { width: 100%; padding: 0; border: 0; background: none; font: i
 .tile-facts { margin-top: 4px; color: var(--mute); font-size: var(--t-tiny); line-height: 1.35; }
 .tile .meta { display: flex; min-height: 20px; flex-wrap: wrap; align-items: center; gap: 3px 7px; margin-top: 5px; }
 .tile .meta--one { flex-wrap: nowrap; }
+/* Where the words of a rarity fit on the tile but not beside the price, the price goes below: from a tile as wide as the
+   longest of them. On a phone's smaller ones the short form stands beside the price. */
+.tile .meta { container-type: inline-size; }
+@container (min-width: 136px) { .tile .meta .stamp-fits { flex-basis: auto; } .tile .meta .stamp-words { width: auto; } }
 /* Beside a long price only the flags that fit: the rest falls into a second line, which is cut off. */
 .tile .meta--one > .marks:not(.tile-scans) { flex: 1 1 0; }
 .tile .meta--one > .tile-scans { flex: none; }
