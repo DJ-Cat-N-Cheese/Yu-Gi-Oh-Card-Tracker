@@ -8788,6 +8788,7 @@ export interface components {
             high: (number | null)[];
             /** Date */
             date: (number | null)[];
+            unlisted: components["schemas"]["UnlistedPrices"];
         };
         /** CatalogPrintings */
         CatalogPrintings: {
@@ -22911,6 +22912,24 @@ export interface components {
             copies_held: number;
             /** Value Held */
             value_held: number;
+        };
+        /**
+         * UnlistedPrices
+         * @description Printings that collections have and the catalog does not, as far as they have a price.
+         */
+        UnlistedPrices: {
+            /** Card Id */
+            card_id: number[];
+            /** Code */
+            code: string[];
+            /** Rarity */
+            rarity: string[];
+            /** Cents */
+            cents: number[];
+            /** State */
+            state: number[];
+            /** Date */
+            date: (number | null)[];
         };
         /** UnpackInput */
         UnpackInput: {

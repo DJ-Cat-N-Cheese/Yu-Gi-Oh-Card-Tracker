@@ -10,7 +10,7 @@ from src.services.market_values import CardRef
 from src.services.price_chart import price_chart
 from src.services.pricing_service import PricingService
 from src.services.shown_price import ShownPrices
-from tests.test_market_values import DAY, OPEN, PLAIN, catalog, run, world  # noqa: F401
+from tests.test_market_values import DAY, OPEN, PLAIN, catalog, collection, run, world  # noqa: F401
 
 
 @pytest.fixture
@@ -114,3 +114,19 @@ def test_open_pages_load_new_values_when_they_are_calculated(monkeypatch):
     for state in ("running", "done"):
         updates._tell_jobs({"key": "values", "title": "Values", "state": state, "progress": "", "result": {}, "error": None})
     assert ("changes", "changed", {"areas": ["app", "decks", "sealed"]}) in told
+
+
+def test_printings_of_a_collection_that_the_catalog_does_not_have_are_listed_beside_it(world, shown):  # noqa: F811
+    """Money finds their price by code and rarity; the collection page must find the same."""
+    own = CardRef(3, "OWN-EN001", "Rare", None, "own3")
+    record(world, 12.0, own)
+    world.files.save_collection(collection((3, "OWN-EN001", "Rare", 1)), "Main.json")
+    run(world)
+    assert shown.table({}).of(own).cents == 1200
+    card = ApiCard(id=3, name="A", type="Spell Card", frameType="spell", desc="", race="Normal", card_sets=[
+        {"set_name": "S", "set_code": p.set_code, "set_rarity": p.set_rarity, "variant_id": p.variant_id} for p in catalog()[2].card_sets])
+    built = json.loads(app_data.build_prices(app_data.build_catalog([card], []), shown).body)
+    other = built["unlisted"]
+    at = other["code"].index("OWN-EN001")
+    assert (other["card_id"][at], other["rarity"][at], other["cents"][at], built["states"][other["state"][at]]) == (3, "Rare", 1200, "medium")
+    assert "MIX-EN003" not in other["code"]  # the catalog's printings have their price in the columns

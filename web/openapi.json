@@ -37859,6 +37859,9 @@
             },
             "type": "array",
             "title": "Date"
+          },
+          "unlisted": {
+            "$ref": "#/components/schemas/UnlistedPrices"
           }
         },
         "type": "object",
@@ -37871,7 +37874,8 @@
           "state",
           "low",
           "high",
-          "date"
+          "date",
+          "unlisted"
         ],
         "title": "CatalogPrices"
       },
@@ -75336,6 +75340,70 @@
         ],
         "title": "UnknownOut",
         "description": "Copies whose figure is missing in the sums next to it (expenses count as one)."
+      },
+      "UnlistedPrices": {
+        "properties": {
+          "card_id": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Card Id"
+          },
+          "code": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Code"
+          },
+          "rarity": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Rarity"
+          },
+          "cents": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Cents"
+          },
+          "state": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "State"
+          },
+          "date": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "code",
+          "rarity",
+          "cents",
+          "state",
+          "date"
+        ],
+        "title": "UnlistedPrices",
+        "description": "Printings that collections have and the catalog does not, as far as they have a price."
       },
       "UnpackInput": {
         "properties": {

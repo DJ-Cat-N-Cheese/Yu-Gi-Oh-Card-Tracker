@@ -33,7 +33,7 @@ def collection_refs(persistence: Any, check: Check = never) -> List[CardRef]:
         except Exception as exc:  # reported by the totals
             logger.warning("Collection %s cannot be read: %s", name, exc)
             continue
-        refs += [CardRef(card.card_id, v.set_code, v.rarity) for card in collection.cards for v in card.variants]
+        refs += [CardRef(card.card_id, v.set_code, v.rarity, v.image_id, v.variant_id) for card in collection.cards for v in card.variants]
     return refs
 
 

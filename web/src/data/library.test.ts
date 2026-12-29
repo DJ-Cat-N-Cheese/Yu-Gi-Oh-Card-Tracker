@@ -88,3 +88,12 @@ test("a set shows the picture somebody chose, else its own one, never that of an
   expect(pictureWith({ cover: "AAA", picture: "chosen.jpg" })).toBe("/media/own-sets/chosen.jpg");
   expect(pictureWith({ cover: null })).toBeNull();
 });
+
+test("a copy the catalog does not have shows the price that Money finds by its code and rarity", () => {
+  const card = { ...DRAGON, printings: [{ code: "AAA-EN001", rarity: "Rare", image: 1, cents: 500 }] };
+  const sources = testSources([card], [stack({ image: 11 }), stack({ code: "OWN-EN001" }), stack({ code: "OWN-EN002" })]);
+  const unlisted = { card_id: [1], code: ["OWN-EN001"], rarity: ["Rare"], cents: [700], state: [1], date: [0] };
+  const library = buildLibrary({ ...sources, prices: { ...sources.prices, unlisted } });
+  expect([...library.stacks.printing].map((printing) => library.printings.cents[printing])).toEqual([500, 700, -1]);
+  expect(printingPrice(library, library.stacks.printing[1]!)).toMatchObject({ amount: 7, state: "normal" });
+});

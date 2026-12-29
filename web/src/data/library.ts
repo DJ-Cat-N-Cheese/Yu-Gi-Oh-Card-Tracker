@@ -351,6 +351,25 @@ export function buildLibrary(sources: Sources): Library {
   }
 
   const extraPrintings = extra.card.length;
+  // A printing that the catalog does not list has the price of its card, code and rarity, as in Money: of a listed one
+  // with another artwork, or one that the server names beside them.
+  const unlisted = prices?.unlisted;
+  const priceOfExtra = extra.card.map((card, at) => {
+    const is = (code: string, rarity: number) => code === extra.code[at] && rarity === extra.rarity[at];
+    const listed = part.printingOf.get(printingKey(card, extra.code[at]!, extra.rarity[at]!, vocabulary.regions))
+      ?.find((printing) => is(printings.code[printing]!, part.rarityOf[printing]!) && (prices?.cents[printing] ?? null) !== null);
+    if (listed !== undefined) return { cents: prices!.cents[listed]!, state: prices!.state[listed]!, date: prices!.date[listed] ?? null };
+    const id = card < cards.id.length ? cards.id[card] : extraCards[card - cards.id.length]!.id;
+    const found = unlisted?.card_id.findIndex((one, row) => cardOf.get(one) === cardOf.get(id!) && is(unlisted.code[row]!, rarities.number(unlisted.rarity[row]!))) ?? -1;
+    return found < 0 ? undefined : { cents: unlisted!.cents[found]!, state: unlisted!.state[found]!, date: unlisted!.date[found] ?? null };
+  });
+  const ofPrinting = <T,>(listed: (printing: number) => T, ofExtra: (price: NonNullable<(typeof priceOfExtra)[number]>) => T, none: T) =>
+    (printing: number): T => {
+      if (printing < printings.card.length) return listed(printing);
+      const price = priceOfExtra[printing - printings.card.length];
+      return price ? ofExtra(price) : none;
+    };
+
   const stackPrinting = Int32Array.from(stackPrintings);
   const cardColumn = Int32Array.from([...printings.card, ...extra.card]);
   return {
@@ -369,9 +388,9 @@ export function buildLibrary(sources: Sources): Library {
       rarity: Int32Array.from([...part.rarityOf, ...extra.rarity]),
       code: [...printings.code, ...extra.code],
       image: [...printings.image, ...extra.image],
-      cents: Int32Array.from(cardColumn, (_, printing) => prices?.cents[printing] ?? -1),
-      priceState: Array.from(cardColumn, (_, printing) => prices?.states[prices.state[printing] ?? 0] ?? "none"),
-      priceDate: Array.from(cardColumn, (_, printing) => prices?.dates[prices.date[printing] ?? -1] ?? null),
+      cents: Int32Array.from(cardColumn, (_, printing) => ofPrinting((at) => prices?.cents[at] ?? -1, ({ cents }) => cents, -1)(printing)),
+      priceState: Array.from(cardColumn, (_, printing) => prices?.states[ofPrinting((at) => prices.state[at] ?? 0, ({ state }) => state, 0)(printing)] ?? "none"),
+      priceDate: Array.from(cardColumn, (_, printing) => prices?.dates[ofPrinting((at) => prices.date[at] ?? -1, ({ date }) => date ?? -1, -1)(printing)] ?? null),
     },
     stacks: {
       printing: stackPrinting,
