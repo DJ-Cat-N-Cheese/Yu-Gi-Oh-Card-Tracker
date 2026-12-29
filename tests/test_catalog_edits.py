@@ -126,11 +126,9 @@ def test_a_set_whose_cards_were_changed_since_keeps_its_name(hand):
         run(hand.edits.undo(renamed))
     hand.changes["other set"] = lambda: hand.service.bulk_delete_set("BET")
     other = hand.do("other set")
-    with pytest.raises(EditRefused, match="a set was changed since"):
-        run(hand.edits.undo(renamed))
-    for edit in (other, later, renamed):
-        run(hand.edits.undo(edit))
-    assert {s["set_code"] for s in _view(hand.service)[2]["card_sets"]} == {"ALP-EN005", "GAM-001"}
+    run(hand.edits.undo(later))
+    run(hand.edits.undo(renamed))  # another set that was changed since does not matter
+    run(hand.edits.undo(other))
 
 
 def test_a_printing_that_a_collection_has_stays(hand):
@@ -219,6 +217,29 @@ def test_the_own_changes_are_listed(hand):
     lines = {line["name"]: line for line in own["cards"]}
     assert (lines["First Dragon"]["fields"], lines["First Dragon"]["added"]) == (["atk", "desc"], 1)
     assert lines["Own Card"]["is_own"] and lines["Second Mage"]["deleted"] and own["sets"][0]["renamed_to"] == "ALX"
+
+
+def test_a_change_of_a_set_is_taken_back_from_the_list_of_own_changes(api, hand):
+    before = _normal(_view(hand.service))
+    listed = lambda: _ok(api.get("/api/v1/db/edits"))["sets"]  # noqa: E731
+    back = lambda line: api.post(f"/api/v1/db/edits/{line['undo_id']}/undo")  # noqa: E731
+    hand.do("rename set")
+    _ok(api.patch("/api/v1/db/sets/ALX", json={"set_name": "Alpha", "name": "Alpha Strike"}))
+    _ok(api.delete("/api/v1/db/sets/BET"))
+    renamed, corrected, deleted = listed()
+    assert back(renamed).json()["detail"] == "a set was changed since; undo that first"
+    _ok(back(corrected))  # the delete of another set came later and does not matter
+    renamed, deleted = listed()
+    _ok(back(renamed))
+    (deleted,) = listed()
+    _ok(back(deleted))
+    assert listed() == [] and _normal(_view(hand.service)) == before
+
+
+def test_a_change_of_a_set_that_is_not_noted_any_more_has_no_way_back(hand, monkeypatch):
+    monkeypatch.setattr(catalog_edits, "KEEP", 1)
+    hand.do("rename set"), hand.do("fields")
+    assert run(hand.edits.own("en"))["sets"][0]["undo_id"] is None
 
 
 def test_the_edits_file_stays_small(hand, monkeypatch):

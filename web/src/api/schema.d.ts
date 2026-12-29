@@ -16527,6 +16527,11 @@ export interface components {
             corrected?: components["schemas"]["SetCorrection"] | null;
             /** At */
             at: string | null;
+            /**
+             * Undo Id
+             * @description For `/db/edits/{edit_id}/undo`. Null: not noted any more
+             */
+            undo_id?: string | null;
         };
         /** OwnSetProduct */
         OwnSetProduct: {

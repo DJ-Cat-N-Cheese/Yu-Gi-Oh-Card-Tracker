@@ -72,6 +72,8 @@ class Event:
     ledger_ids: List[str] = field(default_factory=list)
     restore_ids: List[str] = field(default_factory=list)
     suggestion: str = ""  # for a deck, that was applied or dismissed
+    by_hand: bool = False  # it changed the own changes of the card database
+    fetched: bool = False  # and was an update or a repair of the catalog
     names: Set[str] = field(default_factory=set)  # of what was done in the ledger
     deals: List[Dict[str, Any]] = field(default_factory=list)  # the purchase or sale itself, as the ledger has it
     product: str = ""  # the sealed product that was opened
@@ -265,6 +267,8 @@ class HistoryEvents:
                 self._deleted[str(metadata["restore_id"])] = event.id
         elif what in _UPDATES:
             event.kinds.add("update")
+            event.by_hand = event.by_hand or what == "catalog_overlay"
+            event.fetched = event.fetched or what == "catalog"
             if what == "banlist":
                 event.kinds.add("banlist")
                 sides = (self._full(entry) if (metadata.get("stats") or {}).get("truncated") else None) or entry

@@ -171,6 +171,8 @@ def _why_not(event: Event) -> str:
         return "New, renamed and deleted collections cannot be undone from here."
     if "settings" in kinds:
         return "Settings cannot be undone from here. Change them back in Settings."
+    if "update" in kinds and event.by_hand and not event.fetched:
+        return "Changes of cards and sets are taken back in the Card catalog, under Changed."
     if "update" in kinds:
         return "Updates of cards, prices and ban lists cannot be undone from here."
     return "This cannot be undone from here."

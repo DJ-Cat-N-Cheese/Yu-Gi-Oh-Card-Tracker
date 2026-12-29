@@ -242,6 +242,27 @@ test("a set does not take the code of another set", async ({ page }) => {
   await expect(editor(page).getByText(/ is the code of /)).toHaveCount(0);
 });
 
+test("a set that was renamed or deleted by hand is taken back under Changed", async ({ page }) => {
+  const { id, code } = await ownCard(page, 1);
+  const codes = async () => (await stored(page, id)).card_sets.map((one: { set_code: string }) => one.set_code);
+  const row = (text: string) => rows(page, "Changed sets").filter({ hasText: text });
+  await change(page, "POST", `/db/sets/${code}/rename`, { new_prefix: `${code}R` });
+  await open(page, { view: "changed" });
+  await shot(page, "changed-sets");
+  await row(`Now ${code}R`).getByRole("button", { name: /^Undo/ }).click();
+  await done(page, `${code} taken back`);
+  await expect(row(`Now ${code}R`)).toHaveCount(0);
+  expect(await codes()).toEqual([`${code}-EN001`]);
+
+  await change(page, "DELETE", `/db/sets/${code}`, undefined);
+  await page.reload();
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  await row(code).filter({ hasText: "Deleted" }).getByRole("button", { name: /^Undo/ }).click();
+  await expect.poll(async () => (await page.request.get(`/api/v1/db/cards/${id}`)).status()).toBe(200);
+  await expect.poll(codes).toEqual([`${code}-EN001`]);
+});
+
 test("a deleted card is listed under Changed and comes back", async ({ page }) => {
   const id = LISTED[test.info().project.name]!;
   await open(page, { view: "cards", card: `${id}` });

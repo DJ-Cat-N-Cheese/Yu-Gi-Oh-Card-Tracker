@@ -37,6 +37,12 @@ def _prefixes(rules: List[Mapping[str, Any]]) -> Set[str]:
     return {str(rule[name]) for rule in rules for name in ("old", "new", "prefix") if rule.get(name)}
 
 
+def _own_rules(record: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """The set rules that this change added."""
+    before, after = record["rules"] or ([], [])
+    return after[len(before):]
+
+
 def _of_sets(cards: Mapping[str, Any], prefixes: Set[str]) -> Set[str]:
     """Cards whose own entries name a printing of these sets."""
     def codes(entry: Mapping[str, Any]) -> Set[str]:
@@ -146,16 +152,16 @@ class CatalogEdits:
         cards, rules = doc.get("cards") or {}, doc.get("set_rules") or []
         before, after = record["before"], record["after"]
 
-        def is_as(entries: Entries, which: int) -> bool:
-            return all(cards.get(cid) == entry for cid, entry in entries.items()) and (not record["rules"] or rules == record["rules"][which])
-
-        if is_as(before, 0):
+        own = _own_rules(record)
+        if all(cards.get(cid) == entry for cid, entry in before.items()) and not any(rule in rules for rule in own):
             return False
         since = {cid for cid, entry in after.items() if cards.get(cid) != entry}
-        if record["rules"]:
-            if rules != record["rules"][1]:
+        if own:
+            # Changes of other sets since then do not matter.
+            last = max((at for at, rule in enumerate(rules) if rule in own), default=len(rules))
+            if not all(rule in rules for rule in own) or _prefixes(rules[last + 1:]) & _prefixes(own):
                 raise EditRefused("a set was changed since; undo that first")
-            since |= _of_sets(cards, _prefixes(rules[len(record["rules"][0]):])) - set(after)
+            since |= _of_sets(cards, _prefixes(own)) - set(after)
         if since:
             raise EditRefused(f"{self._name(min(since, key=int), record['language'])} was changed since; undo that first")
         gone = [(int(cid), {"variant_id": vid, **(entry["variants"][vid].get("data") or {})})
@@ -185,8 +191,8 @@ class CatalogEdits:
                 cards.pop(cid, None)
             else:
                 cards[cid] = copy.deepcopy(entry)
-        if record["rules"]:
-            doc["set_rules"] = copy.deepcopy(record["rules"][0])
+        if _own_rules(record):
+            doc["set_rules"] = [rule for rule in doc.get("set_rules") or [] if rule not in _own_rules(record)]
 
     async def own(self, language: str) -> Dict[str, Any]:
         """Everything that is different from the sources because of a change by hand: one line per card and per set."""
@@ -199,11 +205,22 @@ class CatalogEdits:
             entries = {int(cid): entry for cid, entry in (doc.get("cards") or {}).items()}
             names = self._names_of_deleted({cid for cid in entries if cid not in index}, language)
             items = [self._line(cid, entry, index.get(cid), names.get(cid)) for cid, entry in entries.items()]
-            sets = [{"set": rule.get("old") or rule.get("prefix"), "renamed_to": rule.get("new"), "name": rule.get("name"), "corrected": rule.get("data"), "at": rule.get("at")}
+            ways = self._ways_back(language)
+            sets = [{"set": rule.get("old") or rule.get("prefix"), "renamed_to": rule.get("new"), "name": rule.get("name"), "corrected": rule.get("data"), "at": rule.get("at"),
+                     "undo_id": next((edit for edit, its in ways if rule in its), None)}
                     for rule in doc.get("set_rules") or []]
             return {"cards": sorted(items, key=lambda line: (line["name"].casefold(), line["card_id"])), "sets": sets}
 
         return await io_bound(read)
+
+    def _ways_back(self, language: str) -> List[Tuple[str, List[Dict[str, Any]]]]:
+        """The changes that are still noted and can be taken back, each with the set rules it added."""
+        try:
+            records = self._records()
+        except (OSError, ValueError) as exc:
+            logger.warning("The changes by hand cannot be read: %s", exc)
+            return []
+        return [(r["id"], _own_rules(r)) for r in records if not r["undone"] and r["language"] == language]
 
     def _names_of_deleted(self, ids: Set[int], language: str) -> Dict[int, str]:
         """The base file still has them. It is read in parts, and only if a card was deleted."""

@@ -899,6 +899,7 @@ class OwnSet(BaseModel):
     name: Optional[str] = Field(None, description="Of a corrected set: what it was called")
     corrected: Optional[SetCorrection] = None
     at: Optional[str]
+    undo_id: Optional[str] = Field(None, description="For `/db/edits/{edit_id}/undo`. Null: not noted any more")
 
 
 class OwnChanges(BaseModel):
