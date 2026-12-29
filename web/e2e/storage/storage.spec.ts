@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, dragAtOnce, expectAccessible, expectNoSidewaysScroll, isPhone, middleOf, openSignedIn, type TestCopy } from "../app/helpers";
+import { animationsDone, change, dragAtOnce, expectAccessible, expectNoSidewaysScroll, isPhone, middleOf, openSignedIn, type TestCopy } from "../app/helpers";
 import { demoCopies, places, remembered, stored } from "./helpers";
 
 const BINDER = { name: "Blue", type: "Binder", layout_type: "binder", pages: 6, rows: 3, cols: 3 };
@@ -576,4 +576,16 @@ test("slot numbers that do not fit are left out, and read out all the same", asy
   await openSignedIn(page, "/storage/Blue");
   await expect(slot(page, "P1-S20")).toContainText("Page 1, slot 20, empty");
   await expect(slot(page, "P1-S20").locator("small")).toBeHidden();
+});
+
+test("on a short page the message of a move does not lie over the selection bar", async ({ page }) => {
+  await stored(page, "Short", [{ name: "Tin", type: "Box" }], [{ copy: copies[0]!, storage: "Tin" }, { copy: copies[1]!, storage: "Tin" }, { copy: copies[2]!, storage: "Tin" }]);
+  await openSignedIn(page, "/storage/Tin");
+  await button(page, "Move").click();
+  await tiles(page).first().click();
+  await bar(page).getByRole("button", { name: "Take out" }).click();
+  await expect(toast(page, "Took")).toBeVisible();
+  await tiles(page).first().click();
+  await animationsDone(page);
+  await bar(page).getByRole("button", { name: "Move", exact: true }).click({ trial: true, timeout: 2000 });
 });
