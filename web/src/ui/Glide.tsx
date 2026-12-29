@@ -81,7 +81,8 @@ export class Glide extends Component<GlideProps> {
     let last = -1;
     const order = new Map([...before.drawn.keys()].map((key, at) => [key, at]));
     if (stayed.some((key) => last > (last = order.get(key)!))) return; // sorted anew
-    if (cameIn && performance.now() - actedAt < OWN_MS) return;
+    // Then what an earlier change left to guard is out of date too.
+    if (cameIn && performance.now() - actedAt < OWN_MS) return this.guard.stop();
     const moved = stayed.flatMap((key) => {
       const { element, box } = now.drawn.get(key)!;
       const old = before.drawn.get(key)!.box;
