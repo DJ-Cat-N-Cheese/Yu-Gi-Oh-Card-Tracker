@@ -42,10 +42,9 @@ test("a window that just opened leaves the focus where somebody already put it",
   const button = page.getByRole("button", { name: "Add entry" }).first();
   // Faster than the window, which takes the focus a moment after it is there.
   await button.evaluate(async (opener) => {
-    const seller = () => [...document.querySelectorAll<HTMLInputElement>("[role=dialog] input")].find((one) => one.labels?.[0]?.textContent === "Seller");
     await new Promise<void>((done) => {
       const observer = new MutationObserver(() => {
-        const field = seller();
+        const field = [...document.querySelectorAll<HTMLInputElement>("[role=dialog] input")].find((one) => one.labels?.[0]?.textContent === "Seller");
         if (!field) return;
         observer.disconnect();
         field.focus();
