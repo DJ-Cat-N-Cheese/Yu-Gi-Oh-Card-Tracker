@@ -178,6 +178,31 @@ test("typing immediately replaces a listed rate, but an intentional cursor posit
   await expect(field).toHaveValue(`${listed}2`);
 });
 
+test("dragging over a digit with the press that goes into the field marks that part only", async ({ page }) => {
+  const [currency, listed] = ["HUF", "400"]; // long enough to mark only a part
+  await openRates(page);
+  await page.getByRole("button", { name: "Enter a rate" }).click();
+  await dialog(page).getByLabel("Currency").selectOption(currency);
+  await dialog(page).getByLabel("Day").fill("6.11.2026");
+  const field = dialog(page).getByLabel(`${currency} for 1 €`);
+  await expect(field).toHaveValue(listed);
+  const box = (await field.boundingBox())!;
+  // From behind the rate back into it: over its last digits, not over all of them.
+  const width = await field.evaluate((input: HTMLInputElement) => {
+    const style = getComputedStyle(input);
+    const paint = document.createElement("canvas").getContext("2d")!;
+    paint.font = `${style.fontSize} ${style.fontFamily}`;
+    return { start: parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth), text: paint.measureText(input.value).width };
+  });
+  await page.mouse.move(box.x + width.start + width.text + 20, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + width.start + width.text / 2, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const marked = await field.evaluate((input: HTMLInputElement) => input.selectionEnd! - input.selectionStart!);
+  expect(marked).toBeGreaterThan(0);
+  expect(marked).toBeLessThan(listed.length);
+});
+
 test("a currency the bank does not have, and what is no rate", async ({ page }) => {
   await openRates(page);
   await page.getByRole("button", { name: "Enter a rate" }).click();
