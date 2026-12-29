@@ -131,7 +131,6 @@ function again(event: MouseEvent): MouseEvent {
  */
 class Guard {
   private about: Gliding | undefined;
-  private begunAt = 0;
   /** A press that means something else than it hits, until its click has passed, however long it is held. */
   private press: Press | undefined;
   private isPassingOn = false;
@@ -141,9 +140,6 @@ class Guard {
 
   start(about: Gliding): void {
     this.about = about;
-    this.begunAt = about.since;
-    // They have arrived when it is seen, which on a busy computer is later than the clock says.
-    void Promise.all(about.glides.map((glide) => glide.finished)).then(() => (about.since = Math.max(about.since, performance.now() - GLIDE_MS)), () => undefined);
     for (const name of EVENTS) window.addEventListener(name, this.hear, { capture: true, passive: false });
     if (!this.press) this.stopAfter(AIM_MS);
   }
@@ -154,11 +150,17 @@ class Guard {
     for (const name of EVENTS) window.removeEventListener(name, this.hear, true);
   }
 
-  /** Since the rows began to glide, as it was seen: a busy computer shows it late, and until then somebody aims at what was there. */
+  /**
+   * Since the rows began to glide, as it was seen: a busy computer shows it late, and until then somebody aims at what was
+   * there. The browser says when it began to draw them. When the page hears that they have arrived says nothing: they glide
+   * on also while the page is busy.
+   */
   private get passed(): number {
     if (!this.about) return Infinity;
     const now = performance.now();
-    return now - this.begunAt < LATE_MS && this.about.glides.some(({ playState }) => playState === "running") ? 0 : now - this.about.since;
+    const { glides, since } = this.about;
+    if (now - since < LATE_MS && glides.some(({ playState }) => playState === "running")) return 0;
+    return now - Math.max(since, ...glides.map(({ startTime }) => Number(startTime ?? 0)));
   }
 
   private stopAfter(ms: number): void {
