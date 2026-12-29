@@ -50,6 +50,7 @@ from urllib.parse import urlsplit
 
 from src.core import rarities
 from src.core.file_locks import lock_for
+from src.services.art_sources import CODE_RE
 from src.services.sources import reason as plain_reason
 
 logger = logging.getLogger(__name__)
@@ -88,7 +89,6 @@ SOURCES = ("ygoprodeck", "ygoresources", "yugipedia")
 EDITION_RANK = {"1E": 0, "UE": 1, "LE": 2}
 
 FILENAME_RE = re.compile(r"^(?P<id>[0-9]{1,12})(?P<high>_high)?\.(?P<ext>jpg|png)$")
-SET_CODE_RE = re.compile(r"^(?P<prefix>[A-Za-z0-9]+)-(?P<region>[A-Za-z]{0,2})(?P<num>[A-Za-z]?[0-9]+[A-Za-z]?)$")
 
 
 # --------------------------------------------------------------------------- HTTP
@@ -436,7 +436,7 @@ def yugipedia_name(card_name: str) -> str:
 
 def split_set_code(set_code: str) -> Optional[Tuple[str, str]]:
     """``RA03-EN019`` -> (``RA03``, ``EN``); a code without region (``LOB-001``) -> (``LOB``, ``EN``)."""
-    match = SET_CODE_RE.match((set_code or "").strip())
+    match = CODE_RE.match((set_code or "").strip())
     if not match:
         return None
     region = (match.group("region") or "EN").upper()
