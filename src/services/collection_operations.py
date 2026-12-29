@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple, get_args
 
 from src.core.audit_snapshots import entry_rows
-from src.core.models import ApiCard, Collection, CollectionCard, CollectionEntry, CollectionVariant, language_key
+from src.core.models import ApiCard, Collection, CollectionCard, CollectionEntry, CollectionVariant, language_key, meant_first
 from src.core.stack_cost import add_copies, merge_stack, set_price, take_copies
 from src.core.utils import generate_variant_id
 from src.services import printing_names
@@ -190,9 +190,7 @@ def _find_entry(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard, 
              and _normalize_storage_position(entry.storage_position) == position]
     if not found:
         raise OperationError("Matching card entry not found", status=404)
-    # An older file can have one stack spelled ``en`` and one ``EN`` here. Both are shown as EN, so the number that was
-    # seen says which is meant; else the one spelled as asked.
-    found.sort(key=lambda entry: entry.language != ref.language)
+    found = meant_first(found, ref.language, only=True)  # an older file can have one stack spelled ``en`` and one ``EN`` here
     seen = next((entry for entry in found if entry.quantity == ref.expected_quantity), found[0])
     return card, variant, seen
 

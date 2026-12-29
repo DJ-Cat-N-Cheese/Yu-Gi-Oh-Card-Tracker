@@ -93,3 +93,37 @@ def test_removing_only_the_entry_says_that_the_copies_stay_out(world, owned, api
     gone = ok(api("DELETE", f"/ledger/transactions/{done['transaction']['id']}"))
     assert "do not come back" in gone["warnings"][0] and owned() == {"Box A": 2, "Box B": 2}
     assert not ok(api("DELETE", f"/ledger/transactions/{world.ledger.list()[0].id}"))["warnings"]
+
+
+def two_spellings(world, order):  # noqa: F811
+    """One place with a stack spelled ``en`` (bought for 1 in 2025) and one ``EN`` (for 5 in 2026), in this order."""
+    collection = world.store.load_collection("main.json")
+    stacks = {"en": CollectionEntry(quantity=1, language="en", storage_location="Box A", purchase_price=1.0, purchase_date="2025-01-01"),
+              "EN": CollectionEntry(quantity=1, language="EN", storage_location="Box A", purchase_price=5.0, purchase_date="2026-01-01")}
+    collection.cards[0].variants[0].entries = [stacks[one] for one in order]
+    world.store.save_collection(collection, "main.json")
+
+
+def spelled(world):  # noqa: F811
+    return sorted((e.language, e.quantity, e.purchase_price, e.purchase_date)
+                  for c in world.store.load_collection("main.json").cards for v in c.variants for e in v.entries)
+
+
+BOTH = [("EN", 1, 5.0, "2026-01-01"), ("en", 1, 1.0, "2025-01-01")]
+
+
+@pytest.mark.parametrize("chosen", ["en", "EN"])
+@pytest.mark.parametrize("order", [("en", "EN"), ("EN", "en")], ids=["small first", "capitals first"])
+def test_the_chosen_spelling_leaves(world, owned, api, order, chosen):  # noqa: F811
+    two_spellings(world, order)
+    done = ok(api("POST", "/ledger/transactions", sale(1, {**stack(1, "Box A"), "language": chosen})), 201)
+    assert spelled(world) == [one for one in BOTH if one[0] != chosen]
+    ok(api("POST", "/undo", {"operation_id": done["operation_id"]}))
+    assert spelled(world) == BOTH
+
+
+@pytest.mark.parametrize("order", [("en", "EN"), ("EN", "en")], ids=["small first", "capitals first"])
+def test_a_chosen_stack_that_holds_too_little_is_not_topped_up_from_the_other(world, owned, api, order):  # noqa: F811
+    two_spellings(world, order)
+    asked = api("POST", "/ledger/transactions", sale(2, stack(2, "Box A")))
+    assert asked.status_code == 409 and "only 1 of 2" in asked.text and spelled(world) == BOTH

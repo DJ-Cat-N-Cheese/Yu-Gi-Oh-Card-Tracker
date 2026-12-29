@@ -10,7 +10,6 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from src.core.audit import audit
-from src.core.models import language_key
 
 logger = logging.getLogger(__name__)
 Change = Dict[str, Any]
@@ -19,7 +18,7 @@ Stack = Tuple[Any, ...]  # condition, language, first edition, storage, position
 
 
 def row_stack(row: Dict[str, Any]) -> Stack:
-    return (row.get("condition"), language_key(row.get("language")), bool(row.get("first_edition")), row.get("storage_location") or None, row.get("storage_position") or None)
+    return (row.get("condition"), row.get("language"), bool(row.get("first_edition")), row.get("storage_location") or None, row.get("storage_position") or None)
 
 
 def moment_of(text: str) -> datetime:
@@ -239,12 +238,14 @@ def refilled(printing: Printing, changes: List[Change], others: Set[Any]) -> Set
 
 
 def _steps(change: Change, printing: Printing) -> Tuple[Dict[Stack, int], Dict[Stack, int], Dict[Stack, int]]:
-    before, after = (Counter(), Counter())  # two spellings of a language in one place count together
-    for side, held in (("before", before), ("after", after)):
-        for row in ((change.get(side) or {}).get("cards") or {}).values():
-            if (row.get("card_id"), row.get("variant_id")) == printing:
-                held[row_stack(row)] += row.get("quantity") or 0
+    before, after = ({row_stack(row): row.get("quantity") or 0 for row in ((change.get(side) or {}).get("cards") or {}).values()
+                      if (row.get("card_id"), row.get("variant_id")) == printing} for side in ("before", "after"))
     return before, after, {stack: after.get(stack, 0) - before.get(stack, 0) for stack in {**before, **after}}
+
+
+def languages_in(changes: Iterable[Change]) -> List[str]:
+    """The languages of the stacks that these changes are about, as each is spelled."""
+    return [row.get("language") or "" for change in changes for side in ("before", "after") for row in ((change.get(side) or {}).get("cards") or {}).values()]
 
 
 def only_cards(changes: Iterable[Change], card_ids: Set[Any]) -> List[Change]:

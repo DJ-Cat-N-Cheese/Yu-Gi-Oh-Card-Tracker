@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import AbstractSet, Any, Dict, List, Optional, Sequence, Tuple
 
-from src.core.models import Collection, CollectionEntry, language_key
+from src.core.models import Collection, CollectionEntry, language_key, held_spelling
 from src.core.stack_cost import set_price, take_copies
 from src.services import operations
 from src.services.cardmarket_parser import CardmarketParser, OrderMeta, parse_order_meta
@@ -35,7 +35,7 @@ from src.services.purchases_service import (
     order_fingerprint,
 )
 from src.services.stack_history import (
-    Change, Printing, Stack, as_named_now, certain_copies, changes_since, only_cards, own_copies_only, refilled, renames, without_undone,
+    Change, Printing, Stack, as_named_now, certain_copies, changes_since, languages_in, only_cards, own_copies_only, refilled, renames, without_undone,
 )
 
 MODES = {"new_cards": "New cards", "backfill": "Backfill prices"}
@@ -204,11 +204,13 @@ def remove_order_cards(collection: Collection, order: PurchaseOrder, collection_
     Only copies that are certainly of this order: from the storage where it put them, or where the recorded
     ``changes`` since then moved them. The same card anywhere else is another copy and is not touched."""
     items = [i for i in order.items if i.quantity and i.kind == "card" and i.collection == collection_filename and i.added_to_collection]
+    relevant = only_cards(changes, {item.card_id for item in items})
+    held = [entry.language for card in collection.cards for variant in card.variants for entry in variant.entries] + languages_in(relevant)
+    items = [item.model_copy(update={"language": held_spelling(item.language, held)}) for item in items]  # an older file may spell it ``en``
     added: Dict[Printing, Dict[Stack, int]] = {}
     for item in items:
         stacks, stack = added.setdefault((item.card_id, item.variant_id), {}), _put_at(item)
         stacks[stack] = stacks.get(stack, 0) + item.quantity
-    relevant = only_cards(changes, {card_id for card_id, _ in added})
     for printing, stacks in added.items():
         unknown = refilled(printing, relevant, set(others))
         added[printing] = certain_copies({stack: n for stack, n in stacks.items() if stack not in unknown}, printing, relevant, set(others))
@@ -236,11 +238,11 @@ def remove_order_cards(collection: Collection, order: PurchaseOrder, collection_
 
 
 def _put_at(item: PurchaseItem) -> Stack:
-    return item.condition, language_key(item.language), item.first_edition, item.storage_location or None, None
+    return item.condition, item.language, item.first_edition, item.storage_location or None, None
 
 
 def _entry_stack(entry: CollectionEntry) -> Stack:
-    return entry.condition, language_key(entry.language), entry.first_edition, entry.storage_location or None, entry.storage_position or None
+    return entry.condition, entry.language, entry.first_edition, entry.storage_location or None, entry.storage_position or None
 
 
 def delete_order_with_cards(service: PurchasesService, order_id: str, *, remove_cards: bool, history: Any,

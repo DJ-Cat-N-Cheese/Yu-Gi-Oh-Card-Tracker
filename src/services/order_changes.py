@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Literal, Mappi
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from src.core.models import Collection, CollectionEntry, CollectionVariant, Deck, StorageDefinition, language_key
+from src.core.models import Collection, CollectionEntry, CollectionVariant, Deck, StorageDefinition, held_spelling
 from src.core.stack_cost import Cost, add_copies, take_copies
 from src.core.vocabulary import LANGUAGES
 from src.services import operations as combined
@@ -49,7 +49,7 @@ from src.services.sealed.products import SealedProduct
 from src.services.sealed.yugioh import CardInput, check_language, code_language, in_language
 from src.services.sellers import same_seller
 from src.services.stack_history import (
-    Stack, as_named_now, certain_copies, changes_of, moment_of, only_cards, own_copies_only, refilled, renames, without_undone,
+    Stack, as_named_now, certain_copies, changes_of, languages_in, moment_of, only_cards, own_copies_only, refilled, renames, without_undone,
 )
 
 NAME = "change order"
@@ -324,7 +324,7 @@ def _place_words(place: Place) -> str:
 
 
 def _stack_of(entry: CollectionEntry) -> Stack:
-    return entry.condition, language_key(entry.language), entry.first_edition, entry.storage_location or None, entry.storage_position or None
+    return entry.condition, entry.language, entry.first_edition, entry.storage_location or None, entry.storage_position or None
 
 
 class _Work:
@@ -729,7 +729,7 @@ class _Work:
             if not found and line.added and line.collection and entry.order is not None:
                 item = next((i for i, l in zip(entry.order.items, shown_lines(tx)) if l.id == line.id), None)
                 if item is not None:
-                    found = [(line.collection, (item.condition, language_key(item.language), bool(item.first_edition), item.storage_location or None, None), item.quantity,
+                    found = [(line.collection, (item.condition, item.language, bool(item.first_edition), item.storage_location or None, None), item.quantity,
                               entry.order.created_at, None)]
             found = [one for one in found if one[0] in files]  # of a collection that was deleted nothing is left to change
             if found:
@@ -776,7 +776,7 @@ class _Work:
         facets, put = move.new.facets, []
         for (file, stack), count in taken:
             now: Place = file, (facets.get("condition") or "Near Mint", facets.get("language") or "EN", facets.get("edition") == "1st", stack[3], stack[4])
-            self._put(move, now, count)
+            now = self._put(move, now, count)
             put.append((now, count))
             step.words.append(f"{_copies(count)} {'goes' if count == 1 else 'go'} into {_place_words(now)}" if move.into else
                               f"{_copies(count)} {'is' if count == 1 else 'are'} now in {_place_words(now)}")
@@ -794,12 +794,10 @@ class _Work:
         there: Counter = Counter()
         for file, variants in held.items():
             for variant in variants:
-                for entry in variant.entries:
-                    there[file, _stack_of(entry)] += entry.quantity
+                there.update({(file, _stack_of(entry)): entry.quantity for entry in variant.entries})
         sure: Counter = Counter()
         rows = self.service.operations.list(limit=1_000_000)
         for file, stack, count, at, variant_id in places:
-            stack = (stack[0], language_key(stack[1]), *stack[2:])
             if variant_id is None:  # an old order names its own id only
                 ids = [variant.variant_id for variant in held[file]]
                 if not ids or (len(ids) > 1 and at != self.draft.now):  # what this list itself put there needs no history
@@ -808,6 +806,9 @@ class _Work:
             printing = card_id, variant_id
             named = changes_of(file, at)
             changes = only_cards(as_named_now(without_undone(named, rows), renames(rows, {file, *(one["entity_id"] for one in named)})), {printing[0]})
+            # an old order can name the language in capitals where its stack has small letters
+            stack = (stack[0], held_spelling(stack[1], [*(entry.language for variant in held[file] for entry in variant.entries),
+                                                        *languages_in(changes)]), *stack[2:])
             others = own_copies_only(rows)
             changes = [one for one in changes if moment_of(one["timestamp"]) > moment_of(at) and one.get("correlation_id") not in self._groups(rows, at)]
             if stack not in refilled(printing, changes, others):
@@ -863,7 +864,8 @@ class _Work:
         self._left[place[0], card_id] += count
         CollectionEditor.drop_empty(self.collections[place[0]], card_id)
 
-    def _put(self, move: _Move, place: Place, count: int) -> None:
+    def _put(self, move: _Move, place: Place, count: int) -> Place:
+        """Returns where they are, with the language as that stack spells it."""
         (file, (condition, language, first, storage, position)), item = place, move.new
         collection = self.collections[file]
         card_id, _, variant_id = item.key.partition("/")
@@ -877,6 +879,8 @@ class _Work:
             item.info.get("rarity") or "", language, count, condition, first, image_id=item.info.get("image_id"), variant_id=variant_id, mode="ADD",
             storage_location=storage, storage_position=position, purchase_price=move.price, purchase_date=self.tx.date)
         self._left[file, int(card_id)] -= count
+        spelled = held_spelling(language, [entry.language for one in self._variants(file, item) for entry in one.entries])
+        return file, (condition, spelled, first, storage, position)
 
     def _decks(self) -> None:
         """Ask before a deck loses a card it had."""

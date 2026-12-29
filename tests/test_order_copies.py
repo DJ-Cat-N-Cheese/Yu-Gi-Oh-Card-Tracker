@@ -233,3 +233,46 @@ def test_sealed_products_on_their_way_do_not_appear_on_the_shelf(shop, imports):
     order = shop.order(BOXES.replace("Arrived 09.11.2026", "Sent 06.11.2026"), arrived=False)
     delete_order_with_cards(shop.orders, order, remove_cards=False, history=shop.prices)
     assert shelf(imports, product) == (0, [])
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["small first", "small last"])
+def test_of_two_spellings_the_one_of_the_order_leaves(shop, first):  # noqa: F811
+    before = shop.copies()
+    order = shop.order()
+    mine = lambda c: next(v for card in c.cards if card.name == "Lonely Knight" for v in card.variants)  # noqa: E731
+
+    def beside(collection):
+        variant = mine(collection)
+        other = variant.entries[0].model_copy(update={"quantity": 1, "language": "en", "purchase_price": 0.25, "purchase_date": "2025-01-01"})
+        variant.entries.insert(0 if first else len(variant.entries), other)
+
+    shop.change(beside)
+    stacks = lambda: sorted((e.language, e.quantity, e.purchase_price, e.purchase_date) for e in mine(shop.store.load_collection("main.json")).entries)  # noqa: E731
+    was = stacks()
+    gone = shop.delete(order)
+    assert stacks() == [("en", 1, 0.25, "2025-01-01")] and gone["warnings"] == [] and before
+    shop.operations.undo(gone["operation_id"])
+    assert stacks() == was
+
+
+@pytest.mark.parametrize("later", [True, False], ids=["a second spelling came later", "alone"])
+def test_an_order_whose_cards_went_onto_a_small_letter_stack_takes_them_from_it(shop, later):  # noqa: F811
+    def knights(collection):
+        return next(v for card in collection.cards if card.name == "Lonely Knight" for v in card.variants)
+
+    def add(collection, language, copies):
+        variant = knights(collection)
+        variant.entries.insert(0, variant.entries[0].model_copy(update={"language": language, "quantity": copies, "purchase_price": None}))
+
+    first = shop.order()
+    shop.change(lambda c: setattr(knights(c).entries[0], "language", "en"))  # an older file, then the same order again
+    second = shop.order(ARRIVED.replace("1900000001", "1900000002"), again=True)
+    assert [e.language for e in knights(shop.store.load_collection("main.json")).entries] == ["en"] and first != second
+    if later:
+        shop.change(lambda c: add(c, "EN", 1))
+    stacks = lambda: sorted((e.language, e.quantity) for e in knights(shop.store.load_collection("main.json")).entries)  # noqa: E731
+    held = dict(stacks())["en"]
+    gone = shop.delete(second)
+    assert gone["warnings"] == [] and dict(stacks()) == {"en": held // 2, **({"EN": 1} if later else {})}
+    shop.operations.undo(gone["operation_id"])
+    assert dict(stacks())["en"] == held

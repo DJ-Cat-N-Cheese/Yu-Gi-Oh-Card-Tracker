@@ -9,10 +9,10 @@ import pytest
 from src.core.models import CollectionEntry, CollectionVariant
 from src.services.collection_editor import CollectionEditor
 from src.services.collection_operations import EntryRef, find_entry
-from src.services.purchase_import import _entry_stack
+from src.services.purchase_import import remove_order_cards
+from src.services.purchase_models import PurchaseItem
 from src.services.scan_saving import ScanSaver, stack_key
 from src.services.scan_session import ScanItem
-from src.services.stack_history import row_stack
 from tests.collection_env import make, owned
 from tests.test_collection_changes import ENTRY, app, log, server  # noqa: F401
 
@@ -83,14 +83,62 @@ def test_removing_by_language_finds_it(old):
     assert held(old) == []
 
 
-def test_both_spellings_nothing_is_joined_and_each_is_found_by_its_number(app):  # noqa: F811
+def test_both_spellings_nothing_is_joined_and_each_is_found_as_it_is_spelled(app):  # noqa: F811
     write(app, {"quantity": 3, "language": "en"}, {"quantity": 1, "language": "EN"})
     batch(app, {"op": "add", "quantity": 1, "language": "EN", **ENTRY})
     assert held(app) == [("EN", 2, ""), ("en", 3, "")]
-    post(app, "/entries", {"entry": {**ENTRY, "expected_quantity": 3}, "changes": {"quantity": 1}}, method="PATCH")
+    answer = post(app, "/entries", {"entry": {**ENTRY, "expected_quantity": 3}, "changes": {"quantity": 1}}, 409, method="PATCH")
+    assert "2 copies now, not 3" in answer.text  # the stack that was named, and no other that happens to hold that number
+    post(app, "/entries", {"entry": {**ENTRY, "language": "en", "expected_quantity": 3}, "changes": {"quantity": 1}}, method="PATCH")
     assert held(app) == [("EN", 2, ""), ("en", 1, "")]
     post(app, "/entries", {"entry": {**ENTRY, "language": "en", "expected_quantity": 1}, "changes": {"quantity": 5}}, method="PATCH")
     assert held(app) == [("EN", 2, ""), ("en", 5, "")]
+
+
+BOTH = [("EN", 1, 5.0, "2026-01-01"), ("en", 1, 1.0, "2025-01-01")]
+STACK = {"en": {"language": "en", "quantity": 1, "purchase_price": 1.0, "purchase_date": "2025-01-01"},
+         "EN": {"language": "EN", "quantity": 1, "purchase_price": 5.0, "purchase_date": "2026-01-01"}}
+
+
+def priced(app):  # noqa: F811
+    with open(app.pm.data_dir + "/Main.json") as file:
+        data = json.load(file)
+    return sorted((e["language"], e["quantity"], e["purchase_price"], e["purchase_date"]) for c in data["cards"] for v in c["variants"] for e in v["entries"])
+
+
+@pytest.mark.parametrize("chosen", ["en", "EN"])
+@pytest.mark.parametrize("order", [("en", "EN"), ("EN", "en")], ids=["small first", "capitals first"])
+@pytest.mark.parametrize("how", ["remove", "move", "edit", "delete"])
+def test_the_chosen_stack_and_no_other(app, log, how, order, chosen):  # noqa: F811
+    write(app, *(STACK[one] for one in order))
+    other = "EN" if chosen == "en" else "en"
+    entry = {**ENTRY, "language": chosen, "expected_quantity": 1}
+    if how == "remove":
+        done = post(app, "/batch?response=summary", {"operations": [{"op": "remove", "entry": entry}]}).json()
+    elif how == "move":
+        done = post(app, "/entries/move?response=summary", {"entry": entry, "to_storage": "Box", "quantity": 1}).json()
+    elif how == "edit":
+        done = post(app, "/entries?response=summary", {"entry": entry, "changes": {"quantity": 0}}, method="PATCH").json()
+    else:
+        done = post(app, f"/cards/1?response=summary&language={chosen}", None, method="DELETE").json()
+    left = [one for one in BOTH if one[0] == other]
+    assert [one for one in priced(app) if how != "move" or one[0] == other] == left
+    if how == "move":
+        with open(app.pm.data_dir + "/Main.json") as file:
+            [moved] = [e for c in json.load(file)["cards"] for v in c["variants"] for e in v["entries"] if e["storage_location"] == "Box"]
+        assert (moved["language"], moved["purchase_price"]) == (chosen, STACK[chosen]["purchase_price"])
+    undo(app, done)
+    assert priced(app) == BOTH
+
+
+@pytest.mark.parametrize("order", [("en", "EN"), ("EN", "en")], ids=["small first", "capitals first"])
+def test_copies_taken_from_a_storage_leave_the_spelled_stack_first(order):
+    variant = CollectionVariant(variant_id="v", set_code="AAA-EN001", rarity="Common",
+                                entries=[CollectionEntry(**{**STACK[one], "quantity": 2}) for one in order])
+    collection = SimpleNamespace(cards=[SimpleNamespace(card_id=1, variants=[variant])])
+    CollectionEditor.remove_from_storage(collection, 1, "v", language="EN", condition="Near Mint", first_edition=False,
+                                         storage_location=None, quantity=1)
+    assert sorted((e.language, e.quantity) for e in variant.entries) == [("EN", 1), ("en", 2)]
 
 
 def test_undo_gives_the_old_stack_back(old, log):  # noqa: F811
@@ -116,10 +164,17 @@ def test_counting_and_taking_from_storage_know_both_spellings():
     assert CollectionEditor.remove_from_storage(collection, 1, "v", language="EN", condition="Near Mint", first_edition=False, storage_location=None) == 3
 
 
-def test_the_copies_of_an_order_are_told_in_either_spelling():
-    row = {"condition": "Near Mint", "language": "en", "first_edition": False}
-    assert row_stack(row) == row_stack({**row, "language": "EN"})
-    assert _entry_stack(CollectionEntry(language="en")) == _entry_stack(CollectionEntry(language="EN"))
+@pytest.mark.parametrize("stored", ["en", "EN"])
+def test_an_order_that_says_capitals_finds_its_stack_in_either_spelling(stored):
+    """Without any history, as for an old order."""
+    variant = CollectionVariant(variant_id="v", set_code="AAA-EN001", rarity="Common",
+                                entries=[CollectionEntry(language=stored, quantity=3, first_edition=False)])
+    card = SimpleNamespace(card_id=1, variants=[variant])
+    item = PurchaseItem(kind="card", card_id=1, variant_id="v", quantity=2, condition="Near Mint", language="EN", first_edition=False,
+                        collection="m.json", added_to_collection=True)
+    order = SimpleNamespace(items=[item])
+    assert remove_order_cards(SimpleNamespace(cards=[card]), order, "m.json") == (2, [])
+    assert [(entry.language, entry.quantity) for entry in variant.entries] == [(stored, 1)]
 
 
 def test_a_scanned_card_goes_onto_it_and_its_picture_links_there():

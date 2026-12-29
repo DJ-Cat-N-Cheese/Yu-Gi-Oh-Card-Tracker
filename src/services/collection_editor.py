@@ -1,4 +1,4 @@
-from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard, language_key
+from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard, language_key, meant_first
 from src.core import stack_origin
 from src.core.stack_cost import UNKNOWN, EditError, check_stack, add_copies, cost_from, merge_stack, set_cost, set_price, take_copies
 from src.core.utils import LANGUAGE_COUNTRY_MAP, generate_variant_id, printing_variant_id
@@ -357,7 +357,7 @@ class CollectionEditor:
                  if e.condition == condition and language_key(e.language) == language_key(language)
                  and e.first_edition == first_edition and e.storage_location == storage_location
                  and _normalize_storage_position(e.storage_position) == position]
-        return next((e for e in found if e.language == language), found[0] if found else None)
+        return next(iter(meant_first(found, language)), None)
 
     @staticmethod
     def split_entry(entry: CollectionEntry, quantity: int) -> CollectionEntry:
@@ -552,6 +552,7 @@ class CollectionEditor:
         stacks = [e for e in CollectionEditor.stacks_in(collection, card_id, variant_id, language, condition,
                                                         first_edition) if e.storage_location == storage_location]
         stacks.sort(key=lambda e: _normalize_storage_position(e.storage_position) or '')
+        stacks = meant_first(stacks, language)
         left = sum(e.quantity for e in stacks) if quantity is None else quantity
         removed = 0
         for entry in stacks:

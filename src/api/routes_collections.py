@@ -51,7 +51,7 @@ from src.api.models_merge import CollectionDeleted, KeptCollection, KeptCollecti
 from src.core import rarities
 from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
-from src.core.models import ApiCard, Collection, CollectionCard, language_key
+from src.core.models import ApiCard, Collection, CollectionCard, language_key, meant_first
 from src.core.persistence import RevisionError, check_new_collection_name, moving_files
 from src.core.utils import code_contradiction, generate_variant_id
 from src.services import printing_names
@@ -533,12 +533,16 @@ async def delete_collection_card(
                     and (first_edition is None or entry.first_edition == first_edition)
                     and _matches(entry.storage_location, storage_location))
 
-        refs = [
-            ops.EntryRef(card_id=card_id, variant_id=variant.variant_id, condition=entry.condition,
-                         language=entry.language, first_edition=entry.first_edition,
-                         storage_location=entry.storage_location, storage_position=entry.storage_position)
-            for variant in collection_card.variants for entry in variant.entries if matches(variant, entry)
-        ]
+        refs = []
+        for variant in collection_card.variants:
+            places: dict = {}  # an older file can have one place under both spellings: then only the one asked for
+            for entry in variant.entries:
+                if matches(variant, entry):
+                    places.setdefault((entry.condition, entry.first_edition, entry.storage_location, entry.storage_position), []).append(entry)
+            refs += [ops.EntryRef(card_id=card_id, variant_id=variant.variant_id, condition=entry.condition,
+                                  language=entry.language, first_edition=entry.first_edition,
+                                  storage_location=entry.storage_location, storage_position=entry.storage_position)
+                     for stacks in places.values() for entry in meant_first(stacks, language, only=True)]
         if not refs:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Matching card entry not found")
         result = ops.OperationResult(changed=True)
