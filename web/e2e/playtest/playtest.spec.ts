@@ -359,7 +359,22 @@ test("materials and counters on a card, by its buttons", async ({ page }) => {
   await place(page, "Your monster zone 2").getByRole("button").first().click();
   await choose(page, "Add counter");
   await expect.poll(async () => (await now(page, duel)).p1.monsters[1]!.counters).toEqual({ generic: 1 });
-  if ((await page.getByRole("button", { name: "Detach 1 material" }).filter({ visible: true }).count()) === 0 && isPhone(page)) await place(page, "Your monster zone 2").getByRole("button").first().click();
+  if ((await page.getByRole("button", { name: "Detach 1 material" }).filter({ visible: true }).count()) === 0 && page.viewportSize()!.width < 1100) await place(page, "Your monster zone 2").getByRole("button").first().click();
   await choose(page, "Detach 1 material");
   await expect.poll(async () => (await now(page, duel)).p1.grave.map(({ id }) => id)).toEqual([under[0]!.id]);
+});
+
+test("a game that has ended is not asked for again, so New game stays where it is", async ({ page }) => {
+  await twoDecks(page);
+  await openSignedIn(page, "/playtest?duel=gone");
+  const button = page.getByRole("button", { name: "New game" });
+  await expect(button).toBeVisible();
+  const asked = later();
+  await page.route("**/playtest/duels/gone", () => asked.resolve()); // never answered
+  const other = page.waitForResponse("**/api/v1/playtest/duels");
+  await change(page, "POST", "/decks", { name: `Elsewhere ${Date.now()}`, main: [], extra: [], side: [] });
+  await other;
+  await page.waitForTimeout(500);
+  await expect(page.getByText("This game has ended")).toBeVisible();
+  await expect(button).toBeVisible();
 });

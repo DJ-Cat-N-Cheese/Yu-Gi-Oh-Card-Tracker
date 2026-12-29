@@ -51,7 +51,12 @@ async def fetch_missing() -> int:
     await ygo_service.load_card_database()
     fetched = failed = 0
     for image_id in await io_bound(_missing):
-        path = await media.small_picture(image_id)
+        job = asyncio.ensure_future(media.small_picture(image_id))
+        try:
+            path = await asyncio.shield(job)
+        except asyncio.CancelledError:
+            await asyncio.wait({job})  # what writes its file is not left behind
+            raise
         fetched, failed = (fetched + 1, 0) if path else (fetched, failed + 1)
         if failed >= MOST_FAILURES:
             logger.info("Pictures of owned cards: stopped, %s in a row could not be fetched", failed)

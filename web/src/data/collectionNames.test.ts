@@ -1,6 +1,12 @@
-import { expect, test } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { expect, test, vi } from "vitest";
 
-import { freeName, nameProblem } from "./collectionNames";
+import { closeMessage, messageStore } from "../ui/say";
+import { page } from "./whichOpen";
+
+import { collectionRenamed, freeName, nameProblem } from "./collectionNames";
+import { collectionsQuery } from "./openCollection";
+import { preferencesQuery } from "./preferences";
 
 const FILES = ["Main.json", "Älter.yaml", "カード.json"];
 
@@ -35,4 +41,30 @@ test("what Windows refuses is refused everywhere", () => {
 
 test("a free name like a taken one", () => {
   expect(freeName("Straße", ["Straße.json", "STRASSE 2.json"])).toBe("Straße 3");
+});
+
+test("after two quick renames elsewhere the message names the collection as it is called now", () => {
+  const client = new QueryClient();
+  vi.stubGlobal("document", { querySelectorAll: () => [] }); // no window is open
+  client.setQueryData(collectionsQuery.queryKey, ["Other.json", "Second.json"]);
+  client.setQueryData(preferencesQuery.queryKey, { collection: "Second.json" } as never); // the choice followed the rename already
+  page.shown = "Other.json";
+  page.left = { gone: "First.json", next: "Other.json" };
+  collectionRenamed(client, "First.json", "Second.json");
+  collectionRenamed(client, "Second.json", "Third.json");
+  expect(messageStore.get().map(({ text }) => text)).toEqual(["'First' was not deleted, it has a new name. You are in 'Third' again."]);
+});
+
+test("renamed again after another one was opened, nothing says that one is in it", () => {
+  const client = new QueryClient();
+  vi.stubGlobal("document", { querySelectorAll: () => [] });
+  messageStore.get().forEach(({ id }) => closeMessage(id));
+  client.setQueryData(collectionsQuery.queryKey, ["Else.json", "Newer.json"]);
+  client.setQueryData(preferencesQuery.queryKey, { collection: "Newer.json" } as never);
+  page.shown = "Else.json";
+  page.left = { gone: "Old.json", next: "Else.json" };
+  collectionRenamed(client, "Old.json", "Newer.json");
+  page.shown = "Else.json"; // somebody switched while the message stands
+  collectionRenamed(client, "Newer.json", "Newest.json");
+  expect(messageStore.get().map(({ text }) => text)).toEqual(["'Old' was not deleted, it has a new name. You are in 'Newer' again."]);
 });

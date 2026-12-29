@@ -230,6 +230,7 @@ test("a saved entry has the rate of its day, which goes with the day; one that w
   await button(window, "Save").click();
   await expect(page.getByRole("main")).toContainText("€8.00");
   await button(page, "Edit").click();
+  await expect(window.getByLabel("Date", { exact: true })).toBeFocused(); // the window takes the focus a moment after it opens
   await rate.fill("12");
   await button(window, "Save").click();
   await expect(page.getByRole("main")).toContainText("€8.33");

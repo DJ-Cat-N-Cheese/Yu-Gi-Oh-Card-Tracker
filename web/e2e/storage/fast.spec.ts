@@ -295,6 +295,46 @@ test("plus while the last copy is being saved brings it back and counts, every p
   await expect(page.locator(".toast")).toHaveCount(0);
 });
 
+test("a swipe that begins while cards close a gap does not give a tap after it the card that went", async ({ page }) => {
+  test.skip(!isWide(page), "a mouse");
+  const copies = await demoCopies(page, 6);
+  await stored(page, "Swiped", [{ name: "Staples", type: "Box" }], copies.map((copy) => ({ copy, storage: "Staples" })));
+  await openSignedIn(page, "/storage/Staples");
+  const tiles = page.locator(".wall:not(.wall--measure) .tile");
+  await expect(tiles).toHaveCount(6);
+  const [x, y] = await middle(tiles.first().locator(".art"));
+  const second = await stackOf(tiles.nth(1));
+  const third = await stackOf(tiles.nth(2));
+  const beside = await middle(tiles.nth(1).locator(".art"));
+  // In the page, in the frames in which the others glide: a swipe begins at the place, and a tap follows it within 0.3 s.
+  const done = await page.evaluateHandle(([left, top]) => ({ result: new Promise<void>((resolve) => {
+    new MutationObserver((_, observer) => {
+      if (!document.getAnimations().some((one) => one instanceof Animation && (one.effect as KeyframeEffect).target?.matches(".tile"))) return;
+      observer.disconnect();
+      const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true };
+      const touch = { ...at, pointerType: "touch" };
+      // Within 0.4 s the swipe still means the row that was here; 0.3 s after it the tap came too late for that.
+      setTimeout(() => {
+        document.elementFromPoint(left, top)!.dispatchEvent(new PointerEvent("pointerdown", touch));
+        document.elementFromPoint(left, top)!.dispatchEvent(new PointerEvent("pointercancel", touch));
+      }, 200);
+      setTimeout(() => {
+        const target = document.elementFromPoint(left, top)!;
+        target.dispatchEvent(new PointerEvent("pointerdown", { ...at, button: 2, buttons: 2, pointerType: "mouse" }));
+        target.dispatchEvent(new PointerEvent("pointerup", { ...at, button: 2, pointerType: "mouse" }));
+        target.dispatchEvent(new MouseEvent("contextmenu", { ...at, button: 2 }));
+        resolve();
+      }, 450);
+    }).observe(document.querySelector("main")!, { childList: true, subtree: true });
+  }) }), beside);
+  await page.mouse.click(x, y, { button: "right" });
+  await done.evaluate(({ result }) => result);
+  await expect(tiles).toHaveCount(4);
+  // The tap means the card that is there by then, the third one, not the second that has glided away.
+  await expect(page.locator(`.wall:not(.wall--measure) [data-stack="${second}"]`)).toHaveCount(1);
+  await expect(page.locator(`.wall:not(.wall--measure) [data-stack="${third}"]`)).toHaveCount(0);
+});
+
 test("an empty place closes soon although the mouse moves on it, and a press while the others glide there means none of them", async ({ page }) => {
   test.skip(!isWide(page), "a mouse");
   const copies = await demoCopies(page, 6);
@@ -705,4 +745,45 @@ test("a change by another device to the same card is still refused with a messag
   await expect(page.getByText(/Not saved/).first()).toBeVisible();
   await expect.poll(() => count(page, file, "Staples - x3")).toBe(2); // one went on the other device, one here
   expect(await count(page, file, ": - - x1")).toBe(1);
+});
+
+test("moves from two pages of one collection are not shown twice while they wait", async ({ page }) => {
+  test.skip(!isWide(page), "a mouse");
+  const [first, second, third] = await demoCopies(page, 3);
+  await stored(page, "Two pages", [{ name: "One", type: "Box" }, { name: "Two", type: "Box" }], [
+    { copy: { ...first!, quantity: 2 }, storage: "One" }, { copy: { ...second!, quantity: 3 }, storage: "One" }, { copy: { ...third!, quantity: 2 }, storage: "Two" },
+  ]);
+  const go = (address: string) => page.evaluate((to) => {
+    history.pushState({}, "", to);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, address);
+  await openSignedIn(page, "/storage/One");
+  const tiles = page.locator(".wall:not(.wall--measure) .tile");
+  await expect(tiles).toHaveCount(2);
+  const releases: (() => void)[] = [];
+  await page.route("**/batch?*", async (route) => {
+    const held = later();
+    releases.push(() => held.resolve());
+    await held.promise;
+    await route.continue().catch(() => undefined);
+  });
+  const named = (copy: { set_code: string }) => tiles.filter({ hasText: copy.set_code });
+  await named(first!).locator(".art").click({ button: "right" });
+  await named(second!).locator(".art").click({ button: "right" }); // waits for the one before
+  await expect(named(second!).locator(".count")).toContainText("2");
+  // Another page in between: each box then has a page of its own.
+  await go("/storage");
+  await expect(page.getByRole("heading", { level: 1, name: "Storage" })).toBeVisible();
+  await go("/storage/Two");
+  await expect(named(third!)).toHaveCount(1);
+  await named(third!).locator(".art").click({ button: "right" });
+  await expect.poll(() => releases.length).toBe(2);
+  releases[0]!();
+  await expect.poll(() => releases.length).toBe(3); // the second move of the first box is on its way
+  await go("/storage");
+  await expect(page.getByRole("heading", { level: 1, name: "Storage" })).toBeVisible();
+  await go("/storage/One");
+  await expect(tiles).toHaveCount(2);
+  await expect(named(second!).locator(".count")).toContainText("2");
+  releases.slice(1).forEach((release) => release());
 });

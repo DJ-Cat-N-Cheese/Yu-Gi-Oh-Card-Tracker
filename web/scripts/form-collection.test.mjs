@@ -9,11 +9,21 @@ const isForm = (code) => /<form\b|<(Form)?Dialog\b/.test(code);
 const READS_OPEN = [
   /\{[^{}]*\bfile\b[^{}]*\}\s*=\s*useOpenCollection\(/, /useOpenCollection\([^)]*\)\s*\.file\b/, /\bopen\s*\??\.\s*file\b/, /\bopen:\s*\{[^}]*\bfile\b/,
   /\b(openNow|lastShown)\(/, /usePreferences\(\)\s*\??\.\s*collection\b/,
+  /\{[^{}]*\bown\b[^{}]*\}\s*=\s*useOpenCollection\(/,
 ];
+/** The same through a name of its own: `const chosen = useOpenCollection(); chosen.file`. */
+const THROUGH = [
+  [/\b(\w+)\s*=\s*useOpenCollection\(/, "(file|own)"],
+  [/\b(\w+)\s*=\s*useOpenLibrary\(/, "open\\s*\\??\\.\\s*file"],
+  [/\bopen:\s*(\w+)[^{}]*\}\s*=\s*useOpenLibrary\(/, "file"],
+  [/\b(\w+)\s*=\s*usePreferences\(/, "collection"],
+];
+const through = (code) => THROUGH.flatMap(([name, part]) => [...code.matchAll(new RegExp(name, "g"))].map(([, one]) => new RegExp(`\\b${one}\\s*\\??\\.\\s*${part}\\b`)));
 /** What a change names as its collection. */
 const SENDS = /\bfilename:\s*file\b|\bapply_to:|\bsend\.add\(\{\s*file\b|\brun\(\{\s*file\b/;
-const hits = (code, all) => all.reduce((sum, one) => sum + [...code.matchAll(new RegExp(one, "g"))].length, 0);
-const readsOpen = (code) => (isForm(code) ? hits(code, READS_OPEN) : 0);
+// Two ways that end at the same place are one read.
+const hits = (code, all) => new Set(all.flatMap((one) => [...code.matchAll(new RegExp(one, "g"))].map((found) => found.index + found[0].length))).size;
+const readsOpen = (code) => (isForm(code) ? hits(code, [...READS_OPEN, ...through(code)]) : 0);
 const isNotKept = (code) => (isForm(code) && !/\buseFormCollection\(/.test(code) ? hits(code, [SENDS]) : 0);
 
 /** Looked at one by one: how often, and why nothing can land in another collection. */
@@ -37,6 +47,11 @@ test("the check finds a form that saves into whatever is open", () => {
   expect(readsOpen("const { files, file = null } = useOpenCollection(); return <form />")).toBe(1);
   expect(readsOpen("const { library, open: { file } } = useOpenLibrary(); return <FormDialog />")).toBe(1);
   expect(readsOpen("run({ file: openNow(client) }); return <Dialog open />")).toBe(1);
+  expect(readsOpen("const chosen = useOpenCollection(); run(chosen.file); return <form />")).toBe(1);
+  expect(readsOpen("const { own } = useOpenCollection(); return <form />")).toBe(1);
+  expect(readsOpen("const { library, open: opened } = useOpenLibrary(); run(opened.file); return <form />")).toBe(1);
+  expect(readsOpen("const all = useOpenLibrary(); run(all.open.file); return <form />")).toBe(1);
+  expect(readsOpen("const chosen = usePreferences(); run(chosen?.collection); return <form />")).toBe(1);
   expect(readsOpen("const { files } = useOpenCollection(); return <form />")).toBe(0);
   expect(readsOpen("const { file } = useOpenCollection(); return <Page />")).toBe(0);
   expect(isNotKept("path: { filename: file } … <form>")).toBe(1);

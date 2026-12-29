@@ -13,11 +13,12 @@ const WAITING = {
   money: { orders: 3, total: { EUR: 811.8, USD: 4 }, this_month: { EUR: 189.47 } },
 };
 
-/** Imports, scans and orders of the other tests on this server are not of this one. The rest of the answer is the real one. */
+/** Imports, scans and orders of the other tests on this server are not of this one. The rest of the answer is the real one,
+ * also that the purchases could not be read. */
 const nothingWaits = (page: Page) => page.route("**/api/v1/home", async (route) => {
   const answer = await route.fetch();
   const real = (await answer.json()) as typeof WAITING;
-  await route.fulfill({ response: answer, json: { ...real, scans_to_check: 0, openings: [], imports: [], failed_updates: [], card_questions: {}, to_claim: null, money: { orders: 0, total: {}, this_month: {} } } });
+  await route.fulfill({ response: answer, json: { ...real, scans_to_check: 0, openings: [], imports: [], failed_updates: [], card_questions: {}, to_claim: null, money: real.money && { orders: 0, total: {}, this_month: {} } } });
 });
 
 test("value, what came in, what there is; the lines lead to their cards", async ({ page }) => {

@@ -17,6 +17,8 @@ export type Once = {
 interface Options<Input, Output> {
   send: (input: Input, once: Once) => Promise<Output>;
   refreshes: readonly QueryArea[];
+  /** By this name other places see that it is on its way. */
+  key?: readonly unknown[];
   /** Puts the answer into what is loaded, and then nothing has to be loaded again. */
   apply?: (client: QueryClient, output: Output) => void;
   /**
@@ -89,6 +91,7 @@ export function useChange<Input, Output>(options: Options<Input, Output>) {
   }, [isOpen]);
 
   const { mutate, isPending } = useMutation({
+    ...(options.key && { mutationKey: options.key }),
     mutationFn: (attempt: Attempt<Input, Options<Input, Output>["send"]>) => sendAttempt(attempt),
     onSuccess: (output, { input }) => {
       tries.settle(input);

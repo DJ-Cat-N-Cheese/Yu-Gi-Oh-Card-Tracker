@@ -17,6 +17,17 @@ test("the line appears when the server is gone, and the page goes on by itself",
   await expect(page.getByText(LINE)).toBeHidden({ timeout: 15_000 });
 });
 
+test("the line appears also if the server still answered when the browser said it is offline", async ({ page }) => {
+  await openSignedIn(page, "/cards");
+  let asked = 0;
+  await page.route("**/api/v1/session", (route) => (asked++ === 0 ? route.fallback() : route.abort("connectionrefused")));
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+    window.dispatchEvent(new Event("offline"));
+  });
+  await expect(page.getByText(LINE)).toBeVisible();
+});
+
 test("a page opened without a connection appears afterwards", async ({ page }) => {
   await openSignedIn(page, "/cards");
   await page.route("**/{api,assets}/**", (route) => route.abort("connectionrefused"));

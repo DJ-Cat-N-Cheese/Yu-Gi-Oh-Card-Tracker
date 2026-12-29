@@ -39,7 +39,7 @@ function CardLanguage() {
   const here = useQuery(manifestQuery).data?.catalog.languages;
   const [asked, setAsked] = useState<Language>();
   const change = useChange({
-    send: (body: { language: Language }, once) => take(api.PATCH("/api/v1/settings/app", { body, headers: once })),
+    send: (body: { language: Language }, once) => take(api.PATCH("/api/v1/settings/app", { body, headers: once, keepalive: true })), // also if the page is left right after it
     refreshes: ["settings"],
     apply: (cache, saved) => cache.setQueryData(settingsQuery.queryKey, saved),
     onSaved: () => setAsked(undefined),

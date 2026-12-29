@@ -344,3 +344,21 @@ for (const end of ["comes", "is lost"]) test(`a window never shows without its s
   expect(await page.evaluate(() => [...(window as unknown as { seenPlaces: Set<string> }).seenPlaces])).toEqual([expect.stringMatching(isPhone(page) ? /^relative, 0 / : /^fixed, /)]);
   await expect.poll(() => page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0); // the copy is gone
 });
+
+test("a message that comes while a window closes stands where it will stay", async ({ page }) => {
+  await openSignedIn(page, "/cards");
+  const top = async (state: string) => page.evaluate((ending) => {
+    const window = document.body.appendChild(document.createElement("div"));
+    window.className = "dialog";
+    if (ending) window.setAttribute("data-ending-style", "");
+    const messages = document.body.appendChild(document.createElement("div"));
+    messages.className = "msgs";
+    messages.textContent = "A message";
+    const at = messages.getBoundingClientRect().top;
+    messages.remove();
+    window.remove();
+    return at > innerHeight / 2 ? "below" : "above";
+  }, state === "closing");
+  await expect.poll(() => top("open")).toBe("above"); // the styles of windows come a moment after the page
+  expect(await top("closing")).toBe("below");
+});

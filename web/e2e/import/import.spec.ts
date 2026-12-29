@@ -1,7 +1,7 @@
 import { expect as plain, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone, signIn } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, later, openSignedIn, signIn } from "../app/helpers";
 import { copiesIn } from "../scan/session";
 import { draftOf, makeImport, order, ownFile, rowsOf, TABLE } from "./draft";
 
@@ -656,4 +656,95 @@ test("the kind of a file can be said when it is not recognized", async ({ page }
   await page.locator('input[type="file"]').setInputFiles(text);
   await expect(page).toHaveURL(/\/import\/imp-/);
   await expect(page.getByText("4 rows read: 1 to decide.")).toBeVisible();
+});
+
+/** Stays on the import while something else from this tab is still being saved; `held` lets that finish. */
+async function savingElsewhere(page: Page, id: string) {
+  const [sent, held] = [later(), later()];
+  // Something that leaves this import and its collection alone; the server itself hears nothing of it.
+  await page.route("**/api/v1/settings/app", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const now = await route.fetch({ method: "GET", postData: "" });
+    sent.resolve();
+    await held.promise;
+    await route.fulfill({ response: now }).catch(() => undefined);
+  });
+  await openSignedIn(page, "/settings?tab=general");
+  const language = page.getByLabel("Language of card texts");
+  const general = page.locator("summary", { hasText: "General" }); // below 900 px the part is closed
+  await expect(async () => { // the part opens a moment after the page is there
+    if (!(await language.isVisible())) await general.click({ timeout: 1000 });
+    await expect(language).toBeVisible({ timeout: 2000 });
+  }).toPass();
+  await language.selectOption("de");
+  await sent.promise;
+  await page.evaluate((to) => {
+    history.pushState({}, "", to);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, `/import/${id}`);
+  return held;
+}
+
+test("a press on Import waits while something else from this tab is being saved", async ({ page }) => {
+  const file = await ownFile(page, "Waits", [], ["Blue Binder"]);
+  const held = await savingElsewhere(page, await makeImport(page, file, TABLE));
+  await saveButton(page, "Import 4 copies").click();
+  held.resolve();
+  await expect(message(page).getByText(/4 copies added/)).toBeVisible();
+});
+
+test("a press that waited saves only into what was shown when it was made", async ({ page }) => {
+  const file = await ownFile(page, "Shown", [], ["Blue Binder"]);
+  const id = await makeImport(page, file, TABLE);
+  const held = await savingElsewhere(page, id);
+  await saveButton(page, "Import 4 copies").click();
+  await change(page, "POST", `/collections/${file}/batch`, { operations: [{ op: "add", quantity: 1, card_id: 1024, set_code: "DS18-EN024", rarity: "Common" }] });
+  const loaded = page.waitForResponse((answer) => new URL(answer.url()).pathname === `/api/v1/imports/${id}`);
+  await makeImport(page, file, TABLE); // news about imports: the page loads this one anew, with the collection as it is now
+  await loaded;
+  await page.waitForTimeout(200);
+  held.resolve();
+  await expect(page.getByRole("alert").filter({ hasText: /changed/ })).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(1);
+});
+
+test("a press while a correction of this import is on its way is not kept", async ({ page }) => {
+  const file = await ownFile(page, "Refused", [], ["Blue Binder"]);
+  const id = await makeImport(page, file, TABLE);
+  const [sent, held] = [later(), later()];
+  await page.route(`**/api/v1/imports/${id}?*`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    sent.resolve();
+    await held.promise;
+    await route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ code: "invalid", detail: "Not this way." }) });
+  });
+  let commits = 0;
+  page.on("request", (request) => { if (request.url().includes(`/imports/${id}/commit`)) commits++; });
+  await page.goto(`/import/${id}`);
+  await page.getByLabel("What to do").selectOption("replace");
+  await sent.promise;
+  const button = saveButton(page, "Import 4 copies");
+  await expect(button).toHaveAttribute("aria-busy", "true");
+  await button.click({ force: true });
+  held.resolve();
+  await expect(page.getByText("Not this way.")).toBeVisible();
+  await expect(button).not.toHaveAttribute("aria-busy", "true");
+  await page.waitForTimeout(500); // a kept press would be sent now
+  expect(commits).toBe(0);
+  expect(await copiesIn(page, file)).toBe(0);
+});
+
+test("a file that is chosen before the open collection is known goes into it", async ({ page }) => {
+  await ownFile(page, "Early", [], []);
+  const held = later();
+  await page.route("**/api/v1/collections", async (route) => {
+    if (route.request().method() === "GET") await held.promise;
+    await route.fallback();
+  });
+  await openSignedIn(page, "/import");
+  const sent = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/api/v1/imports"));
+  await page.locator("input[type=file]").setInputFiles({ name: "cards.csv", mimeType: "text/csv", buffer: Buffer.from(TABLE) });
+  await page.waitForTimeout(500);
+  held.resolve();
+  expect((await sent).postDataJSON().options?.collection).toContain("Early");
 });

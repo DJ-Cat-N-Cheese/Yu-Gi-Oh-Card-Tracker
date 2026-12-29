@@ -13,6 +13,8 @@ const PROBE_TIMEOUT_MS = 5_000;
 const RESTARTING = "X-OpenYuGi-Restarting";
 const WHILE_RESTORING_MS = 1_500; // the text says how far it is
 const PROBE_URL = "/api/v1/session"; // answers with or without a session
+/** After the browser says "offline", requests may still be answered for a moment. So it is asked again, so many times. */
+const ASKED_AGAIN = 5;
 
 type Listener = () => void;
 
@@ -49,6 +51,17 @@ export async function checkConnection(): Promise<void> {
   if (lost || (await serverAnswers())) return;
   reportConnectionLost();
   confirmed = true;
+}
+
+let doubt: ReturnType<typeof setTimeout> | undefined;
+
+/** As long as the browser says it is offline and the server answers all the same: ask again, each time later, and then leave it. */
+async function doubted(again = 0): Promise<void> {
+  clearTimeout(doubt);
+  await checkConnection();
+  if (lost || navigator.onLine || again >= ASKED_AGAIN) return;
+  clearTimeout(doubt);
+  doubt = setTimeout(() => void doubted(again + 1), FIRST_RETRY_MS * 2 ** again);
 }
 
 export const isConnectionLost = (): boolean => lost;
@@ -115,7 +128,7 @@ function probeNow(): void {
 /** Ask at once when the device is back online or the page becomes visible. */
 export function watchConnection(): void {
   window.addEventListener("online", probeNow);
-  window.addEventListener("offline", () => void checkConnection());
+  window.addEventListener("offline", () => void doubted());
   document.addEventListener("visibilitychange", probeNow);
 }
 
