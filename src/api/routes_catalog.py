@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 import re
 from collections import Counter
 from datetime import date as date_type
@@ -33,7 +34,7 @@ from src.services import catalog_overlay, deck_rules
 from src.services.catalog_base import CatalogGuardError
 from src.services.banlist_service import banlist_service, revision_of
 from src.services.catalog_edits import AlreadyUndone, EditRefused, edited_parts
-from src.services.sources import Unreadable, reason
+from src.services.sources import SOURCES, SourceError, Unreadable, now, reason
 from src.services import card_pictures, catalog_migration, set_pictures, unreleased_cleanup, updates
 from src.services.image_sync import MAX_IMAGE_BYTES
 from src.services.remote_picture import TIMEOUT_SECONDS
@@ -615,6 +616,13 @@ async def refresh_database(request: RefreshRequest = Body(RefreshRequest())) -> 
         raise _overlay_unreadable(exc) from exc
     except CatalogGuardError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except SourceError as exc:
+        if not exc.retry_at:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {exc}") from exc
+        minutes = max(1, math.ceil((exc.retry_at - now()).total_seconds() / 60))
+        wait = f"{math.ceil(minutes / 60)} hours" if minutes > 90 else "1 minute" if minutes == 1 else f"{minutes} minutes"
+        raise ApiError(503, f"{SOURCES[exc.source].title} can be asked again in {wait}, not before: the last try failed.",
+                       "source_waiting") from exc
     except Exception as exc:
         why = reason(exc)
         detail = "YGOPRODeck did not answer, so nothing was downloaded." if why == "No answer" else f"Refresh failed: {why}"

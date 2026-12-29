@@ -134,7 +134,8 @@ function DownloadAgain({ languages }: { languages: readonly string[] }) {
           </>
         }
       >
-        <NotSavedNote change={download} />
+        {/* A download saves nothing of yours. */}
+        <NotSavedNote change={{ ...download, problem: download.problem && { ...download.problem, text: withoutNotSaved(download.problem.text) } }} />
         <p>Takes over everything from YGOPRODeck without questions. Your own changes stay. This cannot be undone.</p>
       </Dialog>
     </section>

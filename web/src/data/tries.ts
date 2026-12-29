@@ -37,7 +37,7 @@ function changedText({ code, current, message, field }: ApiError): string {
   return copies === 0 ? "Not saved. Look at the copies there are now." : `Not saved. Now ${copies.toLocaleString("en-US")} ${copies === 1 ? "copy" : "copies"}. Try again.`;
 }
 
-const FINAL = new Set(["name_taken", "code_taken", "validation_failed", "undo_refused", "already_undone"]);
+const FINAL = new Set(["name_taken", "code_taken", "validation_failed", "undo_refused", "already_undone", "source_waiting"]);
 const CONFLICTS = new Set(["stack_changed", "revision_changed", "session_changed", "item_changed", "state_changed"]);
 
 const blobs = new WeakMap<Blob, number>();
