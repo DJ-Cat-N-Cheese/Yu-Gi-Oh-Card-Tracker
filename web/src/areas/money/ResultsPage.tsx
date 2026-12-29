@@ -4,10 +4,11 @@ import "./money.css";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
-import { setPicture } from "../../data/addresses";
+import { cardAddress, setPicture } from "../../data/addresses";
 import { dayNumber, pricesWords, today } from "../../data/money";
 import { collectionName, collectionsQuery } from "../../data/openCollection";
 import { Button, ButtonLink } from "../../ui/Button";
+import { Fold } from "../../ui/Fold";
 import { SearchInput } from "../../ui/Field";
 import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
@@ -214,7 +215,8 @@ function Course({ results, filter, files, title }: { results: Results; filter: R
   const { timeline } = results;
   const [first, last] = [filter.from ? dayNumber(filter.from) : -Infinity, Math.min(filter.to ? dayNumber(filter.to) : Infinity, dayNumber(today()))];
   const inTime = <P extends { day: number }>(points: P[]) => points.filter(({ day }) => day >= first && day <= last);
-  const value = inTime(valueByDay(histories.map(({ data = [] }) => data)));
+  const value = inTime(valueByDay(histories.map(({ data }) => data?.points ?? [])));
+  const unproven = histories.flatMap(({ data }) => data?.open_versions ?? []);
   const putIn = isOne ? [] : inTime(putInByMonth(timeline));
   const days = [...value, ...putIn].map(({ day }) => day);
   const failed = histories.some(({ error, data }) => error && !data);
@@ -228,7 +230,30 @@ function Course({ results, filter, files, title }: { results: Results; filter: R
         : !loaded ? <span className="money-chart-place bone" aria-hidden="true" />
           : days.length < 2 ? <p className="small">{last < dayNumber(today()) ? "No value was recorded in this time." : "The value is recorded once a day. The line starts tomorrow."}</p>
             : <ValueChart value={value} putIn={putIn} from={Math.min(...days)} to={Math.max(...days)} />}
+      {unproven.length > 0 && <Unproven lines={unproven} />}
     </section>
+  );
+}
+
+const FIRST = 20; // lines of open versions before somebody asks for all
+
+/** Cards whose version at Cardmarket nobody has proven, each with the page where it can be chosen. */
+function Unproven({ lines }: { lines: readonly { card_id: number; name: string; set_code: string; rarity: string; copies: number }[] }) {
+  const count = lines.reduce((all, line) => all + line.copies, 0);
+  const merged = new Map<string, (typeof lines)[number]>(); // the same printing in several collections is one line
+  for (const line of lines) {
+    const key = `${line.card_id}\n${line.set_code}\n${line.rarity}`;
+    merged.set(key, { ...line, copies: line.copies + (merged.get(key)?.copies ?? 0) });
+  }
+  const [all, setAll] = useState(false);
+  const shown = all ? [...merged] : [...merged].slice(0, FIRST);
+  return (
+    <Fold title={<>{number(count)} {count === 1 ? "card has" : "cards have"} no confirmed version<small>{count === 1 ? "It counts" : "They count"} with the cheapest one.</small></>}>
+      <ul className="money-bullets">
+        {shown.map(([key, line]) => <li key={key}><Link to={cardAddress(line.card_id, { code: line.set_code, rarity: line.rarity })}>{line.name}</Link><small>{[line.set_code, line.rarity, line.copies > 1 && `×${line.copies}`].filter(Boolean).join(", ")}</small></li>)}
+      </ul>
+      {shown.length < merged.size && <Button small look="quiet" onClick={() => setAll(true)}>Show all {number(merged.size)}</Button>}
+    </Fold>
   );
 }
 

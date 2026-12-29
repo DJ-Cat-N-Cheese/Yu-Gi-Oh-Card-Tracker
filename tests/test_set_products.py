@@ -15,7 +15,7 @@ from src.services.sealed.products import SealedProduct, Stock
 from src.services.set_products import products_of_sets
 from src.services.shown_price import ShownPrices
 from src.services.sources import write_json
-from tests.test_market_values import run, world  # noqa: F401
+from tests.test_market_values import DAY, run, world  # noqa: F401
 
 
 def registry(*sets):
@@ -232,3 +232,15 @@ def test_the_catalog_names_the_products_of_each_set(shop):
     assert sets()["Plain Set"]["products"] == [{"id": "cm-9001", "name": "Plain Set Booster Box", "type": "booster_box"},
                                                {"id": "cm-9002", "name": "Plain Set Case (12 Booster Boxes)", "type": "case"}]
     assert [one["id"] for one in shop.get(PLAIN).json()["products"]] == ["cm-9001", "cm-9002"]
+
+
+def test_an_old_price_is_as_sure_on_the_page_of_the_own_products_as_on_the_page_of_the_set(shop):
+    run(shop)
+    old = Valuation(amount=6000, as_of=DAY, price_date="2026-11-01", confidence="low", notes=["The price is from 2026-11-01."])
+    box, unknown = mine("sp-1", "9001", copies=1), mine("sp-2", "9009", copies=1)
+    box.price, unknown.price = old, old
+    shop.book.sealed_number = {"sp-1": 9001, "sp-2": 9009}.get  # which of Cardmarket's each own product is
+    from src.services import updates
+
+    state = shop.get(PLAIN).json()["products"][0]["price"]["state"]
+    assert state != "low" and shop_products.states(updates.shown_prices, [box, unknown]) == {"sp-1": state}

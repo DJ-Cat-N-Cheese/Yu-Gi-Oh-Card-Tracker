@@ -45,7 +45,7 @@ export function SaveNotes({ draft, save }: { draft: Draft; save: Save }) {
       <NotSavedNote change={save} />
       <MoneyQuestions draft={draft} />
       <RatesUsed draft={draft} />
-      {draft.state === "ready" && reason && !askedElsewhere(reason) && <Note kind="warn" action={saves.open_rows > 0 && options.collection ? decide : undefined}>{reason}</Note>}
+      {draft.state === "ready" && reason && !askedElsewhere(draft) && <Note kind="warn" action={saves.open_rows > 0 && options.collection ? decide : undefined}>{reason}</Note>}
       {draft.state === "ready" && saves.removed > 0 && (
         <Note kind="warn" action={<Button small onClick={() => setLooking(true)}>View what goes</Button>}>
           {some(saves.removed, "copy", "copies")} will be removed from {some(saves.removed_stacks, "place")}. You can undo it.

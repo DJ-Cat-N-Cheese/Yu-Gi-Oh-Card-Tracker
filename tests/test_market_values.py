@@ -651,3 +651,122 @@ def test_a_product_names_its_printings_only_if_the_link_is_certain_or_stated(wor
     assert 2003 not in found and 3003 not in found  # one of two versions, and nobody knows which
     world.book.record_link(OPEN.key, {"cardmarket": 3003}, "Stated")
     assert [ref.variant_id for ref in world.book.printings_by_product(catalog())[3003]] == ["secret3"]
+
+
+def test_the_total_of_a_day_looks_for_a_copy_as_money_does(world):
+    """The copy is German and has an id of its own; Money takes it as the printing of the catalog that it is."""
+    world.history.add_points([point(44.0)])  # recorded for the catalog's printing
+    world.files.save_collection(collection((3, "MIX-DE003", "Secret Rare", 1)), "Main.json")
+    run(world)
+    assert world.totals.history("Main.json")[DAY]["value"] == 4400
+
+
+def test_the_copies_whose_version_is_open_are_named_beside_the_values(world):
+    """A range that covers the dearest version says nothing; which cards are open does."""
+    world.files.save_collection(collection((3, "PLN-EN003", "Ultra Rare", 1), (4, "MIX-DE004", "Secret Rare", 2)), "Main.json")
+    run(world)
+    answer = world.api.get("/api/v1/collections/Main.json/value-history").json()
+    assert answer["open_versions"] == [{"card_id": 4, "name": "x", "set_code": "MIX-EN004", "rarity": "Secret Rare", "copies": 2}]
+    assert answer["points"][-1]["high"] == "130.00"  # the range stays for programs
+
+
+def test_a_proof_of_last_time_is_given_up_when_a_statement_it_may_rest_on_is_taken_back(world, monkeypatch):
+    every_kind(world, monkeypatch)
+    stated = {(4, "PLN-EN004", "Ultra Rare"): 1004}
+    with gzip.open(world.book.links_path, "rb") as handle:
+        document = json.loads(handle.read())
+    proven = world.book._proven_before({})
+    assert proven
+    document["stated"] = [[*printing, product] for printing, product in stated.items()]
+    market_values.write_atomic(world.book.links_path, gzip.compress(json.dumps(document).encode()))
+    assert world.book._proven_before(stated) == proven
+    assert not any(code.startswith("PLN-") for _, code, _ in world.book._proven_before({}))
+    assert any(code.startswith("PLN-") for _, code, _ in proven)
+
+
+def test_undo_takes_back_only_its_own_choice(world):
+    """Undo of a first "Keep" also forgot what another device had chosen since."""
+    run(world)
+    item = "card:3/secret3"
+
+    def keep(product):
+        body = {"item": item, "cardmarket_product": product, "source": "manual", "chosen": True}
+        return world.api.put("/api/v1/prices/links", json=body).json()["recorded"]["recorded_at"]
+
+    def undo(recorded_at, made):
+        return world.api.post("/api/v1/prices/links/undo", json={"item": item, "recorded_at": recorded_at, "made": made})
+
+    def now():
+        return (world.api.get("/api/v1/prices/links", params={"item": item}).json()["recorded"] or {}).get("cardmarket")
+
+    mine = keep(3003)
+    keep(3004)  # the other device
+    for answer in (undo(None, mine), undo(mine, "2026-01-01T00:00:00Z")):
+        assert answer.status_code == 409 and now() == 3004
+    theirs = world.api.get("/api/v1/prices/links", params={"item": item}).json()["recorded"]["recorded_at"]
+    assert undo(None, theirs).status_code == 200 and now() is None
+    assert undo(None, theirs).status_code == 200  # sent again after a lost answer
+    assert undo(theirs, "").status_code == 200 and now() == 3004  # taking back the forgetting
+
+
+def test_the_mark_of_a_product_that_came_with_a_correction_stays_as_it_was_last(world):
+    """A page from before the update only sends the product: the mark went after five other choices, and came back after
+    a fresh "Keep"."""
+    run(world)
+    item = "card:3/secret3"
+    key = world.book.link_key(CardRef(3, "MIX-EN003", "Secret Rare"))
+
+    def old_page(product):
+        world.book.record_link(key, {"item": item, "cardmarket": product, "source": "manual"}, "Stated", is_chosen=False)
+        return world.book.recorded()[key].get("moved", False)
+
+    world.book.record_link(key, {"item": item, "cardmarket": 3003, "moved": True}, "Followed a correction")
+    for product in range(3010, 3017):
+        world.book.record_link(key, {"item": item, "cardmarket": product, "source": "manual"}, "Stated")
+    assert old_page(3003)
+    world.book.record_link(key, {"item": item, "cardmarket": 3003, "source": "manual"}, "Kept")  # for this very printing
+    world.book.record_link(key, {"item": item, "cardmarket": 3010, "source": "manual"}, "Stated")
+    assert not old_page(3003)
+
+
+def test_a_price_stated_for_exactly_that_copy_comes_before_a_guess(world):
+    """A German copy with its own id and a price recorded under it counted with the cheapest English version instead."""
+    from src.services.sealed.prices import CollectedPrices
+    from src.services.ledger.model import ItemRef
+
+    world.history.add_points([{"subject": {"kind": "variant", "card_id": "3", "variant_id": "own3"}, "source": "manual", "currency": "EUR",
+                               "price": 44.0, "observed_at": "2026-12-20", "price_type": "market"}])
+    copy = CollectionCard(card_id=3, name="Card 3", variants=[CollectionVariant(variant_id="own3", set_code="MIX-DE003", rarity="Secret Rare",
+                                                                               entries=[CollectionEntry(quantity=1)])])
+    world.files.save_collection(Collection(name="Main", cards=[copy]), "Main.json")
+    run(world)
+    assert world.totals.history("Main.json")[DAY]["value"] == 4400
+    assert world.api.get("/api/v1/collections/Main.json/value-history").json()["open_versions"] == []
+    prices = CollectedPrices(lambda: ShownPrices(None, world.book), world.job.catalog().get_card)
+    item = ItemRef(kind="card", key="3/own3", info={"card_id": 3, "variant_id": "own3", "set_code": "MIX-DE003", "rarity": "Secret Rare"})
+    assert prices.quote(item, DAY).amount == 4400
+    # The collection page takes it from the row of the copy's own code, beside the catalog's printings.
+    columns = world.book.current()["printings"]
+    assert columns["value"][list(zip(columns["card_id"], columns["set_code"])).index((3, "MIX-DE003"))] == 4400
+
+
+def test_a_links_file_from_before_the_update_gives_no_proofs(world, monkeypatch):
+    """It does not say which statements it was made with: one that was taken back since would go unnoticed."""
+    every_kind(world, monkeypatch)
+    with gzip.open(world.book.links_path, "rb") as handle:
+        document = json.loads(handle.read())
+    assert world.book._proven_before({})
+    del document["stated"]
+    market_values.write_atomic(world.book.links_path, gzip.compress(json.dumps(document).encode()))
+    assert world.book._proven_before({}) == {}
+
+
+def test_a_proof_is_given_up_when_a_typed_address_of_its_set_is_removed(world, monkeypatch):
+    every_kind(world, monkeypatch)
+    with gzip.open(world.book.links_path, "rb") as handle:
+        document = json.loads(handle.read())
+    proven = world.book._proven_before({})
+    document["typed"] = [["plain-set", "card4", 1, "Ultra Rare"]]
+    market_values.write_atomic(world.book.links_path, gzip.compress(json.dumps(document).encode()))
+    assert world.book._proven_before({}, {("plain-set", "card4", 1, "Ultra Rare")}) == proven
+    assert proven and world.book._proven_before({}) == {}  # any proof may have rested on it

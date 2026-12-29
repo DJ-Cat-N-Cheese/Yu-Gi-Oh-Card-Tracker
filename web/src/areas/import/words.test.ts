@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { amountOf, askedElsewhere, askWords, centsOf, changeWords, foundWords, checkWords, ratesUsed, readWords, rowRate, rowWords, saveLabel, savedWords, stepWords } from "./words";
+import { amountOf, askedElsewhere, askWords, centsOf, changeWords, foundWords, checkWords, isLeftOut, ratesUsed, readWords, rowRate, rowWords, saveLabel, savedWords, stepWords } from "./words";
 
 const saves = { copies: 0, removed: 0, removed_stacks: 0, prices: 0, expected: 0, sealed: 0, purchase: false, open_rows: 0, left_out: 0, new_storages: 0, new_prices: 0, kept_storages: 0 } as unknown as Parameters<typeof savedWords>[0];
 const label = (mode: string, more: object = {}, before = 5) => saveLabel({ options: { mode }, saves: { ...saves, ...more }, preview: { before, after: 7 } } as Parameters<typeof saveLabel>[0]);
@@ -17,10 +17,11 @@ test("the button says what it does", () => {
   expect(label("prices_only", { prices: 2, new_prices: 3, copies: 1 })).toBe("Save: 1 card added, prices for 3 cards");
 });
 
+// The page goes by the codes of the server; the sentences can be worded anew at any time.
 test("what the page asks for itself is not said twice", () => {
-  expect(askedElsewhere("Say in which currency the prices without a sign are.")).toBe(true);
-  expect(askedElsewhere("2 prices are in GBP and USD. Enter the rate, or import without them.")).toBe(true);
-  expect(askedElsewhere("Choose the collection.")).toBe(false);
+  expect(askedElsewhere({ block_code: "currency" })).toBe(true);
+  expect(askedElsewhere({ block_code: "rate" })).toBe(true);
+  expect(askedElsewhere({ block_code: null })).toBe(false);
   expect(label("prices_only", { purchase: true })).toBe("Save the order");
   expect(savedWords({ ...saves, prices: 2 }, "replace")).toBe("2 entries changed");
   expect(savedWords({ ...saves, prices: 2, kept_storages: 1 }, "replace")).toBe("2 entries changed, 1 empty storage kept");
@@ -37,7 +38,11 @@ test("rows say in a word what is asked", () => {
   expect(askWords({ ...row, alternatives_total: 3 })).toBe("Which printing?");
   expect(askWords({ ...row, kind: "sealed" })).toBe("New product?");
   expect(askWords({ ...row, kind: "unread" })).toBe("Not readable");
-  expect(rowWords({ status: "adds_to_existing", reason: "", before_quantity: 1 })).toBe("1 copy already");
+  expect(rowWords({ status: "adds_to_existing", reason: "Worded anew.", reason_code: null, before_quantity: 1 })).toBe("1 copy already");
+  expect(rowWords({ status: "adds_to_existing", reason: "Worded anew.", reason_code: "arrival", before_quantity: 1 })).toBe("Worded anew.");
+  expect(rowWords({ status: "skipped", reason: "You took it off.", reason_code: "left_out", before_quantity: 1 })).toBe("Left out");
+  expect(rowWords({ status: "skipped", reason: "Taken off; 2 copies go.", reason_code: "left_out_removes", before_quantity: 2 })).toBe("Taken off; 2 copies go.");
+  expect(["left_out", "left_out_removes", null].map((code) => isLeftOut({ reason_code: code as "left_out" }))).toEqual([true, true, false]);
 });
 
 test("the exchange rate of a price is said with its day", () => {
@@ -51,8 +56,8 @@ test("the exchange rate of a price is said with its day", () => {
 });
 
 test("an unclear price is asked, and unknown is never 0", () => {
-  expect(checkWords({ notes: ["The price '1.500' can be read in two ways; enter it."], unit_amount: null })).toBe("Which price?");
-  expect(checkWords({ notes: ["The language was assumed."], unit_amount: "1.00" })).toBe("Please check");
+  expect(checkWords({ price_unclear: true })).toBe("Which price?");
+  expect(checkWords({ price_unclear: false })).toBe("Please check");
   expect(centsOf(null)).toBeUndefined();
   expect(centsOf("1234.56")).toBe(123456);
   expect(amountOf(null)).toBeNull();
@@ -61,7 +66,7 @@ test("an unclear price is asked, and unknown is never 0", () => {
 
 test("the dates of a document are named in their order, with the time if it is known", () => {
   expect(stepWords({ arrived: "2026-11-09", ordered: "2026-11-03T14:02", sent: null, tracking: "LX000000000DE" })).toEqual([["Ordered", "3 November 2026, 14:02"], ["Arrived", "9 November 2026"]]);
-  expect(askedElsewhere("This order was saved before, so its cards may be there already.")).toBe(true);
+  expect(askedElsewhere({ block_code: "again" })).toBe(true);
 });
 
 test("a line says which of its cards are there already", () => {

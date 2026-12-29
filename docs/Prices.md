@@ -69,6 +69,10 @@ out which is which. It does so from product numbers and prices; Cardmarket does 
    counts even against the order of the set.
 5. **A Short Print is a Common**, only printed less often. If a card has two products for these two, one is another
    print, and it stays open.
+6. **A proof stays until something contradicts it.** Prices move every week, and a set near a limit would be certain
+   one week and open the next. What its order proved last time stays proven while the order is still the same, the set
+   still has one, and nothing about the card speaks against it. It is given up when a stated version of that set is taken
+   back, and when the rules change.
 
 What cannot be proven stays open: the app shows the **range of the versions it can still be** (often two instead of
 seven), counts the **lowest**, and says "version not confirmed". The possible versions are listed by product number. One
@@ -123,7 +127,9 @@ only if no printing has one.
 | `GET /prices/history?item=&from=&to=&max_points=` | The chart: combined line, averages before the first day, US prices in dollars and converted, recorded prices. Days without a price are left out, never filled in |
 | `GET`, `PUT`, `DELETE /prices/links`, `POST /prices/links/undo` | The products behind an item, and its page at Cardmarket |
 | `GET /prices/current`, `/prices/current/{version}` | Today's values of the whole catalog in one file, in whole cents |
-| `GET /collections/{file}/value-history` | One total per day: copies, value, lowest and highest possible value, copies without a price, and the value by mark (`kinds`) and by state |
+| `GET /collections/{file}/value-history` | One total per day: copies, value, lowest and highest possible value, copies without a price, and the value by mark (`kinds`) and by state. `open_versions`: the copies of today without a proven version |
+
+The total of a day counts each copy as the printing of the card database that it is, as Money and the collection do. A printing that only a collection has is priced by card, code and rarity, in the collection as in Money; `GET /app/prices` names these prices under `unlisted`. A price stated for exactly the printing of a copy comes before a guess: where the card database's printing has no sure value, such a copy counts with what was recorded under its own id. Days that are recorded stay as they are; they are never calculated again. A range over a whole collection says little, so Profit and loss names the cards whose version is open instead: each counts with the cheapest one.
 
 An item is `card:<card id>/<variant id>` or `sealed:cm-<Cardmarket product number>`.
 

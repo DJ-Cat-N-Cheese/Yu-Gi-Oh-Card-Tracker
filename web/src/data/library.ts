@@ -353,6 +353,50 @@ export function buildLibrary(sources: Sources): Library {
   }
 
   const extraPrintings = extra.card.length;
+  // A printing that the catalog does not list has the price of its card, code and rarity, as in Money: of a listed one
+  // with another artwork, or one that the server names beside them.
+  const unlisted = prices?.unlisted;
+  // Its rows by code, so that each price is found without a search through all of them.
+  const unlistedOf = new Map<string, number[]>();
+  unlisted?.code.forEach((code, row) => {
+    const rows = unlistedOf.get(code);
+    if (rows) rows.push(row);
+    else unlistedOf.set(code, [row]);
+  });
+  const priceOfExtra = extra.card.map((card, at) => {
+    const is = (code: string, rarity: number) => code === extra.code[at] && rarity === extra.rarity[at];
+    const listed = part.printingOf.get(printingKey(card, extra.code[at]!, extra.rarity[at]!, vocabulary.regions))
+      ?.find((printing) => is(printings.code[printing]!, part.rarityOf[printing]!) && (prices?.cents[printing] ?? null) !== null);
+    if (listed !== undefined) return { cents: prices!.cents[listed]!, state: prices!.state[listed]!, date: prices!.date[listed] ?? null };
+    const id = card < cards.id.length ? cards.id[card] : extraCards[card - cards.id.length]!.id;
+    const found = unlistedOf.get(extra.code[at]!)?.find((row) => cardOf.get(unlisted!.card_id[row]!) === cardOf.get(id!) && rarities.number(unlisted!.rarity[row]!) === extra.rarity[at]) ?? -1;
+    return found < 0 ? undefined : { cents: unlisted!.cents[found]!, state: unlisted!.state[found]!, date: unlisted!.date[found] ?? null };
+  });
+  const ofPrinting = <T,>(listed: (printing: number) => T, ofExtra: (price: NonNullable<(typeof priceOfExtra)[number]>) => T, none: T) =>
+    (printing: number): T => {
+      if (printing < printings.card.length) return listed(printing);
+      const price = priceOfExtra[printing - printings.card.length];
+      return price ? ofExtra(price) : none;
+    };
+
+  // Copies of another code than their printing, such as German ones, can have a price of their own, stated for them. A
+  // printing has one price here: it is theirs if every copy of it has that one.
+  const ownPrice = new Map<number, number | null>(); // printing -> row in ``unlisted``; null: its copies differ
+  entries?.card_id.forEach((id, stack) => {
+    const printing = stackPrintings[stack]!;
+    const code = entries.set_code[stack]!;
+    const rarity = rarities.number(collection!.rarities[entries.rarity[stack]!]!);
+    const row = code === printings.code[printing] || printing >= printings.card.length ? -1
+      : unlistedOf.get(code)?.find((at) => unlisted!.card_id[at] === id && rarities.number(unlisted!.rarity[at]!) === rarity) ?? -1;
+    const found = row < 0 || unlisted!.cents[row] === prices!.cents[printing] ? null : row;
+    const before = ownPrice.get(printing);
+    ownPrice.set(printing, before === undefined || (before !== null && found !== null && unlisted!.cents[before] === unlisted!.cents[found]) ? found : null);
+  });
+  const ofCopies = <T,>(printing: number, listed: T, own: (row: number) => T): T => {
+    const row = ownPrice.get(printing);
+    return row === undefined || row === null ? listed : own(row);
+  };
+
   const stackPrinting = Int32Array.from(stackPrintings);
   const cardColumn = Int32Array.from([...printings.card, ...extra.card]);
   return {
@@ -371,9 +415,9 @@ export function buildLibrary(sources: Sources): Library {
       rarity: Int32Array.from([...part.rarityOf, ...extra.rarity]),
       code: [...printings.code, ...extra.code],
       image: [...printings.image, ...extra.image],
-      cents: Int32Array.from(cardColumn, (_, printing) => prices?.cents[printing] ?? -1),
-      priceState: Array.from(cardColumn, (_, printing) => prices?.states[prices.state[printing] ?? 0] ?? "none"),
-      priceDate: Array.from(cardColumn, (_, printing) => prices?.dates[prices.date[printing] ?? -1] ?? null),
+      cents: Int32Array.from(cardColumn, (_, printing) => ofPrinting((at) => ofCopies(at, prices?.cents[at] ?? -1, (row) => unlisted!.cents[row]!), ({ cents }) => cents, -1)(printing)),
+      priceState: Array.from(cardColumn, (_, printing) => prices?.states[ofPrinting((at) => ofCopies(at, prices.state[at] ?? 0, (row) => unlisted!.state[row]!), ({ state }) => state, 0)(printing)] ?? "none"),
+      priceDate: Array.from(cardColumn, (_, printing) => prices?.dates[ofPrinting((at) => ofCopies(at, prices.date[at] ?? -1, (row) => unlisted!.date[row] ?? -1), ({ date }) => date ?? -1, -1)(printing)] ?? null),
     },
     stacks: {
       printing: stackPrinting,

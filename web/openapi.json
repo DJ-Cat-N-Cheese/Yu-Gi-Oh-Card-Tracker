@@ -38095,6 +38095,9 @@
             },
             "type": "array",
             "title": "Date"
+          },
+          "unlisted": {
+            "$ref": "#/components/schemas/UnlistedPrices"
           }
         },
         "type": "object",
@@ -38107,7 +38110,8 @@
           "state",
           "low",
           "high",
-          "date"
+          "date",
+          "unlisted"
         ],
         "title": "CatalogPrices"
       },
@@ -49662,6 +49666,25 @@
             ],
             "title": "Block Reason"
           },
+          "block_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "recorded",
+                  "again",
+                  "known_again",
+                  "currency",
+                  "rate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Code",
+            "description": "Set where `block_reason` is something to answer about the order or its money as a whole"
+          },
           "operation_id": {
             "anyOf": [
               {
@@ -49714,6 +49737,7 @@
           "ignored_lines",
           "earlier",
           "block_reason",
+          "block_code",
           "operation_id",
           "dated"
         ],
@@ -55375,6 +55399,39 @@
         ],
         "title": "OpenRows"
       },
+      "OpenVersion": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "set_code",
+          "rarity",
+          "copies"
+        ],
+        "title": "OpenVersion"
+      },
       "OpeningAmountInput": {
         "properties": {
           "amount": {
@@ -60911,6 +60968,19 @@
             ],
             "title": "Recorded At",
             "description": "That of the link to take again; null if there was none"
+          },
+          "made": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Made",
+            "description": "`recorded.recorded_at` of the answer to the change that is taken back, empty if it forgot the choice. Given, nothing is undone if something else was chosen since (409)"
           }
         },
         "type": "object",
@@ -61051,6 +61121,25 @@
               }
             ],
             "description": "The cheapest offer of one copy, only where no price is known. To show, not to count: it is in no sum"
+          },
+          "price_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "medium",
+                  "low",
+                  "converted",
+                  "card"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price State",
+            "description": "How sure `price` is, as the page of its set says it; null: as `price.confidence` says"
           }
         },
         "type": "object",
@@ -67318,12 +67407,34 @@
             "type": "string",
             "title": "Reason"
           },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "left_out",
+                  "left_out_removes",
+                  "arrival",
+                  "printings_fit"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code",
+            "description": "What a page has to know about `reason` without reading it: left out with nothing else to say, or with copies that are then removed; copies on their way or not all arrived; several printings fit and `alternatives` name them"
+          },
           "notes": {
             "items": {
               "type": "string"
             },
             "type": "array",
             "title": "Notes"
+          },
+          "price_unclear": {
+            "type": "boolean",
+            "title": "Price Unclear"
           },
           "edited": {
             "items": {
@@ -67742,7 +67853,9 @@
           "section",
           "status",
           "reason",
+          "reason_code",
           "notes",
+          "price_unclear",
           "edited",
           "name",
           "item",
@@ -75721,6 +75834,70 @@
         "title": "UnknownOut",
         "description": "Copies whose figure is missing in the sums next to it (expenses count as one)."
       },
+      "UnlistedPrices": {
+        "properties": {
+          "card_id": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Card Id"
+          },
+          "code": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Code"
+          },
+          "rarity": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Rarity"
+          },
+          "cents": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Cents"
+          },
+          "state": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "State"
+          },
+          "date": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "code",
+          "rarity",
+          "cents",
+          "state",
+          "date"
+        ],
+        "title": "UnlistedPrices",
+        "description": "Printings that collections have and the catalog does not, as far as they have a price."
+      },
       "UnpackInput": {
         "properties": {
           "lot_id": {
@@ -76452,12 +76629,21 @@
             },
             "type": "array",
             "title": "Points"
+          },
+          "open_versions": {
+            "items": {
+              "$ref": "#/components/schemas/OpenVersion"
+            },
+            "type": "array",
+            "title": "Open Versions",
+            "description": "What is in the collection now and has no proven version at Cardmarket: these count with the cheapest one, and `high` with the dearest"
           }
         },
         "type": "object",
         "required": [
           "collection",
-          "points"
+          "points",
+          "open_versions"
         ],
         "title": "ValueHistory"
       },

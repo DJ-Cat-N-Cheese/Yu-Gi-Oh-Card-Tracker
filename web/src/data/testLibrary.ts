@@ -166,6 +166,7 @@ export function testSources(
       low: all.map(() => null),
       high: all.map(() => null),
       date: all.map((printing) => (printing.cents === undefined ? null : 0)),
+      unlisted: { card_id: [], code: [], rarity: [], cents: [], state: [], date: [] },
     },
     collection: {
       file: "Test.json",

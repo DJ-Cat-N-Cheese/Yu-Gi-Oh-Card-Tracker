@@ -8852,6 +8852,7 @@ export interface components {
             high: (number | null)[];
             /** Date */
             date: (number | null)[];
+            unlisted: components["schemas"]["UnlistedPrices"];
         };
         /** CatalogPrintings */
         CatalogPrintings: {
@@ -13422,6 +13423,11 @@ export interface components {
             earlier: components["schemas"]["EarlierOut"] | null;
             /** Block Reason */
             block_reason: string | null;
+            /**
+             * Block Code
+             * @description Set where `block_reason` is something to answer about the order or its money as a whole
+             */
+            block_code: ("recorded" | "again" | "known_again" | "currency" | "rate") | null;
             /** Operation Id */
             operation_id: string | null;
             /** Dated */
@@ -15652,6 +15658,19 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** OpenVersion */
+        OpenVersion: {
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Copies */
+            copies: number;
+        };
         /** OpeningAmountInput */
         OpeningAmountInput: {
             /**
@@ -17580,6 +17599,11 @@ export interface components {
              * @description That of the link to take again; null if there was none
              */
             recorded_at?: string | null;
+            /**
+             * Made
+             * @description `recorded.recorded_at` of the answer to the change that is taken back, empty if it forgot the choice. Given, nothing is undone if something else was chosen since (409)
+             */
+            made?: string | null;
         };
         /** ProductLinkIn */
         ProductLinkIn: {
@@ -17627,6 +17651,11 @@ export interface components {
             price: components["schemas"]["PriceOut"] | null;
             /** @description The cheapest offer of one copy, only where no price is known. To show, not to count: it is in no sum */
             offer?: components["schemas"]["OfferOut"] | null;
+            /**
+             * Price State
+             * @description How sure `price` is, as the page of its set says it; null: as `price.confidence` says
+             */
+            price_state?: ("normal" | "medium" | "low" | "converted" | "card") | null;
         };
         /** ProductPatch */
         ProductPatch: {
@@ -19946,8 +19975,15 @@ export interface components {
             status: "new" | "adds_to_existing" | "changes" | "skipped" | "needs_decision" | "unread" | "saved";
             /** Reason */
             reason: string;
+            /**
+             * Reason Code
+             * @description What a page has to know about `reason` without reading it: left out with nothing else to say, or with copies that are then removed; copies on their way or not all arrived; several printings fit and `alternatives` name them
+             */
+            reason_code: ("left_out" | "left_out_removes" | "arrival" | "printings_fit") | null;
             /** Notes */
             notes: string[];
+            /** Price Unclear */
+            price_unclear: boolean;
             /** Edited */
             edited: string[];
             /** Name */
@@ -23056,6 +23092,24 @@ export interface components {
             /** Value Held */
             value_held: number;
         };
+        /**
+         * UnlistedPrices
+         * @description Printings that collections have and the catalog does not, as far as they have a price.
+         */
+        UnlistedPrices: {
+            /** Card Id */
+            card_id: number[];
+            /** Code */
+            code: string[];
+            /** Rarity */
+            rarity: string[];
+            /** Cents */
+            cents: number[];
+            /** State */
+            state: number[];
+            /** Date */
+            date: (number | null)[];
+        };
         /** UnpackInput */
         UnpackInput: {
             /** Lot Id */
@@ -23363,6 +23417,11 @@ export interface components {
             currency: string;
             /** Points */
             points: components["schemas"]["CollectionDay"][];
+            /**
+             * Open Versions
+             * @description What is in the collection now and has no proven version at Cardmarket: these count with the cheapest one, and `high` with the dearest
+             */
+            open_versions: components["schemas"]["OpenVersion"][];
         };
         /** ValueSource */
         ValueSource: {

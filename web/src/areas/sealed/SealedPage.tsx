@@ -237,7 +237,7 @@ function Tile({ item, entries, isOpen, onShow, onOpen }: { item: Product; entrie
           {stock.sealed > 0 ? (
             <>
               <p className="sealed-price"><Price price={shownPrice(item)} />{worth.difference !== undefined && <Difference cents={worth.difference} />}</p>
-              <p>{[many && each !== null && `${euro(each)} each`, many && offered !== null && `from ${euro(offered)} each`, worth.paid === undefined ? "price paid unknown" : `paid ${euro(worth.paid)}${stock.unknown_cost_copies > 0 ? `, ${stock.unknown_cost_copies} unknown` : ""}`].filter(Boolean).join(", ")}</p>
+              <p>{[many && each !== null && `${euro(each)} each`, many && offered !== null && "offer for one", worth.paid === undefined ? "price paid unknown" : `paid ${euro(worth.paid)}${stock.unknown_cost_copies > 0 ? `, ${stock.unknown_cost_copies} unknown` : ""}`].filter(Boolean).join(", ")}</p>
             </>
           ) : stock.expected === 0 && <p>No copies</p>}
           <div className="sealed-foot">

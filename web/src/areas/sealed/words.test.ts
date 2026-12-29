@@ -34,7 +34,8 @@ test("what is not known is never 0", () => {
 
 test("a mere offer is shown as one, and counts in no sum", () => {
   const item = { stock: { sealed: 2, known_cost: "10.00", unknown_cost_copies: 0 }, price: { amount: null }, offer: { amount: "295.00", currency: "EUR", date: "2026-12-22" } } as unknown as Parameters<typeof shownPrice>[0];
-  expect(shownPrice(item)).toEqual({ amount: 590, currency: "EUR", state: "offer_only", date: "2026-12-22" });
+  // Nobody offers two for twice the price: the offer of one stands for itself.
+  expect(shownPrice(item)).toEqual({ amount: 295, currency: "EUR", state: "offer_only", date: "2026-12-22" });
   expect(worthOf(item)).toEqual({ paid: 1000, today: undefined, difference: undefined });
   expect(shownPrice({ ...item, offer: null }).state).toBe("none");
   const priced = { ...item, price: { amount: "7.50", currency: "EUR", confidence: "high", price_date: "2026-12-22" } } as unknown as typeof item;
@@ -69,3 +70,10 @@ test("packs that nobody scanned leave no verdict", () => {
   expect([isWhole(over(0)), isWhole(over(2)), notScanned(over(2)), notScanned(over(2, "running"))]).toEqual([true, false, 2, 0]);
 });
 const over = (unopened: number, status = "finished") => ({ status, packs: { unopened }, cards: { not_recorded: 0, undecided: 0 }, cost: { cards_without_price: 0 }, result: { difference: "1.00" } }) as unknown as Parameters<typeof isWhole>[0];
+
+test("an old price is said as on the page of its set, not as a doubtful one", () => {
+  const price = { amount: "76.95", currency: "EUR", confidence: "low", price_date: "2026-11-01" };
+  const item = { stock: { sealed: 1 }, price, offer: null, price_state: "normal" } as unknown as Parameters<typeof shownPrice>[0];
+  expect(shownPrice(item)).toMatchObject({ state: "normal", date: "2026-11-01" });
+  expect(shownPrice({ ...item, price_state: null }).state).toBe("low");
+});

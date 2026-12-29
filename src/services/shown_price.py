@@ -8,7 +8,7 @@ marked ``card``: it belongs to the cheapest printing, so nothing adds it to what
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
+from typing import Any, Container, Dict, Iterable, Mapping, Optional, Tuple
 
 from src.core import rarities
 from src.core.utils import normalize_set_code
@@ -110,6 +110,14 @@ class PriceTable:
         """For a closed product, by Cardmarket's number."""
         row = self._sealed_rows.get(f"cm-{number}")
         return NO_PRICE if self._sealed is None or row is None else _in_row(self._sealed, row)
+
+    def unlisted(self, listed: Container[Tuple[int, str, str]]) -> Iterable[Tuple[Tuple[int, str, str], Shown]]:
+        """The printings with a price that ``listed`` does not name: those that only collections have."""
+        for key in self._rows:
+            if key not in listed:
+                shown = self.of(CardRef(*key))
+                if shown.cents is not None and not shown.of_card:
+                    yield key, shown
 
     def of_card(self, card_id: int) -> Shown:
         """For a card whose printings are not known."""

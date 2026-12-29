@@ -175,7 +175,9 @@ class CollectedPrices:
         if not info.get("set_code"):
             return self._recorded.quote(item, day)
         ref = CardRef(int(info["card_id"]), info["set_code"], info.get("rarity") or "", info.get("image_id"), info.get("variant_id") or "")
-        ref = as_in_catalog(self._card(ref.card_id), ref)
+        written, ref = ref, as_in_catalog(self._card(ref.card_id), ref)
+        if book and (stated := book.own_price(written, ref, day)):
+            return _valuation(of_value(stated), day)
         if now:
             return _valuation(shown.table({}).of(ref), day)
         if book is None or not book.reaches(day):

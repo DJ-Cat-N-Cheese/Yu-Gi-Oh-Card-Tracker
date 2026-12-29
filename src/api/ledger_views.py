@@ -299,9 +299,12 @@ class ProductOut(BaseModel):
     price: Optional[PriceOut]
     offer: Optional[OfferOut] = Field(None, description="The cheapest offer of one copy, only where no price is known. To show, not to count: it is in no sum")
 
+    price_state: Optional[Literal["normal", "medium", "low", "converted", "card"]] = Field(
+        None, description="How sure `price` is, as the page of its set says it; null: as `price.confidence` says")
+
     @classmethod
-    def of(cls, row: Stock, offer: Optional[Shown] = None) -> "ProductOut":
-        return cls(offer=OfferOut(amount=eur(offer.cents), date=offer.date) if offer else None, product=row.product, revision=revision_of(row.product), missing=row.product.missing_values(), price=PriceOut.of(row.price),
+    def of(cls, row: Stock, offer: Optional[Shown] = None, state: Optional[str] = None) -> "ProductOut":
+        return cls(price_state=state, offer=OfferOut(amount=eur(offer.cents), date=offer.date) if offer else None, product=row.product, revision=revision_of(row.product), missing=row.product.missing_values(), price=PriceOut.of(row.price),
                    stock=StockOut(sealed=row.sealed, expected=row.expected, opening=row.opening, opened=row.opened, sold=row.sold,
                                   gone=row.gone, known_cost=eur(row.known_cost),
                                   unknown_cost_copies=row.unknown_cost_copies,

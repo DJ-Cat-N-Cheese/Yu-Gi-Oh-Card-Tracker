@@ -176,7 +176,12 @@ def build_prices(catalog: CatalogData, prices: ShownPrices) -> PriceData:
         columns["low"].append(shown.low)
         columns["high"].append(shown.high)
         columns["date"].append(dates.number_or_none(shown.date))
-    content = {"catalog": catalog.version, "currency": "EUR", "states": list(STATES), "dates": dates.list, **columns}
+    other: Dict[str, List[Any]] = {name: [] for name in ("card_id", "code", "rarity", "cents", "state", "date")}
+    for (card_id, code, rarity), shown in table.unlisted({ref.printing for ref in catalog.printing_refs}):
+        for name, value in (("card_id", card_id), ("code", code), ("rarity", rarity), ("cents", shown.cents),
+                            ("state", STATES.index(shown.state)), ("date", dates.number_or_none(shown.date))):
+            other[name].append(value)
+    content = {"catalog": catalog.version, "currency": "EUR", "states": list(STATES), "dates": dates.list, **columns, "unlisted": other}
     version = _versioned(content)
     return PriceData(version, to_json({"version": version, **content}))
 
