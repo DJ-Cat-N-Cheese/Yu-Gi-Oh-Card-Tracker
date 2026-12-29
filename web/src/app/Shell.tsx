@@ -90,13 +90,19 @@ function useClearOfNotes(): RefObject<HTMLDivElement | null> {
   useEffect(() => {
     const element = notes.current!;
     const root = document.documentElement;
+    let frame = 0;
+    // Written in the next frame: a style of the whole page changed while sizes are told out makes Safari report a loop.
     const watch = new ResizeObserver(() => {
-      const height = element.offsetHeight;
-      root.style.scrollPaddingBottom = height ? `${height + (parseFloat(getComputedStyle(element).bottom) || 0)}px` : "";
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const height = element.offsetHeight;
+        root.style.scrollPaddingBottom = height ? `${height + (parseFloat(getComputedStyle(element).bottom) || 0)}px` : "";
+      });
     });
     watch.observe(element);
     return () => {
       watch.disconnect();
+      cancelAnimationFrame(frame);
       root.style.scrollPaddingBottom = "";
     };
   }, []);
