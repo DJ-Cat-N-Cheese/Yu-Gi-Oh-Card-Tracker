@@ -21,6 +21,7 @@ from typing import Any, Deque, Dict, List, NamedTuple, Optional, Sequence, Set, 
 from src.core import live as core_live
 from src.core.audit import audit
 from src.services.app_data import SERVER_ID
+from src.services.printing_names import shown_data
 
 KEPT_EVENTS = 500
 CHANGES_WAIT_SECONDS = 0.25  # an import writes thousands of entries; pages hear of them together
@@ -81,6 +82,7 @@ class Channel:
         self.wake()
 
     def publish(self, topic: str, type: str, data: Any) -> None:
+        data = shown_data(data)  # as the answers of the API say it
         with self._lock:
             self._seq += 1
             self._events.append(Event(self._seq, topic, type, message(self._seq, topic, type, data)))
