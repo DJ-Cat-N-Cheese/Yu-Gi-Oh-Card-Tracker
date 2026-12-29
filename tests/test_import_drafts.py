@@ -878,8 +878,9 @@ def test_the_letters_of_a_font_are_read_once_for_all_pages():
         pypdf._cmap._parse_to_unicode = read
 
 
-def test_a_row_whose_code_names_another_language_says_so(imports):
+def test_an_import_adds_no_remark_about_the_language_of_a_code(imports):
+    """Sellers name one code for every language."""
     view = fix(imports, read(imports, ORDER), 1, language="FR")
     plan = view.plan.rows[0]
     code = plan.row.printing.set_code
-    assert "-EN" in code and f"{code} is the code of another language (EN, not FR)." in plan.reason
+    assert "-EN" in code and "code of another language" not in (plan.reason or "")

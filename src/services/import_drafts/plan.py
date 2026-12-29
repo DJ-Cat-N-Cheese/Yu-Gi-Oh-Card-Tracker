@@ -16,7 +16,6 @@ from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 from src.core import rarities
 from src.core.models import Collection, CollectionEntry, StorageDefinition
 from src.core.stack_cost import entry_cost
-from src.core.utils import code_contradiction
 from src.services.import_drafts.model import ORDERS, Draft, Row
 from src.services.import_drafts.reader import product_type
 from src.services.import_drafts.stacks import (WORDS, RateBasis, StackKey, UsedRate, differences, euros, fill_in, kept_values, other_values, partly_said, rate_of,
@@ -612,13 +611,6 @@ class _Planner:
         return plan
 
     def card(self, row: Row) -> RowPlan:
-        plan = self._card(row)
-        if row.printing is not None:
-            said = code_contradiction(row.printing.set_code, row.language)
-            plan.reason = f"{plan.reason} {said}".strip() if said else plan.reason
-        return plan
-
-    def _card(self, row: Row) -> RowPlan:
         if row.printing is None:
             hint = f" The document says {row.version_hint}." if row.version_hint else ""
             return RowPlan(row, "needs_decision", (row.problem or "Choose the printing.") + hint)
