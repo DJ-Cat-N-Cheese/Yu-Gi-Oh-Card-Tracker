@@ -1904,7 +1904,13 @@ class ScanSession:
             unread.append(line)
         else:
             unread = [line for line in unread if line.order < card.order]
+        new = card.id not in self.state.items or self.state.items[card.id].unseen
         for line in unread:
+            card = draft.state.items[card.id]
+            # The line was there first, so its slot is the card's; no card after them moves.
+            if new and line.order < card.order and line.position and (card.position or card.slot_due) and card.storage == line.storage:
+                draft.follow_scanner(line, position=card.position)
+                draft.follow_scanner(card, position=line.position, slot_due=False)
             draft.join(draft.state.items[line.id], card.id)
 
     def _pictures_of(self, capture: Capture, reading: Reading, picture: bytes) -> Tuple[bytes, Dict[str, bytes]]:

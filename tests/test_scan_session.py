@@ -1350,6 +1350,25 @@ def test_a_card_not_read_that_lay_on_a_card_keeps_its_line_when_that_one_shows_a
     assert with_the_card_again(scanner) == [1, None]
 
 
+@pytest.mark.parametrize("settled", [False, True])
+def test_the_card_takes_the_slot_of_the_line_it_swallows(scanner, settled):
+    scanner.session.update_settings({"auto_slot": {"enabled": True}})
+
+    def lay(number, answer, began):
+        slot = scanner.session.state.settings.auto_slot
+        scanner.scan(answer, placement=f"s.{number}", card=True, began=began,
+                     place={"condition": "Near Mint", "storage": None, "slot": {"page": slot.page, "slot": slot.slot}})
+
+    lay(1, HAND, None)
+    if settled:
+        scanner.session.settle()
+    lay(2, shows(seen("a")), "moved")
+    lay(3, shows(seen("b", card_id=2, name="Test Trap")), "laid")
+    lay(4, shows(seen("c", card_id=2, name="Test Trap")), "laid")
+    scanner.session.settle()
+    assert [item.position for item in scanner.items()] == ["P1-S1", "P1-S2", "P1-S3"]
+
+
 def test_what_is_read_after_a_move_without_a_line_before_it_gets_its_line(scanner):
     scanner.scan(NO_CARD, placement="s.1")  # an empty table
     scanner.scan(HAND, placement="s.2", card=True, began="moved")
