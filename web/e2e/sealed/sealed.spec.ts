@@ -450,7 +450,7 @@ test("purchases that cannot be read are said as under Money, with the way to the
 });
 
 test("the sale window loads the purchases again by itself once the server answers", async ({ page }) => {
-  await emptySession(page);
+  await emptySession(page, "Sale");
   await noSealed(page);
   const id = await product(page, "Demo Box");
   let down = true;
