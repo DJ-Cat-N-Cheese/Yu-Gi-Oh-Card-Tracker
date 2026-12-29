@@ -267,3 +267,18 @@ test("the reply to a closed opening amount leaves the reopened form alone", asyn
   expect(await window.isVisible()).toBe(true);
   await expect(amount).toHaveValue("25");
 });
+
+test("the line about the Result column stands only under a table that has one", async ({ page }) => {
+  await openSignedIn(page, "/");
+  const empty = await results(page, "group_by=area&from=1990-01-01&to=1990-01-02");
+  const none = Object.fromEntries(["money_in", "of_which_refunds", "lost_result", "lost_cost", "sold_cost", "realized", "held_cost_unpriced", "held_value_unknown_cost", "unassigned_cost"].map((name) => [name, "0.00"]));
+  const totals = { ...empty.totals, ...none, cost: "100.00", held_value: "50.00", on_the_way_cost: "10.00", result: "-40.00" };
+  const of = (key: string) => ({ ...totals, key, label: key });
+  await page.route("**/api/v1/ledger/results?*", (route) => route.fulfill({ json: { ...empty, totals, lines: [of(route.request().url().includes("group_by=month") ? "2026-11" : "single")], total: 1 } }));
+  const note = page.getByText("Result: now or sold, less paid.");
+  await page.goto("/money");
+  await expect(note).toBeVisible();
+  await page.goto("/money?by=month");
+  await expect(page.getByRole("columnheader", { name: "Profit from sales" })).toBeVisible();
+  await expect(note).toHaveCount(0);
+});
