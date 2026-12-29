@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { animationsDone, change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
+import { animationsDone, change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection, ownPreferences } from "../app/helpers";
 import { addScan, CARD, printingsOf, type TestPrinting } from "./helpers";
 
 declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
@@ -1082,4 +1082,14 @@ test("a card that is opened right away is under Last opened", async ({ page }) =
   await page.goto(`/cards/${CARD}`);
   await expect(page.getByRole("tab", { name: /^My copies|^Printings/ }).first()).toBeVisible();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("openyugi-recent") ?? "")).toContain(String(CARD));
+});
+
+test("a price entered by hand for a copy the card database lacks is shown on its page, as Money shows it", async ({ page }) => {
+  const id = 1100 + test.info().config.projects.findIndex((one) => one.name === test.info().project.name);
+  const code = `XXX-EN${700 + id % 100}`;
+  const file = await makeCollection(page, "Unlisted", [{ card_id: id, set_code: code, variant_id: `own-${id}`, rarity: "Common" }]);
+  await change(page, "POST", "/prices/points", { subject: { kind: "variant", card_id: `${id}`, variant_id: `own-${id}` }, source: "manual", currency: "EUR", price: 77.77, observed_at: new Date().toISOString().slice(0, 10) });
+  await ownPreferences(page, { collection: file });
+  await openSignedIn(page, `/cards/${id}?code=${code}&rarity=Common`);
+  await expect(page.locator("main")).toContainText("€77.77");
 });

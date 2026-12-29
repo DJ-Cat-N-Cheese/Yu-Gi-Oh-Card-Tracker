@@ -17,6 +17,7 @@ from src.core.utils import LANGUAGE_COUNTRY_MAP, normalize_set_code
 from src.services import app_data, catalog_sets, ygo_api
 from src.services.price_rule import cents as cents_of
 from src.services.pricing_service import PricingService
+from src.services.market_values import CardRef
 from src.services.shown_price import ShownPrices
 from tests.web_helpers import WEB, server  # noqa: F401
 
@@ -366,3 +367,22 @@ def test_a_set_with_the_code_of_another_one_has_its_own_cover():
     assert {one["name"]: one["cover"] for one in sets} == names
     assert {one["code_released"] for one in sets} == {"2020-01-01"}  # that of the main set, whatever comes last in the list
     assert {one["cover"] for one in app_data.printing_columns(cards, [])["sets"]} == {"AAA"}  # the list is not here yet
+
+
+def test_a_hand_price_of_a_copy_the_catalog_lacks_is_listed_before_any_collected_price(app, monkeypatch):
+    stamp = {"Demo.json": "1"}
+    owned = [CardRef(1, "XXX-EN777", "Common", None, "v-own")]
+    prices = ShownPrices(app.pricing, owned=lambda: owned, owned_stamp=lambda: dict(stamp))
+    monkeypatch.setattr(routes_app, "data", app_data.AppData(app.catalog, prices))
+    app.pricing.daily_pricing = {"1": {"v-own": {"cardmarket": {"2026-01-02": 77.77}}}}
+
+    def listed():
+        body = _get(app, f"/app/prices/{_get(app, '/app/manifest').json()['prices']['version']}").json()["unlisted"]
+        return list(zip(body["code"], body["cents"]))
+
+    assert listed() == [("XXX-EN777", 7777)]
+    # A copy added later, whose price was recorded before, is listed as well.
+    app.pricing.daily_pricing["1"]["v-new"] = {"cardmarket": {"2026-01-02": 5.0}}
+    owned.append(CardRef(1, "XXX-EN778", "Common", None, "v-new"))
+    stamp["Demo.json"] = "2"
+    assert listed() == [("XXX-EN777", 7777), ("XXX-EN778", 500)]
