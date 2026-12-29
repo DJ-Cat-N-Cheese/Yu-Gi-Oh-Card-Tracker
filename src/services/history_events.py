@@ -57,6 +57,7 @@ class Event:
     changed: Set[str] = field(default_factory=set)  # collections whose cards it changed and that are not taken back
     storages: List[str] = field(default_factory=list)
     storage_gone: str = ""  # its name
+    collection_gone: bool = False  # one was deleted
     summaries: List[str] = field(default_factory=list)
     operation: Optional[str] = None
     added: int = 0
@@ -235,6 +236,7 @@ class HistoryEvents:
             event.collections.add(str(metadata.get("renamed_to") or item))
             if action in ("create", "delete", "rename"):
                 event.kinds.add("collection")
+                event.collection_gone |= action == "delete"
             if action != "undo":  # what the undo did to the cards has a line of its own
                 self._count(event, entry, place)
                 if action not in ("create", "delete", "rename") and (event.added or event.removed or event.moved or "edited" in event.kinds):

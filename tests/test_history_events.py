@@ -335,3 +335,15 @@ def test_a_new_folder_with_its_style_is_one_event_in_plain_words(web):
     assert (event["folders"], event["entries"]) == (["Store"], 2) and event["summary"].startswith("Created deck folder Store")
     web("DELETE", "/deck-folders?path=Store")
     assert newest(web)["summary"] == "Deleted deck folder Store, its decks moved to the main folder"
+
+
+def test_a_new_change_of_collections_is_not_called_too_old(web):
+    add(web, (1, 2))
+    reason = lambda: web("GET", f"/history/events/{newest(web)['id']}")["undo"]["reason"]
+    web("POST", "/collections", {"name": "Two"}, 201)
+    add(web, (2, 1), collection="Two.json")
+    web("POST", "/collections/merge", {"first": "Main.json", "second": "Two.json", "name": "Both"}, 201)
+    assert reason() == "New, renamed and deleted collections cannot be undone from here."
+    web("DELETE", "/collections/Two.json")
+    assert reason() == ("New, renamed and deleted collections cannot be undone from here. "
+                        "A deleted one is brought back with Deleted collections.")
