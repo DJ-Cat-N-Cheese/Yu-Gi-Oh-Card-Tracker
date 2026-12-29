@@ -17513,6 +17513,11 @@ export interface components {
             price: components["schemas"]["PriceOut"] | null;
             /** @description The cheapest offer of one copy, only where no price is known. To show, not to count: it is in no sum */
             offer?: components["schemas"]["OfferOut"] | null;
+            /**
+             * Price State
+             * @description How sure `price` is, as the page of its set says it; null: as `price.confidence` says
+             */
+            price_state?: ("normal" | "medium" | "low" | "converted" | "card") | null;
         };
         /** ProductPatch */
         ProductPatch: {

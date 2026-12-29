@@ -157,6 +157,17 @@ def offers(shown: ShownPrices, rows: Iterable[Stock]) -> Dict[str, Shown]:
     return {ref: offer for ref, offer in found.items() if offer.state == "offer_only" and offer.cents is not None}
 
 
+def states(shown: ShownPrices, rows: Iterable[Stock]) -> Dict[str, str]:
+    """How sure each own product's price is, as the page of its set says it: a price that is only old is not a doubtful
+    one, its day says it. Only where that page shows the same amount; else the price says it itself."""
+    priced = [row for row in rows if row.price is not None and row.price.amount is not None]
+    if not priced or shown.book is None:
+        return {}
+    table = shown.table({})
+    found = {row.product.id: (table.of_sealed(shown.book.sealed_number(row.product.id)), row) for row in priced}
+    return {ref: price.state for ref, (price, row) in found.items() if price.cents == row.price.amount and price.state != "offer_only"}
+
+
 class ShopProducts:
     """The lists of this installation, read once until one of them changes."""
 

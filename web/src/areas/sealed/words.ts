@@ -21,17 +21,18 @@ export const euroOf = (amount: string): string => money(Number(amount));
 export const signed = (cents: number): string => (cents > 0 ? `+${euro(cents)}` : euro(cents));
 
 const STATES: Record<Schemas["PriceOut"]["confidence"], PriceState> = { high: "normal", medium: "medium", low: "low", none: "none" };
-/** The price of a product, for `count` of them. */
-export function priceOf(price: Schemas["PriceOut"] | null, count = 1): PriceValue {
+/** The price of a product, for `count` of them. `sure`: how sure it is, where the server says it. */
+export function priceOf(price: Schemas["PriceOut"] | null, count = 1, sure?: PriceState | null): PriceValue {
   const cents = centsOf(price?.amount);
   if (!price || cents === null) return { amount: null, currency: "EUR", state: "none" };
-  return { amount: (cents * count) / 100, currency: price.currency, state: price.confidence === "none" ? "low" : STATES[price.confidence], date: price.price_date };
+  return { amount: (cents * count) / 100, currency: price.currency, state: sure ?? (price.confidence === "none" ? "low" : STATES[price.confidence]), date: price.price_date };
 }
 
-/** What the line of a product shows. A mere offer is shown as one, but it counts in no sum: `worthOf` does not know it. */
-export function shownPrice({ price, offer, stock }: Pick<Product, "price" | "offer" | "stock">): PriceValue {
+/** What the line of a product shows. A mere offer is shown as one, of one copy: nobody offers several for so much, and it
+ * counts in no sum, as `worthOf` does not know it. */
+export function shownPrice({ price, offer, price_state: sure, stock }: Pick<Product, "price" | "offer" | "price_state" | "stock">): PriceValue {
   const cents = centsOf(price?.amount) === null ? centsOf(offer?.amount) : null;
-  return offer && cents !== null ? { amount: (cents * stock.sealed) / 100, currency: offer.currency, state: "offer_only", date: offer.date } : priceOf(price, stock.sealed);
+  return offer && cents !== null ? { amount: cents / 100, currency: offer.currency, state: "offer_only", date: offer.date } : priceOf(price, stock.sealed, sure);
 }
 
 /** What closed copies cost and are worth. Undefined parts are not known, never 0. */

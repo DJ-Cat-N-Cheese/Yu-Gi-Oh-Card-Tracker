@@ -60723,6 +60723,25 @@
               }
             ],
             "description": "The cheapest offer of one copy, only where no price is known. To show, not to count: it is in no sum"
+          },
+          "price_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "medium",
+                  "low",
+                  "converted",
+                  "card"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price State",
+            "description": "How sure `price` is, as the page of its set says it; null: as `price.confidence` says"
           }
         },
         "type": "object",

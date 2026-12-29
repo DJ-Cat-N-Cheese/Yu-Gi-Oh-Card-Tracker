@@ -22,7 +22,7 @@ from src.services import updates
 from src.services.ledger.service import Amount, NotFoundError, Outcome
 from src.services.sealed import old_storages, openings, products
 from src.services.sealed.products import FixedCard, ProductInput, ProductPatch
-from src.services.sealed.shop_products import offers, search
+from src.services.sealed.shop_products import offers, search, states
 from src.services.sealed.yugioh import CardInput, set_prefix
 from src.services.updates import shop_products
 from src.services.ygo_api import ygo_service
@@ -56,7 +56,8 @@ def _rows(product_id: Optional[str] = None, with_prices: bool = True, *,
     rows = (service or products.product_service).stock(day=date_type.today().isoformat(), with_prices=with_prices)
     rows = [row for row in rows if product_id in (None, row.product.id)]
     offered = offers(updates.shown_prices, rows)
-    return [ProductOut.of(row, offered.get(row.product.id)) for row in rows]
+    sure = states(updates.shown_prices, rows)
+    return [ProductOut.of(row, offered.get(row.product.id), sure.get(row.product.id)) for row in rows]
 
 
 def _one(product_id: str, service: Optional[products.ProductService] = None) -> ProductOut:
