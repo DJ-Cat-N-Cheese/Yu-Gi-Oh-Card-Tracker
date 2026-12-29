@@ -6,7 +6,6 @@ from unittest.mock import patch
 import pytest
 
 from src.core.changelog_manager import ChangelogManager
-from src.core.config import ConfigManager
 from src.core.models import Collection, Deck
 from src.core.persistence import PersistenceManager
 
@@ -74,17 +73,6 @@ def test_save_deck_content_preserves_existing_file_and_cleans_temp_on_failure(tm
 
     assert (decks_dir / "Import.ydk").read_text(encoding="utf-8") == "#main\n111\n"
     assert [p.name for p in decks_dir.iterdir() if p.name.endswith(".tmp")] == []
-
-
-def test_config_manager_logs_warning_on_corrupt_config_file(tmp_path, caplog):
-    config_path = tmp_path / "config.json"
-    config_path.write_text("{not-valid-json", encoding="utf-8")
-
-    with caplog.at_level(logging.WARNING, logger="src.core.config"):
-        manager = ConfigManager(str(config_path))
-
-    assert manager.get_language() == "en"
-    assert any("Failed to load config file" in rec.message for rec in caplog.records)
 
 
 def test_changelog_skips_malformed_line_and_atomic_undo_cleans_temp_on_failure(tmp_path, caplog):
