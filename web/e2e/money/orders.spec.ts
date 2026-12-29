@@ -1,5 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
+declare const process: { pid: number }; // no Node types are installed
+
 import { expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn } from "../app/helpers";
 import { makeImport, ownFile } from "../import/draft";
 import { test } from "../quiet";
@@ -24,7 +26,7 @@ ${state === "paid" ? "" : "Tracking Code LX000000000DE\n"}Yugioh Singles:
 2 Hollow Serpent 172 172 EN EX DS22 SCR 0,10 EUR
 `;
 let orders = 0;
-const numbered = () => `${1_900_000_000 + (Date.now() % 90_000_000) + orders++}`;
+const numbered = () => `2${`${process.pid % 100_000}`.padStart(5, "0")}${`${orders++}`.padStart(4, "0")}`; // by the process: tests run at the same time
 const aside = (page: Page) => page.getByRole("region", { name: "Order", exact: true });
 
 const quantities = (part: unknown): number =>

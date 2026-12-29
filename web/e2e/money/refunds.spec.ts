@@ -1,5 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
+declare const process: { pid: number }; // no Node types are installed
+
 import { expectAccessible, expectNoSidewaysScroll, later, openSignedIn } from "../app/helpers";
 import { draftOf, makeImport, ownFile } from "../import/draft";
 import { copiesIn } from "../scan/session";
@@ -25,7 +27,7 @@ Yugioh Singles:
 ${lines}
 `;
 let orders = 0;
-const numbered = () => `${1_700_000_000 + (Date.now() % 90_000_000) + orders++}`;
+const numbered = () => `3${`${process.pid % 100_000}`.padStart(5, "0")}${`${orders++}`.padStart(4, "0")}`; // by the process: tests run at the same time
 const button = (place: Page | Locator, name: string | RegExp) => place.getByRole("button", { name, exact: typeof name === "string" });
 const dialog = (page: Page, name: string) => page.getByRole("dialog", { name, exact: true });
 const rows = (page: Page) => page.getByRole("region", { name: "Rows" }).getByRole("listitem");

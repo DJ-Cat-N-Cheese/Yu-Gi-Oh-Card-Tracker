@@ -5,6 +5,8 @@ import { draftOf, makeImport, ownFile } from "../import/draft";
 import { test } from "../quiet";
 import { entriesOf, entryOf, line, message, ownName, product, record, send } from "./helpers";
 
+declare const process: { pid: number }; // no Node types are installed
+
 /** The layout of a downloaded purchase that arrived. Names, numbers and days are invented. */
 const purchase = (reference: string, seller: string) => `Purchase #${reference}
 Arrived 09.11.2026 12:10
@@ -20,7 +22,8 @@ Yugioh Singles:
 1 Frozen Dragon 6 006 EN NM DS16 C 1,10 EUR
 `;
 let orders = 0;
-const numbered = () => `${1_800_000_000 + (Date.now() % 90_000_000) + orders++}`;
+/** By the process, not by the clock: tests that run at the same time must not have the same order. */
+const numbered = () => `1${`${process.pid % 100_000}`.padStart(5, "0")}${`${orders++}`.padStart(4, "0")}`;
 const button = (place: Page | Locator, name: string | RegExp) => place.getByRole("button", { name, exact: typeof name === "string" });
 const dialog = (page: Page, name: string) => page.getByRole("dialog", { name, exact: true });
 const rows = (page: Page) => page.getByRole("region", { name: "Rows" }).getByRole("listitem");
