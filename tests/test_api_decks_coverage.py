@@ -194,3 +194,11 @@ def test_a_folder_changes_only_while_it_is_as_it_was_seen(client, env):
     assert "A" in [node["path"] for node in client.get(path).json()]
     renamed = client.post(f"{path}/rename", json={**late, "expected": {"color": "#111111"}}).json()
     assert (renamed["path"], renamed["color"], renamed["description"]) == ("B", "#222222", "Mine")
+
+
+def test_an_import_of_an_empty_file_says_that_it_is_empty(client, env):
+    for empty in ("", " \n\n"):
+        answer = client.post("/api/v1/decks/import", json={"ydk": empty})
+        assert answer.status_code == 400 and "The file is empty." in answer.text, answer.text
+    answer = client.post("/api/v1/decks/import", json={"ydk": "Buy sleeves\n"})
+    assert "The file has no card numbers in it." in answer.text, answer.text

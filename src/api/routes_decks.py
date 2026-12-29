@@ -369,6 +369,8 @@ async def create_deck(request: DeckCreateRequest) -> DeckPage:
 
 async def _deck_to_import(request: DeckImportOptions) -> Tuple[Deck, str]:
     """The deck in the request or behind its link, and its name."""
+    if request.ydk is not None and not request.ydk.strip() and not request.url:
+        raise bad_request("The file is empty.")
     if bool(request.ydk) == bool(request.url):
         raise bad_request("Give exactly one of ydk or url")
     if request.url:
@@ -393,7 +395,7 @@ async def _deck_to_import(request: DeckImportOptions) -> Tuple[Deck, str]:
         except ValueError as exc:
             raise bad_request(str(exc)) from exc
         if not (deck.main or deck.extra or deck.side):
-            raise bad_request("The YDK text contains no cards")
+            raise bad_request("The file has no card numbers in it.")
         name = request.name or "Imported Deck"
     if any(len(getattr(deck, s)) > 200 for s in deck_export.SECTIONS):
         raise bad_request("Deck is too large")
