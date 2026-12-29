@@ -124,3 +124,11 @@ def test_card_ids_and_page_sizes_are_real_numbers():
         with pytest.raises(ValueError):
             AppSettingsUpdate.model_validate(body)
     CardFieldsChange.model_validate({"atk": 5000, "def": -1, "expected": {"atk": 10**30}})  # a wrong one can be corrected
+
+
+@pytest.mark.parametrize("card_id", [1099511627776.0, "1" + "0" * 30, " 2147483649 "])
+def test_the_limit_of_a_card_id_holds_however_it_is_written(card_id):
+    from src.api.routes_catalog import CustomCardCreate
+
+    with pytest.raises(ValueError):
+        CustomCardCreate.model_validate({"id": card_id, "name": "Too far", "type": "Spell Card"})

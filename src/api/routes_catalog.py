@@ -106,7 +106,7 @@ class CustomCardCreate(CardFieldsUpdate):
 
     check_numbers = model_validator(mode="before")(classmethod(lambda cls, data: _whole_numbers(data)))
 
-    id: Optional[int] = Field(None, gt=0, description="Card id; a free id in 900000000-999999999 if omitted")
+    id: Optional[int] = Field(None, gt=0, le=MOST_CARD_ID, description="Card id; a free id in 900000000-999999999 if omitted")
     name: str = Field(..., min_length=1)
     type: str = Field(..., min_length=1)
     card_images: List[ApiCardImage] = []
