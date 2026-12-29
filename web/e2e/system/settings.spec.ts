@@ -13,7 +13,7 @@ const done = (page: Page, text: string | RegExp) => expect(page.locator(".toast-
 const shot = async (page: Page, name: string) => {
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/settings-${name}-${test.info().project.name}.png` });
 };
-const TITLES = ["General", "Account", "Assistants and API", "Backup", "Data", "About"];
+const TITLES = ["General", "Account", "Assistants and API", "Backup", "Data", "Performance", "About"];
 
 test("every part opens by its name, stands in the address where there is room, and passes the checks", async ({ page }) => {
   await openSignedIn(page, "/settings");
@@ -476,4 +476,31 @@ test("About names the licenses, where the pictures come from, and where a proble
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await shot(page, "about");
+});
+
+test("Low Memory mode shows what was found, holds a choice, and a refused choice goes back", async ({ page }) => {
+  test.skip(test.info().project.name !== "chromium-1440", "one setting for the whole server, which these tests share");
+  await signIn(page);
+  await page.request.patch("/api/v1/settings/memory", { headers: WEB, data: { mode: "auto" } });
+  await openSignedIn(page, "/settings?tab=performance");
+  const mode = part(page).getByLabel("Low Memory mode");
+  await expect(mode).toHaveValue("auto");
+  await expect(mode).toHaveAccessibleDescription(/^Found: .*(MB memory|no memory limit found), .*CPU/);
+  const facts = part(page).getByRole("definition");
+  await expect(facts.nth(1)).toHaveText(/^[1-3]$/); // expensive jobs at once
+  await expect(facts.nth(3)).toHaveText(/^[\d,]+ MB$/); // the server process
+
+  await mode.selectOption("on");
+  await expect(facts.nth(0)).toHaveText("on");
+  await expect(facts.nth(1)).toHaveText("1");
+  await page.reload();
+  await expect(part(page).getByLabel("Low Memory mode")).toHaveValue("on");
+
+  await page.route("**/api/v1/settings/memory", (route) => route.request().method() === "PATCH"
+    ? route.fulfill({ status: 422, json: { detail: "The disk is full.", code: "disk_full" } }) : route.fallback());
+  await part(page).getByLabel("Low Memory mode").selectOption("off");
+  await expect(part(page).getByText(/The disk is full/)).toBeVisible();
+  await expect(part(page).getByLabel("Low Memory mode")).toHaveValue("on");
+  await page.unroute("**/api/v1/settings/memory");
+  await page.request.patch("/api/v1/settings/memory", { headers: WEB, data: { mode: "auto" } });
 });

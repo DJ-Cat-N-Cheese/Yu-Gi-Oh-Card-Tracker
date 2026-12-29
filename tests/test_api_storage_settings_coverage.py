@@ -399,6 +399,8 @@ ROUTES = [  # (method, path, minimum scope)
     ("POST", "/api/v1/decks/bulk-delete", "admin"),
     ("DELETE", "/api/v1/deck-folders?path=X", "admin"),
     ("GET", "/api/v1/settings", "admin"),
+    ("GET", "/api/v1/settings/memory", "read"),
+    ("PATCH", "/api/v1/settings/memory", "admin"),
     ("PATCH", "/api/v1/settings/app", "admin"),
     ("PATCH", "/api/v1/settings/scanner", "admin"),
     ("GET", "/api/v1/prices/history?card_id=1", "read"),
