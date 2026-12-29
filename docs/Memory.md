@@ -1,9 +1,9 @@
 # Memory and Low Memory mode
 
 OpenYuGi keeps the card catalogs, the price book and a few indexes in memory, so that pages answer at once. The
-automatic updates need much more memory for a short time. Most of them run in a child process of their own
-(`src/services/job_child.py`), which gives all of its memory back when it exits. The others change what the server has
-loaded and run in the server. On a small server, such as a container with 4 GB and no swap, this page is about what
+automatic updates need much more memory for a short time. Some of them (prices, values) run in a child process of
+their own, which gives all of its memory back when it exits (see [Updates.md](Updates.md) for where that is so). The
+others run in the server. On a small server, such as a container with 4 GB and no swap, this page is about what
 keeps that work within bounds.
 
 ## Low Memory mode
