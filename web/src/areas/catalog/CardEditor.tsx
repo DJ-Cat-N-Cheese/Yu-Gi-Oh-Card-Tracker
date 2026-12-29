@@ -215,6 +215,7 @@ function PrintingForm({ library, entry, id, language, to, card, printing }: Abou
       </div>
       <Artworks card={card} extra={added} value={values.image_id} onChange={(image) => set({ image_id: image })} onAdd={() => setAdding(true)} />
       <ChangedMeanwhile form={form} fields={{ cardmarket_url: ["Cardmarket link"] }} />
+      {(changes.set_code || changes.set_rarity) && <p className="small">Saved, your copies of it and waiting scans show this too. Copies in other languages keep their letters.</p>}
       <NotSavedNote change={save} />
       <NotSavedNote change={add} />
       <div className="catalog-actions">

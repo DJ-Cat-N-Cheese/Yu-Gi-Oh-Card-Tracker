@@ -51,6 +51,7 @@ from src.services.catalog_printings import card_key
 from src.services.collection_editor import CollectionEditor
 from src.services.ledger.journal import JournalError
 from src.services.ledger.service import ConflictError
+from src.services.printing_follow import PrintingFollow
 from src.services.offload import Check, io_bound, stoppable, to_the_end, without_collector
 from src.services.printing_moves import Move, Moves, drafts_lock, files_back, files_follow, ledger_changes, ledger_entry, scans_by
 from src.services.sources import SourceError, iso, now, read_json, read_original, write_atomic, write_json
@@ -778,6 +779,7 @@ class CatalogRepair:
 
             self._operations = operations
         self._operations.add_store(STORE, self._follow, self._followers, self._may_undo)
+        PrintingFollow(self).register(self._operations)
         return self._operations
 
     @contextmanager

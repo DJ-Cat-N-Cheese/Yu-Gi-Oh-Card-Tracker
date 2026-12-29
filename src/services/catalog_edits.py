@@ -17,6 +17,8 @@ from src.services import catalog_overlay
 from src.services.catalog_base import json_items
 from src.services.catalog_overlay import EDITABLE_VARIANT_FIELDS, _set_field
 from src.services.offload import io_bound
+from src.services.printing_follow import PrintingFollow
+from src.services.printing_moves import Move
 from src.services.sources import iso, now, read_original, write_json
 
 logger = logging.getLogger(__name__)
@@ -70,7 +72,8 @@ class CatalogEdits:
         service = self.service
         await self.updates.answers.resume()
         async with service._catalog_write(language):
-            await service.load_card_database(language)  # may still write to the overlay itself
+            cards = await service.load_card_database(language)  # may still write to the overlay itself
+            named = _names(cards)
             before = copy.deepcopy(await io_bound(service.overlay.language, language))
             try:
                 result = await work()
@@ -80,6 +83,7 @@ class CatalogEdits:
                 except OSError as exc:  # the change itself is saved
                     logger.error("A change of the card database cannot be undone, because it could not be noted: %s", exc)
                     record = None
+                await self._followed(language, named, record or uuid.uuid4().hex)
         return result, record
 
     def _note(self, language: str, summary: str, before: Mapping[str, Any]) -> Optional[str]:
@@ -98,6 +102,21 @@ class CatalogEdits:
             write_json(self.path, [*self._records(), copy.deepcopy(record)][-KEEP:])
         return record["id"]
 
+    async def _followed(self, language: str, before: Mapping[Tuple[int, str], Tuple[str, str, Optional[int]]], name: str) -> None:
+        """Copies, waiting scans and the other records take the set code and rarity that a printing has now (#687)."""
+        cards = await self.service.load_card_database(language)
+        after = _names(cards)
+        moves = [Move(key[0], key[1], key[1], now_[0], now_[1], was[0], was[1], old_image=was[2], new_image=now_[2])
+                 for key, was in before.items() if (now_ := after.get(key)) and now_[:2] != was[:2]]
+        if not moves:
+            return
+        moved = {(move.card_id, move.old_id) for move in moves}
+        kept = [variant_id for card_id, variant_id in after if (card_id, variant_id) not in moved]
+        try:
+            await io_bound(PrintingFollow(self.updates.repair).apply, moves, kept, name)
+        except Exception:  # noqa: BLE001 - the change of the card database is saved; the copies still belong to their printings
+            logger.exception("The copies did not follow a correction in the card catalog")
+
     async def undo(self, edit_id: str) -> Dict[str, Any]:
         record = await io_bound(self._find, edit_id)
         service, language = self.service, record["language"]
@@ -106,6 +125,7 @@ class CatalogEdits:
             if record["undone"]:
                 raise AlreadyUndone("This change is taken back already")
             await service.load_card_database(language)
+            named = _names(await service.load_card_database(language))
             if await io_bound(self._check, record):
                 await io_bound(lambda: service.overlay.update(language, lambda doc: self._restore(doc, record),
                                                               summary=f"Undo: {record['summary']}"))
@@ -114,6 +134,7 @@ class CatalogEdits:
                 await service.save_card_database(cards, language)
                 if record["rules"]:
                     await io_bound(service._refresh_set_views)
+                await self._followed(language, named, f"{edit_id}-undo")
             await io_bound(self._mark, edit_id)
         return {"id": edit_id, "summary": record["summary"]}
 
@@ -224,6 +245,12 @@ class CatalogEdits:
                 "image_id": card.card_images[0].id if card and card.card_images else None, "is_own": own is not None,
                 "deleted": bool(entry.get("deleted")) or card is None, "fields": sorted(entry.get("fields") or {}),
                 "added": ops.count("add"), "edited": ops.count("edit"), "removed": ops.count("delete")}
+
+
+def _names(cards: List[Any]) -> Dict[Tuple[int, str], Tuple[str, str, Optional[int]]]:
+    """What every printing is called, by card and id."""
+    return {(card.id, printing.variant_id): (printing.set_code, printing.set_rarity, printing.image_id)
+            for card in cards for printing in card.card_sets if printing.variant_id}
 
 
 def _in_force(entry: Mapping[str, Any]) -> Dict[str, Any]:
