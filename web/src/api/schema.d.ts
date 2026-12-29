@@ -13352,6 +13352,11 @@ export interface components {
             earlier: components["schemas"]["EarlierOut"] | null;
             /** Block Reason */
             block_reason: string | null;
+            /**
+             * Block Code
+             * @description Set where `block_reason` is something to answer about the order or its money as a whole
+             */
+            block_code: ("recorded" | "again" | "known_again" | "currency" | "rate") | null;
             /** Operation Id */
             operation_id: string | null;
             /** Dated */
@@ -19831,8 +19836,15 @@ export interface components {
             status: "new" | "adds_to_existing" | "changes" | "skipped" | "needs_decision" | "unread" | "saved";
             /** Reason */
             reason: string;
+            /**
+             * Reason Code
+             * @description What a page has to know about `reason` without reading it: left out with nothing else to say, or with copies that are then removed; copies on their way or not all arrived; several printings fit and `alternatives` name them
+             */
+            reason_code: ("left_out" | "left_out_removes" | "arrival" | "printings_fit") | null;
             /** Notes */
             notes: string[];
+            /** Price Unclear */
+            price_unclear: boolean;
             /** Edited */
             edited: string[];
             /** Name */

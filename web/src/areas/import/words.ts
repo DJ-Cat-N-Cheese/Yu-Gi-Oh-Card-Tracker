@@ -72,7 +72,7 @@ export function savedWords(saves: Saves, mode: Draft["options"]["mode"] = "add")
 }
 
 /** The page asks about these in a place of their own, so the server's sentence is not repeated. */
-export const askedElsewhere = (reason: string): boolean => reason.endsWith(" is already recorded.") || reason.startsWith(AGAIN) || reason.includes("had this order before") || reason.startsWith("Say in which currency") || / (is|are) in [A-Z]{3}.*Enter the rate/.test(reason);
+export const askedElsewhere = ({ block_code: code }: Pick<Draft, "block_code">): boolean => code !== null;
 
 /** Parts of a long list. Only those with rows are offered. */
 export const PARTS = ["new", "more", "changed", "decide", "unread", "same", "left", "check", "saved"] as const;
@@ -95,17 +95,17 @@ export function partCounts({ counts, saves }: Pick<Draft, "counts" | "saves">, n
   };
 }
 
-export const isLeftOut = ({ status, reason }: Pick<ImportRow, "status" | "reason">): boolean => status === "skipped" && reason.startsWith("Left out by you");
+export const isLeftOut = ({ reason_code: code }: Pick<ImportRow, "reason_code">): boolean => code === "left_out" || code === "left_out_removes";
 export const isOpen = ({ status }: Pick<ImportRow, "status">): boolean => status === "needs_decision" || status === "unread";
 
 /** In a few words what becomes of the row. The server's own sentence where a word would not say it. */
-export function rowWords(row: Pick<ImportRow, "status" | "reason" | "before_quantity">): string {
-  const own = row.reason.includes("arrived") || row.reason.startsWith("On its way");
+export function rowWords(row: Pick<ImportRow, "status" | "reason" | "reason_code" | "before_quantity">): string {
+  const own = row.reason_code === "arrival";
   switch (row.status) {
     case "new": return own ? row.reason : "New";
     case "adds_to_existing": return own ? row.reason : `${copies(row.before_quantity ?? 0)} already`;
     case "saved": return "Saved";
-    case "skipped": return row.reason === "Left out by you." ? "Left out" : row.reason;
+    case "skipped": return row.reason_code === "left_out" ? "Left out" : row.reason;
     default: return row.reason;
   }
 }
@@ -118,7 +118,7 @@ export function askWords(row: Pick<ImportRow, "status" | "kind" | "reason" | "al
   return row.alternatives.length > 0 || row.alternatives_total > 0 ? "Which printing?" : "Not found";
 }
 /** What was not certain while reading. A price that can be read in two ways is left open, never guessed. */
-export const checkWords = ({ notes, unit_amount: price }: Pick<ImportRow, "notes" | "unit_amount">): string => (price === null && notes.some((note) => note.startsWith("The price")) ? "Which price?" : "Please check");
+export const checkWords = ({ price_unclear: unclear }: Pick<ImportRow, "price_unclear">): string => (unclear ? "Which price?" : "Please check");
 
 /** What the rows of the file became. */
 export function readWords(draft: Pick<Draft, "rows" | "counts">): string {

@@ -242,6 +242,8 @@ class ImportOut(ImportHead):
     ignored_lines: List[str]  # lines of the document that are no articles
     earlier: Optional[EarlierOut]
     block_reason: Optional[str]  # why it cannot be saved yet
+    block_code: Optional[Literal["recorded", "again", "known_again", "currency", "rate"]] = Field(
+        description="Set where `block_reason` is something to answer about the order or its money as a whole")
     operation_id: Optional[str]  # what saved it, or its latest part, for ``POST /undo``
     dated: Optional[str]  # the recorded order that only got the dates of this document
     replayed: bool = False
@@ -271,7 +273,7 @@ class ImportOut(ImportHead):
                            rows_without_price=money.unknown_price_rows, rows_in_other_currencies=money.other_currency_rows),
             earlier=EarlierOut(id=view.earlier.id, saved=view.earlier.operation_id is not None, at=view.earlier.updated_at) if view.earlier else None,
             preview=PreviewOut(before=plan.copies_before, after=plan.copies_after), present=PresentOut.model_validate(plan.present), new_storages=plan.new_storages,
-            warnings=plan.warnings, ignored_lines=draft.ignored_lines, block_reason=plan.block_reason, operation_id=draft.operation_id, dated=draft.dated,
+            warnings=plan.warnings, ignored_lines=draft.ignored_lines, block_reason=plan.block_reason, block_code=getattr(plan.block_reason, "code", None), operation_id=draft.operation_id, dated=draft.dated,
             replayed=replayed)
 
 
@@ -336,7 +338,11 @@ class RowOut(BaseModel):
     section: str
     status: Status
     reason: str
+    reason_code: Optional[Literal["left_out", "left_out_removes", "arrival", "printings_fit"]] = Field(
+        description="What a page has to know about `reason` without reading it: left out with nothing else to say, or with copies "
+                    "that are then removed; copies on their way or not all arrived; several printings fit and `alternatives` name them")
     notes: List[str]  # what was assumed or could not be read for certain
+    price_unclear: bool  # a price could be read in two ways or not at all, and is left open
     edited: List[str]  # fields you corrected; ``reset`` takes them back
     name: str
     item: Optional[ItemRef]
@@ -401,7 +407,7 @@ class RowOut(BaseModel):
         return cls(
             **row.model_dump(include={"id", "kind", "source_text", "section", "version_hint", "storage_position", "scanned_at", "alternatives_total",
                                       "quantity", "condition", "language", "first_edition", "storage", "purchase_date", "comment"}),
-            status=plan.status, reason=plan.reason, notes=drafts.open_notes(row), edited=sorted(row.original), name=row.name, item=plan.item, printing=row.printing,
+            status=plan.status, reason=plan.reason, reason_code=plan.code, notes=drafts.open_notes(row), price_unclear=drafts.price_unclear(row), edited=sorted(row.original), name=row.name, item=plan.item, printing=row.printing,
             alternatives=PrintingOut.all(row.alternatives), equal_rows=len(plan.equal), product=plan.product, new_product=row.new_product, product_alternatives=plan.products,
             proposed_product=proposed_product(row) if create else None, arrived=row.arrived,
             not_received=NotReceivedOut(missing=row.missing, not_sent=row.not_sent, cancelled=row.cancelled,

@@ -143,7 +143,7 @@ function OrderPage({ draft, library, save }: WithSave) {
             money.rows_without_price > 0 && ["Without a price", some(money.rows_without_price, "row")],
           ]} />
           {order.adds_up === false && <Sums draft={draft} />}
-          {draft.block_reason && (order.duplicate_of && draft.options.record_purchase ? <Duplicate draft={draft} /> : draft.block_reason.startsWith(AGAIN) && <Again draft={draft} />)}
+          {draft.block_reason && (order.duplicate_of && draft.options.record_purchase ? <Duplicate draft={draft} /> : draft.block_code === "again" && <Again draft={draft} />)}
           {draft.options.again && draft.options.mode === "add" && <Note kind="warn">The cards of this order are added, also if they are there already.</Note>}
           {lost && <Note kind="warn">Not received: {sum(money.not_received)} to claim back.</Note>}
           {!isKnown && !hasNews && <OrderArrival draft={draft} />}

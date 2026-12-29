@@ -59,6 +59,7 @@ class RowPlan:
     there: int = 0  # they are not added: they get their price and date
     added: int = 0  # these go into the collection
     refund_share: Optional[int] = None  # what the copies that never arrived cost, as a suggestion
+    code: Optional[str] = None  # see :func:`reason_code`
 
     @property
     def cost(self) -> Optional[int]:
@@ -760,6 +761,8 @@ def make_plan(draft: Draft, state: State) -> Plan:
     storages = _new_storages(planner, rows)
     saves.new_storages = len(storages)
     block = _block_reason(draft, state, planner, counts, saves, rows, money)
+    for plan in rows:
+        plan.code = reason_code(plan, draft.options)
     # First what is saved, then the rates it is converted with, so that a refusal can name what changed.
     digest = "".join(hashlib.sha256(json.dumps(part).encode()).hexdigest()[:BASE_PART] for part in (
         [[p.row.id, p.status, p.reason, p.before, p.after, p.storage, p.there, p.added, p.product.model_dump(mode="json") if p.product else None]
@@ -842,6 +845,30 @@ def _rates_used(draft: Draft, rows: List[RowPlan]) -> List[RateUse]:
             for (currency, basis), uses in sorted(groups.items())]
 
 
+class Blocked(str):
+    """Why an import cannot be saved, with a code where a page asks about it in a place of its own."""
+
+    code: str
+
+    def __new__(cls, code: str, sentence: str) -> "Blocked":
+        made = super().__new__(cls, sentence)
+        made.code = code
+        return made
+
+
+def reason_code(plan: "RowPlan", options: "Options") -> Optional[str]:
+    """What a page must know about the sentence of a row without reading it."""
+    row = plan.row
+    if plan.status == "skipped" and row.excluded:
+        return "left_out_removes" if (plan.after or 0) < (plan.before or 0) else "left_out"
+    if plan.status in ("new", "adds_to_existing") and row.kind in ("card", "sealed") and (not options.arrived or row.arrived < row.quantity):
+        return "arrival"
+    if plan.status == "needs_decision" and row.kind == "card" and row.printing is None and not row.version_hint \
+            and (row.problem or "").endswith("printings fit; choose one."):
+        return "printings_fit"
+    return None
+
+
 def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[str, int],
                   saves: Saves, rows: List[RowPlan], money: Money) -> Optional[str]:
     options, order = draft.options, draft.order
@@ -850,7 +877,7 @@ def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[st
     if draft.state == "needs_columns":
         return "Say first which column holds the card."
     if options.record_purchase and state.duplicate_of:
-        return f"The order {order.reference} is already recorded." if order.reference else "This order is already recorded."
+        return Blocked("recorded", f"The order {order.reference} is already recorded." if order.reference else "This order is already recorded.")
     if options.collection is None:
         return "Choose the collection."
     if state.collection_problem:
@@ -862,12 +889,12 @@ def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[st
     if options.missing_storages == "stop" and planner.unknown_storages:
         return "These storages do not exist: " + ", ".join(planner.unknown_storages)
     if "currency" in order.unclear:
-        return "Say in which currency the prices without a sign are."
+        return Blocked("currency", "Say in which currency the prices without a sign are.")
     if not options.arrived and any(p.there for p in rows if not p.row.excluded):
         return "Only copies that have arrived can get their price."
     if saves.lost_prices and not options.without_prices:
         count, currencies = sum(saves.lost_prices.values()), " and ".join(saves.lost_prices)
-        return f"{count} {'price is' if count == 1 else 'prices are'} in {currencies}. Enter the rate, or import without {'it' if count == 1 else 'them'}."
+        return Blocked("rate", f"{count} {'price is' if count == 1 else 'prices are'} in {currencies}. Enter the rate, or import without {'it' if count == 1 else 'them'}.")
     if any(p.row.unit_currency not in (None, order.currency) for p in rows if not p.row.excluded and (options.record_purchase or p.row.kind == "sealed")):
         return "These prices are in several currencies, and a purchase has one. " + (
             "Import them without recording a purchase." if options.record_purchase else "Leave the sealed products out and import them on their own.")
@@ -891,9 +918,9 @@ def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[st
     elif not options.arrived:
         return "Copies on their way can only be recorded as a purchase."
     if state.known_again and options.mode == "add" and not options.again:
-        return f"{state.known_again} Say whether they are to be added a second time."
+        return Blocked("known_again", f"{state.known_again} Say whether they are to be added a second time.")
     if (state.duplicate_of or state.saved_before) and draft.kind in ORDERS and options.mode == "add" and not options.again:
-        return "This order was saved before, so its cards may be there already."
+        return Blocked("again", "This order was saved before, so its cards may be there already.")
     if saves.open_rows and (options.record_purchase or draft.kind in ORDERS):
         return "Decide the open row first: match it or leave it out." if saves.open_rows == 1 else \
             f"Decide the {saves.open_rows} open rows first: match them or leave them out."

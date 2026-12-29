@@ -49415,6 +49415,25 @@
             ],
             "title": "Block Reason"
           },
+          "block_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "recorded",
+                  "again",
+                  "known_again",
+                  "currency",
+                  "rate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Code",
+            "description": "Set where `block_reason` is something to answer about the order or its money as a whole"
+          },
           "operation_id": {
             "anyOf": [
               {
@@ -49467,6 +49486,7 @@
           "ignored_lines",
           "earlier",
           "block_reason",
+          "block_code",
           "operation_id",
           "dated"
         ],
@@ -67003,12 +67023,34 @@
             "type": "string",
             "title": "Reason"
           },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "left_out",
+                  "left_out_removes",
+                  "arrival",
+                  "printings_fit"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code",
+            "description": "What a page has to know about `reason` without reading it: left out with nothing else to say, or with copies that are then removed; copies on their way or not all arrived; several printings fit and `alternatives` name them"
+          },
           "notes": {
             "items": {
               "type": "string"
             },
             "type": "array",
             "title": "Notes"
+          },
+          "price_unclear": {
+            "type": "boolean",
+            "title": "Price Unclear"
           },
           "edited": {
             "items": {
@@ -67427,7 +67469,9 @@
           "section",
           "status",
           "reason",
+          "reason_code",
           "notes",
+          "price_unclear",
           "edited",
           "name",
           "item",
