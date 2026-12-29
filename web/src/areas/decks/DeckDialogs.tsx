@@ -32,12 +32,14 @@ interface FormDialogProps {
   onSubmit: () => void;
   submit: string;
   busy: boolean;
+  /** Off while it cannot save. */
+  disabled?: boolean;
   danger?: boolean;
   children: ReactNode;
 }
 
 /** A dialog that is sent with Enter as well as with its button. */
-export function FormDialog({ open, title, onClose, onSubmit, submit, busy, danger = false, children }: FormDialogProps) {
+export function FormDialog({ open, title, onClose, onSubmit, submit, busy, disabled, danger = false, children }: FormDialogProps) {
   const id = useId();
   return (
     <Dialog
@@ -47,7 +49,7 @@ export function FormDialog({ open, title, onClose, onSubmit, submit, busy, dange
       actions={
         <>
           <Button look="quiet" onClick={onClose}>Cancel</Button>
-          <Button look={danger ? "confirm" : "main"} type="submit" form={id} busy={busy}>{submit}</Button>
+          <Button look={danger ? "confirm" : "main"} type="submit" form={id} busy={busy} disabled={disabled}>{submit}</Button>
         </>
       }
     >
