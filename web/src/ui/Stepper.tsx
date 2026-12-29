@@ -1,6 +1,6 @@
 import "./Stepper.css";
 
-import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Button, IconButton } from "./Button";
 import { Icon } from "./Icon";
@@ -26,17 +26,27 @@ export const signed = (value: number): string => `${value > 0 ? "+" : value < 0 
 /** A quantity: one more, one less, or typed. */
 export function Stepper({ label, value, min = 0, max = 9999, isChange = false, disabled = false, refused = 0, onChange }: StepperProps) {
   const [typed, setTyped] = useState<string>();
+  const [isSaid, setSaid] = useState(false);
+  // A difference goes one way: whoever types 3 over −1 means three less, and the other sign is a slip.
+  const isLess = isChange && max <= 0;
+  const [least, most] = isLess ? [-max, -min] : [min, max];
+  /** What the typed text stands for; undefined if it is no whole number that fits here. Nothing is made of it in silence. */
+  const meant = (text: string): number | undefined => {
+    const [, sign, digits] = /^([+−-]?)(\d+)$/.exec(text.trim()) ?? [];
+    if (!digits || (sign && (!isChange || (sign !== "+") !== isLess))) return undefined;
+    const next = isLess ? -Number(digits) : Number(digits);
+    return next >= min && next <= max ? next : undefined;
+  };
+  const isWrong = typed !== undefined && meant(typed) === undefined;
   const commit = () => {
     if (typed === undefined) return;
+    const next = meant(typed);
+    if (next === undefined) return setSaid(true); // what was typed stays, to be put right
     setTyped(undefined);
-    const [, sign, digits] = /^([+−-]?)(\d+)$/.exec(typed.trim()) ?? [];
-    if (!digits || (sign && !isChange)) return;
-    // A difference goes one way: whoever types 3 over −1 means three less. The other sign is a slip, and changes nothing.
-    const isLess = isChange && max <= 0;
-    if (sign && (sign !== "+") !== isLess) return;
-    set(isLess ? -Number(digits) : Number(digits));
+    if (next !== value) onChange(next);
   };
   const set = (next: number) => {
+    setTyped(undefined);
     const valid = Math.min(max, Math.max(min, next));
     if (valid !== value) onChange(valid);
   };
@@ -52,6 +62,7 @@ export function Stepper({ label, value, min = 0, max = 9999, isChange = false, d
       leave();
     };
   }, []);
+  const wrongId = useId();
   const root = useRef<HTMLSpanElement>(null);
   const box = useRef<HTMLSpanElement>(null);
   const shown = useRef(value);
@@ -67,6 +78,26 @@ export function Stepper({ label, value, min = 0, max = 9999, isChange = false, d
     const { activeElement } = document;
     if (disabled && activeElement instanceof HTMLElement && root.current?.contains(activeElement)) lostFocus.leave(activeElement);
   }, [disabled]);
+  // Whoever presses "save" over a wrong number would get another one saved: the press goes back to the number instead.
+  const stop = useEffectEvent((event: Event) => {
+    const own = root.current;
+    const button = event.target instanceof Element ? event.target.closest("button") : null;
+    if (!isWrong || !button || !own || own.contains(button) || !(own.closest("dialog, [role=dialog]") ?? own.closest("form, section, main"))?.contains(button)) return;
+    // The number keeps the focus, or its message would come now and move the button away from under the pointer.
+    if (event.type === "mousedown") return event.preventDefault();
+    if (!button.matches('[type="submit"], .btn--main, .btn--danger, .btn--confirm')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSaid(true);
+    own.querySelector("input")?.focus();
+  });
+  useEffect(() => {
+    const onPress = (event: Event) => stop(event);
+    for (const type of ["mousedown", "click"]) window.addEventListener(type, onPress, true); // before React hears of it
+    return () => {
+      for (const type of ["mousedown", "click"]) window.removeEventListener(type, onPress, true);
+    };
+  }, []);
   return (
     <span ref={root} className="stepper" role="group" aria-label={label}>
       <IconButton icon="minus" label="One less" disabled={disabled || value <= min} onClick={() => set(value - 1)} />
@@ -75,10 +106,15 @@ export function Stepper({ label, value, min = 0, max = 9999, isChange = false, d
         inputMode="numeric"
         autoComplete="off"
         aria-label={label}
+        aria-invalid={(isSaid && isWrong) || undefined}
+        aria-describedby={isSaid && isWrong ? wrongId : undefined}
         disabled={disabled}
         value={typed ?? (isChange ? signed(value) : value)}
         onFocus={(event) => event.target.select()}
-        onChange={(event) => setTyped(event.target.value)}
+        onChange={(event) => {
+          setTyped(event.target.value);
+          if (meant(event.target.value) !== undefined) setSaid(false);
+        }}
         onBlur={commit}
         onKeyDown={(event) => {
           if (event.key === "Enter") commit();
@@ -90,6 +126,7 @@ export function Stepper({ label, value, min = 0, max = 9999, isChange = false, d
         }}
       /></span>
       <IconButton icon="plus" label="One more" disabled={disabled || value >= max} onClick={() => set(value + 1)} />
+      {isSaid && isWrong && <span className="stepper-wrong" id={wrongId} role="alert"><Icon name="warning" />Enter a whole number from {least.toLocaleString("en-US")} to {most.toLocaleString("en-US")}</span>}
     </span>
   );
 }

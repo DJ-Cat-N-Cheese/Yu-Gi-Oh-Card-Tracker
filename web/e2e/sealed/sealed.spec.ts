@@ -393,3 +393,31 @@ for (const look of ["tiles", "list"]) {
     await expect(packs.getByRole("listitem")).toHaveCount(1);
   });
 }
+
+test("copies typed wrong are said beside the number, and nothing is saved with another number", async ({ page }) => {
+  await emptySession(page, "Typed");
+  await noSealed(page);
+  await product(page, "Typed Box");
+  await page.goto("/sealed");
+  await page.getByRole("button", { name: "More about Typed Box" }).click();
+  await page.getByRole("menuitem", { name: "Add copies" }).click();
+  const box = field(page, "Copies");
+  const add = dialog(page).getByRole("button", { name: "Add", exact: true });
+  for (const typed of ["0", "1,5", "abc", "999999999"]) {
+    await box.fill(typed);
+    await add.click();
+    await expect(dialog(page)).toContainText("Enter a whole number from 1 to 10,000");
+    await expect(box).toHaveValue(typed);
+    await expect(box).toBeFocused();
+    await box.press("Enter");
+    await expect(dialog(page)).toBeVisible();
+  }
+  await expectAccessible(page, "[role=dialog]");
+  await expectNoSidewaysScroll(page);
+  expect((await productsNow(page))[0]?.stock.sealed).toBe(1);
+  // Right again: the message goes and one press saves.
+  await box.fill("3");
+  await add.click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await productsNow(page))[0]?.stock.sealed).toBe(4);
+});
