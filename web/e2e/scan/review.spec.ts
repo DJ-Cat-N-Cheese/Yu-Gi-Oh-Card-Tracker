@@ -491,3 +491,37 @@ test("a waiting card whose photo is gone shows the sign for no picture, on the p
   await page.getByRole("list", { name: "Cards of this session" }).getByRole("listitem").first().click({ position: { x: 90, y: 20 } });
   await expect(page.locator(".review-look figure").first().locator(".review-none")).toBeVisible();
 });
+
+const wrongCopies = async (page: Page) => {
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("textbox", { name: "Copies" }).fill("1,5");
+};
+const refused = async (page: Page) => {
+  await expect(page.getByText("Enter a whole number from 1 to 100")).toBeInViewport();
+  expect((await items(page)).map(({ state }) => state)).toEqual(["needs_review"]);
+};
+
+test("a word over a wrong number of copies saves nothing and says why", async ({ page }) => {
+  await emptySession(page, "Wrong word");
+  await scanned(page, { number: 8, shows: "editionUnclear" });
+  await page.goto("/review");
+  await wrongCopies(page);
+  await page.locator(".review-words").getByRole("button", { name: /^1st Edition/ }).click();
+  await refused(page);
+});
+
+test("a printing over a wrong number of copies saves nothing, chosen from the list or by hand", async ({ page }) => {
+  await emptySession(page, "Wrong printing");
+  await scanned(page, { number: 4, shows: "rarityUnclear" });
+  await page.goto("/review");
+  await wrongCopies(page);
+  await choices(page).first().getByRole("button").last().click();
+  await refused(page);
+  await page.getByRole("button", { name: "None of these" }).click();
+  await page.getByRole("combobox", { name: "Card", exact: true }).fill("Gilded Dragon 7");
+  await page.getByRole("option", { name: "Gilded Dragon 7", exact: true }).click();
+  await page.getByRole("combobox", { name: "Printing" }).click();
+  await page.getByRole("option").first().click();
+  await page.getByRole("button", { name: /^It is / }).click();
+  await refused(page);
+});

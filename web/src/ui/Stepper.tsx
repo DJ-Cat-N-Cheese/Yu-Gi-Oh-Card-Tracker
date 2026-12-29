@@ -23,7 +23,10 @@ interface StepperProps {
 /** `+2`, `−1` */
 export const signed = (value: number): string => `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toLocaleString("en-US")}`;
 
-/** A quantity: one more, one less, or typed. */
+/**
+ * A quantity: one more, one less, or typed. A wrong number stops the saving buttons of its window. On a page it stops
+ * only those that submit or carry `data-saves`, so every button or tap there that saves the number needs one of the two.
+ */
 export function Stepper({ label, value, min = 0, max = 9999, isChange = false, disabled = false, refused = 0, onChange }: StepperProps) {
   const [typed, setTyped] = useState<string>();
   const [isSaid, setSaid] = useState(false);

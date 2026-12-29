@@ -178,6 +178,18 @@ test("Move: tap the card, then the place; a taken slot asks, Undo brings it back
   await expect.poll(() => places(page, file)).toContain(`${loose}: Blue P1-S1 x1`);
 });
 
+test("a tap on a place over a wrong number of copies moves nothing and says why", async ({ page }) => {
+  const file = await stored(page, "Wrong slot", [BINDER], [{ copy: { ...copies[23]!, quantity: 3 }, storage: "Blue", position: "P1-S1" }]);
+  await openSignedIn(page, "/storage/Blue");
+  await button(page, "Move").click();
+  await slot(page, "P1-S1").getByRole("button").click();
+  await bar(page).getByRole("textbox").fill("1,5");
+  await slot(page, "P1-S2").getByRole("button").click();
+  await expect(page.getByText("Enter a whole number from 1 to 3")).toBeInViewport();
+  await expect(slot(page, "P1-S2").locator("img")).toHaveCount(0);
+  expect(await places(page, file)).toEqual(["Azure Wizard 24: Blue P1-S1 x3"]);
+});
+
 test("dragging: into a slot, onto a section, and to the next page", async ({ page }) => {
   test.skip(isPhone(page), "a mouse");
   const file = await stored(page, "Drag", [BINDER, BOX], [{ copy: copies[23]!, storage: "Blue", position: "P1-S1" }, { copy: copies[11]!, storage: "Staples" }]);
