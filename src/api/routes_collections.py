@@ -522,7 +522,8 @@ async def delete_collection_card(
                 raise ops.OperationError(str(printing_names.unclear(set_code, rarity, chosen)), status=409)
 
         def matches(variant: Any, entry: Any) -> bool:
-            named = (_matches(variant.set_code, set_code) and _matches(variant.rarity, rarity) if chosen is None
+            named = ((set_code is None or variant.set_code.upper() == set_code.strip().upper())
+                     and (rarity is None or variant.rarity.casefold() == rarity.strip().casefold()) if chosen is None
                      else any(one is variant for one in chosen))
             if variant_id:  # the id decides; a code sent with it may be the stored or the shown one
                 named = variant.variant_id == variant_id and (named or bool(set_code) and printing_names.is_named(card_id, variant, set_code, rarity))

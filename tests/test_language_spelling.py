@@ -191,3 +191,9 @@ def test_moved_onto_the_other_spelling_they_are_one_stack_and_undo_parts_them(ap
     assert held(app) == [("EN", 5, "Box")]
     undo(app, done)
     assert held(app) == before
+
+
+def test_removing_by_code_and_rarity_however_they_are_written(old):
+    """The id of a printing ignores how its code and rarity are written; naming them does too."""
+    assert old.client.delete(f"{BASE}/cards/1", params={"set_code": "aaa-en001", "rarity": "COMMON"}).status_code == 200
+    assert held(old) == []
