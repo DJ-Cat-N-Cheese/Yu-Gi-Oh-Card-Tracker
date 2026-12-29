@@ -278,6 +278,46 @@ test("a merge with short names that changes keeps the next Delete where it is", 
   expect(await button.boundingBox()).toEqual(place);
 });
 
+test("an old one that another device deleted brings no new button, so the next Delete stays", async ({ page }) => {
+  const { first } = await start(page);
+  const old = { merge_id: "old", file: "Both.json", left: ["Main.json", "Trade.json"], back: [] as string[], changed: [] as string[] };
+  const next = { ...old, merge_id: "next", file: "Other result.json", left: ["Third.json", "Fourth.json"] };
+  let merges = [old, next];
+  await page.route("**/api/v1/collections/merges", (route) => route.fulfill({ json: { merges } }));
+  await page.reload();
+  const button = page.getByRole("button", { name: /merged into Other result$/ });
+  await button.scrollIntoViewIfNeeded();
+  const place = await button.boundingBox();
+  merges = [{ ...old, left: ["Main.json"], back: ["Trade.json"] }, next];
+  await change(page, "POST", `/collections/${encodeURIComponent(first)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
+  const said = page.getByText("Main is still there, Trade is missing").filter({ visible: true });
+  await expect(said).toBeVisible();
+  await expect(page.getByRole("button", { name: "Bring back the old collections: Trade" })).toHaveCount(0);
+  expect(await button.boundingBox()).toEqual(place);
+  await page.reload(); // a fresh visit offers it
+  await expect(page.getByRole("button", { name: "Bring back the old collections: Trade" })).toBeVisible();
+});
+
+test("a new sentence with long names keeps what it says about them", async ({ page }) => {
+  const { first } = await start(page);
+  const long = "Large binder of the cards that are kept for trading with others";
+  const old = { merge_id: "old", file: "Both.json", left: [`${long}.json`, "Trade.json"], back: [] as string[], changed: [] as string[] };
+  let merges = [old];
+  await page.route("**/api/v1/collections/merges", (route) => route.fulfill({ json: { merges } }));
+  await page.reload();
+  await expect(page.getByRole("button", { name: /merged into Both$/ })).toBeVisible();
+  merges = [{ ...old, left: ["Trade.json"], back: [`${long}.json`] }];
+  await change(page, "POST", `/collections/${encodeURIComponent(first)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
+  const word = page.getByText("is missing", { exact: true });
+  await expect(word).toBeVisible();
+  // Whole, and inside the line's box: the name before it gives way.
+  expect(await word.evaluate((element) => {
+    const box = element.closest(".cards-merge-was")!.getBoundingClientRect();
+    const at = element.getBoundingClientRect();
+    return at.right <= box.right + 1 && at.bottom <= box.bottom + 1 && element.scrollWidth <= element.clientWidth + 1;
+  })).toBe(true);
+});
+
 test("one long source disappearing cannot retarget a press on a different merge", async ({ page }) => {
   const { first } = await start(page);
   const rows = [3, 2, 1, 0].map((n) => ({

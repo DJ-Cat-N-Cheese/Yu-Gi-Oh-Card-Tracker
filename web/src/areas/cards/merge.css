@@ -12,4 +12,7 @@
 .cards-merged .txt .cards-merge-gone, .cards-merged .txt .cards-merge-was { display: block; position: relative; }
 .cards-merged .txt .cards-merge-gone > span, .cards-merged .txt .cards-merge-was > span { display: block; }
 .cards-merged .txt .cards-merge-gone > span + span, .cards-merged .txt .cards-merge-was > span + span { position: absolute; inset: 0; overflow: hidden; }
+.cards-merged .txt .cards-merge-was > .cards-merge-new { display: flex; align-items: flex-start; white-space: pre; }
+.cards-merge-new > :nth-child(odd) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cards-merge-new > :nth-child(even) { flex: none; }
 .cards-merge-unavailable, .cards-merge-gone > [aria-hidden], .cards-merge-was > [aria-hidden], .cards-merged .row:has(.cards-merge-gone) button { visibility: hidden; }
