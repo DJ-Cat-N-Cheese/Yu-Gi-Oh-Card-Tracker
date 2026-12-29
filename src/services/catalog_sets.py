@@ -226,6 +226,6 @@ def date_finder(registry: Mapping[str, Mapping[str, Any]]) -> Callable[[str, str
     def find(set_code: str, set_name: str) -> Optional[str]:
         prefix = prefix_of(set_code).upper()
         # Without the set's own name, only a date that holds for every set with this prefix counts.
-        return dates.get((prefix, name_key(set_name))) or max(prefixes.get(prefix) or [""]) or None
+        return dates.get((prefix, name_key(set_name))) or min(prefixes.get(prefix) or [""]) or None
 
     return find

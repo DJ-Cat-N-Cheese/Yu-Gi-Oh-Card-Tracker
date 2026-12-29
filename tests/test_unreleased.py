@@ -182,3 +182,12 @@ def test_what_waits_or_is_owned_in_any_form_of_the_printing_stays(clean, env, li
     (folder / "session.json").write_text(json.dumps({"items": {"a": {"id": "a", **line}}}))
     found = rows(clean)
     assert found[listed].in_use
+
+
+def test_an_old_printing_whose_set_has_a_coming_reissue_counts_as_released(monkeypatch):
+    """R1-13: without the set's own name, only if every set with the prefix is still to come."""
+    monkeypatch.setattr(unreleased, "today", lambda: "2029-01-01")
+    registry = {"old": {"code": "ALP", "name": "Alpha", "date": "2002-01-01"}, "again": {"code": "ALP", "name": "Alpha Again", "date": DAY}}
+    find = unreleased.release_finder(registry, [])
+    assert find("ALP-EN001", "Another name", "Rare") is None
+    assert find("ALP-EN001", "Alpha Again", "Rare") == DAY
