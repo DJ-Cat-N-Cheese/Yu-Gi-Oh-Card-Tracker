@@ -131,6 +131,8 @@ function again(event: MouseEvent): MouseEvent {
  */
 class Guard {
   private about: Gliding | undefined;
+  /** No frame yet with the rows at their new places: what was there before is still on the screen. */
+  private unseen = false;
   /** A press that means something else than it hits, until its click has passed, however long it is held. */
   private press: Press | undefined;
   private isPassingOn = false;
@@ -140,6 +142,12 @@ class Guard {
 
   start(about: Gliding): void {
     this.about = about;
+    this.unseen = true;
+    requestAnimationFrame(() => {
+      if (this.about !== about) return;
+      about.since = performance.now();
+      this.unseen = false;
+    });
     for (const name of EVENTS) window.addEventListener(name, this.hear, { capture: true, passive: false });
     if (!this.press) this.stopAfter(AIM_MS);
   }
@@ -152,14 +160,14 @@ class Guard {
 
   /**
    * Since the rows began to glide, as it was seen: a busy computer shows it late, and until then somebody aims at what was
-   * there. The browser says when it began to draw them. When the page hears that they have arrived says nothing: they glide
-   * on also while the page is busy.
+   * there. Counted from the first frame after the change, or from when the browser says it began to draw them, if that is
+   * later. When the page hears that they have arrived says nothing: they glide on also while the page is busy.
    */
   private get passed(): number {
     if (!this.about) return Infinity;
     const now = performance.now();
     const { glides, since } = this.about;
-    if (now - since < LATE_MS && glides.some(({ playState }) => playState === "running")) return 0;
+    if (now - since < LATE_MS && (this.unseen || glides.some(({ playState }) => playState === "running"))) return 0;
     return now - Math.max(since, ...glides.map(({ startTime }) => Number(startTime ?? 0)));
   }
 

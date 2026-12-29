@@ -337,10 +337,11 @@ async function expectTaken(page: Page, [second, third]: [string, string]): Promi
 
 test("a swipe that begins while cards close a gap does not give a tap after it the card that went", async ({ page }) => {
   test.skip(!isWide(page), "a mouse");
-  // All of it in one go, with no frame and no timer between: two timers ran late and together on a slow machine, and the tap
+  // All of it in one go from the first frame on, with no further frame and no timer between: two timers ran late and together on a slow machine, and the tap
   // came so soon that it rightly meant what was there before.
   const cards = await takeFirstThen(page, "Swiped", async ({ left, top }) => {
     await (window as unknown as Glides).glides;
+    await new Promise((drawn) => requestAnimationFrame(drawn)); // until then the cards are still seen where they were
     const begun = performance.now(); // or a moment before this
     const wait = (until: number) => { while (performance.now() < begun + until); };
     const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true };
@@ -405,6 +406,7 @@ test("a press where the place was empty, after the others have arrived there, ta
       take(fourth.x, fourth.y);
     }).observe(document.querySelector("main")!, { childList: true, subtree: true });
     await (window as unknown as Glides).glides;
+    await new Promise((drawn) => requestAnimationFrame(drawn)); // until then the cards are still seen where they were
     const begun = performance.now(); // or a moment before this
     while (performance.now() < begun + 300); // they are there after 0.2 s; until 0.4 s a press elsewhere still means what was there
     for (const one of document.getAnimations()) one.finish();
@@ -415,6 +417,41 @@ test("a press where the place was empty, after the others have arrived there, ta
   await expect(tiles).toHaveCount(3);
   await expect(page.locator(`.wall:not(.wall--measure) [data-stack="${second}"]`)).toHaveCount(0);
 });
+
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`a press handled before the closed place is drawn means the card that was still seen there (motion: ${reducedMotion})`, async ({ page }) => {
+    test.skip(!isWide(page), "a mouse");
+    await page.emulateMedia({ reducedMotion });
+    const copies = await demoCopies(page, 6);
+    await stored(page, "Unseen", [{ name: "Staples", type: "Box" }], copies.map((copy) => ({ copy, storage: "Staples" })));
+    await openSignedIn(page, "/storage/Staples");
+    const tiles = page.locator(".wall:not(.wall--measure) .tile");
+    await expect(tiles).toHaveCount(6);
+    const [x, y] = await middle(tiles.first().locator(".art"));
+    const second = await stackOf(tiles.nth(1));
+    const third = await stackOf(tiles.nth(2));
+    const [left, top] = await middle(tiles.nth(1).locator(".art"));
+    // Busy from the moment the place closes, so that nothing is drawn: the second card is still seen when it is pressed.
+    await page.evaluate(() => {
+      let opened = false;
+      new MutationObserver((_, observer) => {
+        if (document.querySelector(".kept-place")) return void (opened = true);
+        if (!opened) return;
+        observer.disconnect();
+        console.log("closed");
+        const end = performance.now() + 700;
+        while (performance.now() < end);
+      }).observe(document.querySelector("main")!, { childList: true, subtree: true });
+    });
+    const busy = page.waitForEvent("console", (message) => message.text() === "closed");
+    await page.mouse.click(x, y, { button: "right" });
+    await busy;
+    await page.mouse.click(left, top, { button: "right" }); // handled as soon as the page is free
+    await expect(tiles).toHaveCount(4);
+    await expect(page.locator(`.wall:not(.wall--measure) [data-stack="${third}"]`)).toHaveCount(1);
+    await expect(page.locator(`.wall:not(.wall--measure) [data-stack="${second}"]`)).toHaveCount(0);
+  });
+}
 
 test("an empty place closes soon although the mouse moves on it, and a press while the others glide there means none of them", async ({ page }) => {
   test.skip(!isWide(page), "a mouse");
