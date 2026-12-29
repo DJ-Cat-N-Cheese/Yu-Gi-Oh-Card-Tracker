@@ -282,3 +282,29 @@ test("the line about the Result column stands only under a table that has one", 
   await expect(page.getByRole("columnheader", { name: "Profit from sales" })).toBeVisible();
   await expect(note).toHaveCount(0);
 });
+
+test("the note about shares being worked out goes when the amount is no longer one", async ({ page }) => {
+  // Nothing is saved here, so the card of the test above can be used.
+  const { config, project } = test.info();
+  const number = 121 + config.projects.findIndex((one) => one.name === project.name);
+  const rarity = ["Common", "Rare", "Super Rare", "Ultra Rare", "Secret Rare", "Starlight Rare"][number % 6]!;
+  const file = await makeCollection(page, "Waiting", [{ card_id: 1000 + number, set_code: `DS${10 + number % 16}-EN${number}`, variant_id: `v${number}-0`, rarity }]);
+  await openSignedIn(page, `/money?collection=${encodeURIComponent(file)}`);
+  const release = later();
+  await page.route("**/ledger/opening-amount", async (route) => {
+    await release.promise;
+    await route.abort();
+  });
+  await button(page, "Add opening amount").click();
+  const window = page.getByRole("dialog", { name: "Opening amount", exact: true });
+  const amount = window.getByLabel("Paid for all of them, about");
+  const waiting = window.getByText("The shares are still being worked out.");
+  await amount.fill("10");
+  await button(window, "Save").click();
+  await expect(waiting).toBeVisible();
+  await amount.fill("-5");
+  await button(window, "Save").click();
+  await expect(amount).toHaveAttribute("aria-invalid", "true");
+  await expect(waiting).toHaveCount(0);
+  release.resolve();
+});
