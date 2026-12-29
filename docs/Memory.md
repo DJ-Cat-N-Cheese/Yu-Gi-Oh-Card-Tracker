@@ -19,7 +19,7 @@ process's memory (not on macOS and Windows, which have no `/proc`). Choose:
 
 The limits are the smallest ones of the cgroup the server runs in and of those above it (`memory.max`, `cpu.max`;
 cgroup v1 too): that of a container, or of a systemd service with `MemoryMax`. They are never more than the machine
-has. Where the system does not say (Windows), no memory limit is found and Auto stays off.
+has, or what `/proc/meminfo` says (an LXC container shows its limit there). Where the system does not say (Windows), no memory limit is found and Auto stays off.
 
 The automatic updates run one at a time, in every mode. In Low Memory mode an update first waits up to two minutes
 while memory is short, and says so ("Waiting for free memory"). The signal is the cgroup's pressure information (v2):

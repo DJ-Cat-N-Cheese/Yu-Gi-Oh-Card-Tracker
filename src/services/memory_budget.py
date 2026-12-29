@@ -64,6 +64,9 @@ def limits() -> Limits:
     found = [_read(f"{folder}/memory.max") for folder in _cgroup_folders()]
     found += [_read(f"{folder}/memory.limit_in_bytes") for folder in _cgroup_folders("memory")]
     memories = [int(text) for text in found if text.isdigit() and int(text) < 1 << 60]  # "max" or huge: no limit
+    # In an LXC container the limit may be set where the container cannot see it, and sysconf answers with the host's
+    # memory; /proc/meminfo shows the container's.
+    memories += [int(line.split()[1]) * 1024 for line in _read("/proc/meminfo").splitlines() if line.startswith("MemTotal:")]
     try:
         memories.append(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
     except (ValueError, OSError, AttributeError):  # Windows has no os.sysconf

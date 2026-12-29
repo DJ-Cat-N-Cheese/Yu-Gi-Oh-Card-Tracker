@@ -262,3 +262,12 @@ def test_main_leaves_helper_processes_as_they_were(tmp_path, name, configured):
                           env={**os.environ, "OPENYUGI_AUTO_UPDATES": "off"}, timeout=60)
     assert done.returncode == 0, done.stderr
     assert ("configured" in done.stdout) is configured
+
+
+def test_a_container_whose_limit_is_set_above_it_counts_what_meminfo_says(monkeypatch):
+    """Proxmox LXC: the cgroup inside says "max" and sysconf answers with the host's memory; lxcfs shows the
+    container's in /proc/meminfo."""
+    _system(monkeypatch, {"/sys/fs/cgroup/memory.max": "max",
+                          "/proc/meminfo": f"MemTotal:       {4 * GB // 1024} kB\nMemFree:        1024 kB"}, machine=64 * GB)
+    monkeypatch.setattr(mb, "_mode_setting", lambda: "auto")
+    assert mb.limits().memory == 4 * GB and mb.low_memory() is True
