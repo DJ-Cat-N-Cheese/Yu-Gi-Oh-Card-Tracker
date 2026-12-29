@@ -1,1 +1,0 @@
-import{Kt as e,Mt as t,Pt as n}from"./DE9DKye2.js";var r=`/updates/questions`,i=e({queryKey:[`updates`,`repair`],queryFn:({signal:e})=>n(t.GET(`/api/v1/updates/catalog/repair`,{signal:e}))}),a=(e,t)=>e.reduce((e,n)=>e+(!!n.quiet===t?n.entries.length:0),0);export{a as n,i as r,r as t};
