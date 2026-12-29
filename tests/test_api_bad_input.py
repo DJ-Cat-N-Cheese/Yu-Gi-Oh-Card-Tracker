@@ -85,3 +85,37 @@ def test_a_collection_file_that_holds_no_collection_is_a_damaged_file(app_env, c
 def test_an_assistant_is_told_in_words(app_env, call):  # noqa: F811
     said = _error(run(_calls(app_env.api("write"), call))[0])
     assert ("seller" in said) or ("selr" in said) or ("since" in said), said
+
+
+def test_a_damaged_preferences_file_is_kept_before_it_is_written_over(tmp_path, monkeypatch):
+    from src.core import persistence as persistence_module
+    from src.services import preferences
+
+    monkeypatch.setattr(persistence_module, "DATA_DIR", str(tmp_path))
+    (tmp_path / "preferences.json").write_text('{"collection": "main.js')
+    preferences.update_preferences({"choices": {"a": "b"}})
+    kept = [p for p in tmp_path.iterdir() if p.name.startswith("preferences.damaged-")]
+    assert [p.read_text() for p in kept] == ['{"collection": "main.js']
+    preferences.update_preferences({"choices": {"c": "d"}})
+    assert len([p for p in tmp_path.iterdir() if p.name.startswith("preferences.damaged-")]) == 1
+
+
+@pytest.mark.parametrize("body", [{"atk": 10**30}, {"def": 10**30}, {"atk": True}, {"level": False}])
+def test_a_card_gets_no_number_that_no_card_has(api, body):
+    from src.api.routes_catalog import CardFieldsChange
+
+    with pytest.raises(ValueError):
+        CardFieldsChange.model_validate(body)
+
+
+def test_card_ids_and_page_sizes_are_real_numbers():
+    from src.api.models import AppSettingsUpdate
+    from src.api.routes_catalog import CardFieldsChange, CustomCardCreate
+
+    for body in ({"id": 10**30, "name": "x", "type": "y"}, {"id": True, "name": "x", "type": "y"}):
+        with pytest.raises(ValueError):
+            CustomCardCreate.model_validate(body)
+    for body in ({"deck_builder_page_size": True}, {"bulk_add_page_size": False}):
+        with pytest.raises(ValueError):
+            AppSettingsUpdate.model_validate(body)
+    CardFieldsChange.model_validate({"atk": 5000, "def": -1, "expected": {"atk": 10**30}})  # a wrong one can be corrected

@@ -556,6 +556,13 @@ class AppSettingsUpdate(BaseModel):
     collection_show_language_breakdown: Optional[bool] = None
     collection_show_price_preview: Optional[bool] = None
 
+    @field_validator("deck_builder_page_size", "bulk_add_page_size", mode="before")
+    @classmethod
+    def _a_number(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("must be a number")
+        return value
+
 
 class ScannerSettings(BaseModel):
     rotation: int = 0

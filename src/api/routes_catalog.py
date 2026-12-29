@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Literal, Optional, Union
 from fastapi import Body, Depends, HTTPException, Query, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.api import uploads
 from src.api.common import ADMIN, _io_bound, make_router
@@ -75,13 +75,36 @@ class CardFieldsUpdate(BaseModel):
     archetype: Optional[str] = None
 
 
+# Far beyond any card, and every number up to here is held exactly by a page.
+MOST_POINTS, MOST_CARD_ID = 1_000_000, 2**31
+NUMBERS = ("id", "atk", "def", "def_", "level", "scale", "linkval")
+
+
+def _whole_numbers(data: Any) -> Any:
+    """What a person sends as a card: true and false are no numbers, and no card has any size of number."""
+    if isinstance(data, dict):
+        for name in NUMBERS:
+            value = data.get(name)
+            if isinstance(value, bool):
+                raise ValueError(f"{name} must be a number")
+            if name in ("atk", "def", "def_") and isinstance(value, (int, float, str)) and str(value).strip().lstrip("-").isdigit() and int(value) > MOST_POINTS:
+                raise ValueError(f"{name} must be at most {MOST_POINTS}")
+            if name == "id" and isinstance(value, int) and value > MOST_CARD_ID:
+                raise ValueError(f"id must be at most {MOST_CARD_ID}")
+    return data
+
+
 class CardFieldsChange(CardFieldsUpdate):
+    check_numbers = model_validator(mode="before")(classmethod(lambda cls, data: _whole_numbers(data)))
+
     expected: Optional[CardFieldsUpdate] = Field(None, description=(
         "The values you saw, best of the fields you change. If the card has others by now, nothing is changed: 409"))
 
 
 class CustomCardCreate(CardFieldsUpdate):
     """A card that is not in the downloaded database."""
+
+    check_numbers = model_validator(mode="before")(classmethod(lambda cls, data: _whole_numbers(data)))
 
     id: Optional[int] = Field(None, gt=0, description="Card id; a free id in 900000000-999999999 if omitted")
     name: str = Field(..., min_length=1)
