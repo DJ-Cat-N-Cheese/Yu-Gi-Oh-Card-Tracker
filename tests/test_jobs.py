@@ -347,3 +347,10 @@ def test_without_the_right_no_job_is_shown_or_cancelled(server, monkeypatch):  #
         assert stranger.get("/api/v1/jobs", headers=headers).status_code == 200
     assert asked == [] and service.get(run.id).state == "running"
     assert stranger.post(f"/api/v1/jobs/{run.id}/cancel", headers=admin).status_code == 200 and asked == [True]
+
+
+def test_a_source_that_does_not_answer_is_said_in_words():
+    import requests
+
+    error = requests.ConnectionError("HTTPSConnectionPool(host='db.ygoprodeck.com', port=443): Max retries exceeded with url: /api/v7")
+    assert jobs_module.plain_reason(error) == "The source did not answer. Try again later"
