@@ -1,7 +1,8 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { animationsDone, change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection, ownPreferences, signIn } from "../app/helpers";
+import { animationsDone, change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection, ownPreferences, signIn, tapAsRowComes } from "../app/helpers";
+import { places } from "../storage/helpers";
 import { addScan, CARD, printingsOf, type TestPrinting } from "./helpers";
 
 declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
@@ -1160,4 +1161,60 @@ test("a wrong number on the card page does not stop the save of the window for a
   await edit.getByLabel("Storage").selectOption("Blue");
   await edit.getByRole("button", { name: "Save copy" }).click();
   await expect(edit).toBeHidden();
+});
+
+const liveCopy = (printing: TestPrinting, condition: string) => ({ card_id: CARD, ...printing, language: "EN", condition, quantity: 2 });
+
+/** Two lines of the card; a third one that sorts between them comes from another device. */
+async function liveLines(page: Page) {
+  await openSignedIn(page, "/");
+  const [first] = (await printingsOf(page, CARD)) as [TestPrinting];
+  const other = (await printingsOf(page, CARD)).find(({ set_code }) => set_code !== first.set_code)!;
+  const file = await ownCollection(page, "Live", [liveCopy(first, "Played"), liveCopy(other, "Played")]);
+  await page.goto(`/cards/${CARD}`);
+  await expect(copies(page).getByRole("listitem")).toHaveCount(2);
+  const minus = copies(page).getByRole("listitem").last().getByRole("button", { name: "One less" });
+  await minus.scrollIntoViewIfNeeded();
+  const box = (await minus.boundingBox())!;
+  const add = () => change(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "add", ...liveCopy(first, "Mint"), quantity: 1, not_in_catalog: true }] });
+  return { file, add, x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+test("a line from another device does not come under a resting mouse; it is there once the mouse has left", async ({ page, hasTouch }) => {
+  test.skip(hasTouch, "a mouse");
+  const { file, add, x, y } = await liveLines(page);
+  await page.mouse.move(x, y);
+  await add();
+  await expect(page.getByRole("tab", { name: "My copies 5" })).toBeVisible();
+  await page.waitForTimeout(500); // long enough for the eye, and for the guard of the glide to be over
+  await expect(copies(page).getByRole("listitem")).toHaveCount(2);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect.poll(async () => (await places(page, file)).map((line) => line.slice(-2)).toSorted()).toEqual(["x1", "x1", "x2"]);
+  await page.waitForTimeout(700); // the press is long over, and the mouse is still there
+  await expect(copies(page).getByRole("listitem")).toHaveCount(2);
+  await page.mouse.move(5, 5);
+  await expect(copies(page).getByRole("listitem")).toHaveCount(3);
+});
+
+test("a tap just after a line from another device came in means the line that was there", async ({ page, hasTouch }) => {
+  test.skip(!hasTouch, "a finger");
+  const { file, add, x, y } = await liveLines(page);
+  const tapped = tapAsRowComes(page, '[aria-label="My copies"] > li', { x, y });
+  await add();
+  await tapped;
+  await expect.poll(async () => (await places(page, file)).map((line) => line.slice(-2)).toSorted()).toEqual(["x1", "x1", "x2"]);
+});
+
+test("a tap on a line from another device that came in just after one's own tap means the line that was there", async ({ page, hasTouch }) => {
+  test.skip(!hasTouch, "a finger");
+  const { file, add, x, y } = await liveLines(page);
+  const tapped = tapAsRowComes(page, '[aria-label="My copies"] > li', { x, y });
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(30); // the line comes well within half a second of the tap
+  await add();
+  await tapped;
+  // Both taps meant the last line, which had two copies. The line of the other device keeps its one.
+  await expect.poll(async () => (await places(page, file)).map((line) => line.slice(-2)).toSorted()).toEqual(["x1", "x2"]);
+  await expect(copies(page).getByRole("listitem").filter({ hasText: "Mint" })).toHaveCount(1);
 });

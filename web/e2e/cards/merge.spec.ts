@@ -165,6 +165,8 @@ test("the old ones can be deleted later too, and a lost answer is not called a f
   // Visible ones only: a row that is out of date keeps its place, with its old words hidden.
   await expect(page.getByText(`${nameOf(second)} changed since the merge`).filter({ visible: true })).toBeVisible();
   await expect(later).toHaveCount(0);
+  // One row says it; there is no second one with the old words.
+  await expect(page.getByRole("list", { name: "Earlier merges" }).getByRole("listitem").filter({ hasText: together })).toHaveCount(1);
 });
 
 test("after an interruption the page offers to bring back the old ones, and does nothing by itself", async ({ page }) => {
@@ -256,7 +258,23 @@ test("an earlier merge can report a changed source just before disappearing with
   expect(await button.boundingBox()).toEqual(place);
   merges = [next];
   await change(page, "POST", `/collections/${encodeURIComponent(second)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
-  await expect(page.getByText("No longer listed")).toHaveCount(2);
+  await expect(page.getByText("No longer listed")).toHaveCount(1);
+  expect(await button.boundingBox()).toEqual(place);
+});
+
+test("a merge with short names that changes keeps the next Delete where it is", async ({ page }) => {
+  const { first } = await start(page);
+  const old = { merge_id: "old", file: "Both.json", left: ["Main.json", "Trade.json"], back: [] as string[], changed: [] as string[] };
+  const next = { ...old, merge_id: "next", file: "Other result.json", left: ["Third.json", "Fourth.json"] };
+  let merges = [old, next];
+  await page.route("**/api/v1/collections/merges", (route) => route.fulfill({ json: { merges } }));
+  await page.reload();
+  const button = page.getByRole("button", { name: /merged into Other result$/ });
+  await button.scrollIntoViewIfNeeded();
+  const place = await button.boundingBox();
+  merges = [{ ...old, changed: ["Main.json"] }, next];
+  await change(page, "POST", `/collections/${encodeURIComponent(first)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
+  await expect(page.getByText("Main changed since the merge").filter({ visible: true })).toBeVisible();
   expect(await button.boundingBox()).toEqual(place);
 });
 

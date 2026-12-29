@@ -6,6 +6,7 @@ import { useNavigate } from "react-router";
 
 import { productsQuery } from "../../data/products";
 import { Button, ButtonLink } from "../../ui/Button";
+import { KeptList } from "../../ui/keptPlaces";
 import { Chip, Chips, FilterChip, MenuChip } from "../../ui/Chip";
 import { Dialog } from "../../ui/Dialog";
 import { DateField, SearchInput } from "../../ui/Field";
@@ -13,7 +14,6 @@ import { Icon } from "../../ui/Icon";
 import { LoadingRows } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
-import { List } from "../../ui/Row";
 import { useAddress } from "../../ui/useAddress";
 import { useAddressText } from "../../ui/useAddressText";
 import { useArrived } from "../../ui/useArrived";
@@ -111,9 +111,15 @@ export function Component() {
         )
       ) : (
         <div className="money-rows">
-          <List label="Purchases and sales">
-            {entries.map((entry, at) => <EntryItem key={entry.id} entry={entry} open={open?.entry.id === entry.id} onToggle={() => setOpen(open?.entry.id === entry.id ? null : { entry, at })} onForm={setHasForm} />)}
-          </List>
+          <KeptList
+            label="Purchases and sales"
+            count={entries.length}
+            keyAt={(index) => entries[index]!.id}
+            render={(index) => {
+              const entry = entries[index]!;
+              return <EntryItem key={entry.id} entry={entry} open={open?.entry.id === entry.id} onToggle={() => setOpen(open?.entry.id === entry.id ? null : { entry, at: index })} onForm={setHasForm} />;
+            }}
+          />
           {error && <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>This may not be the newest state. {reasonOf(error)}</Note>}
           {hasNextPage && <div className="money-more money-flush"><Button look="quiet" busy={isFetchingNextPage} onClick={() => void fetchNextPage()}>Show {some(Math.min(50, first!.total - entries.length + (isAway ? 1 : 0)), "older entry", "older entries")}</Button></div>}
         </div>

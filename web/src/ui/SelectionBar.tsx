@@ -20,14 +20,28 @@ interface SelectionBarProps {
   children: ReactNode;
 }
 
-/** Messages stand above the bar, however many lines it has: see `.msgs`. */
+/**
+ * Messages stand above the bar, however many lines it has and wherever it stands: see `.msgs`. On a short page it is not
+ * stuck to the bottom but stands higher, after the content.
+ */
 const makeRoom: RefCallback<HTMLElement> = (bar) => {
   const { style } = document.documentElement;
-  const observer = new ResizeObserver(() => style.setProperty("--selbar", `${bar!.offsetHeight + 10}px`));
+  const look = () => {
+    style.setProperty("--selbar", `${bar!.offsetHeight + 10}px`);
+    style.setProperty("--selbar-top", `${Math.round(window.innerHeight - bar!.getBoundingClientRect().top) + 10}px`);
+  };
+  // The body changes its height when what stands above the bar does.
+  const observer = new ResizeObserver(look);
   observer.observe(bar!);
+  observer.observe(document.body);
+  window.addEventListener("scroll", look, { passive: true });
+  window.addEventListener("resize", look);
   return () => {
     observer.disconnect();
+    window.removeEventListener("scroll", look);
+    window.removeEventListener("resize", look);
     style.removeProperty("--selbar");
+    style.removeProperty("--selbar-top");
   };
 };
 

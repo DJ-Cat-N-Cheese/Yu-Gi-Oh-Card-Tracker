@@ -13,6 +13,7 @@ import { Button } from "../../ui/Button";
 import { Chip, Chips } from "../../ui/Chip";
 import { CheckBox, SearchInput } from "../../ui/Field";
 import { Icon } from "../../ui/Icon";
+import { KeptList } from "../../ui/keptPlaces";
 import { Link } from "../../ui/Link";
 import { LoadingRows } from "../../ui/Loading";
 import { MenuButton, type MenuEntry } from "../../ui/Menu";
@@ -260,9 +261,14 @@ export function Component() {
       <span className="sr" role="status">{filtered && `${decksCounted(shown.length)} shown`}</span>
       {shown.length > 0 && !tiles && <div className="decks-head" aria-hidden="true"><span>Deck</span><span>What is in it</span><span>Key cards</span><span>Rules</span><span>Yours</span></div>}
       {shown.length > 0 ? (
-        <ul className={tiles ? "decks decks--tiles" : "decks"} aria-label="Decks">
-          {shown.map((deck) => (
-            <DeckRow
+        <KeptList
+          label="Decks"
+          className={tiles ? "decks decks--tiles" : "decks"}
+          count={shown.length}
+          keyAt={(index) => shown[index]!.key}
+          render={(index) => {
+            const deck = shown[index]!;
+            return <DeckRow
               key={deck.key}
               deck={deck}
               tiles={tiles}
@@ -270,9 +276,9 @@ export function Component() {
               entries={entries(deck)}
               onFavorite={() => favorite.run({ folder: deck.folder, filename: deck.filename, on: !deck.favorite })}
               onTag={(tag) => setTags([...filter.tags.filter((one) => one !== tag), tag])}
-            />
-          ))}
-        </ul>
+            />;
+          }}
+        />
       ) : decks.length === 0 ? (
         <Empty icon="decks" title="No decks yet" action={<Button look="main" onClick={() => setOpen({ what: "new", from: "empty" })}>New deck</Button>}>Build one from your cards, or import a file or a link.</Empty>
       ) : (

@@ -345,3 +345,15 @@ def test_a_change_of_a_card_by_hand_names_the_card_catalog(tmp_path, types, plac
                                  for number, kind in enumerate(types, 1)))
     event = HistoryEvents(AuditLog(str(tmp_path))).page()[0][0]
     assert place in routes_history._why_not(event)
+
+
+def test_a_new_change_of_collections_is_not_called_too_old(web):
+    add(web, (1, 2))
+    reason = lambda: web("GET", f"/history/events/{newest(web)['id']}")["undo"]["reason"]
+    web("POST", "/collections", {"name": "Two"}, 201)
+    add(web, (2, 1), collection="Two.json")
+    web("POST", "/collections/merge", {"first": "Main.json", "second": "Two.json", "name": "Both"}, 201)
+    assert reason() == "New, renamed and deleted collections cannot be undone from here."
+    web("DELETE", "/collections/Two.json")
+    assert reason() == ("New, renamed and deleted collections cannot be undone from here. "
+                        "A deleted one is brought back with Deleted collections.")

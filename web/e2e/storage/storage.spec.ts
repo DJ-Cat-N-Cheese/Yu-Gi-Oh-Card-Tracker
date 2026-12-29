@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, dragAtOnce, expectAccessible, expectNoSidewaysScroll, isPhone, middleOf, openSignedIn, type TestCopy } from "../app/helpers";
+import { animationsDone, change, dragAtOnce, expectAccessible, expectNoSidewaysScroll, isPhone, middleOf, openSignedIn, type TestCopy } from "../app/helpers";
 import { demoCopies, places, remembered, stored } from "./helpers";
 
 const BINDER = { name: "Blue", type: "Binder", layout_type: "binder", pages: 6, rows: 3, cols: 3 };
@@ -56,7 +56,7 @@ test("a storage is made with its pages and photo, edited, and comes back after d
   await openSignedIn(page, "/storage");
   await button(page, "New storage").click();
   const dialog = page.getByRole("dialog", { name: /storage|Edit|Delete/ });
-  await dialog.getByLabel("Name", { exact: true }).fill("blue");
+  await dialog.getByLabel("Name", { exact: true }).fill(" Blue ");
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(dialog.getByText("There is a storage with this name")).toBeVisible();
   await dialog.getByLabel("Name", { exact: true }).fill("Red");
@@ -87,6 +87,32 @@ test("a storage is made with its pages and photo, edited, and comes back after d
   await expect(toast(page, "Undone")).toBeVisible();
   expect(await places(page, file)).toEqual([expect.stringContaining(": Navy - x1")]);
   await expect(page.locator(".storage-name")).toHaveText(["Navy", "Red"]);
+});
+
+test("names that differ in signs, emoji or capitals are different storages, as the server has it", async ({ page }) => {
+  await stored(page, "Signs", [{ name: "Trades +" }, { name: "⭐" }, { name: "Binder A" }], []);
+  await openSignedIn(page, "/storage");
+  const dialog = page.getByRole("dialog", { name: "New storage" });
+  for (const name of ["Trades -", "🐉", "binder a."]) {
+    await button(page, "New storage").click();
+    await dialog.getByLabel("Name", { exact: true }).fill(name);
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+  await expect(page.locator(".storage-name")).toHaveCount(6);
+});
+
+test("Undo of a new name leads back to the storage under its old one", async ({ page }) => {
+  await stored(page, "Back", [{ name: "Box A" }], [{ copy: copies[0]!, storage: "Box A" }]);
+  await openSignedIn(page, "/storage/Box%20A");
+  await menu(page, "More", "Edit");
+  const dialog = page.getByRole("dialog", { name: /Edit/ });
+  await dialog.getByLabel("Name", { exact: true }).fill("Box B");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("h1")).toHaveText("Box B");
+  await undo(page);
+  await expect(page).toHaveURL(/\/storage\/Box%20A$/);
+  await expect(page.locator("h1")).toHaveText("Box A");
 });
 
 test("an older storage with a slash in its name can be opened, renamed and deleted", async ({ page }) => {
@@ -558,4 +584,32 @@ test("Take out does nothing while the number of copies does not fit", async ({ p
   await expect(page.getByText("Enter a whole number from 1 to 2")).toBeVisible();
   await expect(toast(page, /^Took/)).toHaveCount(0);
   expect(await places(page, file)).toEqual([expect.stringMatching(/Staples.* x2$/)]);
+});
+
+test("long words in a description wrap", async ({ page }) => {
+  const word = "https://example.invalid/" + "averylongwordwithoutanyspace".repeat(12);
+  await stored(page, "Long", [{ name: "Blue", description: word }], []);
+  await openSignedIn(page, "/storage/Blue");
+  await expect(page.getByText(word)).toBeVisible();
+  await expectNoSidewaysScroll(page);
+});
+
+test("slot numbers that do not fit are left out, and read out all the same", async ({ page }) => {
+  test.skip(!isPhone(page), "a narrow screen");
+  await stored(page, "Wide", [{ ...BINDER, rows: 2, cols: 20 }], []);
+  await openSignedIn(page, "/storage/Blue");
+  await expect(slot(page, "P1-S20")).toContainText("Page 1, slot 20, empty");
+  await expect(slot(page, "P1-S20").locator("small")).toBeHidden();
+});
+
+test("on a short page the message of a move does not lie over the selection bar", async ({ page }) => {
+  await stored(page, "Short", [{ name: "Tin", type: "Box" }], [{ copy: copies[0]!, storage: "Tin" }, { copy: copies[1]!, storage: "Tin" }, { copy: copies[2]!, storage: "Tin" }]);
+  await openSignedIn(page, "/storage/Tin");
+  await button(page, "Move").click();
+  await tiles(page).first().click();
+  await bar(page).getByRole("button", { name: "Take out" }).click();
+  await expect(toast(page, "Took")).toBeVisible();
+  await tiles(page).first().click();
+  await animationsDone(page);
+  await bar(page).getByRole("button", { name: "Move", exact: true }).click({ trial: true, timeout: 2000 });
 });
