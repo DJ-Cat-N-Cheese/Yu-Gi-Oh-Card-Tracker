@@ -561,3 +561,11 @@ test("a link finds its card far down a long list, as pictures and as lines, and 
   await expectNoSidewaysScroll(page);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/here-line-${test.info().project.name}.png` });
 });
+
+test("long words in a description wrap", async ({ page }) => {
+  const word = "https://example.invalid/" + "averylongwordwithoutanyspace".repeat(12);
+  await stored(page, "Long", [{ name: "Blue", description: word }], []);
+  await openSignedIn(page, "/storage/Blue");
+  await expect(page.getByText(word)).toBeVisible();
+  await expectNoSidewaysScroll(page);
+});

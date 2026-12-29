@@ -203,3 +203,16 @@ test("a deck made on another device does not come under a resting mouse", async 
   await page.mouse.move(5, 5);
   await expect(rows).toHaveCount(3);
 });
+
+test("long words in a note and in a folder's description wrap", async ({ page }) => {
+  const word = "https://example.invalid/" + "averylongwordwithoutanyspace".repeat(12);
+  const folder = await ownDecks(page, ["Lantern"]);
+  await change(page, "PATCH", `/decks/Lantern.ydk/metadata?folder=${encodeURIComponent(folder)}`, { notes: word });
+  await change(page, "PATCH", "/deck-folders", { path: folder, description: word.slice(0, 300) });
+  await open(page, folder);
+  await expect(row(page, "Lantern")).toContainText(word);
+  await expectNoSidewaysScroll(page);
+  await page.goto(`/decks/${encodeURIComponent(folder)}/Lantern`);
+  await expect(page.getByText(word).first()).toBeAttached();
+  await expectNoSidewaysScroll(page);
+});
