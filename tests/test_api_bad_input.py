@@ -150,3 +150,16 @@ def test_an_assistant_does_not_empty_a_list_it_left_out_or_misspelled(app_env):
     assert _data(after)["main"] == [1] and _data(after)["side"] == [2]
     assert _data(emptied)["deck"]["side"] == [] and _data(emptied)["deck"]["main"] == [2]
     assert _data(fresh)["deck"]["main"] == [1]
+
+
+@pytest.mark.parametrize("name", ["shipping", "fees"])
+def test_replacing_an_order_does_not_drop_an_amount_that_is_left_out(api, name):
+    w = auth(api.keys["write"])
+    body = {"seller": "x", "items": [], name: 1.5}
+    made = api.client.post("/api/v1/purchases", json=body, headers=w).json()
+    path = f"/api/v1/purchases/{made['id']}"
+    r = api.client.put(path, json={"seller": "y", "items": []}, headers=w)
+    assert r.status_code == 422 and name in r.text and "0" in r.text, r.text
+    assert orders(api)[0][name] == 1.5
+    assert api.client.put(path, json={"seller": "y", "items": [], name: 0}, headers=w).status_code == 200
+    assert api.client.put(path, json={"seller": "z", "items": []}, headers=w).status_code == 200  # nothing there to lose

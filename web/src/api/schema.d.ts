@@ -4239,7 +4239,7 @@ export interface paths {
         get: operations["get_purchase_api_v1_purchases__order_id__get"];
         /**
          * Update Purchase
-         * @description Replace an order. One that has items needs ``items`` again; ``[]`` takes them all off.
+         * @description Replace an order. One that has items, ``shipping`` or ``fees`` needs them again; ``[]`` and 0 take them off.
          */
         put: operations["update_purchase_api_v1_purchases__order_id__put"];
         post?: never;
