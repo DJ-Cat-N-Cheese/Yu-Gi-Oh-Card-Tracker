@@ -54,6 +54,22 @@ test("a note of the frame stays in view, and the end of the page can be reached"
   await expect(note).toBeInViewport({ ratio: 1 });
 });
 
+test("what is brought into sight does not end under a note at the lower edge", async ({ page }) => {
+  await answer(page, "/history/status", { healthy: false, pending: 3, failures: 3, storage: {} });
+  await openSignedIn(page, "/settings?tab=general");
+  const note = page.locator(".shell-note", { hasText: "3 history entries" });
+  await expect(note).toBeVisible();
+  // A button far down is brought into sight, as the keyboard and a screen reader do.
+  await page.evaluate(() => {
+    const button = document.createElement("button");
+    button.textContent = "Far down";
+    document.getElementById("content")!.append(Object.assign(document.createElement("div"), { style: "height: 2000px" }), button, Object.assign(document.createElement("div"), { style: "height: 2000px" }));
+    button.scrollIntoView({ block: "end" });
+  });
+  const far = page.getByRole("button", { name: "Far down" });
+  await expect.poll(async () => (await far.boundingBox())!.y + (await far.boundingBox())!.height - (await page.locator(".shell-notes").boundingBox())!.y).toBeLessThanOrEqual(1);
+});
+
 test("late parts of Money and Settings move no button", async ({ page }) => {
   test.setTimeout(180_000);
   await openSignedIn(page, "/");
