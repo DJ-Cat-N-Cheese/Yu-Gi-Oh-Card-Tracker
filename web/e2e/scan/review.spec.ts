@@ -531,3 +531,42 @@ test("a printing over a wrong number of copies saves nothing, chosen from the li
   await page.getByRole("button", { name: /^It is / }).click();
   await refused(page);
 });
+
+// The keys rest while a field is typed in, so the focus leaves it first.
+const keyRefused = async (page: Page, key: string) => {
+  await page.getByRole("textbox", { name: "Copies" }).blur();
+  await page.keyboard.press(key);
+  await refused(page);
+  await expect(page.getByRole("textbox", { name: "Copies" })).toBeFocused();
+};
+
+test("the keys of the answers save nothing over a wrong number of copies", async ({ page }) => {
+  test.skip(isPhone(page), "a phone has no keys");
+  await emptySession(page, "Wrong keys");
+  await scanned(page, { number: 8, shows: "editionUnclear" });
+  await page.goto("/review");
+  await wrongCopies(page);
+  await keyRefused(page, "1");
+});
+
+test("the keys of the printings save nothing over a wrong number of copies", async ({ page }) => {
+  test.skip(isPhone(page), "a phone has no keys");
+  await emptySession(page, "Wrong printing keys");
+  await scanned(page, { number: 61, shows: "rarityUnclear" }); // the scanner has a whole answer, so Enter takes it
+  await page.goto("/review");
+  await wrongCopies(page);
+  await keyRefused(page, "1");
+  await keyRefused(page, "Enter");
+});
+
+test("no, the same card: its key works over a wrong number of copies", async ({ page }) => {
+  test.skip(isPhone(page), "a phone has no keys");
+  await emptySession(page, "Wrong same");
+  await scanned(page, { number: 7 }, { number: 7, shows: "sameCard" });
+  await page.goto("/review");
+  await wrongCopies(page);
+  await page.getByRole("textbox", { name: "Copies" }).blur();
+  await page.keyboard.press("2");
+  await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
+  expect(await items(page)).toHaveLength(1);
+});
