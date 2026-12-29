@@ -34,6 +34,7 @@ export interface TestCopy {
   storage_location?: string;
   storage_position?: string;
   purchase_price?: number;
+  purchase_date?: string;
 }
 
 /**

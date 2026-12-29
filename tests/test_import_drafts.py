@@ -383,7 +383,8 @@ def test_prices_are_read_or_left_open(text, cents):
 
 
 def mode_view(imports, mode, line="Test Dragon,TDE-EN001,{n},1st,Box,2.00", n=3, **options):
-    text = "name,set_code,quantity,first_edition,storage,price\n" + line.format(n=n) + "\n"
+    # Not "price": beside our names that column may be a list of the Cards page, where it is not what was paid.
+    text = "name,set_code,quantity,first_edition,storage,purchase_price\n" + line.format(n=n) + "\n"
     return read(imports, text, "a.csv", mode=mode, **options)
 
 

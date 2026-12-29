@@ -498,21 +498,24 @@ def _read_csv(draft: Draft, text: str, resolver: VariantResolver, column_map: Op
         fields["market_value"] = fields.pop("purchase_price")  # a shop's market price is not what the owner paid
     shown = {name.strip().lower(): name for name in headers}
     # "Export as CSV" of the Cards page, also with columns moved, added or removed. Its "price" is never what was paid.
+    own = {"card_id", "first_edition", "position", "currency", "variant_id"} & set(shown)
+    ours = len(own) >= 2
+    # With less of it left, or another table with our spellings: its "price" may be that of the list.
     named = set(SHOWN_COLUMNS) - {"name", "quantity", "price"}
-    certain = bool({"card_id", "currency", "purchase_price"} & set(shown)) and len(named & set(shown)) >= 3
-    ours = certain or len(named & set(shown)) >= 4
+    in_doubt = not ours and "price" in shown and bool(own or ("set_code" in shown and len(named & set(shown)) >= 4))
     described: List[str] = []
     if ours:
         for field_name, column in (("storage_location", "storage"), ("storage_position", "position"), ("purchase_price", "purchase_price")):
             if column in shown and field_name not in (column_map or {}):
                 fields[field_name] = shown[column]
-        if "price" in shown and "purchase_price" not in given:
-            if fields.get("purchase_price") == shown["price"]:
-                del fields["purchase_price"]
-            if fields.get("market_value") == shown["price"]:
-                del fields["market_value"]
-            if certain or "purchase_price" not in fields:
-                draft.warnings.append(SHOWN_PRICE_NOT_IMPORTED if certain else PRICE_IN_DOUBT)
+    if (ours or in_doubt) and "price" in shown and "purchase_price" not in given:
+        if fields.get("purchase_price") == shown["price"]:
+            del fields["purchase_price"]
+        if fields.get("market_value") == shown["price"]:
+            del fields["market_value"]
+        if ours or "purchase_price" not in fields:
+            draft.warnings.append(SHOWN_PRICE_NOT_IMPORTED if ours else PRICE_IN_DOUBT)
+    if ours:
         lines = [[value[1:] if value[:1] == "'" and value[1:2] in tuple("=+-@\t\r") else value for value in line] for line in lines]
         described = [shown[column] for column in STORAGE_COLUMNS if column in shown]
     draft.csv = Csv(headers=headers, separator=separator, preset=preset, column_map=fields, total_rows=len(lines),

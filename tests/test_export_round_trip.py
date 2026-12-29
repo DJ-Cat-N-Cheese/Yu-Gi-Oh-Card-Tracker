@@ -117,8 +117,12 @@ def test_a_column_removed_added_or_moved_does_not_make_the_price_of_today_the_pr
         assert any("price" in warning and "paid" in warning for warning in view.draft.warnings), (dropped, view.draft.warnings)
 
 
-def test_the_price_of_a_table_that_only_may_be_ours_is_taken_when_somebody_says_so(imports):
-    text = "name,set_code,rarity,condition,language,price\nTest Dragon,TDE-EN001,Ultra Rare,Near Mint,EN,9.50\n"
+@pytest.mark.parametrize("text", [
+    "name,set_code,rarity,condition,language,price\nTest Dragon,TDE-EN001,Ultra Rare,Near Mint,EN,9.50\n",
+    # A list of the Cards page with almost every column removed.
+    "name,set_code,quantity,first_edition,storage,price\nTest Dragon,TDE-EN001,1,false,,9.50\n",
+])
+def test_the_price_of_a_table_that_only_may_be_ours_is_taken_when_somebody_says_so(imports, text):
     view = read(imports, text, "a.csv")
     assert [plan.row.unit_amount for plan in view.plan.rows] == [None]
     said = imports.change(view.draft.id, DraftChange(csv=CsvInput(column_map={**view.draft.csv.column_map, "purchase_price": "price"})))
