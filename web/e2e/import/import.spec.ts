@@ -708,6 +708,24 @@ test("a press that waited saves only into what was shown when it was made", asyn
   expect(await copiesIn(page, file)).toBe(1);
 });
 
+test("a double press on Import saves once, also when the answer comes at once", async ({ page }) => {
+  const file = await ownFile(page, "Twice", [], ["Blue Binder"]);
+  const id = await makeImport(page, file, TABLE);
+  let commits = 0;
+  page.on("request", (request) => { if (request.url().includes(`/imports/${id}/commit`)) commits++; });
+  await page.goto(`/import/${id}`);
+  // The second press comes when the page has drawn once more, and before it has heard that the first one is on its way.
+  await saveButton(page, "Import 4 copies").evaluate(async (button: HTMLButtonElement) => {
+    button.click();
+    await new Promise<void>((drawn) => queueMicrotask(drawn));
+    button.click();
+  });
+  await expect(message(page).getByText(/4 copies added/)).toBeVisible();
+  await page.waitForTimeout(1000); // a kept press would be sent by now
+  expect(commits).toBe(1);
+  await expect(page.getByText("This was already saved")).toHaveCount(0);
+});
+
 test("a press while a correction of this import is on its way is not kept", async ({ page }) => {
   const file = await ownFile(page, "Refused", [], ["Blue Binder"]);
   const id = await makeImport(page, file, TABLE);
@@ -725,7 +743,7 @@ test("a press while a correction of this import is on its way is not kept", asyn
   await sent.promise;
   const button = saveButton(page, "Import 4 copies");
   await expect(button).toHaveAttribute("aria-busy", "true");
-  await button.click({ force: true });
+  await button.dispatchEvent("click"); // by coordinates the press can land on the bar below while the page settles
   held.resolve();
   await expect(page.getByText("Not this way.")).toBeVisible();
   await expect(button).not.toHaveAttribute("aria-busy", "true");

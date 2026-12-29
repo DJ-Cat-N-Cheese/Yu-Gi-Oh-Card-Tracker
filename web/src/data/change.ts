@@ -142,6 +142,8 @@ export function useChange<Input, Output>(options: Options<Input, Output>) {
   return {
     run,
     busy: isPending,
+    /** True from the call of `run` on; `busy` follows a moment later. */
+    isRunning: useCallback(() => running.current, []),
     problem: last?.problem,
     /** Sends the same again. It is never done twice, unless `problem.look`: then it is a new change. */
     again: useCallback(() => {
