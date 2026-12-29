@@ -23,8 +23,10 @@ import { signInPage } from "./signIn";
 import { useWayBack, type WayBack } from "./wayBack";
 
 /** Only for a new installation, so nobody else loads it. */
-const DefaultPassword = lazy(() => styled(import("./DefaultPassword")));
-const StartNotes = lazy(() => styled(import("./StartNotes")));
+// A note that cannot be loaded stays away: it must not take the menu with it.
+const none = () => ({ default: () => null });
+const DefaultPassword = lazy(() => styled(import("./DefaultPassword")).catch(none));
+const StartNotes = lazy(() => styled(import("./StartNotes")).catch(none));
 const afterStart = loadLater(() => import("./AfterStart"));
 
 export function Shell() {
