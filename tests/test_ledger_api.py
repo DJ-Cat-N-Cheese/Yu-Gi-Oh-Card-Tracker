@@ -526,3 +526,16 @@ def test_finishing_with_a_number_for_each_reason(api):
     assert api("POST", url, {"packs": {"kept": 4}, "packs_left": "sold"}).status_code == 422
     done = ok(api("POST", url, {"packs": {"kept": 1, "sold": 1, "given_away": 1, "lost": 1}, "sold_for": "5"}))["opening"]
     assert (done["status"], done["packs"]["taken_out"], done["packs"]["closed_worth"]) == ("finished", 4, None)
+
+
+@pytest.mark.parametrize("name", ["set_codes", "fixed_cards"])
+def test_a_left_out_list_of_a_product_is_not_emptied(api, name):  # noqa: F811
+    product = {"name": "Tin", "type": "tin", "set_codes": ["TDE"], "fixed_cards": [{"item": {"kind": "card", "key": card(1).item().key}}]}
+    made = ok(api("POST", "/sealed/products", product), 201)["product"]["product"]
+    path = f"/sealed/products/{made['id']}"
+    less = {key: value for key, value in product.items() if key != name}
+    refused = api("PUT", path, less)
+    assert refused.status_code == 422 and f"the list {name}" in refused.text, refused.text
+    assert ok(api("GET", path, scope="read"))["product"][name] == made[name]
+    ok(api("PUT", path, {**product, name: []}))
+    ok(api("PUT", path, less))  # it holds nothing: nothing to lose
