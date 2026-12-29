@@ -166,3 +166,19 @@ def test_a_removed_printing_that_was_added_by_hand_comes_back_on_its_day(clean, 
 
     monkeypatch.setattr(catalog_overlay, "date", Later)
     assert "NEW-EN001" in [s["set_code"] for s in _reloaded(env.service)[1]["card_sets"]]
+
+
+@pytest.mark.parametrize("line", [
+    {"card_id": 1, "set_code": "BET-001", "rarity": None},
+    {"card_id": None, "set_code": None, "rarity": None, "codes": ["BET-001"], "rarities": []},
+    {"card_id": 1, "set_code": "ALP-DE001", "rarity": None},
+    {"card_id": 1, "set_code": "ALP-DE001", "rarity": "Ultra Rare"},  # an owned German copy has an id of its own
+])
+def test_what_waits_or_is_owned_in_any_form_of_the_printing_stays(clean, env, line):  # noqa: F811
+    """R1-07"""
+    listed = "ALP-EN001" if (line.get("set_code") or "").startswith("ALP") else "BET-001"
+    folder = env.tmp / "data" / "scans"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "session.json").write_text(json.dumps({"items": {"a": {"id": "a", **line}}}))
+    found = rows(clean)
+    assert found[listed].in_use

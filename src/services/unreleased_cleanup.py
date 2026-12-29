@@ -12,6 +12,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from src.core.persistence import exclusive_files, persistence
 from src.services import catalog_overlay, printing_moves, updates
+from src.services.art_sources import CODE_RE, same_print
 from src.services.async_utils import io_bound
 from src.services.unreleased import release_finder
 from src.services.ygo_api import ygo_service
@@ -32,17 +33,30 @@ class Entry:
     in_use: bool  # somebody owns it or has it waiting, or a deck needs the card: it is never removed
 
 
+def _print(code: str) -> str:
+    """The same for every language of one print: ALP-EN001 and ALP-DE001."""
+    match = CODE_RE.match(code.strip())
+    return f"{match['prefix']}-{match['num']}".upper() if match else code.strip().upper()
+
+
 class _Named:
     """Every printing that a file besides the card database names. One file that cannot be read stops everything, as it
     could name any."""
 
     def __init__(self) -> None:
         self.ids: Set[str] = set()
-        self.codes: Set[Tuple[Optional[int], str, str]] = set()
+        self.prints: Dict[str, List[Tuple[Optional[int], str, Optional[str]]]] = {}
+
+    def add(self, card_id: Optional[int], code: str, rarity: Optional[str]) -> None:
+        """``rarity`` None: not decided yet, so it can be any."""
+        self.prints.setdefault(_print(code), []).append((card_id, code.strip().upper(), rarity.strip().casefold() if rarity else None))
 
     def has(self, card_id: int, variant_id: str, set_code: str, rarity: str) -> bool:
-        code, rarity = set_code.strip().upper(), rarity.strip().casefold()
-        return variant_id in self.ids or (card_id, code, rarity) in self.codes or (None, code, rarity) in self.codes
+        """By its id, or as the same print in any language: a German copy has an id of its own."""
+        rarity = rarity.strip().casefold()
+        return variant_id in self.ids or any(
+            owner in (None, card_id) and theirs in (None, rarity) and same_print(code, set_code.strip())
+            for owner, code, theirs in self.prints.get(_print(set_code), ()))
 
     def read(self, document: Any, card_id: Optional[int] = None) -> None:
         if isinstance(document, list):
@@ -59,8 +73,15 @@ class _Named:
         if isinstance(document.get("variant_id"), str):
             self.ids.add(document["variant_id"])
         code, rarity = document.get("set_code"), document.get("rarity") or document.get("set_rarity")
-        if isinstance(code, str) and isinstance(rarity, str):
-            self.codes.add((card_id, code.strip().upper(), rarity.strip().casefold()))
+        if isinstance(code, str) and code.strip():
+            self.add(card_id, code, rarity if isinstance(rarity, str) else None)
+        codes, rarities = document.get("codes"), document.get("rarities")  # what a scan line thinks possible
+        if isinstance(codes, list):
+            for possible in (c for c in codes if isinstance(c, str)):
+                for one in [r for r in rarities or () if isinstance(r, str)] if isinstance(rarities, list) else []:
+                    self.add(card_id, possible, one)
+                if not rarities:
+                    self.add(card_id, possible, None)
         for value in document.values():
             self.read(value, card_id)
 
@@ -92,6 +113,8 @@ def _listed(cards: Iterable[Any]) -> List[Entry]:
         return []
     needed, owned = updates.catalog_updates._references()  # ids of cards and pictures in collections and decks
     named = _named_in_files()
+    for card_id, code, rarity in owned.names:
+        named.add(card_id, code, rarity)
     entries = []
     for card, printings in found:
         # Without any printing the card leaves the database, so a card somebody needs keeps them.
