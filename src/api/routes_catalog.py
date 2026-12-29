@@ -652,6 +652,9 @@ async def remove_unreleased(request: UnreleasedRemove, language: str = Depends(_
         removed, undo_id = await unreleased_cleanup.remove(language, request.variant_ids)
     except catalog_overlay.OverlayError as exc:
         raise _overlay_unreadable(exc) from exc
+    except unreleased_cleanup.Unreadable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"A file could not be read: {reason(exc.__cause__)}",
+                            headers=NOTHING_SAVED) from exc
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"A file could not be read: {reason(exc)}") from exc
     return {"removed": removed, "undo_id": undo_id}

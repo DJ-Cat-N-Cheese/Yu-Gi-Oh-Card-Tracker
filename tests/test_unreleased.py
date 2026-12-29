@@ -191,3 +191,16 @@ def test_an_old_printing_whose_set_has_a_coming_reissue_counts_as_released(monke
     find = unreleased.release_finder(registry, [])
     assert find("ALP-EN001", "Another name", "Rare") is None
     assert find("ALP-EN001", "Alpha Again", "Rare") == DAY
+
+
+def test_a_damaged_file_refuses_the_removal_and_says_that_nothing_was_saved(clean, env):  # noqa: F811
+    """R1-14"""
+    from src.api import routes_catalog
+
+    folder = env.tmp / "data" / "scans"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "session.json").write_text("{damaged")
+    with pytest.raises(routes_catalog.HTTPException) as refused:
+        run(routes_catalog.remove_unreleased(routes_catalog.UnreleasedRemove(variant_ids=["v"]), "en"))
+    assert refused.value.status_code == 503 and "could not be read" in refused.value.detail
+    assert "X-OpenYuGi-Nothing-Saved" in (refused.value.headers or {})

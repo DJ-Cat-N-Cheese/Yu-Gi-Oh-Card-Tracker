@@ -39,6 +39,10 @@ def _print(code: str) -> str:
     return f"{match['prefix']}-{match['num']}".upper() if match else code.strip().upper()
 
 
+class Unreadable(ValueError):
+    """A file that could name a printing cannot be read. Raised before anything is changed."""
+
+
 class _Named:
     """Every printing that a file besides the card database names. One file that cannot be read stops everything, as it
     could name any."""
@@ -150,7 +154,11 @@ async def remove(language: str, variant_ids: Optional[Sequence[str]] = None) -> 
             # Nobody can start to use one between the look at what is used and the write.
             with printing_moves.drafts_lock(_data_root()), exclusive_files(
                     *(os.path.join(persistence.data_dir, name) for name in persistence.list_collections())):
-                chosen = [e for e in _listed(cards) if not e.in_use and (variant_ids is None or e.variant_id in variant_ids)]
+                try:
+                    listed = _listed(cards)
+                except (OSError, ValueError) as exc:
+                    raise Unreadable(str(exc)) from exc
+                chosen = [e for e in listed if not e.in_use and (variant_ids is None or e.variant_id in variant_ids)]
                 if chosen:
                     ygo_service.overlay.update(language, lambda doc: _hide(doc, cards, chosen),
                                                summary=f"Removed {len(chosen)} printings that are not released yet")

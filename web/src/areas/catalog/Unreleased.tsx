@@ -50,7 +50,7 @@ export function Unreleased() {
                 <Row
                   key={`${one.card_id}-${one.variant_id}`}
                   title={one.name}
-                  detail={[one.set_code, one.set_rarity, longDate(one.released), one.in_use && "in use"].filter(Boolean).join(" · ")}
+                  detail={[one.in_use && "in use", one.set_code, one.set_rarity, longDate(one.released)].filter(Boolean).join(" · ")}
                   select={one.in_use ? undefined : { name: `${one.name}, ${one.set_code}`, checked: picked.has(one.variant_id), onChange: (isOn) => setPicked(new Set(isOn ? [...picked, one.variant_id] : [...picked].filter((other) => other !== one.variant_id))) }}
                 />
               ))}
