@@ -7,7 +7,7 @@ import logging
 import threading
 from collections import Counter
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from src.core.audit import audit
 
@@ -249,9 +249,13 @@ def only_cards(changes: Iterable[Change], card_ids: Set[Any]) -> List[Change]:
                                            if row.get("card_id") in card_ids}} for side in ("before", "after")}} for change in changes]
 
 
-def intact_stack(stack: Stack, quantity: int, printing: Printing, changes: List[Change], *, priced: Optional[int] = None) -> Optional[Stack]:
-    """Follow a whole stack to an empty place. A split, a merge or two possible sources prove no such move."""
+def intact_stack(stack: Stack, quantity: int, printing: Printing, changes: List[Change], *, priced: Optional[int] = None,
+                 each: Optional[Callable[[Change, Stack], None]] = None) -> Optional[Stack]:
+    """Follow a whole stack to an empty place. A split, a merge or two possible sources prove no such move.
+    ``each``: told every change on the way, with the place where the stack is just before it."""
     for change in changes:
+        if each:
+            each(change, stack)
         before, after, steps = _steps(change, printing)
         if not steps.get(stack):
             continue

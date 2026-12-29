@@ -6,7 +6,7 @@ noted a second time with the order, and what was undone does not count."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.core.models import Collection, CollectionEntry
 from src.core.stack_cost import Cost, cost_from, entry_cost, set_cost, take_copies
@@ -22,6 +22,7 @@ from src.services.stack_history import (
 )
 
 PUT_BY = ("receive into collection", "change order")  # operations of a saved order; their result names it as ``id``
+DELETE_ORDER = {True: "Delete purchase order and its cards", False: "Delete purchase order, keep cards"}  # with ``remove_cards``
 
 
 @dataclass(frozen=True)
@@ -92,11 +93,13 @@ class Given:
     before: Dict[str, Any]
     after: Dict[str, Any]
     back: Optional[Cost]  # what the stack costs without it, with the copies that the order added. None: cannot be told
+    later: Cost = Cost()  # what other orders have put on top since; part of what the stack costs now
 
 
 def given(operations: Operations, tx: Transaction) -> List[Given]:
     """Newest first, so that they can be taken back one after the other."""
     rows, out = operations.list(limit=1_000_000), []
+    orders = _order_groups(rows)
     for row in rows:
         if row["name"] != "import" or row["state"] != "done" or row["undone"] or row["undoes"] or not row["collection"] or row["result"].get("transaction_id") != tx.id:
             continue
@@ -124,10 +127,29 @@ def given(operations: Operations, tx: Transaction) -> List[Given]:
                 changed = round((total - priced * price) / other) if price and old.priced and abs(other) > 0.000001 else 0
                 copies = max(1, priced + changed) if known else new.priced - old.priced or 1
                 printing = printing_now((data["card_id"], data["variant_id"]), moment_of(row["at"]), named)
-                place = intact_stack(where, after["quantity"], printing, later, priced=new.priced)
+                # Another order cannot replace a price that a recorded purchase gave, so what it added lies on top.
+                on_top: List[Cost] = []
+                place = intact_stack(where, after["quantity"], printing, later, priced=new.priced, each=lambda change, at: on_top.append(
+                    _added(change, printing, at)) if orders.get(change.get("correlation_id"), tx.id) != tx.id else None)
                 out.append(Given(names[-1], printing, place, data.get("name") or "",
-                                 copies, before, after, Cost(old.priced + own.priced, old.total + own.total) if known else None))
+                                 copies, before, after, Cost(old.priced + own.priced, old.total + own.total) if known else None,
+                                 Cost(sum(one.priced for one in on_top), sum(one.total for one in on_top))))
     return out
+
+
+def _order_groups(rows: Iterable[Dict[str, Any]]) -> Dict[Any, str]:
+    """The history groups of what orders did to collections, each with its order."""
+    names = ("import", *PUT_BY, *DELETE_ORDER.values())
+    return {row["group"]: order for row in rows
+            if row["name"] in names and row["state"] == "done" and not row["undone"] and not row["undoes"]
+            and (order := row["result"].get("transaction_id") or row["result"].get("deleted") or row["result"].get("id"))}
+
+
+def _added(change: Mapping[str, Any], printing: Printing, at: Stack) -> Cost:
+    """What a change added to the known cost of a stack that was there before and after it."""
+    old, new = (next((_cost(row) for row in ((change.get(side) or {}).get("cards") or {}).values()
+                      if (row.get("card_id"), row.get("variant_id")) == printing and row_stack(row) == at), None) for side in ("before", "after"))
+    return Cost() if old is None or new is None else Cost(new.priced - old.priced, new.total - old.total)
 
 
 def _cost(values: Mapping[str, Any]) -> Cost:
@@ -141,7 +163,7 @@ def with_price(collection: Collection, one: Given) -> Optional[CollectionEntry]:
     if len(entries) != 1 or one.back is None:
         return None
     now, then = entry_cost(entries[0]), _cost(one.after)
-    return entries[0] if now.priced == then.priced and abs(now.total - then.total) < 0.005 else None
+    return entries[0] if now.priced == then.priced + one.later.priced and abs(now.total - then.total - one.later.total) < 0.005 else None
 
 
 def take_prices_back(collection: Collection, filename: str, prices: Iterable[Given], dates: bool) -> Tuple[int, List[str]]:
@@ -155,7 +177,7 @@ def take_prices_back(collection: Collection, filename: str, prices: Iterable[Giv
         if entry is None or one.back is None:
             stayed.append(f"{one.label}: the price of {one.copies} {'copy' if one.copies == 1 else 'copies'} was changed since, or cannot be told apart, so it stays.")
             continue
-        set_cost(entry, one.back)
+        set_cost(entry, Cost(one.back.priced + one.later.priced, one.back.total + one.later.total))
         if (entry.purchase_date or None) == one.after.get("purchase_date") and (dates or one.after["quantity"] == one.before["quantity"]):
             entry.purchase_date = one.before.get("purchase_date")
         done += one.copies

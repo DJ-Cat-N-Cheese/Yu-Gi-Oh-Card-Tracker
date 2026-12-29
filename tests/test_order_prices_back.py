@@ -197,3 +197,32 @@ def test_priced_copies_taken_out_and_replaced_before_a_move_are_not_the_order(sh
     assert box.shown(order) == (0, 2)
     assert box.delete(order)["prices_kept"] == 2
     assert box.stacks() == before
+
+
+SECOND = TWO_DRAGONS.replace("#9200009", "#9200010").replace("03.11.2026", "05.11.2026").replace("3,20", "5,00") \
+    .replace("6,40", "10,00").replace("7,40", "11,00")
+
+
+@pytest.mark.parametrize("first_deleted", [0, 1])
+def test_two_orders_priced_one_stack_and_either_can_go_first(box, first_deleted):
+    box.hold((4, "Box", None, None, None))
+    before = box.stacks()
+    orders = [box.order(), box.order(SECOND)]
+    assert box.stacks()["Box"][:3] == (4, 16.4, 4)
+    first, second = orders[first_deleted], orders[1 - first_deleted]
+    assert box.shown(first) == (2, 0)
+    done = box.delete(first)
+    assert (done["prices_restored"], done["prices_kept"], done["warnings"]) == (2, 0, [])
+    assert box.stacks()["Box"][:3] == ((4, 10.0, 2) if first_deleted == 0 else (4, 6.4, 2))
+    assert box.shown(second) == (2, 0)
+    assert box.delete(second)["prices_restored"] == 2
+    assert box.stacks()["Box"][:3] == before["Box"][:3]
+
+
+def test_a_price_changed_by_hand_after_two_orders_stays(shop, box):  # noqa: F811
+    box.hold((4, "Box", None, None, None))
+    first = box.order()
+    box.order(SECOND)
+    shop.change(lambda c: setattr(c.cards[0].variants[0].entries[0], "purchase_price", 7.5))
+    assert box.shown(first) == (0, 2)
+    assert box.delete(first)["prices_kept"] == 2 and box.stacks()["Box"][:3] == (4, 30.0, 4)

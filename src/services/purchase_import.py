@@ -25,7 +25,7 @@ from src.services.cardmarket_parser import CardmarketParser, OrderMeta, parse_or
 from src.services.importers.models import ResolvedImportItem
 from src.services.changed_orders import OrderChanges
 from src.services.ledger.service import ORDER_CHANGES, ConflictError
-from src.services.order_copies import take_out, take_prices_back
+from src.services.order_copies import DELETE_ORDER, take_out, take_prices_back
 from src.services.purchase_orders import shown_lines
 from src.services.purchases_service import (
     PurchaseItem,
@@ -40,7 +40,6 @@ from src.services.stack_history import (
 
 MODES = {"new_cards": "New cards", "backfill": "Backfill prices"}
 PURCHASE_SOURCE = "cardmarket-purchase"
-DELETE_ORDER = {True: "Delete purchase order and its cards", False: "Delete purchase order, keep cards"}  # with ``remove_cards``
 ORDER_STORE = "purchase_order"
 
 
