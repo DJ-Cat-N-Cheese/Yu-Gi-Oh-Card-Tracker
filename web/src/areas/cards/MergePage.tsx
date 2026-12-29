@@ -90,40 +90,56 @@ async function bringBack(client: QueryClient, id: string, names: string): Promis
   }
 }
 
-// Each combination of names and available actions gets its own place on this visit.
-// A source can change, disappear or come back while a finger is aimed at the next
-// Delete. The old row then keeps its exact space, with no action left in it.
-const placeOf = ({ merge_id, file, left, back, changed }: Schemas["OpenMerge"]) => JSON.stringify([merge_id, file, left, back, changed]);
+type OpenMerge = Schemas["OpenMerge"];
+
+// What is said of a merge and which buttons it has can change under a finger, on another device. So a merge has one row,
+// which keeps at least the space it had: an old sentence stays in it unseen, and a button that no longer applies too.
+const detailOf = ({ left, back, changed }: OpenMerge): string => {
+  if (changed.length > 0) return `${changed.map(collectionName).join(" and ")} changed since the merge. Look at it, then delete it from the menu of the collection.`;
+  const names = left.map(collectionName).join(" and ");
+  const missing = back.map(collectionName).join(" and ");
+  if (left.length === 0) return `${missing} can be brought back`;
+  const there = `${names} ${left.length === 1 ? "is" : "are"} still there`;
+  return missing ? `${there}, ${missing} is missing` : there;
+};
 
 /** Earlier merges whose old collections are still there, so their copies count twice. */
 function Earlier() {
   const client = useQueryClient();
   const { data } = useQuery(mergesQuery);
-  const [rows, setRows] = useState<ReadonlyMap<string, Schemas["OpenMerge"]>>(new Map());
+  /** Each merge as it was first shown here. */
+  const [rows, setRows] = useState<ReadonlyMap<string, OpenMerge>>(new Map());
   if (!data || data.merges.length === 0) return null;
-  const live = new Map(data.merges.map((merge) => [placeOf(merge), merge]));
-  const listed = new Set(data.merges.map((merge) => merge.merge_id));
-  if ([...live.keys()].some((place) => !rows.has(place))) setRows(new Map([...rows, ...live]));
+  const live = new Map(data.merges.map((merge) => [merge.merge_id, merge]));
+  const added = data.merges.filter((merge) => !rows.has(merge.merge_id));
+  if (added.length > 0) setRows(new Map([...rows, ...added.map((merge) => [merge.merge_id, merge] as const)]));
   return (
     <section className="cards-merged">
       <h2>Merged, and the old ones still count</h2>
       <List label="Earlier merges">
-        {[...rows].map(([place, { merge_id: id, file, left, back, changed }]) => {
-          const names = left.map(collectionName).join(" and ");
-          const missing = back.map(collectionName).join(" and ");
-          const there = `${names} ${left.length === 1 ? "is" : "are"} still there`;
-          const what = left.length === 1 ? "Delete the old one" : "Delete the two old ones";
-          const gone = !live.has(place);
-          const detail = changed.length > 0 ? `${changed.map(collectionName).join(" and ")} changed since the merge. Look at it, then delete it from the menu of the collection.` : left.length === 0 ? `${missing} can be brought back` : missing ? `${there}, ${missing} is missing` : there;
+        {[...rows].map(([id, first]) => {
+          const merge = live.get(id);
+          const { file, left, back, changed } = merge ?? first;
+          const gone = !merge;
+          const was = detailOf(first);
+          const detail = detailOf(merge ?? first);
+          // As first shown where it no longer applies, so that its button keeps its space.
+          const old = left.length > 0 ? left : first.left;
+          const missing = (back.length > 0 ? back : first.back).map(collectionName).join(" and ");
+          const names = old.map(collectionName).join(" and ");
+          const [what, firstWhat] = [old, first.left].map((some) => (some.length === 1 ? "Delete the old one" : "Delete the two old ones"));
+          const deletable = changed.length === 0 && left.length > 0;
           return (
             <Row
-              key={place}
+              key={id}
               title={collectionName(file)}
-              detail={gone ? <span className="cards-merge-gone"><span aria-hidden="true">{detail}</span><span>{listed.has(id) ? "Details changed" : "No longer listed"}</span></span> : detail}
+              detail={gone || detail !== was
+                ? <span className={gone ? "cards-merge-gone" : "cards-merge-was"}><span aria-hidden="true">{was}</span><span>{gone ? "No longer listed" : detail}</span></span>
+                : detail}
               actions={
                 <>
-                  {missing && <Button small disabled={gone} aria-label={`Bring back the old collections: ${missing}`} onClick={() => void bringBack(client, id, missing)}>Bring back the old collections</Button>}
-                  {changed.length === 0 && left.length > 0 && <Button small disabled={gone} aria-label={`${what}: ${names}, merged into ${collectionName(file)}`} onClick={() => deleteOld(client, id, names)}>{what}</Button>}
+                  {missing && <span className={back.length > 0 ? undefined : "cards-merge-unavailable"}><Button small disabled={gone || back.length === 0} aria-label={`Bring back the old collections: ${missing}`} onClick={() => void bringBack(client, id, missing)}>Bring back the old collections</Button></span>}
+                  {(deletable || (first.changed.length === 0 && first.left.length > 0)) && <span className={deletable ? undefined : "cards-merge-unavailable"}><Button small disabled={gone || !deletable} aria-label={`${what}: ${names}, merged into ${collectionName(file)}`} onClick={() => deleteOld(client, id, names)}>{what === firstWhat || first.left.length === 0 ? what : <span className="cards-merge-was"><span aria-hidden="true">{firstWhat}</span><span>{what}</span></span>}</Button></span>}
                 </>
               }
             />

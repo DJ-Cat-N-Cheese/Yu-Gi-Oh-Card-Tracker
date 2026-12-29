@@ -7,6 +7,6 @@
 .cards-merged .row { flex-wrap: wrap; }
 .cards-merged .txt { flex-basis: 160px; }
 /* Keep the exact space when another device makes a merge disappear under the pointer. */
-.cards-merge-gone { display: grid; }
-.cards-merge-gone > span { grid-area: 1 / 1; }
-.cards-merge-unavailable, .cards-merge-gone > [aria-hidden], .cards-merged .row:has(.cards-merge-gone) button { visibility: hidden; }
+.cards-merge-gone, .cards-merge-was { display: grid; }
+.cards-merge-gone > span, .cards-merge-was > span { grid-area: 1 / 1; }
+.cards-merge-unavailable, .cards-merge-gone > [aria-hidden], .cards-merge-was > [aria-hidden], .cards-merged .row:has(.cards-merge-gone) button { visibility: hidden; }

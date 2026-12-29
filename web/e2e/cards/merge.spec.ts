@@ -165,6 +165,8 @@ test("the old ones can be deleted later too, and a lost answer is not called a f
   // Visible ones only: a row that is out of date keeps its place, with its old words hidden.
   await expect(page.getByText(`${nameOf(second)} changed since the merge`).filter({ visible: true })).toBeVisible();
   await expect(later).toHaveCount(0);
+  // One row says it; there is no second one with the old words.
+  await expect(page.getByRole("list", { name: "Earlier merges" }).getByRole("listitem").filter({ hasText: together })).toHaveCount(1);
 });
 
 test("after an interruption the page offers to bring back the old ones, and does nothing by itself", async ({ page }) => {
@@ -256,7 +258,7 @@ test("an earlier merge can report a changed source just before disappearing with
   expect(await button.boundingBox()).toEqual(place);
   merges = [next];
   await change(page, "POST", `/collections/${encodeURIComponent(second)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
-  await expect(page.getByText("No longer listed")).toHaveCount(2);
+  await expect(page.getByText("No longer listed")).toHaveCount(1);
   expect(await button.boundingBox()).toEqual(place);
 });
 
