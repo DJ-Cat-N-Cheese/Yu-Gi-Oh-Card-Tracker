@@ -42,7 +42,7 @@ from src.core import live, work_done
 from src.core.audit import audit
 from src.core.persistence import persistence
 from src.core.utils import language_of_code
-from src.services.printing_moves import NAMES, chosen_now, told_apart
+from src.services.printing_moves import NAMES, chosen_now, line_stays, told_apart
 from src.services.scan_core import CardSeen, CoreUnavailable, Known, PictureFailed, Reading, ScanCore
 from src.services.scan_printings import code_of
 from src.services.scanner.finish_evidence import concrete_rarity
@@ -2538,10 +2538,15 @@ class ScanSession:
                 draft.touched = True
                 draft.state.undo.append(self._undo_entry("scan", summary, (), self.state, draft.state, draft.now).model_copy(update={"operation_id": operation_id, "about": list(item_ids)}))
 
-    def follow_operation(self, item_ids: Sequence[str], fields: Dict[str, Any], undoes: Optional[str]) -> None:
-        """A saved card was corrected or taken out, or that was undone. Can be called again."""
+    def follow_operation(self, item_ids: Sequence[str], fields: Dict[str, Any], undoes: Optional[str], stay: Sequence[Sequence[Any]] = ()) -> None:
+        """A saved card was corrected or taken out, or that was undone. Can be called again. ``stay``: the printings that the
+        collection got back under an old name."""
         with self.change(by_person=False) as draft:
             for item in filter(None, map(draft.state.items.get, item_ids)):
+                line = item.model_dump(mode="json")
+                if stay and line_stays(line, stay):
+                    before = ScanItem.model_validate(line)
+                    item = draft.change(item, **{name: getattr(before, name) for name in (*NAMES, "corrected") if name in ScanItem.model_fields})
                 if any(getattr(item, name) != value for name, value in fields.items()):
                     draft.change(item, **fields)
             if undoes and any(entry.operation_id == undoes for entry in draft.state.undo):
