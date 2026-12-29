@@ -237,9 +237,10 @@ def parse_bool(raw: Any, default: bool = False) -> bool:
         return default
     if re.match(r"(not|non|no)[\s-]+(1st|first)", text):
         return False
-    if text in {"true", "1", "yes", "y", "first", "1st", "first edition", "1st edition", "first ed"}:
+    if text in {"true", "1", "yes", "y", "first", "1st", "first edition", "1st edition", "first ed", "wahr", "vrai", "verdadero", "vero"}:
         return True
-    if text in {"false", "0", "no", "n", "unlimited", "unlimited edition", "unlimitiert", "unl", "limited", "limited edition"}:
+    if text in {"false", "0", "no", "n", "unlimited", "unlimited edition", "unlimitiert", "unl", "limited", "limited edition",
+                "falsch", "faux", "falso"}:
         return False
     if "1st" in text or "first" in text:
         return True
@@ -275,6 +276,7 @@ class ImportRecord(BaseModel):
     notes: List[str] = Field(default_factory=list)  # what was assumed or not understood
     edition_said: Optional[str] = None  # the edition as the file named it, see ``traits``
     brackets_unknown: List[str] = Field(default_factory=list)  # of a card list: possibly the name of a set
+    brackets_codes: Optional[str] = None  # round brackets taken for a set that could say a condition or language instead
     raw_data: Optional[Dict[str, Any]] = None
 
 

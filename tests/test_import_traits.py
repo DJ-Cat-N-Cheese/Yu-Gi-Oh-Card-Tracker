@@ -105,3 +105,33 @@ def test_a_condition_column_that_names_the_edition_too(imports):
     first, second = (plan.row for plan in view.plan.rows)
     assert (first.condition, first.first_edition, first.language, first.notes) == ("Near Mint", True, "DE", [])
     assert (second.condition, second.first_edition, second.language, second.notes) == ("Light Played", True, "JP", [])
+
+
+@pytest.mark.parametrize("yes,no", [("WAHR", "FALSCH"), ("VRAI", "FAUX"), ("Verdadero", "Falso"), ("VERO", "FALSO")])
+def test_yes_and_no_as_a_spreadsheet_in_another_language_saves_them(imports, yes, no):
+    view = read(imports, f"name,set_code,first_edition\nTest Dragon,TDE-EN001,{yes}\nTest Dragon,TDE-EN001,{no}\n", "a.csv")
+    rows = [plan.row for plan in view.plan.rows]
+    assert [(row.first_edition, row.notes) for row in rows] == [(True, []), (False, [])]
+
+
+@pytest.mark.parametrize("said", ["1st signed", "signed 1st", "1st Edition signed"])
+def test_the_edition_beside_another_word_is_taken_and_the_word_is_reported(imports, said):
+    _view, row = only(imports, f"1 Test Dragon [{said}]\n")
+    assert (row.first_edition, row.notes) == (True, ["'signed' in brackets is not known; nothing is taken from it."])
+
+
+@pytest.mark.parametrize("brackets", ["[N/A]", "[n/a]", "[]", "[ ]", "()", "[-]", "[NM] [N/A]"])
+def test_a_bracket_that_says_nothing_needs_nothing(imports, brackets):
+    view, row = only(imports, f"1 Test Dragon {brackets}\n")
+    assert (row.notes, row.condition, view.plan.rows[0].status) == ([], "Near Mint", "new"), brackets
+
+
+@pytest.mark.parametrize("brackets,language", [("(NM)", "EN"), ("(NM, DE)", "DE"), ("(DE)", "DE"), ("(LP, EN) [TDE]", "EN")])
+def test_short_words_in_round_brackets_that_no_set_has(imports, brackets, language):
+    view, row = only(imports, f"1 Test Dragon {brackets}\n")
+    assert (row.language, row.notes, view.plan.rows[0].status) == (language, [], "new"), brackets
+
+
+def test_a_set_code_in_round_brackets_is_still_the_set(imports):
+    _view, row = only(imports, "1 Lonely Knight (TLK)\n")
+    assert (row.printing.set_code, row.language, row.notes) == ("TLK-EN004", "EN", [])

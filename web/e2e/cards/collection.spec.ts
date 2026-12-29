@@ -158,6 +158,7 @@ test("what is shown can be saved as CSV and JSON", async ({ page }) => {
   const [csv, json] = files;
   expect(csv!.trim().split("\r\n")).toHaveLength(2);
   expect(csv).toContain("Azure Wizard 24,1024,DS18-EN024,Common,EN,Near Mint,false,2,'=Blue,");
+  expect(csv!.split("\r\n")[0]).toContain(",position,price_today,currency,");
   expect(csv).toContain(",0.75,");
   expect(JSON.parse(json!)).toEqual([expect.objectContaining({ name: "Azure Wizard 24", quantity: 2, storage: "=Blue", purchase_price: 0.75, purchase_date: "2026-05-05", storage_type: "Binder" })]);
 });

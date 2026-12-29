@@ -67,23 +67,23 @@ def _parse_storage_definitions(raw_defs: Any, failed_rows: List[FailedImportRow]
     return defs
 
 
-# "Export as JSON/CSV" of the Cards page: ``price`` is what the printing was worth then, not what anybody paid.
-SHOWN_PRICE_NOT_IMPORTED = ("The column price is what a card was worth when the list was exported, not what you paid for it; "
-                            "it is not imported.")
+# "Export as JSON/CSV" of the Cards page: ``price_today`` (before: ``price``) is what the printing was worth then, not what anybody paid.
+SHOWN_PRICE_NOT_IMPORTED = ("A price in this list was not taken as paid: in a list that OpenYuGi exported it is what a card was "
+                            "worth.")
+# The same for a table, where the column can be chosen. Today's lists call it "price_today", which is never read as paid.
+OLDER_PRICE_NOT_IMPORTED = ("This looks like a list that OpenYuGi exported before, so its column price was not taken as paid. "
+                            "If you paid it, choose it as Price paid under Columns.")
+OLDER_COLUMNS = frozenset(("name", "card_id", "set_code", "rarity", "language", "condition", "first_edition", "quantity", "storage",
+                           "position", "price", "currency"))
 
 
 # One column or field says one field of a storage. Each line of a storage says it again.
 STORAGE_COLUMNS = {"storage_type": "type", "storage_layout": "layout_type", "storage_pages": "pages", "storage_rows": "rows",
                    "storage_columns": "cols", "storage_dividers": "dividers", "storage_description": "description",
                    "storage_set_code": "set_code", "storage_image": "image_path"}
-SHOWN_COLUMNS = ("name", "card_id", "set_code", "rarity", "language", "condition", "first_edition", "quantity", "storage", "position", "price",
+SHOWN_COLUMNS = ("name", "card_id", "set_code", "rarity", "language", "condition", "first_edition", "quantity", "storage", "position", "price_today",
                  "currency", "purchase_price", "priced_quantity", "purchase_date", "market_value", "scanned_at", "variant_id", "image_id",
                  *STORAGE_COLUMNS)
-# The price of a table that looks like ours but cannot be told for sure is left out until somebody says what it is.
-PRICE_IN_DOUBT = ("The column price was not imported: this looks like a list that OpenYuGi exported, where it is what a card was worth, "
-                  "not what you paid. If it is what you paid, choose it as the price paid.")
-
-
 def storages_of_lines(lines: List[Dict[str, Any]]) -> Tuple[List[StorageDefinition], List[FailedImportRow]]:
     """The storages that lines of an exported list describe; a storage without any word about it is left to be made as usual."""
     found: Dict[str, Dict[str, Any]] = {}
@@ -582,9 +582,10 @@ class CardmarketAdapter(ImportAdapter):
             set_hints: List[str] = []
             traits: List[str] = []
             square: List[str] = []
+            codes: List[str] = []
             for found in self.BRACKETS.finditer(match.group("rest") if match else ""):
                 round_, content = found.group(1), (found.group(1) or found.group(2) or "").strip()
-                if not content:
+                if not content or re.fullmatch(r"n\s*/\s*a|n\.a\.?|-+", content, re.IGNORECASE):
                     continue
                 if round_ is None:
                     square.append(content)
@@ -593,6 +594,8 @@ class CardmarketAdapter(ImportAdapter):
                 # Round brackets hold the set. "(DE)" or "(SE)" can be one, so only words that are no code count as traits.
                 wordy = not all(re.fullmatch(r"[A-Za-z]{2,3}", part.strip()) for part in re.split(r"[,;|/]", content))
                 (traits if wordy and not said.unknown else set_hints).append(content)
+                if not wordy and not said.unknown:
+                    codes.append(content)  # a set, unless no set has it: only the catalog can tell
             if not match or len(set_hints) > 1:
                 failed_rows.append(
                     FailedImportRow(
@@ -631,6 +634,7 @@ class CardmarketAdapter(ImportAdapter):
                     first_edition=said.edition == FIRST,
                     edition_said=said.edition,
                     brackets_unknown=unknown,
+                    brackets_codes=codes[0] if codes and codes[0] == set_hint else None,
                     notes=notes,
                     raw_data={key: value for key, value in (("condition", said.condition), ("language", said.language)) if value},
                 )

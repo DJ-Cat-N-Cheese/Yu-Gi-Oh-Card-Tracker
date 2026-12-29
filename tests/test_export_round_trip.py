@@ -9,6 +9,7 @@ import yaml
 
 from src.api.models import CollectionExport
 from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
+from src.core.utils import generate_variant_id
 from src.services.importers.adapters import SHOWN_COLUMNS, STORAGE_COLUMNS
 from tests.ledger_helpers import world  # noqa: F401
 from tests.test_import_drafts import imports, read  # noqa: F401 (fixtures)
@@ -17,12 +18,15 @@ from src.services.import_drafts.service import CsvInput, DraftChange
 # What "Export as JSON" and "Export as CSV" of the Cards page write (web/src/areas/cards/exportList.ts).
 SHOWN = [
     {"name": "Test Dragon", "card_id": 1001, "set_code": "TDE-EN001", "rarity": "Ultra Rare", "language": "DE", "condition": "Good",
-     "first_edition": True, "quantity": 2, "storage": "Box", "position": "P3-S5", "price": 9.5, "currency": "EUR"},
+     "first_edition": True, "quantity": 2, "storage": "Box", "position": "P3-S5", "price_today": 9.5, "currency": "EUR"},
     {"name": "Test Dragon", "card_id": 1001, "set_code": "TDE-EN001", "rarity": "Ultra Rare", "language": "EN", "condition": "Near Mint",
-     "first_edition": False, "quantity": 1, "storage": None, "position": None, "price": None, "currency": None},
+     "first_edition": False, "quantity": 1, "storage": None, "position": None, "price_today": None, "currency": None},
 ]
 # A line of an older version ends here; today's has a column for every field as well, empty where there is nothing to say.
-OLD_COLUMNS = tuple(SHOWN[0])
+# An older version called the price of the day "price" and ended its lines there.
+OLD_COLUMNS = ("name", "card_id", "set_code", "rarity", "language", "condition", "first_edition", "quantity", "storage", "position", "price",
+               "currency")
+OLD = [{"price" if key == "price_today" else key: value for key, value in line.items()} for line in SHOWN]
 SHOWN = [{**dict.fromkeys(SHOWN_COLUMNS), **line} for line in SHOWN]
 HELD = ("condition", "language", "first_edition", "quantity", "storage_location", "storage_position", "purchase_price", "market_value")
 STACKS = sorted([("Good", "DE", True, 2, "Box", "P3-S5", None, None), ("Near Mint", "EN", False, 1, None, None, None, None)], key=str)
@@ -43,8 +47,7 @@ def stacks(collection):
 
 def test_the_json_of_the_cards_page_keeps_storage_and_slot(imports):
     view, back = bring_in(imports, json.dumps(SHOWN), "Main.json")
-    assert stacks(back) == STACKS
-    assert any("price" in warning and "not" in warning for warning in view.draft.warnings), view.draft.warnings
+    assert stacks(back) == STACKS and view.draft.price_note is None
 
 
 def scanned(**more):
@@ -85,7 +88,7 @@ def test_the_csv_of_the_cards_page_keeps_storage_and_slot_and_pays_nothing(impor
     view, back = bring_in(imports, as_csv(SHOWN), "Main.csv")
     assert stacks(back) == STACKS
     said = " ".join(view.draft.warnings)
-    assert "currency" in said and "not what you paid" in said and "position" not in said
+    assert "price_today" in said and "position" not in said and view.draft.price_note is None
 
 
 def test_the_apostrophe_of_the_csv_is_taken_off_again(imports):
@@ -98,35 +101,101 @@ def test_the_columns_of_the_cards_page_are_the_ones_the_importer_knows():
     page = (Path(__file__).resolve().parents[1] / "web/src/areas/cards/exportList.ts").read_text(encoding="utf-8")
     columns = re.search(r"const COLUMNS = \[(.*?)\]", page, re.S).group(1)
     assert tuple(re.findall(r'"(\w+)"', columns)) == SHOWN_COLUMNS == tuple(SHOWN[0])
-    assert SHOWN_COLUMNS[:len(OLD_COLUMNS)] == OLD_COLUMNS  # whoever reads the file by position finds what was there before
+    assert tuple("price" if name == "price_today" else name for name in SHOWN_COLUMNS[:12]) == OLD_COLUMNS  # whoever reads the file by position finds what was there before
 
 
 @pytest.mark.parametrize("name,write", [("Main.json", json.dumps), ("Main.csv", as_csv)])
 def test_a_file_of_an_older_version_is_read_as_before(imports, name, write):
-    _view, back = bring_in(imports, write([{key: line[key] for key in OLD_COLUMNS} for line in SHOWN]), name)
+    view, back = bring_in(imports, write(OLD), name)
     assert stacks(back) == STACKS
+    assert "not taken as paid" in view.draft.price_note and view.draft.price_note in view.draft.warnings
 
 
-def test_a_column_removed_added_or_moved_does_not_make_the_price_of_today_the_price_paid(imports):
-    lines = [{**SHOWN[0], "purchase_price": None}]
-    for dropped in (["card_id"], ["currency"], ["first_edition", "currency", "purchase_price"], ["card_id", "first_edition", "position", "purchase_price"]):
-        kept = [key for key in SHOWN_COLUMNS if key not in dropped]
-        line = {key: lines[0][key] for key in reversed(kept)} | {"Remark": "x"}
-        view = read(imports, as_csv([line]), "Main.csv")
-        assert [plan.row.unit_amount for plan in view.plan.rows] == [None], dropped
-        assert any("price" in warning and "paid" in warning for warning in view.draft.warnings), (dropped, view.draft.warnings)
+def amounts(view):
+    return [plan.row.unit_amount for plan in view.plan.rows if plan.row.kind == "card"]
 
 
-@pytest.mark.parametrize("text", [
-    "name,set_code,rarity,condition,language,price\nTest Dragon,TDE-EN001,Ultra Rare,Near Mint,EN,9.50\n",
-    # A list of the Cards page with almost every column removed.
-    "name,set_code,quantity,first_edition,storage,price\nTest Dragon,TDE-EN001,1,false,,9.50\n",
+@pytest.mark.parametrize("kept", [
+    ("name", "set_code", "price_today"),
+    ("name", "set_code", "quantity", "price_today", "currency"),
+    ("price_today", "storage", "set_code", "name"),
+    tuple(reversed([name for name in SHOWN_COLUMNS if name not in ("purchase_price", "card_id", "variant_id")])),
 ])
-def test_the_price_of_a_table_that_only_may_be_ours_is_taken_when_somebody_says_so(imports, text):
-    view = read(imports, text, "a.csv")
-    assert [plan.row.unit_amount for plan in view.plan.rows] == [None]
+def test_the_price_of_today_is_never_the_price_paid_however_the_list_was_cut(imports, kept):
+    line = {**SHOWN[0], "purchase_price": None}
+    view = read(imports, as_csv([{key: line[key] for key in kept} | {"Remark": "x"}]), "Main.csv")
+    assert amounts(view) == [None]
+
+
+@pytest.mark.parametrize("dropped", [(), ("card_id",), ("currency", "first_edition"), ("position", "storage")])
+def test_an_older_list_with_a_column_or_two_less_is_still_known(imports, dropped):
+    text = as_csv([{key: OLD[0][key] for key in reversed(OLD_COLUMNS) if key not in dropped} | {"Remark": "x"}])
+    view = read(imports, text, "Main.csv")
+    assert amounts(view) == [None]
+    assert "not taken as paid" in view.draft.price_note and "Columns" in view.draft.price_note
     said = imports.change(view.draft.id, DraftChange(csv=CsvInput(column_map={**view.draft.csv.column_map, "purchase_price": "price"})))
-    assert [plan.row.unit_amount for plan in said.plan.rows] == [950]
+    assert amounts(said) == [950] and said.draft.price_note is None
+
+
+@pytest.mark.parametrize("header,line", [
+    ("name,set_code,quantity,price,currency", "Test Dragon,TDE-EN001,1,9.50,EUR"),
+    ("card_id,name,quantity,price,currency", "1001,Test Dragon,1,9.50,EUR"),
+    ("name,set_code,first_edition,quantity,price,currency", "Test Dragon,TDE-EN001,false,1,9.50,EUR"),
+    ("name,set_code,rarity,condition,language,price", "Test Dragon,TDE-EN001,Ultra Rare,Near Mint,EN,9.50"),
+    ("name,set_code,quantity,first_edition,storage,price", "Test Dragon,TDE-EN001,1,false,,9.50"),
+])
+def test_a_list_of_purchases_from_elsewhere_keeps_its_price(imports, header, line):
+    view = read(imports, f"{header}\n{line}\n", "a.csv")
+    assert amounts(view) == [950] and view.draft.price_note is None
+
+
+@pytest.mark.parametrize("header", ["name;set_code;first_edition;purchase_price;currency", "name;set_code;variant_id;purchase_price;currency"])
+def test_an_amount_of_a_semicolon_table_that_reads_two_ways_is_not_taken(imports, header):
+    view = read(imports, f"{header}\nTest Dragon;TDE-EN001;;1.500;EUR\n", "a.csv")
+    assert amounts(view) == [None] and any("1.500" in note for note in view.plan.rows[0].row.notes)
+
+
+# Codes of a printing that are not the English one of the catalog, one of an own printing and one the catalog no longer has.
+CODES = ("TDE-DE001", "TDE-001", "TDE-E001", "TDE-G001", "XXX-DE012", "GONE-DE005", "TDE-EN001")
+
+
+def lettered():
+    cards = [CollectionCard(card_id=1001, name="Test Dragon", variants=[
+        CollectionVariant(variant_id=generate_variant_id(1001, code, "Ultra Rare", 1001), set_code=code, rarity="Ultra Rare", image_id=1001,
+                          entries=[CollectionEntry(quantity=1, language="DE")]) for code in CODES])]
+    return Collection(name="Mine", cards=cards)
+
+
+def printed(collection):
+    return sorted((variant.set_code, variant.variant_id, sum(entry.quantity for entry in variant.entries))
+                  for card in collection.cards for variant in card.variants)
+
+
+@pytest.mark.parametrize("target", ["new", "same"])
+@pytest.mark.parametrize("name,write", [("Mine.json", json.dumps), ("Mine.csv", as_csv),
+                                        ("Mine.json", None), ("Mine.csv", "without card_id")], ids=["list-json", "csv", "whole", "no-card-id"])
+def test_a_code_with_other_letters_comes_back_as_written(imports, name, write, target):
+    mine = lettered()
+    lines = shown_lines(mine)
+    if write is None:
+        text = json.dumps(mine.model_dump(mode="json"))
+    elif write == "without card_id":
+        text = as_csv([{key: value for key, value in line.items() if key != "card_id"} for line in lines])
+    else:
+        text = write(lines)
+    if target == "new":
+        _view, back = bring_in(imports, text, name)
+    else:
+        imports.world.store.save_collection(mine, "back.json")
+        view = read(imports, text, name, collection="back.json", mode="replace")
+        assert (view.plan.saves.copies, view.plan.saves.removed, view.plan.saves.open_rows) == (0, 0, 0), view.plan.rows
+        back = imports.world.store.load_collection("back.json")
+    assert printed(back) == printed(mine)
+
+
+def test_a_list_from_elsewhere_still_finds_the_printing_of_the_catalog(imports):
+    view = read(imports, "name,set_code,rarity\nTest Dragon,TDE-DE001,Ultra Rare\n", "a.csv")
+    assert [plan.row.printing.set_code for plan in view.plan.rows] == ["TDE-EN001"]
 
 
 def everything():
@@ -182,7 +251,7 @@ def shown_lines(collection):
             for entry in variant.entries:
                 held_in = next((one for one in collection.storage_definitions if one.name == entry.storage_location), None)
                 line = {"name": card.name, "card_id": card.card_id, "set_code": variant.set_code, "rarity": variant.rarity,
-                        "variant_id": variant.variant_id, "image_id": variant.image_id, "price": 7.0, "currency": "EUR",
+                        "variant_id": variant.variant_id, "image_id": variant.image_id, "price_today": 7.0, "currency": "EUR",
                         **{column: getattr(entry, field) for field, column in ENTRY_COLUMNS.items()},
                         **{column: getattr(held_in, field) if held_in else None for column, field in STORAGE_COLUMNS.items()}}
                 line["market_value"] = line["market_value"] or None

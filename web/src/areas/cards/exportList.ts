@@ -6,7 +6,7 @@ type Schemas = components["schemas"];
 
 // New columns go at the end: whoever reads the file by position finds the others where they were.
 const COLUMNS = [
-  "name", "card_id", "set_code", "rarity", "language", "condition", "first_edition", "quantity", "storage", "position", "price", "currency",
+  "name", "card_id", "set_code", "rarity", "language", "condition", "first_edition", "quantity", "storage", "position", "price_today", "currency",
   "purchase_price", "priced_quantity", "purchase_date", "market_value", "scanned_at", "variant_id", "image_id",
   "storage_type", "storage_layout", "storage_pages", "storage_rows", "storage_columns", "storage_dividers", "storage_description", "storage_set_code", "storage_image",
 ] as const;
@@ -85,7 +85,7 @@ export function exportLines(library: Library, stacks: Result, collection?: Schem
       quantity: stacks.copies[row]!,
       storage: traits?.storage ?? null,
       position: traits?.position ?? null,
-      price: price?.amount ?? null,
+      price_today: price?.amount ?? null,
       currency: price ? price.currency : null,
       ...stored,
     };

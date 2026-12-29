@@ -125,7 +125,7 @@ test("the export carries what is stored of a stack and is not on the page", () =
     purchase_price: 0.25, priced_quantity: 1, purchase_date: "2026-05-05", market_value: 2, scanned_at: "2026-05-06T10:00:00+00:00", image_id: 11,
     storage_type: "Binder", storage_layout: "binder", storage_pages: 4, storage_rows: 3, storage_columns: 3, storage_dividers: null,
   });
-  expect(asCsv(lines).split("\r\n")[0]).toMatch(/^name,card_id,.*,currency,purchase_price,/);
+  expect(asCsv(lines).split("\r\n")[0]).toMatch(/^name,card_id,.*,price_today,currency,purchase_price,/);
   expect(() => exportLines(library, ask("stacks"), { ...stored, cards: [] })).toThrow("changed");
 });
 

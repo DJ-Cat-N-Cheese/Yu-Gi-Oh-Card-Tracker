@@ -60,6 +60,10 @@ def _meanings(part: str) -> Optional[List[Tuple[str, str]]]:
     return found
 
 
+# Words that stand beside a trait and are none: "1st signed" says the edition, and "signed" is reported.
+_BESIDE = {"signed", "signiert", "altered", "inked", "misprint", "playset", "proxy"}
+
+
 @dataclass
 class Said:
     """``condition``, ``edition`` and the others are None if nothing was said, or two different things were."""
@@ -78,6 +82,12 @@ def read_traits(texts: List[str]) -> Said:
     for text in texts:
         for part in filter(None, (part.strip() for part in re.split(r"[,;|/]", text))):
             meanings = _meanings(part)
+            if meanings is None:
+                words = _words(part)
+                beside = [word for word in words if word in _BESIDE]
+                meanings = _meanings(" ".join(w for w in words if w not in _BESIDE)) if 0 < len(beside) < len(words) else None
+                if meanings is not None:
+                    said.unknown.append(" ".join(beside))
             if meanings is None:
                 said.unknown.append(part)
                 continue

@@ -28,7 +28,7 @@ from src.services.import_drafts.pdf import UnreadablePdf, pdf_text
 from src.services.import_drafts.shop_order import ShopLine, ShopOrder, record_of, shown
 from src.services.import_drafts.which_printing import ask_again, of_ending
 from src.services.importers.adapters import (
-    CSV_PRESETS, PRICE_IN_DOUBT, SHOWN_COLUMNS, SHOWN_PRICE_NOT_IMPORTED, STORAGE_COLUMNS, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter, storages_of_lines,
+    CSV_PRESETS, OLDER_COLUMNS, OLDER_PRICE_NOT_IMPORTED, SHOWN_PRICE_NOT_IMPORTED, STORAGE_COLUMNS, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter, storages_of_lines,
 )
 from src.services.importers.models import (
     AdapterParseResult, AmbiguousImportItem, FailedImportRow, ImportRecord, ResolvedImportItem, normalize_condition,
@@ -165,6 +165,7 @@ def read_source(draft: Draft, content: bytes, resolver: VariantResolver, column_
     """Fill ``draft`` from its source and return what of the source is kept: an order without the addresses in it. Called again when the owner maps the columns of a CSV file.
     ``kind``: said by a person; otherwise the file name and the content decide."""
     draft.rows, draft.ignored_lines, draft.warnings, draft.csv, draft.state = [], [], [], None, "ready"
+    draft.price_note = None
     draft.order.unclear = []
     try:
         kept = _read(draft, content, resolver, column_map, preset, separator, kind)
@@ -220,6 +221,7 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
         _not_too_many(len(lines) - len(draft.ignored_lines))
         parsed = CardmarketAdapter()._parse_wants_list(text)
         for record in parsed.records:  # brackets may hold a set's name instead of its code
+            _codes_in_round_brackets(record, resolver)
             _set_in_brackets(record, resolver)
             prefix = resolver.prefix_of_set_name(record.set_prefix or record.set_code)
             if prefix:
@@ -415,6 +417,29 @@ def _language(row: Row, said: Optional[str]) -> str:
     return language or "EN"
 
 
+def _codes_in_round_brackets(record: ImportRecord, resolver: VariantResolver) -> None:
+    """"(NM, DE)" was taken for a set. If no set and no card is called so, it says what each part says anyway."""
+    content = record.brackets_codes
+    if not content or record.set_prefix != content:
+        return
+    parts = [part.strip() for part in re.split(r"[,;|/]", content) if part.strip()]
+    if resolver.prefix_of_set_name(content) or resolver._lookup_by_normalized_name(content) or any(map(resolver.has_set_prefix, parts)):
+        return
+    said, record.set_prefix = read_traits([content]), None
+    record.notes += said.twice
+    raw = record.raw_data = dict(record.raw_data or {})
+    for what in ("condition", "language"):
+        value = getattr(said, what)
+        if value and raw.get(what, value) != value:
+            record.notes.append(f"The file says both {raw[what]} and {value}; neither is taken.")
+            raw.pop(what)
+            setattr(record, what, "Near Mint" if what == "condition" else "EN")
+        elif value:
+            raw[what] = value
+            setattr(record, what, value)
+    record.rarity = record.rarity or said.rarity
+
+
 def _set_in_brackets(record: ImportRecord, resolver: VariantResolver) -> None:
     """A square bracket of a card list that is no condition, language, edition or rarity: the set, or unknown."""
     for content in record.brackets_unknown:
@@ -497,27 +522,24 @@ def _read_csv(draft: Draft, text: str, resolver: VariantResolver, column_map: Op
     if "purchase_price" not in given and "market" in fields.get("purchase_price", "").lower():
         fields["market_value"] = fields.pop("purchase_price")  # a shop's market price is not what the owner paid
     shown = {name.strip().lower(): name for name in headers}
-    # "Export as CSV" of the Cards page, also with columns moved, added or removed. Its "price" is never what was paid.
-    own = {"card_id", "first_edition", "position", "currency", "variant_id"} & set(shown)
-    ours = len(own) >= 2
-    # With less of it left, or another table with our spellings: its "price" may be that of the list.
-    named = set(SHOWN_COLUMNS) - {"name", "quantity", "price"}
-    in_doubt = not ours and "price" in shown and bool(own or ("set_code" in shown and len(named & set(shown)) >= 4))
+    # "Export as CSV" of the Cards page, also with columns moved, added or removed: known by names only it uses, and one of an
+    # older version by nearly all of them. The "price" of that one is never taken as paid without somebody saying so.
+    older = "price" in shown and "price_today" not in shown and len(OLDER_COLUMNS & set(shown)) >= len(OLDER_COLUMNS) - 2
+    ours = older or bool({"price_today", "variant_id", "priced_quantity", "storage_type", "storage_layout"} & set(shown))
     described: List[str] = []
     if ours:
         for field_name, column in (("storage_location", "storage"), ("storage_position", "position"), ("purchase_price", "purchase_price")):
             if column in shown and field_name not in (column_map or {}):
                 fields[field_name] = shown[column]
-    if (ours or in_doubt) and "price" in shown and "purchase_price" not in given:
-        if fields.get("purchase_price") == shown["price"]:
-            del fields["purchase_price"]
-        if fields.get("market_value") == shown["price"]:
-            del fields["market_value"]
-        if ours or "purchase_price" not in fields:
-            draft.warnings.append(SHOWN_PRICE_NOT_IMPORTED if ours else PRICE_IN_DOUBT)
-    if ours:
         lines = [[value[1:] if value[:1] == "'" and value[1:2] in tuple("=+-@\t\r") else value for value in line] for line in lines]
         described = [shown[column] for column in STORAGE_COLUMNS if column in shown]
+    if older and "purchase_price" not in given:
+        for name in ("purchase_price", "market_value"):
+            if fields.get(name) == shown["price"]:
+                del fields[name]
+        if "purchase_price" not in fields:
+            draft.price_note = OLDER_PRICE_NOT_IMPORTED
+            draft.warnings.append(draft.price_note)
     draft.csv = Csv(headers=headers, separator=separator, preset=preset, column_map=fields, total_rows=len(lines),
                     sample_rows=[dict(zip(headers, line)) for line in lines[:5]])
     unused = [name for name in headers if name not in fields.values() and name not in described]
@@ -552,7 +574,7 @@ def _read_csv(draft: Draft, text: str, resolver: VariantResolver, column_map: Op
         storages, broken = storages_of_lines([{name.strip().lower(): value for name, value in zip(headers, line)} for line in lines])
         parsed.failed_rows += [entry.model_copy(update={"row_index": len(lines) + 2}) for entry in broken]
         _add_storages(draft, storages)
-    _add_records(draft, parsed, resolver, own_currency, exact=ours)
+    _add_records(draft, parsed, resolver, own_currency, exact=ours and separator == ",")  # we write no other separator
 
 
 def _csv_line(values: List[str], separator: str) -> str:
@@ -610,6 +632,8 @@ def _read_backup(draft: Draft, text: str, resolver: VariantResolver, kind: Optio
     if not parsed.records and not parsed.storage_definitions and not (scans and parsed.failed_rows):  # open scans are listed
         raise UnreadableSource(parsed.failed_rows[0].reason if parsed.failed_rows else "there is nothing to import")
     _add_storages(draft, parsed.storage_definitions)
+    if SHOWN_PRICE_NOT_IMPORTED in parsed.warnings:
+        draft.price_note = SHOWN_PRICE_NOT_IMPORTED
     _add_records(draft, parsed, resolver)
 
 
