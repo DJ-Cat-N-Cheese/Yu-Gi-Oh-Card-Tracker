@@ -394,13 +394,26 @@ class DeckContent(BaseModel):
     side: List[CardId] = Field(default_factory=list, max_length=MAX_SECTION)
 
 
-class DeckSaveRequest(DeckContent):
+class _WholeDeck(DeckContent):
     """Cards sent to be saved: what is not understood is refused, so that a misspelled list empties nothing."""
 
     model_config = ConfigDict(extra="forbid")
 
 
-class DeckCreateRequest(DeckSaveRequest):
+# What reading a deck answers beside its cards (``DeckPage``): sent back with them, it changes nothing.
+_DECK_ANSWERED = ("revision", "folder", "filename", "name", "metadata", "warnings", "unknown_card_ids", "undo_id", "last_change")
+
+
+class DeckSaveRequest(_WholeDeck):
+    """The cards of a deck. What reading it answered can be sent back with them."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_answered(cls, data: Any) -> Any:
+        return {key: value for key, value in data.items() if key not in _DECK_ANSWERED} if isinstance(data, dict) else data
+
+
+class DeckCreateRequest(_WholeDeck):
     name: str = Field(..., min_length=1, max_length=120, description="Deck name (`.ydk` added)")
     folder: str = Field("main", description="Folder path, e.g. `Tournament/2026`; `main` is the root")
 

@@ -208,6 +208,19 @@ def test_a_body_that_is_not_understood_leaves_the_deck_alone(client, env, body):
     assert client.get("/api/v1/decks/Dragons").json() == before
 
 
+def test_what_get_answers_for_a_deck_can_be_sent_back(client, env):
+    _create(client, main=(1, 1, 2), side=(1001,))
+    before = client.get("/api/v1/decks/Dragons").json()
+    r = client.put("/api/v1/decks/Dragons", json=before)
+    assert r.status_code == 200, r.text
+    after = client.get("/api/v1/decks/Dragons").json()
+    del before["metadata"]["updated_at"], after["metadata"]["updated_at"]  # the file was saved again
+    assert after == before
+    changed = client.put("/api/v1/decks/Dragons", json={**before, "main": [2], "name": "Other"})
+    assert changed.status_code == 200 and changed.json()["main"] == [2] and changed.json()["name"] == "Dragons"
+    assert client.put("/api/v1/decks/Dragons", json={**before, "mian": [2]}).status_code == 422
+
+
 def test_the_missing_list_of_a_replaced_deck_is_named_and_a_new_deck_needs_one(client, env):
     _create(client)
     assert "extra, side" in client.put("/api/v1/decks/Dragons", json={"main": [2]}).text

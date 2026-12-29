@@ -11176,7 +11176,7 @@ export interface components {
         };
         /**
          * DeckSaveRequest
-         * @description Cards sent to be saved: what is not understood is refused, so that a misspelled list empties nothing.
+         * @description The cards of a deck. What reading it answered can be sent back with them.
          */
         DeckSaveRequest: {
             /** Main */
