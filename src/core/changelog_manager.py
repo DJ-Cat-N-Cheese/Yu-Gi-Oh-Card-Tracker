@@ -278,7 +278,7 @@ class ChangelogManager:
             "undo",
             before=last_item,
             after=_inverse_change(last_item),
-            summary=f"Undid {_describe_change(last_item)} in {os.path.basename(collection_name)}",
+            summary=f"Undid {_describe_change(last_item)} in {os.path.splitext(os.path.basename(collection_name))[0]}",
             metadata={"undoes_changelog_id": last_item.get('id'), **({"part": True} if self._more_of(collection_name, last_item) else {})},
         )
         return last_item
@@ -303,7 +303,8 @@ def _describe_change(change: Dict[str, Any]) -> str:
     if change.get('type') == 'batch':
         return f"batch '{change.get('description') or 'changes'}' ({len(change.get('changes', []))} changes)"
     card = change.get('card_data') or {}
-    return f"{change.get('action')} {change.get('quantity')}x {card.get('name') or card.get('card_id')}"
+    verb = {"ADD": "adding", "REMOVE": "removing", "SET": "setting"}.get(change.get('action'), "changing")
+    return f"{verb} {change.get('quantity')}x {card.get('name') or card.get('card_id')}"
 
 
 changelog_manager = ChangelogManager()
