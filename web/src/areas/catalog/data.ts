@@ -113,9 +113,16 @@ export const textsOf = (card: Card): Record<FieldName, string> =>
 
 const NEEDED: Partial<Record<FieldName, string>> = { name: "Enter the name.", type: "Choose the card type.", frameType: "Choose the frame." };
 
+/** What the server takes. */
+const MOST: Partial<Record<FieldName, number>> = { level: 13, scale: 13, linkval: 8 };
+
 export function wrongField(name: FieldName, text: string): string | undefined {
   if (NEEDED[name] && !text.trim()) return NEEDED[name];
-  return isNumber(name) && readValue(text) === undefined ? "Enter a number, ? or nothing." : undefined;
+  if (!isNumber(name)) return undefined;
+  const value = readValue(text);
+  if (value === undefined) return "Enter a number, ? or nothing.";
+  const most = MOST[name];
+  return most !== undefined && value !== null && value > most ? `Enter a number from 0 to ${most}.` : undefined;
 }
 
 /** Only what is different: every field that is sent stays a change for good. */

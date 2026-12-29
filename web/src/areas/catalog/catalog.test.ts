@@ -11,6 +11,7 @@ test("? is a value of its own, nothing is none, and anything else is no number",
   expect(["", " ? ", "0", "2500", "a lot", "1.5", "-1"].map(readValue)).toEqual([null, -1, 0, 2500, undefined, undefined, undefined]);
   expect([null, undefined, -1, 0].map(valueText)).toEqual(["", "", "?", "0"]);
   expect([wrongField("atk", "x"), wrongField("name", " "), wrongField("archetype", "")]).toEqual(["Enter a number, ? or nothing.", "Enter the name.", undefined]);
+  expect([wrongField("level", "99"), wrongField("linkval", "9"), wrongField("scale", "13"), wrongField("atk", "5000")]).toEqual(["Enter a number from 0 to 13.", "Enter a number from 0 to 8.", undefined, undefined]);
 });
 
 test("only what is different is sent", () => {
