@@ -50,7 +50,8 @@ export function Component() {
   // All that stands above a button: it would push it down if it came later.
   const bannersComing = useBannersComing();
   const openings = useQuery(openingsQuery);
-  const histories = useQueries({ queries: (filter.collection === null ? files : [filter.collection]).map((file) => valueHistoryQuery(file)) });
+  // Only after the results, as the chart asked for them: with many collections they would hold the results back.
+  const histories = useQueries({ queries: (data === undefined ? [] : filter.collection === null ? files : [filter.collection]).map((file) => valueHistoryQuery(file)) });
   const arrived = useArrived(noFilesYet, data === undefined && !error, bannersComing, openings.isPending, histories.some((one) => one.isPending));
   const time = { from: filter.from, to: filter.to };
   const isAll = time.from === null && time.to === null;
