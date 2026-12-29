@@ -9,6 +9,7 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row } from "../../ui/Row";
+import { sayUndoable } from "../../data/undo";
 import { say } from "../../ui/say";
 import { Away } from "../../ui/Away";
 import { printingWords, type Schemas } from "./queries";
@@ -56,7 +57,7 @@ function useKeepVersion(onDone: () => void) {
     send: ({ item, stated }: Change, once) => state(item, stated, once),
     refreshes: ["app"],
     onSaved: (saved, { item, before, said }) => {
-      say(said, { undo: () => void takeBack(item, before, saved?.recorded?.recorded_at ?? "") });
+      sayUndoable(said, () => void takeBack(item, before, saved?.recorded?.recorded_at ?? ""));
       onDone();
     },
   });
