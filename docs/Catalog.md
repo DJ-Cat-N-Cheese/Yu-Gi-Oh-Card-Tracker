@@ -303,7 +303,8 @@ correlation id).
 restores the values and overlay entries the apply changed and removes the cards and printings it
 added: the catalog is as before (tested byte for byte; card files keep exactly the keys they had, e.g.
 no `cardmarket_url` in de/pt files). A card changed again after the apply is left
-alone and listed under `kept`. The last 50 applies are kept in `data/catalog_update/applied.json`. Pick `ids`, `categories` (`rename`,
+alone and listed under `kept`. The last 50 applies are in `data/catalog_update/applied.json`, each older one in a file
+under `data/catalog_update/applied/`; all can be undone. Pick `ids`, `categories` (`rename`,
 `field:def`, `new_card`, ...) or nothing for every preselected item; flagged items only by id or with
 `include_flagged`. The API's default is `dry_run: true`.
 
@@ -332,6 +333,14 @@ identical, the one whose variant id your collections already use is kept.
 
 Prices (`set_price`, `card_prices`) and `cardmarket_url` values written by the price tools
 are not local edits; they come from their sources.
+
+**Taking a change back.** `POST /api/v1/db/edits/{id}/undo`. The last 50 changes are in `data/catalog/edits.json`.
+A change of a set (rename, delete, correction) stays listed on **Card catalog → Changed** and can be taken back however
+long ago it was: it is kept in `data/catalog/set_edits.json`, which is never shortened. It is refused, and named, only if
+something newer stands on it: a later change of the same set, or an own printing of the set that was added or changed
+since. What else was changed later stays, and so does an own printing that was removed since. For a change that an older
+version forgot, the way back is read from the history; if the history does not have it, the line says that it cannot be
+taken back. Own changes of single cards and printings are given up on the page of the card at any age.
 
 ## Base file and view
 

@@ -227,19 +227,13 @@ def test_a_change_of_a_set_is_taken_back_from_the_list_of_own_changes(api, hand)
     _ok(api.patch("/api/v1/db/sets/ALX", json={"set_name": "Alpha", "name": "Alpha Strike"}))
     _ok(api.delete("/api/v1/db/sets/BET"))
     renamed, corrected, deleted = listed()
-    assert back(renamed).json()["detail"] == "a set was changed since; undo that first"
+    assert back(renamed).json()["detail"] == "Alpha Strike was changed since; undo that first"
     _ok(back(corrected))  # the delete of another set came later and does not matter
     renamed, deleted = listed()
     _ok(back(renamed))
     (deleted,) = listed()
     _ok(back(deleted))
     assert listed() == [] and _normal(_view(hand.service)) == before
-
-
-def test_a_change_of_a_set_that_is_not_noted_any_more_has_no_way_back(hand, monkeypatch):
-    monkeypatch.setattr(catalog_edits, "KEEP", 1)
-    hand.do("rename set"), hand.do("fields")
-    assert run(hand.edits.own("en"))["sets"][0]["undo_id"] is None
 
 
 def test_the_edits_file_stays_small(hand, monkeypatch):
