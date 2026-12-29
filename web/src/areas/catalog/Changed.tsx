@@ -46,6 +46,9 @@ export function Changed({ own, error, library, to, selected }: Props) {
     onSaved: (_, { what }) => say(`${what} taken back`),
   });
   if (!own) return error ? <Note kind="bad">{messageOf(error)}</Note> : <LoadingRows label="Loading your changes" />;
+  // A deleted own card has no page any more: its line is like that of a deleted set.
+  const gone = own.cards.filter((card) => card.undo_id);
+  const cards = own.cards.filter((card) => !card.undo_id);
   return (
     <>
       <OldVersion />
@@ -68,14 +71,27 @@ export function Changed({ own, error, library, to, selected }: Props) {
           })}
         </List>
       )}
-      {own.cards.length > 0 && (
+      {gone.length > 0 && (
+        <List label="Deleted cards">
+          {gone.map((card) => (
+            <Row
+              key={card.card_id}
+              title={card.name}
+              before={<Thumb picture={card.image_id ? cardPicture(card.image_id) : undefined} />}
+              detail={ownWords(card)}
+              actions={<Button small look="quiet" disabled={takeBack.busy} onClick={() => takeBack.run({ id: card.undo_id!, what: card.name })}>Undo<span className="sr">, {card.name}: {ownWords(card)}</span></Button>}
+            />
+          ))}
+        </List>
+      )}
+      {cards.length > 0 && (
         <VirtualList
           id="catalog-changed"
           label="Changed cards"
-          count={own.cards.length}
+          count={cards.length}
           rowHeight={64}
           render={(row) => {
-            const card = own.cards[row]!;
+            const card = cards[row]!;
             const at = library.cardOf.get(card.card_id);
             return (
               <Row

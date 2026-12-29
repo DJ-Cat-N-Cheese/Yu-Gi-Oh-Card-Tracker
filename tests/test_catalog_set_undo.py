@@ -198,7 +198,7 @@ def test_the_newest_changes_are_noted_without_all_earlier_set_changes(hand):
     assert [(before, len(after)) for before, after in rules] == [([], 1), ([], 1)]
 
 
-def test_a_damaged_file_of_set_changes_stops_neither_changes_nor_their_undo(hand):
+def test_after_a_damaged_file_of_set_changes_the_ways_back_are_found_again(hand):
     hand.do("rename set")
     with open(os.path.join(str(hand.env.tmp), "catalog", "set_edits.json"), "w", encoding="utf-8") as handle:
         handle.write("{")
@@ -206,5 +206,4 @@ def test_a_damaged_file_of_set_changes_stops_neither_changes_nor_their_undo(hand
     edit = hand.do("other set")
     run(hand.edits.undo(edit))
     assert _undo_id(hand.edits)
-    with open(os.path.join(str(hand.env.tmp), "catalog", "set_edits.json"), encoding="utf-8") as handle:
-        assert handle.read() == "{"
+    assert any(name.startswith("set_edits.json.damaged-") for name in os.listdir(os.path.join(str(hand.env.tmp), "catalog")))

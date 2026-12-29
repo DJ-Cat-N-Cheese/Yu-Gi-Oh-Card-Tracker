@@ -117,7 +117,8 @@ card). They do not count as undone, and the undo can be repeated once the reason
 the card database was really written, also after a crash. If the list itself cannot be read, nothing is updated. Before the first
 automatic update the untouched files are copied to `data/catalog/backup/`.
 
-An answer is noted before its first write. If the app stops in the middle, half an answer is taken back and its questions
+Every answer can be taken back by its name however old it is (older ones are in `data/catalog/answers/`), and the
+copies of a correction that an answer made are kept. An answer is noted before its first write. If the app stops in the middle, half an answer is taken back and its questions
 are open again. Undo takes back only what that answer changed; other corrections that were waiting are made separately.
 
 `data/catalog/` holds the questions with your answers, the undo records, the announced printings, and in `printings/` what
@@ -340,7 +341,11 @@ long ago it was: it is kept in `data/catalog/set_edits.json`, which is never sho
 something newer stands on it: a later change of the same set, or an own printing of the set that was added or changed
 since. What else was changed later stays, and so does an own printing that was removed since. For a change that an older
 version forgot, the way back is read from the history; if the history does not have it, the line says that it cannot be
-taken back. Own changes of single cards and printings are given up on the page of the card at any age.
+taken back. A deleted own card is listed there too and comes back the same way. Own changes of single cards and printings
+are given up on the page of the card at any age.
+
+A backup has all these files, also those of the reviewed update, from the same moment as the own changes. A damaged one
+is kept beside as `<name>.damaged-<checksum>`, the log says so, and a new one begins.
 
 ## Base file and view
 

@@ -930,6 +930,7 @@ class OwnCard(BaseModel):
     added: int
     edited: int
     removed: int
+    undo_id: Optional[str] = Field(None, description="Of a deleted own card: brings it back with ``POST /db/edits/{edit_id}/undo``")
 
 
 class SetCorrection(BaseModel):

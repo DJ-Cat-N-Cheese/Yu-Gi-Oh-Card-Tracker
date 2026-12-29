@@ -25,3 +25,22 @@ test("a set renamed long ago is taken back under Changed", async ({ page }, info
   expect(card.card.card_sets.map(({ set_code }) => set_code)).toEqual([`${code}-EN001`]);
   expect(card.card.desc).toBe("Text 50");
 });
+
+test("a deleted own card is brought back under Changed", async ({ page }, info) => {
+  await signIn(page);
+  const name = `Deleted Own ${info.project.name} ${info.repeatEachIndex}`;
+  const made = await page.request.post("/api/v1/db/cards", { data: { name, type: "Spell Card", desc: "Text" }, headers: { "X-OpenYuGi-Client": "web" } });
+  expect(made.status(), await made.text()).toBe(201);
+  const { id } = (await made.json()) as { id: number };
+  await change(page, "DELETE", `/db/cards/${id}`, undefined);
+
+  await openSignedIn(page, "/catalog?view=changed");
+  const undo = page.getByRole("button", { name: new RegExp(`^Undo ?, ${name}: Deleted$`) });
+  await undo.scrollIntoViewIfNeeded();
+  await expect(undo).toBeInViewport();
+  await page.screenshot({ path: info.outputPath("deleted.png") });
+  await undo.click();
+  await expect(page.locator(".toast", { hasText: `${name} taken back` })).toBeVisible();
+  await expect(undo).toHaveCount(0);
+  expect((await page.request.get(`/api/v1/db/cards/${id}`)).status()).toBe(200);
+});
