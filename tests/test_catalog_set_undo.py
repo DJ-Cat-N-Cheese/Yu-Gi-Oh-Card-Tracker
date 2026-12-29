@@ -319,3 +319,16 @@ def test_an_unreadable_history_does_not_take_the_known_ways_back(hand, monkeypat
 
     monkeypatch.setattr(audit, "iter_entries", unreadable)
     assert [bool(line["undo_id"]) for line in run(edits.own("en"))["sets"]] == [True, False]
+
+
+def test_a_removed_own_printing_does_not_come_back_into_a_set_that_was_deleted_since(hand):
+    hand.changes["rarity"] = lambda: hand.service.bulk_add_rarity_to_set("ALP", "Secret Rare")
+    hand.changes["remove"] = lambda: hand.service.delete_card_variant(2, next(
+        s["variant_id"] for s in _view(hand.service)[2]["card_sets"] if s["set_rarity"] == "Secret Rare"))  # the own one
+    before = _normal(_view(hand.service))
+    rarity, remove, deleted = hand.do("rarity"), hand.do("remove"), hand.do("delete set")
+    with pytest.raises(EditRefused, match="ALP was changed since"):
+        run(hand.edits.undo(remove))
+    for edit in (deleted, remove, rarity):
+        run(hand.edits.undo(edit))
+    assert _normal(_view(hand.service)) == before

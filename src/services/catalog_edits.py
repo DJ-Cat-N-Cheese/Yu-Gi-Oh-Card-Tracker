@@ -121,6 +121,11 @@ def _built_on(mine: Mapping[str, Any], later_rules: List[Mapping[str, Any]]) -> 
     return None
 
 
+def _naming(rules: List[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
+    """The rules that say something about the printings: a day or a picture does not."""
+    return [rule for rule in rules if rule["op"] != "edit" or "name" in rule["data"]]
+
+
 def _is_of(op: Mapping[str, Any], rules: List[Mapping[str, Any]]) -> bool:
     """Whether an own printing belongs to a set of these rules."""
     parts = (op.get("data") or {}, op.get("match") or {})
@@ -342,13 +347,19 @@ class CatalogEdits:
         at = next(at for at, one in enumerate(everything) if one["id"] == record["id"])
         return [one for one in everything[at + 1:] if not one["undone"] and one["language"] == record["language"]]
 
-    def _check_newer(self, record: Mapping[str, Any]) -> None:
-        """A later change of the same value, printing or own card stands on this one, also if it looks the same now."""
+    def _check_newer(self, record: Mapping[str, Any], cards: Mapping[str, Any], entries: Mapping[str, Any]) -> None:
+        """A later change of the same value, printing or own card stands on this one, also if it looks the same now. And
+        no printing comes back into a set that was changed since it was removed."""
         mine = _changed(record)
+        back = [(cid, key, op) for cid, entry in entries.items() for key, op in _parts(entry).items()
+                if key[0] == "variants" and _parts(cards.get(cid)).get(key) != op]
         for later in self._newer(record):
+            own = _own_rules(later) if later["rules"] else []
+            for cid, key, op in back:
+                if _is_of(op, _naming(own)) and all(op != _parts(part.get(cid)).get(key) for part in (later["before"], later["after"])):
+                    raise EditRefused(f"{_title(own[0])} was changed since; undo that first")
             both = mine & _changed(later)
             if both:
-                own = _own_rules(later)
                 what = _title(own[0]) if own else self._name(min((cid for cid, _ in both), key=int), record["language"])
                 raise EditRefused(f"{what} was changed since; undo that first")
 
@@ -373,16 +384,15 @@ class CatalogEdits:
                 later = _built_on(mine, rules[last + 1:])
                 if later:
                     raise EditRefused(f"{_title(later)} was changed since; undo that first")
-            self._check_newer(record)
-            # A day or a picture says nothing about the printings.
-            named = [rule for rule in own if rule["op"] != "edit" or "name" in rule["data"]]
+            self._check_newer(record, cards, entries)
+            named = _naming(own)
             for cid, entry in cards.items():  # an own printing that came into the set later, or was changed again
                 noted = [_parts(part.get(cid)) for part in (before, after)]
                 if any(_is_of(op, named) and all(op != parts.get(("variants", vid)) for parts in noted)
                        for vid, op in (entry.get("variants") or {}).items()):
                     clashes.add(cid)
         else:
-            self._check_newer(record)
+            self._check_newer(record, cards, entries)
             if all(_parts(cards.get(cid)).get(key) == _parts(before[cid]).get(key) for cid, key in _changed(record)):
                 return False
             for cid, key in _changed(record):
