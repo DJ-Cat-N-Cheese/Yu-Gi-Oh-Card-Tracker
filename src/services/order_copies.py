@@ -96,8 +96,8 @@ class Given:
     later: Cost = Cost()  # what other orders have put on top since; part of what the stack costs now
 
 
-def given(operations: Operations, tx: Transaction) -> List[Given]:
-    """Newest first, so that they can be taken back one after the other."""
+def given(operations: Operations, tx: Transaction, order_of: Callable[[str], Optional[Transaction]]) -> List[Given]:
+    """Newest first, so that they can be taken back one after the other. ``order_of``: another order, also a deleted one."""
     rows, out = operations.list(limit=1_000_000), []
     orders = _order_groups(rows)
     for row in rows:
@@ -115,8 +115,7 @@ def given(operations: Operations, tx: Transaction) -> List[Given]:
                 if not before or not after or after["quantity"] < before["quantity"]:
                     continue
                 item, where = ItemRef(kind="card", key=f"{data['card_id']}/{data['variant_id']}"), row_stack(data)
-                prices = {_price(tx, line) for line in tx.lines if line.item is not None and line.item.same_item(item) and fits(line.item, where)}
-                price = prices.pop() if len(prices) == 1 else 0.0
+                price = _unit(tx, item, where)
                 old, new, added = _cost(before), _cost(after), after["quantity"] - before["quantity"]
                 own = Cost(added, added * price) if price else Cost()
                 priced, total = new.priced - old.priced - own.priced, new.total - old.total - own.total
@@ -127,14 +126,29 @@ def given(operations: Operations, tx: Transaction) -> List[Given]:
                 changed = round((total - priced * price) / other) if price and old.priced and abs(other) > 0.000001 else 0
                 copies = max(1, priced + changed) if known else new.priced - old.priced or 1
                 printing = printing_now((data["card_id"], data["variant_id"]), moment_of(row["at"]), named)
-                # Another order cannot replace a price that a recorded purchase gave, so what it added lies on top.
-                on_top: List[Cost] = []
-                place = intact_stack(where, after["quantity"], printing, later, priced=new.priced, each=lambda change, at: on_top.append(
-                    _added(change, printing, at)) if orders.get(change.get("correlation_id"), tx.id) != tx.id else None)
+                since: List[Tuple[str, Cost]] = []
+                place = intact_stack(where, after["quantity"], printing, later, priced=new.priced, each=lambda change, at: since.append(
+                    (order, _added(change, printing, at))) if (order := orders.get(change.get("correlation_id"), tx.id)) != tx.id else None)
+                on_top = _on_top(since, lambda order: _unit(found, item, where) if (found := order_of(order)) is not None else 0.0)
                 out.append(Given(names[-1], printing, place, data.get("name") or "",
                                  copies, before, after, Cost(old.priced + own.priced, old.total + own.total) if known else None,
-                                 Cost(sum(one.priced for one in on_top), sum(one.total for one in on_top))))
+                                 on_top))
     return out
+
+
+def _unit(tx: Transaction, item: ItemRef, where: Stack) -> float:
+    """EUR per copy of this printing in this stack, as the order says it; 0 if it says none or several."""
+    prices = {_price(tx, line) for line in tx.lines if line.item is not None and line.item.same_item(item) and fits(line.item, where)}
+    return prices.pop() if len(prices) == 1 else 0.0
+
+
+def _on_top(changes: List[Tuple[str, Cost]], unit: Callable[[str], float]) -> Cost:
+    """What other orders have put on top: only of those that took nothing away, so that each change is its price times
+    the copies that got it (or left with it). Another one replaced a price: then nothing of it counts, also not what its
+    deleting gave back, and the stack no longer costs what it did."""
+    orders = {order for order, _ in changes} - {order for order, added in changes if abs(added.total - added.priced * unit(order)) >= 0.005}
+    mine = [added for order, added in changes if order in orders]
+    return Cost(sum(one.priced for one in mine), sum(one.total for one in mine))
 
 
 def _order_groups(rows: Iterable[Dict[str, Any]]) -> Dict[Any, str]:

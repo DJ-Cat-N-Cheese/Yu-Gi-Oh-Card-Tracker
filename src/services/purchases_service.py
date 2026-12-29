@@ -354,8 +354,15 @@ class PurchasesService:
 
     def prices_given(self, order_id: str) -> List[Given]:
         """Prices that the import of this order gave to copies which were in the collection before."""
-        tx = self.ledger.records("tx", Transaction).get(order_id)
-        return given(operations.operations, tx) if tx is not None and is_imported(tx) else []
+        orders = self.ledger.records("tx", Transaction)
+        tx = orders.get(order_id)
+        return given(operations.operations, tx, lambda one: orders.get(one) or self._deleted(one)) if tx is not None and is_imported(tx) else []
+
+    def _deleted(self, order_id: str) -> Optional[Transaction]:
+        """An order as it was before it was deleted."""
+        with self.ledger.journal.lock:
+            before = next((one.before[("tx", order_id)] for one in reversed(self.ledger.journal.operations) if one.before.get(("tx", order_id))), None)
+        return Transaction.model_validate(before) if before else None
 
     # ---------------------------------------------------------------- the old file
     def waiting(self) -> int:
