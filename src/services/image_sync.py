@@ -1133,7 +1133,13 @@ class ImageSync:
             printing, image_id, card_id, name = plan.printing_image[position]
             if image_id != card_id or len(printing.group_ids) > 1 or not name:
                 continue
-            found = await self.lookup_printing(name, printing)
+            try:
+                found = await self.lookup_printing(name, printing)
+            except Exception as exc:  # noqa: BLE001 - a better picture is not worth the run
+                found = {"status": "error", "reason": str(exc)}
+            if found.get("status") == "error":
+                logger.warning("Yugipedia is not asked for further printings in this run: %s", found.get("reason"))
+                break
             if found.get("status") != "found":
                 continue
             shown = yugipedia_image_id(found["file"])

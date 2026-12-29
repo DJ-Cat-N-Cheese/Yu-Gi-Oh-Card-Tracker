@@ -1042,3 +1042,23 @@ def test_several_yugipedia_artworks_leave_the_default_art(folder, monkeypatch): 
     _, report = run_sync(folder, {"en": [DM_UNLISTED]}, FakeHttp(), dry_run=False)
     assert image_sync.display_image_id(46986414, "NOPE-EN001", "Common", 46986414, index_path=folder.index) == 46986414
     assert report["printings"]["unmatched"] == 1 and report["printings"]["yugipedia_fallback"] == 0
+
+
+@pytest.mark.parametrize("failure", ["raises", "503"])
+def test_an_unreachable_yugipedia_is_asked_once_and_the_run_goes_on(folder, failure):  # #628
+    class Down(FakeHttp):
+        asked = 0
+
+        async def get(self, url, params=None, max_bytes=image_sync.MAX_IMAGE_BYTES):
+            if url == image_sync.YUGIPEDIA_API:
+                Down.asked += 1
+                if failure == "raises":
+                    raise TimeoutError("unreachable")
+                return image_sync.HttpResponse(503, b"", {})
+            return await super().get(url, params, max_bytes=max_bytes)
+
+    two = card(46986414, "Dark Magician", ygo_images(46986414, 46986415),
+               [printing("NOPE-EN001", "Common", 46986414, "(C)"), printing("NOPE-EN002", "Common", 46986414, "(C)")])
+    sync, report = run_sync(folder, {"en": [two]}, Down(), dry_run=False)
+    assert Down.asked == (1 if failure == "raises" else 1 + sync.fetcher.retries)
+    assert report["printings"]["unmatched"] == 2 and (folder.images / "46986414.jpg").exists()
