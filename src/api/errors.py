@@ -120,7 +120,8 @@ def error_body(status_code: int, detail: Any, code: Optional[str] = None, *, fie
         body["field"] = field
     if current is not None:
         body["current"] = current
-    return _printable(jsonable_encoder(body))
+    # An upload sent where JSON is expected is repeated as the bytes it is, and those need not be text.
+    return _printable(jsonable_encoder(body, custom_encoder={bytes: lambda value: value.decode("utf-8", "replace")}))
 
 
 async def _http_error(_request: Request, exc: StarletteHTTPException) -> Response:

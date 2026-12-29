@@ -163,3 +163,8 @@ def test_replacing_an_order_does_not_drop_an_amount_that_is_left_out(api, name):
     assert orders(api)[0][name] == 1.5
     assert api.client.put(path, json={"seller": "y", "items": [], name: 0}, headers=w).status_code == 200
     assert api.client.put(path, json={"seller": "z", "items": []}, headers=w).status_code == 200  # nothing there to lose
+
+
+def test_a_body_of_bytes_is_refused_and_not_a_failure_of_the_server(api):
+    r = api.client.post("/api/v1/imports", files={"file": ("a.pdf", b"%PDF-\x89\xff\xfe", "application/pdf")}, headers=auth(api.keys["write"]))
+    assert r.status_code == 422, r.text
