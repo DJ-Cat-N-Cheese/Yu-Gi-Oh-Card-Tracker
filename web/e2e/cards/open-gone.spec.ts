@@ -180,6 +180,33 @@ test("a second device never shows another collection while one is renamed", asyn
   await expect(toast(page, "You are now in")).toBeHidden();
 });
 
+test("a list that was asked before a rename and comes after its news does not bring the old name back", async ({ page }) => {
+  const old = await ownCollection(page, "Old", [CARD]);
+  await openSignedIn(page, "/cards");
+  await expect(open(page)).toHaveText(nameOf(old));
+  await page.waitForLoadState("networkidle");
+  // The list is loaded because of something else, is answered at once, and takes its time on the way.
+  let [asked, arrive] = [false, () => undefined as void];
+  const later = new Promise<void>((done) => (arrive = done));
+  await page.route("**/api/v1/collections", async (route) => {
+    const response = await route.fetch();
+    asked = true;
+    await later;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await makeCollection(page, "Something else");
+  await expect.poll(() => asked).toBe(true);
+  const now = nameOf(old).replace("Old", "New");
+  await change(page, "POST", `${pathOf(old)}/rename`, { new_name: now });
+  await expect(open(page)).toHaveText(now);
+  await change(page, "POST", "/collections", { name: nameOf(old) }); // another one gets the name
+  await watch(page);
+  arrive();
+  await page.waitForTimeout(1500);
+  await expect(open(page)).toHaveText(now);
+  expect(await seen(page)).toEqual([now]);
+});
+
 /** The open collection is renamed elsewhere, and the page has the new list before the news of it and before the last choice
  * is right, which is old for so many answers. `news` sends it, and the choice is right. */
 async function renamedElsewhere(page: Page, times: number, address = "/cards") {
