@@ -15,7 +15,7 @@ from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 from src.core import rarities
 from src.core.models import Collection, CollectionEntry, StorageDefinition
-from src.core.stack_cost import entry_cost
+from src.core.stack_cost import MAX_STACK, TOO_MANY, entry_cost
 from src.services.import_drafts.model import ORDERS, Draft, Row
 from src.services.import_drafts.reader import product_type
 from src.services.import_drafts.stacks import (WORDS, RateBasis, StackKey, UsedRate, differences, euros, fill_in, kept_values, other_values, partly_said, rate_of,
@@ -386,6 +386,10 @@ class _Planner:
             for key, rows in self.stack_rows.items():
                 before, after = self.before.get(key, 0), self.replaced.get(key, 0)
                 present = self.entries.get(key, [])
+                if after > max(before, MAX_STACK):
+                    for plan in rows:  # ``limit`` says so
+                        plan.status = "new"
+                    continue
                 self.after[key] = replaced(self.draft, present, [p.row for p in rows], key[5])
                 values = other_values(present, self.after[key]) if before and after else []
                 stays = kept_values(self.draft, present, [p.row for p in rows]) if before and after else []
@@ -416,6 +420,16 @@ class _Planner:
                         plan.before, plan.after = before, after
                         where = f" in {key[5]}" if key[5] else ""
                         plan.reason = f"Left out by you; {_count(before - after)}{where} will be removed."
+
+    def limit(self, plans: Iterable[RowPlan]) -> None:
+        """Rows that would make a stack larger than one can be."""
+        now = self.replaced if self.options.mode == "replace" else self.stacks
+        for plan in plans:
+            if plan.item is None or plan.status not in SAVED or plan.row.printing is None:
+                continue
+            key = self.key(plan.row, plan.storage)
+            if now.get(key, 0) > max(self.before.get(key, 0), MAX_STACK):
+                plan.status, plan.reason = "needs_decision", TOO_MANY
 
     def there(self, row: Row) -> int:
         """How many copies of the row are in the collection already, by what somebody said."""
@@ -720,6 +734,7 @@ def make_plan(draft: Draft, state: State) -> Plan:
     done = {row.id: planner.plan(row) for row in sorted(draft.rows, key=lambda r: r.kind != "storage")}
     rows = [done[row.id] for row in draft.rows]
     planner.settle(rows)
+    planner.limit(rows)
     questions: Dict[Any, List[int]] = defaultdict(list)
     for p in rows:
         if question_of(p.row):
