@@ -28,7 +28,7 @@ from src.services.import_drafts.pdf import UnreadablePdf, pdf_text
 from src.services.import_drafts.shop_order import ShopLine, ShopOrder, record_of, shown
 from src.services.import_drafts.which_printing import ask_again, of_ending
 from src.services.importers.adapters import (
-    CSV_PRESETS, SHOWN_COLUMNS, SHOWN_PRICE_NOT_IMPORTED, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter,
+    CSV_PRESETS, PRICE_IN_DOUBT, SHOWN_COLUMNS, SHOWN_PRICE_NOT_IMPORTED, STORAGE_COLUMNS, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter, storages_of_lines,
 )
 from src.services.importers.models import (
     AdapterParseResult, AmbiguousImportItem, FailedImportRow, ImportRecord, ResolvedImportItem, normalize_condition,
@@ -497,16 +497,27 @@ def _read_csv(draft: Draft, text: str, resolver: VariantResolver, column_map: Op
     if "purchase_price" not in given and "market" in fields.get("purchase_price", "").lower():
         fields["market_value"] = fields.pop("purchase_price")  # a shop's market price is not what the owner paid
     shown = {name.strip().lower(): name for name in headers}
-    if set(shown) == set(SHOWN_COLUMNS):  # "Export as CSV" of the Cards page
-        if "storage_position" not in (column_map or {}):
-            fields["storage_position"] = shown["position"]
-        if "purchase_price" not in given and fields.get("purchase_price") == shown["price"]:
-            del fields["purchase_price"]
-            draft.warnings.append(SHOWN_PRICE_NOT_IMPORTED)
+    # "Export as CSV" of the Cards page, also with columns moved, added or removed. Its "price" is never what was paid.
+    named = set(SHOWN_COLUMNS) - {"name", "quantity", "price"}
+    certain = bool({"card_id", "currency", "purchase_price"} & set(shown)) and len(named & set(shown)) >= 3
+    ours = certain or len(named & set(shown)) >= 4
+    described: List[str] = []
+    if ours:
+        for field_name, column in (("storage_location", "storage"), ("storage_position", "position"), ("purchase_price", "purchase_price")):
+            if column in shown and field_name not in (column_map or {}):
+                fields[field_name] = shown[column]
+        if "price" in shown and "purchase_price" not in given:
+            if fields.get("purchase_price") == shown["price"]:
+                del fields["purchase_price"]
+            if fields.get("market_value") == shown["price"]:
+                del fields["market_value"]
+            if certain or "purchase_price" not in fields:
+                draft.warnings.append(SHOWN_PRICE_NOT_IMPORTED if certain else PRICE_IN_DOUBT)
         lines = [[value[1:] if value[:1] == "'" and value[1:2] in tuple("=+-@\t\r") else value for value in line] for line in lines]
+        described = [shown[column] for column in STORAGE_COLUMNS if column in shown]
     draft.csv = Csv(headers=headers, separator=separator, preset=preset, column_map=fields, total_rows=len(lines),
                     sample_rows=[dict(zip(headers, line)) for line in lines[:5]])
-    unused = [name for name in headers if name not in fields.values()]
+    unused = [name for name in headers if name not in fields.values() and name not in described]
     if unused:
         draft.warnings.append(f"These columns are not used: {', '.join(unused)[:500]}.")
     if "quantity" not in fields:
@@ -532,7 +543,13 @@ def _read_csv(draft: Draft, text: str, resolver: VariantResolver, column_map: Op
     for entry in [*parsed.records, *parsed.failed_rows]:
         entry.source_line = _csv_line(lines[entry.row_index - 2], separator)
     parsed.failed_rows += failed
-    _add_records(draft, parsed, resolver, own_currency)
+    if ours:
+        for record in parsed.records:
+            record.allow_unlisted_variant = True  # it was in a collection
+        storages, broken = storages_of_lines([{name.strip().lower(): value for name, value in zip(headers, line)} for line in lines])
+        parsed.failed_rows += [entry.model_copy(update={"row_index": len(lines) + 2}) for entry in broken]
+        _add_storages(draft, storages)
+    _add_records(draft, parsed, resolver, own_currency, exact=ours)
 
 
 def _csv_line(values: List[str], separator: str) -> str:
@@ -589,13 +606,19 @@ def _read_backup(draft: Draft, text: str, resolver: VariantResolver, kind: Optio
     parsed = adapter.parse(content, name)
     if not parsed.records and not parsed.storage_definitions and not (scans and parsed.failed_rows):  # open scans are listed
         raise UnreadableSource(parsed.failed_rows[0].reason if parsed.failed_rows else "there is nothing to import")
-    for storage in parsed.storage_definitions:
-        draft.rows.append(Row(id=len(draft.rows) + 1, kind="storage", name=storage.name, storage=storage.name, quantity=0,
-                              source_text=json.dumps(storage.model_dump(exclude_none=True), ensure_ascii=False)))
+    _add_storages(draft, parsed.storage_definitions)
     _add_records(draft, parsed, resolver)
 
 
-def _add_records(draft: Draft, parsed: AdapterParseResult, resolver: VariantResolver, own_currency: bool = False) -> None:
+def _add_storages(draft: Draft, storages: List[Any]) -> None:
+    for storage in storages:
+        draft.rows.append(Row(id=len(draft.rows) + 1, kind="storage", name=storage.name, storage=storage.name, quantity=0,
+                              source_text=json.dumps(storage.model_dump(exclude_none=True), ensure_ascii=False)))
+
+
+def _add_records(draft: Draft, parsed: AdapterParseResult, resolver: VariantResolver, own_currency: bool = False,
+                 exact: bool = False) -> None:
+    """``exact``: a table of ours, which writes amounts as they are kept."""
     draft.warnings += parsed.warnings
     _not_too_many(len(parsed.records) + len(parsed.failed_rows))
     currency = draft.order.currency
@@ -618,13 +641,20 @@ def _add_records(draft: Draft, parsed: AdapterParseResult, resolver: VariantReso
             for name, field in (("unit", "purchase_price"), ("market", "market_value")):
                 text = said.get(field) or ""
                 named = currency_of(text) if own_currency else None
-                value, note = read_price(text, named or currency)
+                number = float(text) if exact and re.fullmatch(r"\s*\d+(\.\d+)?\s*", text) else None
+                if number is not None:
+                    value, note = read_number(number or None, currency)  # 0 is "not known"
+                    if value is not None:
+                        setattr(row, f"{name}_exact", number)
+                else:
+                    value, note = read_price(text, named or currency)
                 setattr(row, f"{name}_amount", value)
                 setattr(row, f"{name}_currency", named)
                 if note:
                     row.notes.append(note if name == "unit" else note.replace("The price", "The market price", 1))
             if "quantity" in said and not (said["quantity"] or "").strip():
                 row.notes.append("The number of copies is empty; 1 is assumed.")
+            row.scanned_at = _text(said.get("scanned_at")) or None
         else:  # these files write 0 for "not known"
             for name, number in (("unit", entry.purchase_price or None), ("market", entry.market_value or None)):
                 value, note = read_number(number, currency)

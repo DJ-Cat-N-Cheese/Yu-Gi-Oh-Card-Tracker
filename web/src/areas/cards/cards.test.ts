@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import type { Library } from "../../data/library";
+import { entryOf, type Library } from "../../data/library";
 import { evaluate, type View } from "../../data/query/evaluate";
 import { EMPTY_FILTER } from "../../data/query/filter";
 import type { PictureOverview } from "../../data/query/pictures";
@@ -101,7 +101,32 @@ test("the export quotes, and runs nothing in a spreadsheet", () => {
   expect(rows).toHaveLength(5); // the head, three kinds of copy and the printing nobody owns
   expect(rows.some((row) => row.startsWith("'=Knight,2,BBB-EN002,"))).toBe(true);
   expect(rows.some((row) => row.startsWith('"Azure, ""Wizard""",1,AAA-DE001,Common,DE,'))).toBe(true);
-  expect(rows.find((row) => row.includes("Blue"))).toMatch(/,1\.5,EUR$/);
+  expect(rows.find((row) => row.includes("Blue"))).toMatch(/,1\.5,EUR,{16}$/);
+});
+
+test("the export carries what is stored of a stack and is not on the page", () => {
+  const stored = {
+    name: "Mine",
+    description: "",
+    storage_definitions: [{ name: "Blue", type: "Binder", layout_type: "binder" as const, pages: 4, rows: 3, cols: 3, dividers: [], description: "" }],
+    cards: [...ask("stacks").stack].filter((stack) => stack >= 0).map((stack) => {
+      const named = entryOf(library, stack);
+      return {
+        card_id: named.card_id, name: "x",
+        variants: [{
+          variant_id: named.variant_id!, set_code: "x", rarity: "Common", image_id: 11,
+          entries: [{ ...named, quantity: 1, purchase_price: 0.25, priced_quantity: 1, purchase_date: "2026-05-05", market_value: 2, scanned_at: "2026-05-06T10:00:00+00:00" }],
+        }],
+      };
+    }),
+  };
+  const lines = exportLines(library, ask("stacks"), stored);
+  expect(lines.find((line) => line.storage === "Blue")).toMatchObject({
+    purchase_price: 0.25, priced_quantity: 1, purchase_date: "2026-05-05", market_value: 2, scanned_at: "2026-05-06T10:00:00+00:00", image_id: 11,
+    storage_type: "Binder", storage_layout: "binder", storage_pages: 4, storage_rows: 3, storage_columns: 3, storage_dividers: null,
+  });
+  expect(asCsv(lines).split("\r\n")[0]).toMatch(/^name,card_id,.*,currency,purchase_price,/);
+  expect(() => exportLines(library, ask("stacks"), { ...stored, cards: [] })).toThrow("changed");
 });
 
 test("a filter in words", () => {

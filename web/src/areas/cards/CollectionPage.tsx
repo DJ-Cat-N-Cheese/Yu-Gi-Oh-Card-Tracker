@@ -3,6 +3,7 @@ import "./cards.css";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
+import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import { cardAddress } from "../../data/addresses";
 import { useBatches } from "../../data/batches";
@@ -182,11 +183,17 @@ export function Component() {
   const pickAll = () => setPicked((before) => before && ticked(library, before, [...shownStacks], true));
   const save = (format: "csv" | "json") => {
     const stacks = evaluate(library, { filter, sort, view: "stacks", serverHits, places: true });
+    const name = (file ?? "All collections").replace(/\.json$/, "");
+    // What was paid, the artwork and the storages are not on the page: they are asked for now.
+    const stored = file ? take(api.GET("/api/v1/collections/{filename}", { params: { path: { filename: file } } })) : Promise.resolve(undefined);
     void import("./exportList").then(
-      ({ asCsv, exportLines, saveFile }) => {
-        const lines = exportLines(library, stacks);
-        const name = (file ?? "All collections").replace(/\.json$/, "");
-        saveFile(`${name}.${format}`, format === "csv" ? asCsv(lines) : JSON.stringify(lines, null, 2), format === "csv" ? "text/csv" : "application/json");
+      async ({ asCsv, exportLines, saveFile }) => {
+        try {
+          const lines = exportLines(library, stacks, await stored);
+          saveFile(`${name}.${format}`, format === "csv" ? asCsv(lines) : JSON.stringify(lines, null, 2), format === "csv" ? "text/csv" : "application/json");
+        } catch (problem) {
+          say(`${name} was not exported. ${messageOf(problem)}`, { bad: true, action: { label: "Try again", run: () => save(format) } });
+        }
       },
       () => say("The export could not be loaded. Reload the page.", { bad: true }),
     );

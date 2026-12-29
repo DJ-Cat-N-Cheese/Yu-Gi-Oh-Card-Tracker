@@ -72,8 +72,33 @@ SHOWN_PRICE_NOT_IMPORTED = ("The column price is what a card was worth when the 
                             "it is not imported.")
 
 
+# One column or field says one field of a storage. Each line of a storage says it again.
+STORAGE_COLUMNS = {"storage_type": "type", "storage_layout": "layout_type", "storage_pages": "pages", "storage_rows": "rows",
+                   "storage_columns": "cols", "storage_dividers": "dividers", "storage_description": "description",
+                   "storage_set_code": "set_code", "storage_image": "image_path"}
 SHOWN_COLUMNS = ("name", "card_id", "set_code", "rarity", "language", "condition", "first_edition", "quantity", "storage", "position", "price",
-                 "currency")
+                 "currency", "purchase_price", "priced_quantity", "purchase_date", "market_value", "scanned_at", "variant_id", "image_id",
+                 *STORAGE_COLUMNS)
+# The price of a table that looks like ours but cannot be told for sure is left out until somebody says what it is.
+PRICE_IN_DOUBT = ("The column price was not imported: this looks like a list that OpenYuGi exported, where it is what a card was worth, "
+                  "not what you paid. If it is what you paid, choose it as the price paid.")
+
+
+def storages_of_lines(lines: List[Dict[str, Any]]) -> Tuple[List[StorageDefinition], List[FailedImportRow]]:
+    """The storages that lines of an exported list describe; a storage without any word about it is left to be made as usual."""
+    found: Dict[str, Dict[str, Any]] = {}
+    for line in lines:
+        name = str(line.get("storage") or "").strip()
+        said = {field: line.get(column) for column, field in STORAGE_COLUMNS.items() if line.get(column) not in (None, "", [])}
+        if name and said and name not in found:
+            if isinstance(said.get("dividers"), str):
+                try:
+                    said["dividers"] = json.loads(said["dividers"])
+                except ValueError:
+                    pass  # said as it is below
+            found[name] = {"name": name, **said}
+    failed: List[FailedImportRow] = []
+    return _parse_storage_definitions(list(found.values()), failed), failed
 
 
 def _is_session(payload: Any) -> bool:
@@ -497,9 +522,11 @@ class ScanExportAdapter(ImportAdapter):
             )
 
         shown = any(isinstance(item, dict) and item.get("price") is not None for item in data)
+        storages, broken = storages_of_lines([item for item in data if isinstance(item, dict)])
         return AdapterParseResult(
             records=records,
-            failed_rows=failed_rows,
+            failed_rows=failed_rows + broken,
+            storage_definitions=storages,
             source_format=self.format_name,
             warnings=[SHOWN_PRICE_NOT_IMPORTED] if shown else [],
         )
@@ -780,6 +807,8 @@ CSV_PRESETS: Dict[str, Dict[str, List[str]]] = {
         "priced_quantity": ["priced_quantity", "priced quantity"],
         "market_value": ["market_value", "market value", "market price"],
         "purchase_date": ["purchase_date", "purchase date", "date", "date bought"],
+        "variant_id": ["variant_id"],
+        "scanned_at": ["scanned_at"],
         "comment": ["comment", "comments", "notes"],
     },
 }
@@ -1001,6 +1030,7 @@ class CsvColumnMapperAdapter(ImportAdapter):
                     set_name=set_name,
                     rarity=rarity,
                     image_id=_safe_int(get_val("image_id")),
+                    variant_id=get_val("variant_id"),
                     quantity=qty,
                     condition=normalize_condition(raw_cond),
                     language=normalize_language(raw_lang),

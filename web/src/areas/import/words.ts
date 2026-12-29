@@ -137,7 +137,7 @@ export const FIELDS: readonly { id: string; label: string; more?: true }[] = [
   { id: "purchase_date", label: "Bought on", more: true }, { id: "set_name", label: "Name of the set", more: true }, { id: "set_prefix", label: "Short name of the set", more: true },
   { id: "card_number", label: "Number in the set", more: true }, { id: "passcode", label: "Passcode", more: true }, { id: "card_id", label: "Card ID", more: true },
   { id: "storage_position", label: "Slot", more: true }, { id: "image_id", label: "Artwork ID", more: true }, { id: "market_value", label: "Market price", more: true }, { id: "priced_quantity", label: "Copies with a price", more: true },
-  { id: "comment", label: "Comment", more: true },
+  { id: "variant_id", label: "Printing ID", more: true }, { id: "scanned_at", label: "Scanned at", more: true }, { id: "comment", label: "Comment", more: true },
 ];
 export const PRESETS: Record<string, string> = {
   custom: "Another program", cardmarket: "Cardmarket", tcgplayer: "TCGplayer", dragon_shield: "Dragon Shield", neuron: "Neuron", cardcluster: "Cardcluster",
