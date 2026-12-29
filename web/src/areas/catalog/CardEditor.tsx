@@ -215,6 +215,7 @@ function PrintingForm({ library, entry, id, language, to, card, printing }: Abou
       </div>
       <Artworks card={card} extra={added} value={values.image_id} onChange={(image) => set({ image_id: image })} onAdd={() => setAdding(true)} />
       <ChangedMeanwhile form={form} fields={{ cardmarket_url: ["Cardmarket link"] }} />
+      {(changes.set_code || changes.set_rarity) && <p className="small">Copies of exactly this printing then show it too.</p>}
       <NotSavedNote change={save} />
       <NotSavedNote change={add} />
       <div className="catalog-actions">

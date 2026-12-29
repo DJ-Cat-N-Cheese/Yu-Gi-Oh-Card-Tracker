@@ -876,3 +876,11 @@ def test_the_letters_of_a_font_are_read_once_for_all_pages():
         assert first == again == ({"a": "b"}, [1]) and first[0] is not again[0] and len(calls) == 2
     finally:
         pypdf._cmap._parse_to_unicode = read
+
+
+def test_an_import_adds_no_remark_about_the_language_of_a_code(imports):
+    """Sellers name one code for every language."""
+    view = fix(imports, read(imports, ORDER), 1, language="FR")
+    plan = view.plan.rows[0]
+    code = plan.row.printing.set_code
+    assert "-EN" in code and "code of another language" not in (plan.reason or "")

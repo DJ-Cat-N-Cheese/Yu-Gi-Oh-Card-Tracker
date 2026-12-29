@@ -34,7 +34,7 @@ from src.services.catalog_base import CatalogGuardError
 from src.services.banlist_service import banlist_service, revision_of
 from src.services.catalog_edits import AlreadyUndone, EditRefused, edited_parts
 from src.services.sources import Unreadable, reason
-from src.services import card_pictures, catalog_migration, set_pictures, updates
+from src.services import card_pictures, catalog_migration, set_pictures, unreleased_cleanup, updates
 from src.services.image_sync import MAX_IMAGE_BYTES
 from src.services.remote_picture import TIMEOUT_SECONDS
 from src.services.update_scheduler import UpdatesOff
@@ -198,6 +198,7 @@ class RefreshResponse(BaseModel):
     language: str
     cards: int
     variants: int
+    unreleased_skipped: int = Field(0, description="Printings that are not released yet and were not taken over")
 
 
 class BanlistSave(BaseModel):
@@ -603,7 +604,60 @@ async def refresh_database(request: RefreshRequest = Body(RefreshRequest())) -> 
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {reason(exc)}") from exc
     cards, variants = await ygo_service.get_database_counts(request.language)
-    return RefreshResponse(language=request.language, cards=cards, variants=variants)
+    return RefreshResponse(language=request.language, cards=cards, variants=variants,
+                           unreleased_skipped=ygo_service.skipped_unreleased.get(request.language, 0))
+
+
+# --------------------------------------------------------------------------- not released yet
+
+
+class UnreleasedPrinting(BaseModel):
+    card_id: int
+    name: str
+    variant_id: str
+    set_code: str
+    set_name: str
+    set_rarity: str
+    image_id: Optional[int]
+    released: str = Field(description="The day it comes out")
+    in_use: bool = Field(description="Somebody owns it or has it waiting, or a deck needs the card: it is not removed")
+
+
+class UnreleasedList(BaseModel):
+    items: List[UnreleasedPrinting]
+
+
+class UnreleasedRemove(BaseModel):
+    variant_ids: List[str] = Field(description="Printings from the list", min_length=1)
+
+
+class UnreleasedRemoved(BaseModel):
+    removed: int
+    undo_id: Optional[str] = Field(None, description="For ``POST /db/edits/{edit_id}/undo``; missing if nothing was removed")
+
+
+@router.get("/db/unreleased", response_model=UnreleasedList, dependencies=ADMIN)
+async def list_unreleased(language: str = Depends(_language)) -> Any:
+    """Printings in the card database that are not released yet."""
+    try:
+        return {"items": [vars(entry) for entry in await unreleased_cleanup.listing(language)]}
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"A file could not be read: {reason(exc)}") from exc
+
+
+@router.post("/db/unreleased/remove", response_model=UnreleasedRemoved, dependencies=ADMIN)
+async def remove_unreleased(request: UnreleasedRemove, language: str = Depends(_language)) -> Any:
+    """Take unreleased printings out of the card database. Those in use stay. Each comes back on its release day."""
+    try:
+        removed, undo_id = await unreleased_cleanup.remove(language, request.variant_ids)
+    except catalog_overlay.OverlayError as exc:
+        raise _overlay_unreadable(exc) from exc
+    except unreleased_cleanup.Unreadable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"A file could not be read: {reason(exc.__cause__)}",
+                            headers=NOTHING_SAVED) from exc
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"A file could not be read: {reason(exc)}") from exc
+    return {"removed": removed, "undo_id": undo_id}
 
 
 # --------------------------------------------------------------------------- cards

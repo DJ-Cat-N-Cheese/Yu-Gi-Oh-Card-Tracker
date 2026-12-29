@@ -1016,3 +1016,49 @@ def test_with_allowed_addresses_every_redirect_is_checked(monkeypatch, to, comes
         with pytest.raises(image_sync.WrongAddress):
             asyncio.run(main())
         assert asked == (["/start"] if "other" in to else ["/start", *["/round"] * image_sync.MAX_REDIRECTS])
+
+
+DM_UNLISTED = card(46986414, "Dark Magician", ygo_images(46986414, 46986415), [printing("NOPE-EN001", "Common", 46986414, "(C)")])
+
+
+def _nope_files(*suffixes):
+    return [{"name": f"DarkMagician-NOPE-EN-C-1E{s}.png", "url": f"https://ms.yugipedia.com//9/9a/DarkMagician-NOPE-EN-C-1E{s}.png"}
+            for s in suffixes]
+
+
+def test_a_printing_konami_does_not_list_takes_yugipedias_picture_before_the_default_art(folder, monkeypatch):  # #628
+    monkeypatch.setattr(image_sync, "IMAGES_DIR", str(folder.images))
+    monkeypatch.setitem(ALLIMAGES, "DarkMagician-NOPE-EN-", _nope_files(""))
+    sync, report = run_sync(folder, {"en": [DM_UNLISTED]}, FakeHttp(), dry_run=False)
+    shown = image_sync.display_image_id(46986414, "NOPE-EN001", "Common", 46986414, index_path=folder.index)
+    assert shown != 46986414 and (folder.images / f"{shown}.jpg").exists()
+    assert report["printings"]["yugipedia_fallback"] == 1 and report["printings"]["unmatched"] == 0
+    assert report["printings_yugipedia"][0]["set_code"] == "NOPE-EN001"
+    assert sync.index.get(f"{shown}.jpg")["source"] == "yugipedia"
+
+
+def test_several_yugipedia_artworks_leave_the_default_art(folder, monkeypatch):  # #628
+    monkeypatch.setitem(ALLIMAGES, "DarkMagician-NOPE-EN-", _nope_files("", "-AA"))
+    _, report = run_sync(folder, {"en": [DM_UNLISTED]}, FakeHttp(), dry_run=False)
+    assert image_sync.display_image_id(46986414, "NOPE-EN001", "Common", 46986414, index_path=folder.index) == 46986414
+    assert report["printings"]["unmatched"] == 1 and report["printings"]["yugipedia_fallback"] == 0
+
+
+@pytest.mark.parametrize("failure", ["raises", "503"])
+def test_an_unreachable_yugipedia_is_asked_once_and_the_run_goes_on(folder, failure):  # #628
+    class Down(FakeHttp):
+        asked = 0
+
+        async def get(self, url, params=None, max_bytes=image_sync.MAX_IMAGE_BYTES):
+            if url == image_sync.YUGIPEDIA_API:
+                Down.asked += 1
+                if failure == "raises":
+                    raise TimeoutError("unreachable")
+                return image_sync.HttpResponse(503, b"", {})
+            return await super().get(url, params, max_bytes=max_bytes)
+
+    two = card(46986414, "Dark Magician", ygo_images(46986414, 46986415),
+               [printing("NOPE-EN001", "Common", 46986414, "(C)"), printing("NOPE-EN002", "Common", 46986414, "(C)")])
+    sync, report = run_sync(folder, {"en": [two]}, Down(), dry_run=False)
+    assert Down.asked == (1 if failure == "raises" else 1 + sync.fetcher.retries)
+    assert report["printings"]["unmatched"] == 2 and (folder.images / "46986414.jpg").exists()

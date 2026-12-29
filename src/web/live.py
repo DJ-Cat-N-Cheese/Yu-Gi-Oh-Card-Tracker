@@ -21,6 +21,7 @@ from typing import Any, Deque, Dict, List, NamedTuple, Optional, Sequence, Set, 
 from src.core import live as core_live
 from src.core.audit import audit
 from src.services.app_data import SERVER_ID
+from src.services.printing_names import shown_data
 
 KEPT_EVENTS = 500
 CHANGES_WAIT_SECONDS = 0.25  # an import writes thousands of entries; pages hear of them together
@@ -32,6 +33,8 @@ _AREAS: Dict[str, str] = {
     "card": "app", "catalog": "app", "catalog_overlay": "app", "banlist": "app", "images": "images",
     "settings": "settings", "api_key": "keys", "backup": "settings", "import_draft": "imports",
 }
+# A code or rarity corrected in the card catalog is shown on what is owned, bought and scanned (``printing_names``).
+_NAMING = ("app", "collections", "purchases", "sealed", "scan", "review")
 # One entry of the ledger can be a purchase, products and what came out of them.
 _LEDGER = ("ledger", "sealed_product", "opening")
 
@@ -81,6 +84,7 @@ class Channel:
         self.wake()
 
     def publish(self, topic: str, type: str, data: Any) -> None:
+        data = shown_data(data)  # as the answers of the API say it
         with self._lock:
             self._seq += 1
             self._events.append(Event(self._seq, topic, type, message(self._seq, topic, type, data)))
@@ -97,7 +101,10 @@ class Channel:
 
     def _history_entry(self, entry: Dict[str, Any]) -> None:
         entity = entry.get("entity_type", "")
-        areas = {"purchases", "sealed"} if entity in _LEDGER else {_AREAS.get(entity, "history")}
+        if entity == "catalog_overlay":
+            areas = set(_NAMING)
+        else:
+            areas = {"purchases", "sealed"} if entity in _LEDGER else {_AREAS.get(entity, "history")}
         with self._lock:
             first = not self._areas
             self._areas.update(areas)

@@ -25,6 +25,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 from src.core.actor_context import get_current_actor
 from src.core.audit import audit
 from src.core.work_done import note_replayed
+from src.services import printing_names
 from src.services.exchange_rates import Rate, exchange_rates, is_close
 from src.services.ledger.book import Book, LedgerError, Lot, build_book, update_book
 from src.services.ledger.journal import Fault, Journal, JournalFault, Key, Operation
@@ -715,9 +716,10 @@ class LedgerService:
                 expected = min(before.expected, given.quantity) if before else 0
             amount = self._line_amount(given, data.currency)
             corrected = before is not None and before.amount != amount  # then it is no longer a share of an opening amount
-            lines.append(Line(id=line_id, expected=expected, arrived=before.arrived if before else [], item=given.item, quantity=given.quantity,
+            item, label = printing_names.stored_item(given.item, given.label)  # a corrected code is not written (#687)
+            lines.append(Line(id=line_id, expected=expected, arrived=before.arrived if before else [], item=item, quantity=given.quantity,
                               amount=amount, sources=given.sources or [], unknown_quantity=given.unknown_quantity or 0,
-                              reason=given.reason, label=given.label,
+                              reason=given.reason, label=label,
                               link={k: v for k, v in (given.link if before is None or "link" in given.model_fields_set else before.link).items() if k != ESTIMATE or not corrected}))
         tx = Transaction(
             id=old.id if old else new_id("tx-"), seq=old.seq if old else 0, revision=old.revision if old else 1,

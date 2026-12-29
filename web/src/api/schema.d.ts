@@ -614,6 +614,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/db/unreleased": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Unreleased
+         * @description Printings in the card database that are not released yet.
+         */
+        get: operations["list_unreleased_api_v1_db_unreleased_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/db/unreleased/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Unreleased
+         * @description Take unreleased printings out of the card database. Those in use stay. Each comes back on its release day.
+         */
+        post: operations["remove_unreleased_api_v1_db_unreleased_remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/db/cards": {
         parameters: {
             query?: never;
@@ -9842,6 +9882,13 @@ export interface components {
                 [key: string]: string;
             };
             entries: components["schemas"]["CompactEntries"];
+            /**
+             * Former Codes
+             * @description By `variant_id`: the stored code, where `set_code` shows one that was corrected in the card catalog
+             */
+            former_codes?: {
+                [key: string]: string;
+            } | null;
         };
         /** CompactEntries */
         CompactEntries: {
@@ -18269,6 +18316,12 @@ export interface components {
             cards: number;
             /** Variants */
             variants: number;
+            /**
+             * Unreleased Skipped
+             * @description Printings that are not released yet and were not taken over
+             * @default 0
+             */
+            unreleased_skipped: number;
         };
         /** RejectionOut */
         RejectionOut: {
@@ -22587,6 +22640,11 @@ export interface components {
              */
             unmatched: number;
             /**
+             * Yugipedia Fallback
+             * @default 0
+             */
+            yugipedia_fallback: number;
+            /**
              * Missing Reasons
              * @default {}
              */
@@ -22634,6 +22692,11 @@ export interface components {
              * @default []
              */
             printings_unmatched: components["schemas"]["SyncEntry"][];
+            /**
+             * Printings Yugipedia
+             * @default []
+             */
+            printings_yugipedia: components["schemas"]["SyncEntry"][];
             /**
              * Failed
              * @default []
@@ -22991,6 +23054,56 @@ export interface components {
             language?: string | null;
             /** Date */
             date?: string | null;
+        };
+        /** UnreleasedList */
+        UnreleasedList: {
+            /** Items */
+            items: components["schemas"]["UnreleasedPrinting"][];
+        };
+        /** UnreleasedPrinting */
+        UnreleasedPrinting: {
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string;
+            /** Variant Id */
+            variant_id: string;
+            /** Set Code */
+            set_code: string;
+            /** Set Name */
+            set_name: string;
+            /** Set Rarity */
+            set_rarity: string;
+            /** Image Id */
+            image_id: number | null;
+            /**
+             * Released
+             * @description The day it comes out
+             */
+            released: string;
+            /**
+             * In Use
+             * @description Somebody owns it or has it waiting, or a deck needs the card: it is not removed
+             */
+            in_use: boolean;
+        };
+        /** UnreleasedRemove */
+        UnreleasedRemove: {
+            /**
+             * Variant Ids
+             * @description Printings from the list
+             */
+            variant_ids: string[];
+        };
+        /** UnreleasedRemoved */
+        UnreleasedRemoved: {
+            /** Removed */
+            removed: number;
+            /**
+             * Undo Id
+             * @description For ``POST /db/edits/{edit_id}/undo``; missing if nothing was removed
+             */
+            undo_id?: string | null;
         };
         /** UpdateApplyRequest */
         UpdateApplyRequest: {
@@ -25078,6 +25191,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RefreshResponse"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_unreleased_api_v1_db_unreleased_get: {
+        parameters: {
+            query?: {
+                /** @description Card database language */
+                language?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreleasedList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    remove_unreleased_api_v1_db_unreleased_remove_post: {
+        parameters: {
+            query?: {
+                /** @description Card database language */
+                language?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnreleasedRemove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreleasedRemoved"];
                 };
             };
             /** @description The request was refused */

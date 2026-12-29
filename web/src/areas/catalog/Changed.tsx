@@ -22,6 +22,7 @@ import { Segmented } from "../../ui/Segmented";
 import { useArrived } from "../../ui/useArrived";
 import { VirtualList } from "../../ui/Virtual";
 import { alsoGivenUp, deletionsQuery, keptQuery, keptWords, ownQuery, ownWords } from "./data";
+import { Unreleased } from "./Unreleased";
 
 const LANGUAGE = "en";
 
@@ -43,6 +44,7 @@ export function Changed({ own, error, library, to, selected }: Props) {
   return (
     <>
       <OldVersion />
+      <Unreleased />
       {own.sets.length > 0 && (
         <List label="Changed sets">
           {own.sets.map(({ set, renamed_to, name, corrected }, at) => <Row key={`${set}${at}`} title={corrected ? (corrected.name ?? name ?? set ?? "Set") : (set ?? "Set")} before={<Thumb icon="sets" />} detail={corrected ? correctedWords(set, name, corrected) : renamed_to ? `Now ${renamed_to}` : "Deleted"} />)}

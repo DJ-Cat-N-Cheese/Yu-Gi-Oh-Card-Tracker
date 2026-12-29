@@ -42,7 +42,10 @@ FULL_LIST_FROM = 200  # more passcodes than this: fetch YGOPRODeck's whole list 
 MISC_ALL_MAX_BYTES = 80 * 1024 * 1024
 CUSTOM_ID_START = 100_000_000  # real passcodes have at most 8 digits
 
-CODE_RE = re.compile(r"^(?P<prefix>[A-Za-z0-9]+)-(?P<region>[A-Za-z]{0,2})(?P<num>[A-Za-z]?[0-9]+[A-Za-z]?)$")
+# The number may start with letters ("DANE-ENSP1", "L5DD-ENC31"). A G before such letters is the old German region:
+# "L5DD-GC31" is G + C31, not a region "GC".
+CODE_RE = re.compile(r"^(?P<prefix>[A-Za-z0-9]+)-(?P<region>[Gg](?=[A-Za-z]{1,2}[0-9])|[A-Za-z]{0,2})"
+                     r"(?P<num>[A-Za-z]{0,2}[0-9]+[A-Za-z]?)$")
 
 
 @dataclass(frozen=True)

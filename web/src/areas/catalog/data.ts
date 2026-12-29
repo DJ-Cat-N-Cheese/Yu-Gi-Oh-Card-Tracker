@@ -55,6 +55,11 @@ export const deletionsQuery = queryOptions({
   queryFn: ({ signal }) => take(api.GET("/api/v1/db/overlay/migration/possible-deletions", { params: { query: { limit: ALL } }, signal })),
 });
 
+export const unreleasedQuery = queryOptions({
+  queryKey: ["app", "unreleased"],
+  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/db/unreleased", { signal }))).items,
+});
+
 export const mainImage = (card: Card): number => card.card_images[0]?.id ?? card.id;
 export const imageOf = (card: Card, printing: Printing): number => printing.card_image_id ?? mainImage(card);
 

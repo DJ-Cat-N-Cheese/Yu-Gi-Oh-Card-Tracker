@@ -50,8 +50,13 @@ export function codeOnCard(code: string, language: string | null | undefined, re
  */
 export function letteredCode(code: string, codes: readonly string[], regions: Regions): string {
   if (splitSetCode(code, regions)[1] || codes.includes(code)) return code;
-  const sisters = codes.filter((one) => splitSetCode(one, regions)[1] && withoutRegion(one, regions) === code).toSorted();
-  return sisters.find((one) => regions[splitSetCode(one, regions)[1]] === "EN") ?? sisters[0] ?? code;
+  // English first, the EN code before an older form (LOB-E001) and an Asian print last. As on the server.
+  const rank = (one: string) => {
+    const region = splitSetCode(one, regions)[1];
+    return regions[region] !== "EN" ? 3 : region === "EN" ? 0 : region === "A" || region === "AE" ? 2 : 1;
+  };
+  const sisters = codes.filter((one) => splitSetCode(one, regions)[1] && withoutRegion(one, regions) === code).toSorted((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  return sisters[0] ?? code;
 }
 
 const keyOf = ({ code, rarity, image_id: image }: { code: string; rarity: string; image_id: number | null }) => `${code}|${rarity}|${image}`;

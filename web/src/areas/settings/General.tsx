@@ -49,7 +49,8 @@ function CardLanguage() {
     send: (body: { language: string }, once) => take(api.POST("/api/v1/db/refresh", { body, headers: once })),
     refreshes: ["app", "updates"],
     onSaved: (saved) => {
-      say(saved ? `${languageName.of(saved.language)}: ${counted(saved.cards, "card")}` : "Downloaded");
+      const left = saved?.unreleased_skipped ? `. Not released yet, left out: ${counted(saved.unreleased_skipped, "printing")}` : "";
+      say(saved ? `${languageName.of(saved.language)}: ${counted(saved.cards, "card")}${left}` : "Downloaded");
       void client.invalidateQueries({ queryKey: manifestQuery.queryKey });
     },
   });

@@ -134,6 +134,16 @@ jobs:
           PYTHON: python
           PART: --project=${{ matrix.browser }}-${{ matrix.width }} --shard=${{ matrix.part }}/${{ matrix.browser == 'webkit' && 5 || 4 }}
 
+      # A small part at the width of a tablet: the frame of the app, and the speed with a large collection.
+      - name: Tablet width
+        if: matrix.browser == 'chromium' && matrix.width == 1440 && matrix.part == 1
+        # The speed test runs alone: what else runs beside it would be measured with it.
+        run: |
+          npx playwright test e2e/app/shell.spec.ts --project=chromium-820 --workers=3
+          npx playwright test e2e/cards/large.spec.ts --project=chromium-820 --workers=1
+        env:
+          PYTHON: python
+
       - name: Keep the traces of failures
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2

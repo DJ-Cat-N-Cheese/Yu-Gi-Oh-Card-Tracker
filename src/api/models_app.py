@@ -186,6 +186,7 @@ class CompactCollection(BaseModel):
     storages: List[CompactStorage] = Field(..., description="Defined ones first, then names only found on copies")
     names: Dict[int, str] = Field(..., description="Name per card id as saved in the collection")
     entries: CompactEntries
+    former_codes: Optional[Dict[str, str]] = Field(None, description="By `variant_id`: the stored code, where `set_code` shows one that was corrected in the card catalog")
 
 
 class CollectionStack(BaseModel):

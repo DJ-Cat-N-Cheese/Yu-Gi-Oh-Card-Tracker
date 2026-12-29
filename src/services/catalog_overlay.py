@@ -57,7 +57,7 @@ import os
 import re
 import shutil
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 from src.core.file_locks import lock_for
@@ -858,7 +858,10 @@ def record_variant_edit(lang_doc: Dict[str, Any], card_id: int, original: ApiCar
     vid = updated.variant_id
     existing = variants.get(vid)
     if existing and existing.get("op") == "add":
-        existing["data"] = variant_dump(updated)
+        now = variant_dump(updated)
+        if any(existing["data"].get(k) != now.get(k) for k in ("set_code", "set_rarity")):
+            existing["renamed"] = True  # copies may carry what it was called before (#687)
+        existing["data"] = now
         for mark in ("origin", "confirmed"):  # somebody looked at it and said how it is
             existing.pop(mark, None)
         return
@@ -871,6 +874,15 @@ def record_variant_edit(lang_doc: Dict[str, Any], card_id: int, original: ApiCar
     if not changed:
         return
     variants[vid] = {"op": "edit", "match": variant_identity(original), "data": changed}
+
+
+def is_hiding(op: Mapping[str, Any]) -> bool:
+    """A deletion that is in force. One with ``until`` (a printing removed because it was not out, #631) ends by itself
+    on that day, and the printing is back. So does an own addition that is hidden until then (``hidden_until``)."""
+    today = date.today().isoformat()
+    if op.get("op") == "add":
+        return (op.get("hidden_until") or "") > today
+    return op.get("op") == "delete" and (op.get("until") or "9999") > today
 
 
 def record_variant_delete(lang_doc: Dict[str, Any], card_id: int, variant: ApiCardSet) -> None:
@@ -894,6 +906,8 @@ def record_prefix_rename(lang_doc: Dict[str, Any], old: str, new: str) -> None:
             code = data.get("set_code")
             if op.get("op") in ("add", "edit") and isinstance(code, str) and _prefix(code) == old:
                 data["set_code"] = _with_prefix(code, new)
+                if op["op"] == "add":
+                    op["renamed"] = True
 
 
 def record_prefix_delete(lang_doc: Dict[str, Any], prefix: str) -> None:
@@ -1139,7 +1153,7 @@ def apply_overlay(
         sets = list(card.card_sets)
         # Deletions
         for vid, op in variants_ops.items():
-            if op.get("op") != "delete":
+            if not is_hiding(op):
                 continue
             keys = _match_keys(cid, op.get("match"), rules)
             before = len(sets)
@@ -1172,7 +1186,7 @@ def apply_overlay(
         # Adds
         present = {s.variant_id for s in sets}
         for vid, op in variants_ops.items():
-            if op.get("op") != "add" or vid in present:
+            if op.get("op") != "add" or vid in present or is_hiding(op):
                 continue
             data = dict(op.get("data") or {})
             data["variant_id"] = vid

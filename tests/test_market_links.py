@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.services import market_links as ml
+from src.services.art_sources import code_key, same_print
 from src.services.catalog_overlay import source_names
 
 ORDER = ["Super Rare", "Ultra Rare", "Secret Rare"]
@@ -350,3 +351,17 @@ def test_a_card_whose_prices_contradict_the_order_is_never_linked():  # C1-12
     twins = [{"idProduct": i, "idExpansion": 6, "name": f"Twin (V.{i} - Rare)"} for i in (1, 2)]
     assert ml.cardmarket_links(ml.sets_of(twice), twins, {("Art Set", "ART"): [6]}, {1: 1.0, 2: 9.0}, {})[
         1, "ART-EN001", "Rare"] == ml.Link((1, 2), ml.OPEN)
+
+
+@pytest.mark.parametrize("german, english", [
+    ("INV-DESP1", "INV-ENSP1"), ("INV-DESE2", "INV-ENSE2"),  # letters before the number
+    ("INV1-GC31", "INV1-ENC31"), ("INV1-GJ05", "INV1-ENJ05"),  # old German letter, then letters of the number
+])
+def test_codes_with_letters_before_the_number_belong_to_their_print(german, english):  # #704
+    assert code_key(german) == code_key(english) and same_print(german, english)
+
+
+def test_letters_before_the_number_keep_numbers_apart():  # #704
+    keys = [code_key(code) for code in ("INV-EN001", "INV-ENSP1", "INV-ENSE1", "INV-EN1", "INV-ENC31", "INV-EN31")]
+    assert len(set(keys)) == len(keys)
+    assert not same_print("INV-AESP1", "INV-ENSP1")

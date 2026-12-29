@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-import { change, expectAccessible, expectNoSidewaysScroll, later, openSignedIn, ownPreferences, signIn } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, later, openSignedIn, ownCollection, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
 
 declare const process: { pid: number; env: Record<string, string | undefined> }; // no Node types are installed
@@ -196,7 +196,7 @@ test("a whole set: new code, a rarity for every card, deleted, and all of it bac
   await expect(rows(page, "Sets")).toHaveCount(1);
   await rows(page, "Sets").getByRole("link").click();
   await editor(page).getByLabel("Set code").fill(`${code}N`);
-  await expect(editor(page).getByText(new RegExp(`^${code}-(EN00[12]) becomes ${code}N-\\1, 2 printings in all$`))).toBeVisible();
+  await expect(editor(page).getByText(new RegExp(`^${code}-(EN00[12]) becomes ${code}N-\\1, 2 printings in all\\. Copies of these printings show the new code\\.$`))).toBeVisible();
   await shot(page, "set");
   await expectAccessible(page);
   await expectNoSidewaysScroll(page);
@@ -369,4 +369,55 @@ test("a value taken over from the old version is given up for that of the source
   await undo(page).click();
   await expect.poll(async () => (await stored(page, id)).desc).toBe("An old text.");
   await change(page, "DELETE", `/db/cards/${id}/edits?part=fields`, undefined);
+});
+
+test("printings that are not out are listed and removed, and a refusal says why", async ({ page }) => {
+  const one = { card_id: 1, variant_id: "a", set_code: "HRB-EN001", set_name: "Harbor Lights", set_rarity: "Quarter Century Secret Rare", image_id: null, released: "2099-09-30" };
+  let items = [{ ...one, name: "Harbor Owl", in_use: false }, { ...one, name: "Harbor Heron", variant_id: "b", set_code: "HRB-EN002", in_use: true }];
+  let isRefused = true;
+  await page.route(/\/api\/v1\/db\/unreleased(\?|$)/, (route) => route.fulfill({ json: { items } }));
+  await page.route("**/api/v1/db/unreleased/remove**", (route) => {
+    if (isRefused) return route.fulfill({ status: 503, headers: { "X-OpenYuGi-Nothing-Saved": "true" }, json: { detail: "A file could not be read: it is damaged", code: "http_503" } });
+    expect(route.request().postDataJSON()).toEqual({ variant_ids: ["a"] });
+    items = items.slice(1);
+    return route.fulfill({ json: { removed: 1, undo_id: null } });
+  });
+  await open(page, { view: "changed" });
+  await page.getByRole("button", { name: "Look" }).click();
+  const window = page.getByRole("dialog", { name: "Not released yet" });
+  const list = window.getByRole("list", { name: "Not released yet" }).getByRole("listitem");
+  await expect(list).toHaveCount(2);
+  // The reason why a row cannot be picked stands where a narrow screen shows it.
+  await expect(list.nth(1)).toContainText(/in use · HRB-EN002/);
+  await expect(window.getByRole("checkbox")).toHaveCount(1);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page, "[role=dialog]");
+  await shot(page, "unreleased");
+  await list.first().locator(".check").click();
+  await expect(window.getByRole("checkbox", { name: "Select Harbor Owl, HRB-EN001" })).toBeChecked();
+  await window.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(window.getByRole("alert")).toContainText("A file could not be read: it is damaged");
+  isRefused = false;
+  await window.getByRole("alert").getByRole("button", { name: "Try again" }).click();
+  await done(page, "1 printing removed");
+  await expect(list).toHaveCount(1);
+});
+
+test("a corrected code shows on open pages at once, and the old one again after Undo", async ({ page, context }) => {
+  const { id, code } = await ownCard(page, 1);
+  const [own] = (await stored(page, id)).card_sets as { variant_id: string }[];
+  await ownCollection(page, "Corrected", [{ card_id: id, set_code: `${code}-EN001`, rarity: "Common", variant_id: own!.variant_id }]);
+  await openSignedIn(page, "/cards");
+  const tile = page.locator(".wall:not(.wall--measure) .tile");
+  await expect(tile).toContainText(`${code}-EN001`);
+  // The correction is made elsewhere; the page with the cards is not loaded again.
+  const elsewhere = await context.newPage();
+  await open(elsewhere, { view: "printings", card: `${id}`, printing: printing(`${code}-EN001`) });
+  await editor(elsewhere).getByLabel("Set code").fill(`${code}-EN009`);
+  await editor(elsewhere).getByRole("button", { name: "Save", exact: true }).click();
+  await done(elsewhere, `${code}-EN009 saved`);
+  await expect(tile).toContainText(`${code}-EN009`);
+  await undo(elsewhere).click();
+  await expect(tile).toContainText(`${code}-EN001`);
+  await elsewhere.close();
 });

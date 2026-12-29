@@ -837,6 +837,11 @@ class AuditLog:
         actor_lower = actor.lower() if actor else None
         entity_id = entity_id.rstrip("/") if entity_id else entity_id
         has_filter = any((entity_type, entity_id, actor, source, via, action, since, until, text, correlation_id))
+        # What a matching line must hold as it is written. Parsing takes by far the longest, so only those are parsed.
+        exact = [_written(value) for value in (entity_type, source, via, action, correlation_id) if value]
+        if entity_id:  # also a part of a longer id
+            exact.append(_written(entity_id)[1:-1])
+        lowered = [_written(value)[1:-1] for value in (needle, actor_lower) if value]
 
         items: List[Dict[str, Any]] = []
         matched = 0
@@ -848,8 +853,12 @@ class AuditLog:
             if until_key and month > until_key[:7]:
                 continue
             for raw in _iter_lines_reverse(path):
-                if needle and needle not in raw.lower():
+                if exact and not all(part in raw for part in exact):
                     continue
+                if lowered:
+                    low = raw.lower()
+                    if not all(part in low for part in lowered):
+                        continue
                 entry = _parse_line(raw, path)
                 if entry is None:
                     continue
@@ -886,6 +895,11 @@ def _month_from_id(entry_id: str) -> Optional[str]:
         return datetime.fromtimestamp(millis / 1000, tz=timezone.utc).strftime("%Y-%m")
     except (ValueError, OverflowError, OSError):
         return None
+
+
+def _written(value: str) -> str:
+    """A value as it stands in a line of the log."""
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _values_text(entry: Any) -> str:

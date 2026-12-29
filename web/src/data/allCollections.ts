@@ -23,10 +23,12 @@ export function together(collections: readonly Collection[]): Collection {
   const names: Collection["names"] = {};
   const rows: Record<string, unknown[]> = {};
   const [rarity, condition, language] = [numberIn(rarities), numberIn(conditions), numberIn(languages)];
+  const formerCodes: Record<string, string> = {};
   const storageOf = new Map<string, number>();
   for (const collection of collections) {
     const { entries } = collection;
     Object.assign(names, collection.names);
+    Object.assign(formerCodes, collection.former_codes);
     // Storages with the same name are one line in a filter.
     const storage = collection.storages.map((one) => {
       if (!storageOf.has(one.name)) storageOf.set(one.name, storages.push(one) - 1);
@@ -46,6 +48,6 @@ export function together(collections: readonly Collection[]): Collection {
   }
   return {
     file: "", name: "All collections", revision: collections.map(({ file, revision }) => `${file} ${revision}`).join("|"),
-    rarities, conditions, languages, storages, names, entries: rows as unknown as Collection["entries"],
+    rarities, conditions, languages, storages, names, former_codes: formerCodes, entries: rows as unknown as Collection["entries"],
   };
 }

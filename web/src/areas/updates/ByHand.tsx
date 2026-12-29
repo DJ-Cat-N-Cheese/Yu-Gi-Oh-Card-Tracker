@@ -112,7 +112,8 @@ function DownloadAgain({ languages }: { languages: readonly string[] }) {
     refreshes: ["app", "updates"],
     onSaved: (output) => {
       setAsking(false);
-      say(output ? `Downloaded: ${counted(output.cards, "card")}` : "Downloaded");
+      const left = output?.unreleased_skipped ? `. Not released yet, left out: ${counted(output.unreleased_skipped, "printing")}` : "";
+      say(output ? `Downloaded: ${counted(output.cards, "card")}${left}` : "Downloaded");
     },
   });
   return (
