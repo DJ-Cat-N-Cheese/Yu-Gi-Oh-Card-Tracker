@@ -1279,12 +1279,27 @@ HAND = [frame(None, accepted=False, reason="blurry", more=True)]
 MOVES = pytest.mark.parametrize("began, lines", [("moved", 1), ("laid", 2), (None, 2)])
 
 
+def with_the_card_again(scanner):
+    scanner.scan(shows(seen("a")), placement="s.3", card=True, began="moved")
+    scanner.session.settle()
+    return [item.card_id for item in scanner.items()]
+
+
 @MOVES
-def test_a_hand_over_a_card_that_was_only_moved_makes_no_line_of_its_own(scanner, began, lines):
+def test_a_hand_over_a_card_that_was_only_moved_has_no_line_once_the_card_is_seen_again(scanner, began, lines):
     scanner.scan(shows(seen("a")), placement="s.1", card=True)
     scanner.scan(HAND, placement="s.2", card=True, **({"began": began} if began else {}))
+    assert len(with_the_card_again(scanner)) == lines
+
+
+def test_a_card_not_read_that_the_page_calls_moved_keeps_its_line_if_nothing_confirms_it(scanner):
+    scanner.scan(shows(seen("a")), placement="s.1", card=True)
+    scanner.scan(HAND, placement="s.2", card=True, began="moved")
     scanner.session.settle()
-    assert len(scanner.items()) == lines
+    assert [item.card_id for item in scanner.items()] == [1, None]
+    scanner.scan(shows(seen("b", card_id=2, name="Test Trap")), placement="s.3", card=True, began="moved")  # not the card from before
+    scanner.session.settle()
+    assert [item.card_id for item in scanner.items()] == [1, None, 2]
 
 
 @MOVES
@@ -1327,6 +1342,12 @@ def test_a_line_that_somebody_answered_stays_when_the_card_is_moved(scanner):
     scanner.scan(shows(seen("a")), placement="s.2", card=True, began="moved")
     scanner.session.settle()
     assert len(scanner.items()) == 2
+
+
+def test_a_card_not_read_that_lay_on_a_card_keeps_its_line_when_that_one_shows_again(scanner):
+    scanner.scan(shows(seen("a")), placement="s.1", card=True)
+    scanner.scan(HAND, placement="s.2", card=True)  # the page does not know whether another card was put down
+    assert with_the_card_again(scanner) == [1, None]
 
 
 def test_what_is_read_after_a_move_without_a_line_before_it_gets_its_line(scanner):
