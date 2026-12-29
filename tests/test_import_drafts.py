@@ -932,3 +932,9 @@ def test_a_list_says_what_it_assumed_and_knows_a_set_by_its_name(imports):
     assert (second.printing.set_code, second.notes) == ("TLK-EN004", [])
     # Test Mage has three printings in that set: it is asked which, among those alone.
     assert {p.set_code.split("-")[0] for p in third.alternatives} == {"TDE"} and third.condition == "Light Played"
+
+
+def test_a_broken_pdf_is_said_without_the_name_of_an_error(imports):
+    with pytest.raises(ValueError) as refused:
+        read(imports, b"%PDF-1.4 broken", "a.pdf")
+    assert str(refused.value).endswith("this PDF is damaged or not a PDF")
