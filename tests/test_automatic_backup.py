@@ -309,3 +309,20 @@ def test_the_routes_need_admin(data, server, monkeypatch):  # noqa: F811
         assert stranger.get("/api/v1/backup/automatic", headers=server.bearer(scope)).status_code == 403
         assert stranger.post("/api/v1/backup/automatic", headers=server.bearer(scope)).status_code == 403
     assert started == ["backup"]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_a_start_that_ended_before_the_backup_was_noted_does_not_make_it_again(data, monkeypatch, changed):
+    with monkeypatch.context() as killed:
+        killed.setattr(automatic_backup, "_note", lambda **_: (_ for _ in ()).throw(KeyboardInterrupt))
+        with pytest.raises(KeyboardInterrupt):
+            automatic_backup.before_update()
+    (first,) = _files(data)
+    if changed:  # the version before ran again in between
+        (data / "decks" / "First.ydk").write_text("#main\n2\n")
+    automatic_backup.before_update()
+    files = _files(data)
+    assert len(files) == (2 if changed else 1) and first in files
+    status = automatic_backup.status()
+    assert (status["file"], status["problem"], status["after_update"]) == (files[-1], None, False)
+    assert not automatic_backup.needed()
