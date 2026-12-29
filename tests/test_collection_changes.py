@@ -188,7 +188,7 @@ def test_two_devices_that_add_at_once_both_count(app):
 
 def _deck(app, body=None, status=200, **headers):
     address = "/api/v1/decks/Test.ydk"
-    answer = app.client.put(address, json=body, headers=headers) if body else app.client.get(address)
+    answer = app.client.put(address, json={"extra": [], "side": [], **body}, headers=headers) if body else app.client.get(address)
     assert answer.status_code == status, answer.text
     return answer
 
