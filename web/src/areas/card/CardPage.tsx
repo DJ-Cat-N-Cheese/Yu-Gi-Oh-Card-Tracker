@@ -12,6 +12,7 @@ import { openPrinting, sharedCode, stacksOfCard, stacksOfPrinting } from "../../
 import { useUndoEntry } from "../../data/lastUndo";
 import { entryOf, groupOf, idOfPrinting, type Library, printingName, printingPrice, printingWithId } from "../../data/library";
 import type { CardScan } from "../../data/query/pictures";
+import { rememberCard } from "../../data/recent";
 import { useRowsInUse } from "../../data/rowsInUse";
 import { collectionName, useOpenCollection, useOtherCollection } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
@@ -153,6 +154,8 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
   // From "All collections": the page is about one that has the card. Only at first, not after the last copy is removed.
   const settled = useRef(from !== "all" || copies > 0 || params.has("add"));
   const all = groupOf(library.printingsOfCard, card);
+  const cardId = cards.id[card]!;
+  useEffect(() => rememberCard(cardId), [cardId]); // for "Last opened" in the quick search
   const [tab, setTab] = useAddressTab(TABS, copies > 0 ? "copies" : "printings");
   useEffect(() => {
     if (settled.current || !elsewhere) return;
