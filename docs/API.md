@@ -151,7 +151,8 @@ takes the whole change back, also much later (the answer's own `operation_id` un
 deck is the latest change of its cards, if it still is as that change left it.
 
 Decks have a `revision` in the answer and in `ETag`. `PUT /decks/{name}` with an old one as `If-Match` answers 412 with
-the deck as it is now in `current`.
+the deck as it is now in `current`. Replacing needs `main`, `extra` and `side` (empty lists as `[]`), a new deck at least
+one of them; a field that is not known is refused (422) and nothing is saved.
 
 **What you saw (`expected_quantity`).** Changing one stack does not need the revision of the whole collection. Give the
 stack's `expected_quantity`; if it has another number of copies now, nothing is changed and the answer is 409 with
