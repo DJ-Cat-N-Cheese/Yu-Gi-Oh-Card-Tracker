@@ -27,6 +27,7 @@ from typing import AbstractSet, Annotated, Any, Callable, ContextManager, Dict, 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from src.core import user_scope
 from src.core import live
 from src.core.audit import audit
 from src.core.constants import CARD_CONDITIONS
@@ -1236,6 +1237,14 @@ _SORTS: Dict[str, Callable[[RowPlan], Any]] = {
 
 __all__ = ["DraftView", "ImportDraftService", "MoneyError", "RowPage", "SourceTooLarge", "UnreadableSource", "import_draft_service"]
 
-import_draft_service = ImportDraftService()
+def _imports_for(root: str) -> "ImportDraftService":
+    if root == user_scope.DATA_ROOT:
+        return ImportDraftService()
+    return ImportDraftService(os.path.join(root, "imports"), ledger=ledger_service.for_root(root), store=persistence.for_root(root),
+                              operations=shared_operations.for_root(root), products=product_service.for_root(root))
+
+
+# Multi-user: every account's imports in progress, registered on its own operations.
+import_draft_service = user_scope.UserScoped(_imports_for)
 persistence.rename_listeners.append(import_draft_service.renamed)
 locks_before_moving.insert(0, lambda: import_draft_service.follows_names())  # before that of the scan session

@@ -96,6 +96,9 @@ class ApiKeyRecord:
     expires_at: str | None = None
     last_used_at: str | None = None
     revoked_at: str | None = None
+    # Multi-user: the account the key acts for. None: a key of the single-user version, which belongs to the account
+    # taken over from it (the first administrator, ``UserStore`` ``bootstrap``).
+    user_id: str | None = None
 
     @property
     def prefix(self) -> str:
@@ -241,7 +244,7 @@ class ApiKeyService:
             raise ValueError("Key name cannot contain control characters.")
         return normalized
 
-    def create_key(self, name: str, scope: str, expires_in_days: int | None = None) -> CreatedApiKey:
+    def create_key(self, name: str, scope: str, expires_in_days: int | None = None, user_id: str | None = None) -> CreatedApiKey:
         """Create a key and return it with its plaintext value (shown once)."""
         normalized_name = self.validate_name(name)
         if scope not in SCOPES:
@@ -267,6 +270,7 @@ class ApiKeyService:
                 hash=_hash_key(salt, key),
                 created_at=_iso(now),
                 expires_at=_iso(now + timedelta(days=expires_in_days)) if expires_in_days else None,
+                user_id=user_id,
             )
             self._records.append(record)
             self._save()
@@ -276,20 +280,22 @@ class ApiKeyService:
         logger.info("Created API key id=%s name=%r scope=%s", record.id, record.name, record.scope)
         return CreatedApiKey(record=record, key=key)
 
-    def list_keys(self) -> list[ApiKeyRecord]:
+    def list_keys(self, user_id: str | None = None, owner_of_old: str | None = None) -> list[ApiKeyRecord]:
+        """All keys, or those of one account (``owner_of_old``: the account that owns keys without one)."""
         with self._lock:
             self._reload_if_changed()
-            return list(self._records)
+            return [r for r in self._records if user_id is None or (r.user_id or owner_of_old) == user_id]
 
     def get_key(self, key_id: str) -> ApiKeyRecord | None:
         with self._lock:
             self._reload_if_changed()
             return next((record for record in self._records if record.id == key_id), None)
 
-    def revoke_key(self, key_id: str) -> ApiKeyRecord:
-        """Revoke a key; the record is kept (status ``revoked``) for audit purposes."""
+    def revoke_key(self, key_id: str, user_id: str | None = None, owner_of_old: str | None = None) -> ApiKeyRecord:
+        """Revoke a key (only one of ``user_id`` if given); the record is kept (status ``revoked``) for audit purposes."""
         with self._write_transaction():
-            record = next((item for item in self._records if item.id == key_id), None)
+            record = next((item for item in self._records if item.id == key_id
+                           and (user_id is None or (item.user_id or owner_of_old) == user_id)), None)
             if record is None:
                 raise KeyError(key_id)
             if not record.revoked_at:

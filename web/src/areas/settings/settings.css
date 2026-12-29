@@ -26,3 +26,9 @@
 .settings-counts :is(th, td) { padding: 6px 0 6px var(--s4); border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; }
 .settings-counts thead th { color: var(--mute); font-size: var(--t-small); }
 .settings-counts tbody th { padding-left: 0; text-align: left; }
+.settings-text { margin: 0; color: var(--mute); }
+.settings-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.settings-users-new { display: grid; gap: var(--s3); margin-top: var(--s4); }
+.settings-users-new h3 { margin: 0; }
+.settings-users-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: var(--s3) var(--s4); align-items: start; }
+.settings-users-file { display: grid; gap: var(--s1); max-width: 480px; }

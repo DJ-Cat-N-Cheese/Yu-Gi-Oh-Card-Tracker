@@ -10,6 +10,17 @@ from src.services.collection_editor import CollectionEditor
 DATA_DIR = os.path.join(os.getcwd(), "data")
 STORAGE_IMG_DIR = os.path.join(DATA_DIR, "collections", "storage")
 
+
+def image_dir() -> str:
+    """Pictures of the current account's storages (multi-user): the taken-over account's are in
+    ``STORAGE_IMG_DIR``, every other account's below its own data folder."""
+    from src.core import user_scope
+
+    root = user_scope.current_root()
+    if root == user_scope.DATA_ROOT:
+        return STORAGE_IMG_DIR
+    return os.path.join(os.path.abspath(root), "collections", "storage")
+
 logger = logging.getLogger(__name__)
 
 _BINDER_POS_RE = re.compile(r"^P(\d+)-S(\d+)$", re.IGNORECASE)

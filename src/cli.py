@@ -192,6 +192,35 @@ def _cmd_ledger(_service, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_users(_service: ApiKeyService, args: argparse.Namespace) -> int:
+    """The way back in when no administrator can sign in: whoever can run commands on the server may use it."""
+    import getpass
+
+    from src.services.users import AccountError, user_store
+
+    if args.action == "list":
+        for user in user_store.list():
+            print(f"{user.username}\t{user.role}\t{'active' if user.active else 'deactivated'}\t{user.id}")
+        return 0
+    user = user_store.by_username(args.username)
+    if user is None:
+        print(f"There is no account {args.username!r}", file=sys.stderr)
+        return 1
+    try:
+        if args.action == "reset-password":
+            password = getpass.getpass("New password: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\n")
+            user_store.set_password(user.id, password, by_admin=True)
+        elif args.action == "make-admin":
+            user_store.set_role(user.id, "admin")
+        elif args.action == "activate":
+            user_store.set_active(user.id, True)
+    except AccountError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    print(f"Done: {args.action} {user.username}. Its devices are signed out.", file=sys.stderr)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m src.cli", description="OpenYuGi administration")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -238,6 +267,15 @@ def build_parser() -> argparse.ArgumentParser:
     legacy.add_argument("--dry-run", action="store_true")
     legacy.add_argument("--verbose", action="store_true", help="Include the per-file report")
     legacy.set_defaults(handler=_cmd_import_legacy)
+
+    accounts = commands.add_parser("users", help="Accounts, for an administrator locked out (multi-user)")
+    account_actions = accounts.add_subparsers(dest="action", required=True)
+    account_actions.add_parser("list", help="Every account, its role and state").set_defaults(handler=_cmd_users)
+    for name, text in (("reset-password", "Set a new password (asked for, or read from standard input)"),
+                       ("make-admin", "Give the account the administrator's role"), ("activate", "Activate the account")):
+        one = account_actions.add_parser(name, help=text)
+        one.add_argument("username")
+        one.set_defaults(handler=_cmd_users)
 
     openapi = commands.add_parser("openapi", help="Print the OpenAPI schema of /api/v1")
     openapi.set_defaults(handler=_cmd_openapi)

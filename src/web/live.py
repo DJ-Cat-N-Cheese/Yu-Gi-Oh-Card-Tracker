@@ -19,6 +19,7 @@ from collections import deque
 from typing import Any, Deque, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from src.core import live as core_live
+from src.core.actor_context import get_current_actor
 from src.core.audit import audit
 from src.services.app_data import SERVER_ID
 
@@ -41,6 +42,9 @@ class Event(NamedTuple):
     topic: str
     type: str
     text: str  # the whole message, written once for everybody
+    # Multi-user: the account whose data changed; None for the server's own news (catalog, prices, updates),
+    # which every account reads. Nobody reads another account's events.
+    owner: Optional[str] = None
 
 
 def message(seq: int, topic: str, type: str, data: Any) -> str:
@@ -59,7 +63,7 @@ class Channel:
         self._events: Deque[Event] = deque(maxlen=keep)
         self._seq = 0
         self._waiting: Set[Tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
-        self._areas: Set[str] = set()
+        self._areas: Dict[Optional[str], Set[str]] = {}  # by account, as the events
         self._stopped = False
 
     @property
@@ -80,10 +84,13 @@ class Channel:
         self._stopped = True
         self.wake()
 
-    def publish(self, topic: str, type: str, data: Any) -> None:
+    def publish(self, topic: str, type: str, data: Any, owner: Any = ...) -> None:
+        """``owner``: the account the event belongs to; by default the account of the operation that publishes it."""
+        if owner is ...:
+            owner = get_current_actor().user_id
         with self._lock:
             self._seq += 1
-            self._events.append(Event(self._seq, topic, type, message(self._seq, topic, type, data)))
+            self._events.append(Event(self._seq, topic, type, message(self._seq, topic, type, data), owner))
         self.wake()
 
     def wake(self) -> None:
@@ -97,29 +104,34 @@ class Channel:
 
     def _history_entry(self, entry: Dict[str, Any]) -> None:
         entity = entry.get("entity_type", "")
+        if entity == "account":  # multi-user: accounts change no page that follows the live news
+            return
         areas = {"purchases", "sealed"} if entity in _LEDGER else {_AREAS.get(entity, "history")}
+        owner = get_current_actor().user_id
         with self._lock:
-            first = not self._areas
-            self._areas.update(areas)
+            first = not self._areas.get(owner)
+            self._areas.setdefault(owner, set()).update(areas)
         if first:
-            timer = threading.Timer(CHANGES_WAIT_SECONDS, self._tell_areas)
+            timer = threading.Timer(CHANGES_WAIT_SECONDS, self._tell_areas, args=(owner,))
             timer.daemon = True
             timer.start()
 
-    def _tell_areas(self) -> None:
+    def _tell_areas(self, owner: Optional[str] = None) -> None:
         with self._lock:
-            areas, self._areas = sorted(self._areas), set()
-        self.publish("changes", "changed", {"areas": areas})
+            areas = sorted(self._areas.pop(owner, set()))
+        if areas:
+            self.publish("changes", "changed", {"areas": areas}, owner=owner)
 
     # ------------------------------------------------------------- reading
-    def read(self, after: int, topics: Sequence[str]) -> Tuple[Optional[List[Event]], int]:
-        """The wanted events after ``after``, and the position now. ``None``: some of them are no longer kept."""
+    def read(self, after: int, topics: Sequence[str], reader: Optional[str] = None) -> Tuple[Optional[List[Event]], int]:
+        """The wanted events after ``after`` that ``reader`` (an account id) may read: its own and the server's. ``None``:
+        some of them are no longer kept."""
         with self._lock:
             kept, now = list(self._events), self._seq
         oldest = kept[0].seq if kept else now + 1
         if not oldest - 1 <= after <= now:
             return None, now
-        return [event for event in kept if event.seq > after and wanted(event.topic, topics)], now
+        return [event for event in kept if event.seq > after and wanted(event.topic, topics) and event.owner in (None, reader)], now
 
     async def wait(self, after: int, seconds: float) -> None:
         """Until there is something after ``after``, somebody calls :meth:`wake`, or the time is over."""

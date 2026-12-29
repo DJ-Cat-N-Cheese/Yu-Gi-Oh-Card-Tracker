@@ -20,7 +20,9 @@ router = make_router("playtest")
 
 
 def _owner(principal: Principal = Depends(get_principal)) -> str:
-    return f"{principal.kind}:{principal.key_id or principal.name}"
+    """A key's duels are its own; a browser's belong to the account, named by its immutable id (multi-user: a
+    user name can change and be taken by another account)."""
+    return f"{principal.kind}:{principal.key_id or principal.user_id or principal.name}"
 
 
 def _gone() -> HTTPException:

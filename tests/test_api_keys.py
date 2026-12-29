@@ -31,6 +31,7 @@ from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter, sc
 from src.services.auth_service import auth_service
 from src.web import session_cookie, sessions
 from src.web.sessions import SessionStore
+from src.services import users
 
 
 # --------------------------------------------------------------------------- service
@@ -256,8 +257,7 @@ def test_write_key_can_mutate_collections_but_not_admin_routes(api):
         ('DELETE', '/api/v1/collections/New.json', None),  # D3: whole-collection deletion is admin
         ('POST', '/api/v1/db/import/card', {'url': 'https://yugipedia.com/wiki/X'}),
         ('POST', '/api/v1/db/import/set', {'url': 'https://yugipedia.com/wiki/X'}),
-        ('GET', '/api/v1/keys', None),
-        ('POST', '/api/v1/keys', {'name': 'escalate', 'scope': 'admin'}),
+        # Multi-user: /api/v1/keys is every account's own list now; escalation is tested below.
         # Catalog administration (routes_catalog, registered in AREA_ROUTERS)
         ('PUT', '/api/v1/db/overlay', {'schema_version': 1, 'languages': {}}),
         ('POST', '/api/v1/db/refresh', {}),
@@ -276,6 +276,20 @@ def test_write_key_can_mutate_collections_but_not_admin_routes(api):
         response = api.client.request(method, path, headers=headers, json=body)
         assert response.status_code == 403, (method, path)
         assert response.json() == {'detail': "Insufficient scope: requires 'admin'", 'code': 'forbidden'}
+
+
+def test_a_write_key_manages_only_its_accounts_keys_and_cannot_make_a_stronger_one(api):
+    headers = bearer(api.keys['write'])
+    escalate = api.client.post('/api/v1/keys', headers=headers, json={'name': 'escalate', 'scope': 'admin'})
+    assert escalate.status_code == 403 and "cannot get more than 'write'" in escalate.json()['detail']
+    created = api.client.post('/api/v1/keys', headers=headers, json={'name': 'mine', 'scope': 'read'})
+    assert created.status_code == 201
+    other = users.user_store.create('other', 'other-password', role='user')
+    theirs = api.service.create_key('theirs', 'read', user_id=other.id)
+    listed = {item['name'] for item in api.client.get('/api/v1/keys', headers=headers).json()}
+    assert 'mine' in listed and 'theirs' not in listed  # only the own account's keys
+    assert api.client.delete(f'/api/v1/keys/{theirs.record.id}', headers=headers).status_code == 404
+    assert api.service.get_key(theirs.record.id).status == 'active'
 
 
 def test_admin_key_manages_keys_and_new_key_value_is_returned_once(api):
@@ -364,7 +378,8 @@ def test_actor_context_for_api_key_requests(api):
 
     # Services called through the route's io-bound helper (a worker thread) see the actor too.
     api.client.get('/api/v1/collections', headers=bearer(api.keys['read'], **{'X-OpenYuGi-Source': 'MCP'}))
-    assert api.seen_actors[-1] == Actor(kind='api_key', name='read-key', key_id=api.service.verify(api.keys['read']).id, source='mcp')
+    assert api.seen_actors[-1] == Actor(kind='api_key', name='read-key', key_id=api.service.verify(api.keys['read']).id, source='mcp',
+                                        user_id=users.owner_of_old_keys(users.user_store))
     assert get_current_actor() == DEFAULT_ACTOR  # reset after the request
 
 
@@ -373,7 +388,7 @@ def session(api, monkeypatch, tmp_path):
     """The client also holds the cookie of a signed-in browser."""
     store = SessionStore(tmp_path / 'sessions.json')
     monkeypatch.setattr(sessions, 'session_store', store)
-    api.client.cookies.set(session_cookie.COOKIE_NAME, store.create('Test browser'))
+    api.client.cookies.set(session_cookie.COOKIE_NAME, store.create('Test browser', users.owner_of_old_keys(users.user_store)))
     return store
 
 
@@ -381,7 +396,7 @@ def test_session_has_admin_scope_and_the_user_as_actor(api, session):
     username = auth_service.config_manager.get_auth_username()
     web = {'X-OpenYuGi-Client': 'web'}
     assert api.client.get('/api/v1/collections').status_code == 200
-    assert api.seen_actors[-1] == Actor(kind='user', name=username, source='api')
+    assert api.seen_actors[-1] == Actor(kind='user', name=username, source='api', user_id=users.owner_of_old_keys(users.user_store))
     assert api.client.post('/api/v1/collections', json={'name': 'Session'}, headers=web).status_code == 201
     assert api.client.get('/api/v1/keys').status_code == 200
     me = api.client.get('/api/v1/auth/me', headers=web).json()
@@ -461,7 +476,7 @@ def test_admin_key_catalog_import_sees_key_actor_in_service_worker_thread(api, m
     )
     assert response.status_code == 200
     record = api.service.verify(api.keys['admin'])
-    assert seen == [Actor(kind='api_key', name='admin-key', key_id=record.id, source='api')]
+    assert seen == [Actor(kind='api_key', name='admin-key', key_id=record.id, source='api', user_id=users.owner_of_old_keys(users.user_store))]
 
 
 # --------------------------------------------------------------------------- fail-closed scope guards (R1-01)

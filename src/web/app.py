@@ -21,6 +21,7 @@ from src.api.backup_routes import router as backup_router
 from src.api.docs import build_docs_router
 from src.api.errors import ERROR_RESPONSES, UnexpectedErrorMiddleware, install_error_handlers
 from src.api.routes import router as area_router
+from src.api.routes_users import public_router as public_users_router
 from src.api.routes_session import public_router as public_session_router
 from src.api.routes_session import router as session_router
 from src.core.audit import audit
@@ -44,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 API_VERSION = "1"
 DESCRIPTION = "Authenticate with a browser session or `Authorization: Bearer <api key>`. See docs/API.md."
-API_ROUTERS = (area_router, auth_router, backup_router, public_session_router, session_router)
+API_ROUTERS = (area_router, auth_router, backup_router, public_users_router, public_session_router, session_router)
 DATA_FOLDERS = ("data/images", "data/img", "data/sets", "data/flags", "data/collections/storage")
 
 
@@ -63,6 +64,19 @@ async def _stop() -> None:
 
 
 @asynccontextmanager
+def _take_over_account() -> None:
+    """Multi-user: the single-user version's account becomes the first administrator (docs/MultiUser.md)."""
+    from src.services.users import user_store
+
+    user_store.list()
+
+
+def _finish_deletions() -> None:
+    from src.services import account_deletion
+
+    account_deletion.finish_interrupted()
+
+
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     for folder in DATA_FOLDERS:
         try:
@@ -72,6 +86,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     data_guard.start()
     live.channel.start()
     await background.run("backup before the update", automatic_backup.before_update)  # before anything changes the data
+    await background.run("accounts", _take_over_account)  # multi-user: at one known moment, after that backup
+    await background.run("account deletions", _finish_deletions)  # multi-user: one that was cut off is finished
     # Write history entries that were spooled because a previous write failed, and keep retrying.
     await background.run("history recovery", audit.recover)
     await background.run("interrupted renames", persistence.finish_renames)  # first, so that every collection is there

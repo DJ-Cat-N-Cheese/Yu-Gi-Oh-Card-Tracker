@@ -64,6 +64,9 @@ class Principal:
     scope: str  # one of ``SCOPES``
     key_id: str | None = None
     session_id: str | None = None
+    # Multi-user: the account behind the session or key (immutable id) and its role (``admin`` or ``user``).
+    user_id: str | None = None
+    role: str | None = None
 
 
 def unauthenticated_error(detail: str = "Not authenticated") -> HTTPException:
@@ -98,10 +101,56 @@ def require_scope(scope: str) -> Callable[..., Principal]:
     return dependency
 
 
+# Multi-user: the scope says how strong a credential is over its account's own data; administering the server is
+# the role's. These routes are for administrators of the server only, whatever the scope (docs/MultiUser.md). A route
+# whose data is not yet kept per account is here as well, until it is. tests/test_users.py checks that every route
+# needing ``admin`` is either here or listed as personal (PERSONAL_ADMIN_ROUTES).
+SERVER_ADMIN_PREFIXES = (
+    "/api/v1/users", "/api/v1/invitations", "/api/v1/registration", "/api/v1/settings", "/api/v1/updates", "/api/v1/db/", "/api/v1/banlists", "/api/v1/images/",
+    "/api/v1/backup/", "/api/v1/scan/lab", "/api/v1/scan/second-look",
+    "/api/v1/history/legacy-import",
+    "/api/v1/jobs/",  # every job is the server's (pictures, prices, backups, updates)
+)
+# Routes needing ``admin`` that are about the account's own data: every account may, with a credential strong enough.
+PERSONAL_ADMIN_ROUTES = (
+    "/api/v1/collections/", "/api/v1/deck-folders", "/api/v1/decks/", "/api/v1/card-scans/", "/api/v1/ledger/",
+    "/api/v1/recovery/", "/api/v1/session/backup",
+)
+
+
+# Changes here alter what every account sees (which product a printing is, prices by hand, imported prices, exchange
+# rates by hand): administrators only, whatever the scope; reading stays open. Prices of one's own per account are not
+# part of this change.
+SERVER_ADMIN_CHANGES = (
+    (("PUT", "DELETE"), "/api/v1/prices/links"), (("POST",), "/api/v1/prices/points"),
+    (("POST",), "/api/v1/prices/imports"), (("PUT", "DELETE"), "/api/v1/exchange-rates/"),
+)
+
+
+# The scan lab is the server's (recordings, shared pictures, the engine's limits): administrators only, reading included.
+# The scanner itself is every account's: a scan session per account, the engine lent to one at a time
+# (src/services/scan_lending.py).
+SERVER_ADMIN_ANY_METHOD = ("/api/v1/scan/lab",)
+
+
+def server_admin_only(path: str, method: str = "GET") -> bool:
+    if path == "/api/v1/settings" or any(path.startswith(prefix) for prefix in SERVER_ADMIN_PREFIXES):
+        return True
+    return any(method.upper() in methods and path.startswith(prefix) for methods, prefix in SERVER_ADMIN_CHANGES)
+
+
 def _check(request: HTTPConnection, principal: Principal, scope: str) -> Principal:
     allowed = scope != "admin" and suggest_may(request) if principal.scope == SUGGEST else scope_allows(principal.scope, scope)
     if not allowed:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Insufficient scope: requires '{scope}'")
+    if getattr(principal, "role", None) not in (None, "admin"):
+        # The decoded path the router matched on: the route object of an included router knows only its own part.
+        path = request.scope.get("path") or request.url.path
+        method = request.scope.get("method", "GET")
+        # Routes needing admin: the server list; other routes: only the changes listed (reading the catalog stays open).
+        if (scope == "admin" and server_admin_only(path, method)) or any(path.startswith(p) for p in SERVER_ADMIN_ANY_METHOD) or (
+                scope != "admin" and any(method.upper() in methods and path.startswith(prefix) for methods, prefix in SERVER_ADMIN_CHANGES)):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only an administrator of the server can do this")
     return principal
 
 

@@ -8,6 +8,7 @@ import logging
 import os
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
+from src.core import user_scope
 from src.core import live
 from src.core import persistence as persistence_module
 from src.core.file_locks import lock_for
@@ -22,12 +23,19 @@ STORAGE_CHOICES = ("decks", "new_copies")  # each may name a storage of the open
 OLDER = "older_pages"  # marks that the choices of the pages before the web app were taken over
 
 
+def _root() -> str:
+    """The current account's data folder; the taken-over account's is ``persistence.DATA_DIR`` as before (multi-user)."""
+    root = user_scope.current_root()
+    return persistence_module.DATA_DIR if root == user_scope.DATA_ROOT else root
+
+
 def preferences_path() -> str:
-    return os.path.join(persistence_module.DATA_DIR, "preferences.json")
+    """The current account's preferences."""
+    return os.path.join(_root(), "preferences.json")
 
 
 def _files() -> List[str]:
-    return collections_in(os.path.join(persistence_module.DATA_DIR, "collections"))
+    return collections_in(os.path.join(_root(), "collections"))
 
 
 def _stored() -> Optional[Dict[str, Any]]:

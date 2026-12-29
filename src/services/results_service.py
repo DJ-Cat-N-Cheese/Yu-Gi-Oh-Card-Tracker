@@ -15,6 +15,7 @@ from functools import cached_property
 from itertools import combinations
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
+from src.core import user_scope
 from src.core.persistence import PersistenceManager, persistence
 from src.services import operations
 from src.services.ledger.book import Book, Lot, median_low
@@ -604,4 +605,11 @@ def find_item(ref: str) -> Tuple[str, str]:
     return kind, key
 
 
-results_service = ResultsService(ledger_service, persistence)
+def _results_for(root: str) -> "ResultsService":
+    if root == user_scope.DATA_ROOT:
+        return ResultsService(ledger_service, persistence)
+    return ResultsService(ledger_service.for_root(root), persistence.for_root(root))
+
+
+# Multi-user: profit and loss of every account from its own ledger and collections.
+results_service = user_scope.UserScoped(_results_for)

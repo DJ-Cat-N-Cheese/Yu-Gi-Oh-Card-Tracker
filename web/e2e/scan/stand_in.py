@@ -170,7 +170,7 @@ def install() -> None:
     """Before the app is made: the scan session asks this instead of the scanner."""
     from src.services import scanning
 
-    core = scanning.scan_session.core
+    core = scanning.scanner_pool.core  # the engine of the server, lent to one account at a time (multi-user)
     core._make_engine = lambda cards, *_places, **_options: StandIn(cards)
     core._meta_type = lambda: Meta
     scanning.second_look._files = NoModel()

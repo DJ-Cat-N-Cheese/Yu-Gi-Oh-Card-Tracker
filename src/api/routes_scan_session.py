@@ -130,8 +130,10 @@ async def change_session(change: m.ScanSessionChange, device_id: Optional[str] =
     """Change settings. Pausing turns the card that is still being read into a question. `second_look` needs the scope
     `admin`: it downloads a program and runs it."""
     changes = change.changes()
-    if "second_look" in changes and not scope_allows(principal.scope, "admin"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient scope: requires 'admin' for second_look")
+    # The second look downloads a model and runs it for the whole server: the role of an administrator, with a credential
+    # strong enough (multi-user).
+    if "second_look" in changes and (not scope_allows(principal.scope, "admin") or getattr(principal, "role", "admin") != "admin"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only an administrator of the server can switch the second look")
     if changes.get("collection"):
         changes["collection"] = common.safe_collection_filename(str(changes["collection"]))
 

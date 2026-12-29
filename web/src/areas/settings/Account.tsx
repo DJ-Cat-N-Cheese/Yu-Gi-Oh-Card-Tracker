@@ -13,6 +13,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { dayWords, devicesQuery } from "./data";
+import { PersonalBackup, Profile } from "./Personal";
 
 const SHORTEST = 8;
 type Name = "username" | "current_password" | "new_password" | "repeat";
@@ -22,7 +23,9 @@ export function Account() {
   return (
     <>
       {username && <AccountForm key={username} username={username} />}
+      <Profile />
       <Devices />
+      <PersonalBackup />
     </>
   );
 }

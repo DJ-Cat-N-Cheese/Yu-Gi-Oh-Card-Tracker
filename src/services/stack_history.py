@@ -9,6 +9,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from src.core import user_scope
 from src.core.audit import audit
 
 logger = logging.getLogger(__name__)
@@ -158,7 +159,8 @@ class Departures:
         return out
 
 
-departures = Departures()  # one for all: reading a long history the first time takes a while
+# One per account (multi-user): reading a long history the first time takes a while, and it is the account's own.
+departures = user_scope.UserScoped(lambda root: Departures())
 
 
 def _whole(entry: Change) -> Change:

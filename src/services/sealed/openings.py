@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, Iterable, List, Literal, Mapping, Option
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from src.core import user_scope
 from src.services.ledger.book import OpeningResult, opening_progress
 from src.services.ledger.model import Hold, ItemRef, Line, OpenInfo, Pull, Source, Transaction, UnitInfo, Valuation
 from src.services.ledger.money import BASE_CURRENCY, parse_amount, portion
@@ -1331,4 +1332,9 @@ def _card_of(pull: Pull) -> CardInput:
                      first_edition=None if edition is None else edition == "1st")
 
 
-opening_service = OpeningService(ledger_service)
+def _openings_for(root: str) -> "OpeningService":
+    return OpeningService(ledger_service if root == user_scope.DATA_ROOT else ledger_service.for_root(root))
+
+
+# Multi-user: openings of every account on its own ledger.
+opening_service = user_scope.UserScoped(_openings_for)

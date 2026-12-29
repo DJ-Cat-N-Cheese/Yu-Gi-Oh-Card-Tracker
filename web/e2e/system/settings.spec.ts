@@ -13,7 +13,7 @@ const done = (page: Page, text: string | RegExp) => expect(page.locator(".toast-
 const shot = async (page: Page, name: string) => {
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/settings-${name}-${test.info().project.name}.png` });
 };
-const TITLES = ["General", "Account", "Assistants and API", "Backup", "Data", "Performance", "About"];
+const TITLES = ["General", "Account", "Assistants and API", "Backup", "Data", "Performance", "Users", "About"];
 
 test("every part opens by its name, stands in the address where there is room, and passes the checks", async ({ page }) => {
   await openSignedIn(page, "/settings");

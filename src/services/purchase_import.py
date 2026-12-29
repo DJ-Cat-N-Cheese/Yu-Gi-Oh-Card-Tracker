@@ -349,4 +349,4 @@ def _app_order_follows(data: Dict[str, Any]) -> List[str]:
     return _order_follows(purchases_service, pricing_service.history, data)
 
 
-operations.operations.add_store(ORDER_STORE, _app_order_follows)  # also for what a crash left behind, see Operations.recover
+operations.for_every_account(lambda ops: ops.add_store(ORDER_STORE, _app_order_follows))  # also for what a crash left behind, see Operations.recover

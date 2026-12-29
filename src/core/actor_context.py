@@ -20,6 +20,8 @@ class Actor:
     name: str
     key_id: str | None = None
     source: str = "ui"  # "ui" | "api" | "mcp" | "import" | "scan" | "system"
+    # Multi-user: whose data the operation works on (immutable account id); None outside a signed-in request.
+    user_id: str | None = None
 
     @property
     def sender(self) -> str:
