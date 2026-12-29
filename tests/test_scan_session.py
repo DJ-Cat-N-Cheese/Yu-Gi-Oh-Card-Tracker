@@ -1297,6 +1297,13 @@ def test_a_finger_on_the_card_first_leaves_one_line_if_the_card_was_only_moved(s
     assert [(item.card_id, item.state) for item in scanner.items() if item.card_id] == [(1, "ready")]
 
 
+def test_a_card_not_read_that_was_clearly_put_down_keeps_its_line_when_the_next_one_is_moved(scanner):
+    scanner.scan(HAND, placement="s.1", card=True, began="laid")
+    scanner.scan(shows(seen("a")), placement="s.2", card=True, began="moved")
+    scanner.session.settle()
+    assert len(scanner.items()) == 2
+
+
 def test_a_card_moved_twice_under_a_hand_ends_on_one_line(scanner):
     scanner.scan(HAND, placement="s.1", card=True)
     scanner.scan(HAND, placement="s.2", card=True, began="moved")

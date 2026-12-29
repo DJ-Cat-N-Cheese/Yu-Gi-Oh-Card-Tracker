@@ -1890,12 +1890,13 @@ class ScanSession:
 
     def _join_unread(self, draft: _Draft, capture: Capture, reading: Reading) -> None:
         """The card was read after a hand moved it. A line of it on which nothing could be read, such as a picture with a
-        finger in front, is no other card."""
+        finger in front, is no other card. Not one that the page saw being put down: "moved" may be a mistake, and it
+        would be gone."""
         name, card = capture.meta.get("item"), draft.state.items.get(reading.item_id or "")
         if not (reading.accepted and name in draft.state.laid and card and card.card_id is not None):
             return
         before = draft.line_before_move(name)
-        if (before and before.id != card.id and before.unseen and before.card_id is None and not before.edited
+        if (before and before.id != card.id and before.unseen and before.card_id is None and not before.edited and not before.laid_clearly
                 and before.state in ("reading", "needs_review") and not self._more_of(draft, before.id)):
             draft.join(before, card.id)
 
