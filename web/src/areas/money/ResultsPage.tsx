@@ -18,7 +18,8 @@ import { Empty, Page } from "../../ui/Page";
 import { Thumb } from "../../ui/Row";
 import { useAddress } from "../../ui/useAddress";
 import { useAddressText } from "../../ui/useAddressText";
-import { Banners } from "./Banners";
+import { useArrived } from "../../ui/useArrived";
+import { Banners, useBannersComing } from "./Banners";
 import { type Group, GROUPS, isTold, type Opening, openingsQuery, reasonOf, type ResultFilter, type ResultLine, type Results, resultsQuery, valueHistoryQuery } from "./data";
 import { EntryForm } from "./EntryForm";
 import { OldOrdersNote } from "./OldOrders";
@@ -34,7 +35,7 @@ export function Component() {
   const [params, setParams] = useAddress();
   const [asks, setAsks] = useState<"add" | "date" | "opening">();
   const [opening, setOpening] = useState<{ totals: ResultLine; collection: string | null }>(); // what the window was opened for
-  const { data: files = [] } = useQuery(collectionsQuery);
+  const { data: files = [], isPending: noFilesYet } = useQuery(collectionsQuery);
   const chosen = params.get("collection");
   const collection = chosen !== null && (files.length === 0 || files.includes(chosen)) ? chosen : null;
   // Money, sealed products and openings belong to no collection, and what lies in one now to no time. So one collection
@@ -46,6 +47,11 @@ export function Component() {
     for (const [name, value] of Object.entries(changes)) if (value === null) next.delete(name); else next.set(name, value);
     return next;
   }, { replace: true, preventScrollReset: true });
+  // All that stands above a button: it would push it down if it came later.
+  const bannersComing = useBannersComing();
+  const openings = useQuery(openingsQuery);
+  const histories = useQueries({ queries: (filter.collection === null ? files : [filter.collection]).map((file) => valueHistoryQuery(file)) });
+  const arrived = useArrived(noFilesYet, data === undefined && !error, bannersComing, openings.isPending, histories.some((one) => one.isPending));
   const time = { from: filter.from, to: filter.to };
   const isAll = time.from === null && time.to === null;
   const scope: Scope = collection !== null ? "held" : isAll ? "all" : "time";
@@ -55,7 +61,7 @@ export function Component() {
   const years = Array.from({ length: Math.min(12, Math.max(1, thisYear - firstYear + 1)) }, (_, at) => thisYear - at);
   const words = periodWords(time);
   const add = <Button look="main" onClick={() => setAsks("add")}><Icon name="plus" />Add entry</Button>;
-  const actions = (
+  const actions = arrived && (
     <div className="money-actions">
       {files.length > 1 && (
         <MenuButton
@@ -76,11 +82,11 @@ export function Component() {
   );
   const isNothing = data !== undefined && scope === "all" && data.lines.length === 0;
   return (
-    <Page title="Profit and loss" isOld={isPlaceholderData} intro={data && `${collection !== null ? collectionName(collection) : isAll ? "All years" : words}. ${pricesWords(data.prices_from, data.prices_to) ?? "No prices for what you hold"}.`} actions={actions}>
-      <Banners />
+    <Page title="Profit and loss" isOld={isPlaceholderData} intro={arrived && data && `${collection !== null ? collectionName(collection) : isAll ? "All years" : words}. ${pricesWords(data.prices_from, data.prices_to) ?? "No prices for what you hold"}.`} actions={actions}>
+      {arrived && <Banners />}
       {error && !data ? !isTold(error) && (
         <Empty icon="warning" title="Profit and loss could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>Nothing is lost. {reasonOf(error)}</Empty>
-      ) : !data ? <Loading lines={8} label="Loading profit and loss" /> : isNothing ? (
+      ) : !arrived || !data ? <Loading lines={8} label="Loading profit and loss" /> : isNothing ? (
         <Empty icon="money" title="No purchases or sales yet" action={<div className="money-buttons"><ButtonLink to="/import">Import order</ButtonLink>{add}</div>}>With them you see here whether your cards earned money.</Empty>
       ) : (
         <>

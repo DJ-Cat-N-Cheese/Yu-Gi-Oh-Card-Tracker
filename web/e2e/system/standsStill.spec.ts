@@ -53,3 +53,24 @@ test("a note of the frame stays in view, and the end of the page can be reached"
   }).toBeLessThanOrEqual(1);
   await expect(note).toBeInViewport({ ratio: 1 });
 });
+
+test("late parts of Money and Settings move no button", async ({ page }) => {
+  test.setTimeout(180_000);
+  await openSignedIn(page, "/");
+  const bought = await page.request.post("/api/v1/ledger/transactions", { data: { type: "expense", date: "2026-11-01", platform: "Cardmarket", lines: [{ label: "Sleeves", quantity: 1, amount: "3.00" }] }, headers: { "X-OpenYuGi-Client": "web" } });
+  expect(bought.status(), await bought.text()).toBeLessThan(300);
+  await answer(page, "/operations/pending", { operations: [{ id: "op-1", at: "2026-11-01T10:00:00Z", summary: "Bought 2 cards", collection: null, problem: "changed" }] });
+  await answer(page, "/backup/automatic", { file: "made.zip", created_at: "2026-11-01T10:00:00Z", data_version: 1, bytes: 1, problem: null });
+  await answer(page, "/backup/restored", { last: { id: "r1", ok: true, mode: "replace", at: "2026-11-01T10:00:00Z", files: 3, kept_in: "kept", can_go_back: true, error: null } });
+  const late: Record<string, string[]> = {
+    "/money": ["/ledger/results", "/collections", "/operations/pending", "/ledger/status", "/openings"],
+    "/money/purchases": ["/money/entries", "/operations/pending", "/ledger/status"],
+    "/settings?tab=backup": ["/backup/check", "/backup/automatic", "/backup/restored"],
+    "/settings?tab=keys": ["/keys"],
+  };
+  for (const [address, kinds] of Object.entries(late)) {
+    const { found, seen } = await whatMoves(page, address, undefined, kinds);
+    expect(seen, address).toBeGreaterThan(0);
+    expect.soft(found, address).toEqual([]);
+  }
+});

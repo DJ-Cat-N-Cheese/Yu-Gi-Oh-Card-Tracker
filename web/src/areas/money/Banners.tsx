@@ -12,6 +12,13 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { type Schemas, pendingQuery, statusQuery } from "./data";
 import { some } from "./words";
 
+/** Whether the notes above a page are still on their way: its buttons wait for them, or they would be pushed down. */
+export function useBannersComing(): boolean {
+  const status = useQuery(statusQuery);
+  const pending = useQuery(pendingQuery);
+  return status.isPending || pending.isPending;
+}
+
 /** What has to be looked at before the figures can be trusted. Nothing if everything is right. */
 export function Banners({ hasCheck = false }: { hasCheck?: boolean }) {
   const status = useQuery(statusQuery).data;
