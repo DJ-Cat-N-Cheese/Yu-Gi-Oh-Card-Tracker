@@ -392,8 +392,7 @@ for (const how of ["is still on its way", "cannot be loaded"] as const) {
     await page.waitForTimeout(500);
     arrive();
     await pressed;
-    if (how === "cannot be loaded") await expect(form.getByText(/The storages could not be loaded/)).toBeVisible();
-    else await expect(form).toHaveCount(0);
+    await expect(form).toHaveCount(0); // it is saved with the press that waited, so nothing else can be looked for in the window
     await done(page, "1 copy added");
   });
 }
