@@ -1,5 +1,8 @@
 """Deck and deck-folder routes added for #571."""
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from tests.api_coverage_helpers import client, env, history  # noqa: F401
@@ -217,3 +220,20 @@ def test_the_missing_list_of_a_replaced_deck_is_named_and_a_new_deck_needs_one(c
 def test_a_new_deck_with_a_misspelled_list_is_refused(client, env):
     assert client.post("/api/v1/decks", json={"name": "Typo", "mian": [2]}).status_code == 422
     assert client.get("/api/v1/decks/Typo").status_code == 404
+
+
+def test_only_one_of_two_that_create_the_same_folder_gets_it(client, env, monkeypatch):
+    from src.api import common
+
+    library = common.deck_library()
+    both, create = threading.Barrier(2, timeout=10), library.create_folder
+
+    def together(*args, **kwargs):  # both have seen that there is no such folder yet
+        both.wait()
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(library, "create_folder", together)
+    with ThreadPoolExecutor(2) as pool:
+        codes = list(pool.map(lambda path: client.post("/api/v1/deck-folders", json={"path": path}).status_code, ["Twice", "twice"]))
+    assert sorted(codes) == [201, 409]
+    assert client.get("/api/v1/decks/tree").json()[1]["path"].casefold() == "twice"

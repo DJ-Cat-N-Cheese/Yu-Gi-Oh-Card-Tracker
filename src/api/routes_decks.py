@@ -896,7 +896,7 @@ async def create_deck_folder(request: FolderCreateRequest) -> DeckFolderChanged:
     existing = await _io_bound(common.persistence_manager().list_deck_groups)
     if any(same_name(g) == same_name(path) for g in existing):
         raise conflict("Folder already exists")
-    created, undo_id = await _change(library.create_folder, path, request.color, request.icon, request.description)
+    created, undo_id = await _change(library.create_folder, path, request.color, request.icon, request.description, new=True)
     return _changed_node(await _io_bound(library.get_folder_tree), created, undo_id)
 
 

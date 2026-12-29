@@ -844,8 +844,12 @@ class DeckLibraryService:
         color: str = "",
         icon: str = "folder",
         description: str = "",
+        new: bool = False,
     ) -> str:
+        """``new``: ``FileExistsError`` if there is such a folder, looked up where nobody else makes one meanwhile."""
         with self._change(f"Created the folder {path}"):
+            if new and self.folder_exists(path):
+                raise FileExistsError("Folder already exists")
             self._load_metadata()  # if it cannot be read, nothing is changed at all
             clean_path = self.persistence.create_deck_group(path)
             meta = self._load_metadata()
