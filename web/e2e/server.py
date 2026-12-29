@@ -4,12 +4,13 @@ Started by playwright.config.ts on WEB_TEST_PORT (8110) after ``vite build --mod
 """
 
 import os
-import socket
 import sys
 import tempfile
 from pathlib import Path
 
 from fastapi.routing import APIRoute
+
+from stay_home.offline import stay_at_home as _stay_at_home
 
 WEB = Path(__file__).resolve().parent.parent
 HOST, PORT = "127.0.0.1", int(os.environ.get("WEB_TEST_PORT") or 8110)
@@ -19,17 +20,9 @@ async def _offline() -> None:
     """Instead of the start step that would download the card catalog."""
 
 
-def _stay_at_home() -> None:
-    """As in tests/conftest.py: no address of the internet is looked up. Playtest had fetched the real card back."""
-    look_up = socket.getaddrinfo
-
-    def only_here(host, *args, **kwargs):
-        name = host.decode() if isinstance(host, bytes) else host
-        if name and name != "localhost" and not name.replace(".", "").isdigit() and ":" not in name:
-            raise socket.gaierror(f"The test server asked for {name}. It has no internet: give it a stand-in.")
-        return look_up(host, *args, **kwargs)
-
-    socket.getaddrinfo = only_here
+def _hand_on() -> None:
+    """To the processes that the server starts, e.g. the jobs of updates: no internet either."""
+    os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (str(WEB / "e2e" / "stay_home"), os.environ.get("PYTHONPATH")) if p)
 
 
 def _without_waiting_for_the_disk() -> None:
@@ -139,6 +132,7 @@ def main() -> None:
         del os.environ[name]
     os.environ["OPENYUGI_AUTO_UPDATES"] = "off"  # nothing is fetched from the internet
     _stay_at_home()
+    _hand_on()
     sys.path.insert(0, str(WEB.parent))
     _without_waiting_for_the_disk()
     with tempfile.TemporaryDirectory(prefix="openyugi-e2e-") as folder:
