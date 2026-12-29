@@ -39,12 +39,14 @@ def total(book: PriceBook, collection: Any, day: str, card: Callable[[int], Any]
 
     ``kinds``: copies and value by mark (``market_values.MARKS``, or exact); a copy with two marks is in both.
     ``states``: copies and value by state (normal, medium, low, converted, offer_only, none); each copy once."""
-    rows, borrowed = [], []  # ``borrowed``: the copy has another code than the printing that answers for it
+    rows, borrowed, own = [], [], []  # ``borrowed``: the copy has another code than the printing that answers for it
     for held in collection.cards:
         known = card(held.card_id)
         for variant in held.variants:
             if variant.total_quantity > 0:
-                ref = as_in_catalog(known, CardRef(held.card_id, variant.set_code, variant.rarity, variant.image_id, variant.variant_id))
+                written = CardRef(held.card_id, variant.set_code, variant.rarity, variant.image_id, variant.variant_id)
+                ref = as_in_catalog(known, written)
+                own.append(book.own_price(written, ref, day))
                 rows.append((ref, variant.total_quantity))
                 borrowed.append(ref.set_code.strip().upper() != variant.set_code.strip().upper())
     found: Dict[str, Any] = {name: 0 for name in ("copies", "value", "low", "high", "unpriced_copies", "unpriced_offers",
@@ -57,7 +59,8 @@ def total(book: PriceBook, collection: Any, day: str, card: Callable[[int], Any]
     def cents(price: float) -> int:
         return max(1, round(price * 100))
 
-    for (_, copies), other_code, value in zip(rows, borrowed, book.values([ref for ref, _ in rows], day)):
+    for (_, copies), other_code, stated, value in zip(rows, borrowed, own, book.values([ref for ref, _ in rows], day)):
+        value = stated or value
         price = value.price
         found["copies"] += copies
         states[price.state]["copies"] += copies
@@ -97,8 +100,9 @@ def open_versions(book: PriceBook, collection: Any, card: Callable[[int], Any]) 
     for held in collection.cards:
         known = card(held.card_id)
         for variant in held.variants:
-            ref = as_in_catalog(known, CardRef(held.card_id, variant.set_code, variant.rarity, variant.image_id, variant.variant_id))
-            if variant.total_quantity > 0 and ref.printing in unproven:
+            written = CardRef(held.card_id, variant.set_code, variant.rarity, variant.image_id, variant.variant_id)
+            ref = as_in_catalog(known, written)
+            if variant.total_quantity > 0 and ref.printing in unproven and not book.own_price(written, ref):
                 line = copies.setdefault(ref.printing, {"card_id": held.card_id, "name": held.name, "set_code": ref.set_code, "rarity": ref.rarity, "copies": 0})
                 line["copies"] += variant.total_quantity
     return sorted(copies.values(), key=lambda line: (line["name"], line["set_code"], line["rarity"]))

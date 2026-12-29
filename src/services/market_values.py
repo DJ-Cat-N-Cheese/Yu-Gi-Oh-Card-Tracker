@@ -598,6 +598,18 @@ class PriceBook:
         """The price somebody recorded for this printing, if it is recent enough to be used."""
         return self._stated_price(ref, self.today().isoformat())
 
+    def own_price(self, held: CardRef, printing: CardRef, day: Optional[str] = None) -> Optional[Value]:
+        """The price somebody stated for exactly this copy, saved under another id than the catalog's ``printing`` that
+        answers for it, where that one has no sure value: what was said of the copy comes before a guess."""
+        day = day or self.today().isoformat()
+        if held.variant_id == printing.variant_id:
+            return None
+        stated = self._stated_price(held, day)
+        if stated is None:
+            return None
+        known = self.values([printing], day)[0]
+        return None if known.price.value is not None and known.confirmed else stated
+
     def _recorded_printings(self, references: Iterable[CardRef]) -> Dict[Printing, CardRef]:
         """The printings somebody recorded a price for, as the bulk file names them (without the picture)."""
         known = self._recorded_items()

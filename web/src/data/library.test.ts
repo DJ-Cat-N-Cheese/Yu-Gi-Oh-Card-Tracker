@@ -97,3 +97,16 @@ test("a copy the catalog does not have shows the price that Money finds by its c
   expect([...library.stacks.printing].map((printing) => library.printings.cents[printing])).toEqual([500, 700, -1]);
   expect(printingPrice(library, library.stacks.printing[1]!)).toMatchObject({ amount: 7, state: "normal" });
 });
+
+test("copies of another language with a price of their own show it, where they are all the copies of the printing", () => {
+  const card = { ...DRAGON, printings: [{ code: "AAA-EN001", rarity: "Rare", image: 1, cents: 200 }] };
+  const unlisted = { card_id: [1], code: ["AAA-DE001"], rarity: ["Rare"], cents: [4400], state: [1], date: [0] };
+  const shown = (...codes: string[]) => {
+    const sources = testSources([card], codes.map((code) => stack({ code })));
+    const library = buildLibrary({ ...sources, prices: { ...sources.prices, unlisted } });
+    return [...library.stacks.printing].map((printing) => [library.printings.code[printing], library.printings.cents[printing]]);
+  };
+  expect(shown("AAA-DE001")).toEqual([["AAA-EN001", 4400]]);
+  // One price per printing: with an English copy beside it, neither gets the other's.
+  expect(shown("AAA-DE001", "AAA-EN001")).toEqual([["AAA-EN001", 200], ["AAA-EN001", 200]]);
+});

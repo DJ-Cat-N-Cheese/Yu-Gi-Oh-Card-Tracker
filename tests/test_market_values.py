@@ -727,3 +727,24 @@ def test_the_mark_of_a_product_that_came_with_a_correction_stays_as_it_was_last(
     world.book.record_link(key, {"item": item, "cardmarket": 3003, "source": "manual"}, "Kept")  # for this very printing
     world.book.record_link(key, {"item": item, "cardmarket": 3010, "source": "manual"}, "Stated")
     assert not old_page(3003)
+
+
+def test_a_price_stated_for_exactly_that_copy_comes_before_a_guess(world):
+    """A German copy with its own id and a price recorded under it counted with the cheapest English version instead."""
+    from src.services.sealed.prices import CollectedPrices
+    from src.services.ledger.model import ItemRef
+
+    world.history.add_points([{"subject": {"kind": "variant", "card_id": "3", "variant_id": "own3"}, "source": "manual", "currency": "EUR",
+                               "price": 44.0, "observed_at": "2026-12-20", "price_type": "market"}])
+    copy = CollectionCard(card_id=3, name="Card 3", variants=[CollectionVariant(variant_id="own3", set_code="MIX-DE003", rarity="Secret Rare",
+                                                                               entries=[CollectionEntry(quantity=1)])])
+    world.files.save_collection(Collection(name="Main", cards=[copy]), "Main.json")
+    run(world)
+    assert world.totals.history("Main.json")[DAY]["value"] == 4400
+    assert world.api.get("/api/v1/collections/Main.json/value-history").json()["open_versions"] == []
+    prices = CollectedPrices(lambda: ShownPrices(None, world.book), world.job.catalog().get_card)
+    item = ItemRef(kind="card", key="3/own3", info={"card_id": 3, "variant_id": "own3", "set_code": "MIX-DE003", "rarity": "Secret Rare"})
+    assert prices.quote(item, DAY).amount == 4400
+    # The collection page takes it from the row of the copy's own code, beside the catalog's printings.
+    columns = world.book.current()["printings"]
+    assert columns["value"][list(zip(columns["card_id"], columns["set_code"])).index((3, "MIX-DE003"))] == 4400

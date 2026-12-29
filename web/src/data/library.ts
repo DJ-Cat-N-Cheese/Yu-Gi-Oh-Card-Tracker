@@ -370,6 +370,24 @@ export function buildLibrary(sources: Sources): Library {
       return price ? ofExtra(price) : none;
     };
 
+  // Copies of another code than their printing, such as German ones, can have a price of their own, stated for them. A
+  // printing has one price here: it is theirs if every copy of it has that one.
+  const ownPrice = new Map<number, number | null>(); // printing -> row in ``unlisted``; null: its copies differ
+  entries?.card_id.forEach((id, stack) => {
+    const printing = stackPrintings[stack]!;
+    const code = entries.set_code[stack]!;
+    const rarity = rarities.number(collection!.rarities[entries.rarity[stack]!]!);
+    const row = code === printings.code[printing] || printing >= printings.card.length ? -1
+      : unlisted?.card_id.findIndex((one, at) => one === id && unlisted.code[at] === code && rarities.number(unlisted.rarity[at]!) === rarity) ?? -1;
+    const found = row < 0 || unlisted!.cents[row] === prices!.cents[printing] ? null : row;
+    const before = ownPrice.get(printing);
+    ownPrice.set(printing, before === undefined || (before !== null && found !== null && unlisted!.cents[before] === unlisted!.cents[found]) ? found : null);
+  });
+  const ofCopies = <T,>(printing: number, listed: T, own: (row: number) => T): T => {
+    const row = ownPrice.get(printing);
+    return row === undefined || row === null ? listed : own(row);
+  };
+
   const stackPrinting = Int32Array.from(stackPrintings);
   const cardColumn = Int32Array.from([...printings.card, ...extra.card]);
   return {
@@ -388,9 +406,9 @@ export function buildLibrary(sources: Sources): Library {
       rarity: Int32Array.from([...part.rarityOf, ...extra.rarity]),
       code: [...printings.code, ...extra.code],
       image: [...printings.image, ...extra.image],
-      cents: Int32Array.from(cardColumn, (_, printing) => ofPrinting((at) => prices?.cents[at] ?? -1, ({ cents }) => cents, -1)(printing)),
-      priceState: Array.from(cardColumn, (_, printing) => prices?.states[ofPrinting((at) => prices.state[at] ?? 0, ({ state }) => state, 0)(printing)] ?? "none"),
-      priceDate: Array.from(cardColumn, (_, printing) => prices?.dates[ofPrinting((at) => prices.date[at] ?? -1, ({ date }) => date ?? -1, -1)(printing)] ?? null),
+      cents: Int32Array.from(cardColumn, (_, printing) => ofPrinting((at) => ofCopies(at, prices?.cents[at] ?? -1, (row) => unlisted!.cents[row]!), ({ cents }) => cents, -1)(printing)),
+      priceState: Array.from(cardColumn, (_, printing) => prices?.states[ofPrinting((at) => ofCopies(at, prices.state[at] ?? 0, (row) => unlisted!.state[row]!), ({ state }) => state, 0)(printing)] ?? "none"),
+      priceDate: Array.from(cardColumn, (_, printing) => prices?.dates[ofPrinting((at) => ofCopies(at, prices.date[at] ?? -1, (row) => unlisted!.date[row] ?? -1), ({ date }) => date ?? -1, -1)(printing)] ?? null),
     },
     stacks: {
       printing: stackPrinting,
