@@ -29,7 +29,7 @@
 .scan-dot--bad { background: var(--bad); border-radius: 2px; }
 .scan-top-end { position: absolute; top: 10px; right: 14px; display: flex; gap: 8px; }
 .scan-top-end .btn { background: var(--shade); color: var(--ink); }
-.scan-help { position: absolute; inset: 50% 16px auto; max-width: 440px; margin: auto; padding: 14px 16px; transform: translateY(-50%); border-radius: var(--r); background: var(--bar); color: var(--ink); font-size: var(--t-ui); }
+.scan-help { display: grid; justify-items: center; gap: 10px; position: absolute; inset: 50% 16px auto; max-width: 440px; margin: auto; padding: 14px 16px; transform: translateY(-50%); border-radius: var(--r); background: var(--bar); color: var(--ink); font-size: var(--t-ui); }
 .scan-latest {
   position: absolute; left: 50%; bottom: 14px; display: flex; align-items: center; gap: 12px; width: min(470px, calc(100% - 28px)); min-height: 66px; padding: 10px 14px 10px 10px;
   transform: translateX(-50%); border-radius: 14px; background: color-mix(in srgb, var(--bg) 92%, transparent); color: var(--soft); animation: scan-latest var(--d-move) var(--e-out);

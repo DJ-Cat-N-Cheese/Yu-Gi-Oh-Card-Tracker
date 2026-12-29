@@ -14,6 +14,7 @@ import { Backup } from "./Backup";
 import { General } from "./General";
 import { Keys } from "./Keys";
 import { OldLogs } from "./OldLogs";
+import { Performance } from "./Performance";
 import { Users } from "./Users";
 import { SampleCollection } from "./SampleCollection";
 
@@ -29,6 +30,7 @@ const ALL_PARTS: Part[] = [
   { id: "keys", title: "Assistants and API", hint: "keys", content: <Keys /> },
   { id: "backup", title: "Backup", hint: "download, restore", content: <Backup /> },
   { id: "data", title: "Data", hint: "sample cards, old change logs", content: <><SampleCollection /><OldLogs /></> },
+  { id: "performance", title: "Performance", hint: "Low Memory mode", content: <Performance /> },
   { id: "users", title: "Users", hint: "people, invitations, sign-up", content: <Users /> },
   { id: "about", title: "About", hint: "version, documentation", content: <About /> },
 ];

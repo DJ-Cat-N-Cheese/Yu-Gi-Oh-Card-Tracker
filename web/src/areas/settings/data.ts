@@ -122,3 +122,17 @@ export function sendBackup<Answer extends Checked | Waiting>(file: File, mode: M
     request.send(file);
   });
 }
+
+export type MemoryStatus = Schemas["MemoryStatus"];
+export type MemoryMode = MemoryStatus["mode"];
+export const memoryQuery = queryOptions({
+  queryKey: ["settings", "memory"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/settings/memory", { signal })),
+  refetchInterval: 15_000, // which expensive jobs run changes by itself
+});
+
+/** `4,096 MB memory, 2 CPUs`, or `no limit found` */
+export function limitWords({ memory_limit_mb: memory, cpus }: MemoryStatus): string {
+  const cores = `${cpus.toLocaleString("en-US")} ${cpus === 1 ? "CPU" : "CPUs"}`;
+  return memory ? `${memory.toLocaleString("en-US")} MB memory, ${cores}` : `no memory limit found, ${cores}`;
+}

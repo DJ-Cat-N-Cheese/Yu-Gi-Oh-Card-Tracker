@@ -14009,6 +14009,108 @@
         }
       }
     },
+    "/api/v1/settings/memory": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get Memory Status",
+        "description": "Low Memory mode, the limits found and the expensive jobs running now.",
+        "operationId": "get_memory_status_api_v1_settings_memory_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryStatus"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set Memory Mode",
+        "description": "Choose Low Memory mode: ``auto`` (on with 6 GB or less), ``on`` or ``off``. Takes effect for the next job.",
+        "operationId": "set_memory_mode_api_v1_settings_memory_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryModeUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryStatus"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/money/entries": {
       "get": {
         "tags": [
@@ -55190,6 +55292,96 @@
           "features"
         ],
         "title": "Manifest"
+      },
+      "MemoryModeUpdate": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "on",
+              "off"
+            ],
+            "title": "Mode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "MemoryModeUpdate"
+      },
+      "MemoryStatus": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "on",
+              "off"
+            ],
+            "title": "Mode",
+            "description": "The owner's choice; auto: on with 6 GB or less"
+          },
+          "low_memory": {
+            "type": "boolean",
+            "title": "Low Memory",
+            "description": "Whether Low Memory mode is in effect now"
+          },
+          "memory_limit_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Limit Mb",
+            "description": "The container's (cgroup) or machine's memory, if known"
+          },
+          "cpus": {
+            "type": "number",
+            "title": "Cpus"
+          },
+          "heavy_limit": {
+            "type": "integer",
+            "title": "Heavy Limit",
+            "description": "Expensive jobs that may run at the same time"
+          },
+          "running": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Running",
+            "description": "Expensive jobs running now"
+          },
+          "server_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Mb",
+            "description": "Memory of the server process (resident set); null where the system does not say"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "low_memory",
+          "cpus",
+          "heavy_limit",
+          "running",
+          "server_mb"
+        ],
+        "title": "MemoryStatus",
+        "description": "What the app found about its container and how it runs expensive work (``docs/Memory.md``)."
       },
       "MergeRequest": {
         "properties": {

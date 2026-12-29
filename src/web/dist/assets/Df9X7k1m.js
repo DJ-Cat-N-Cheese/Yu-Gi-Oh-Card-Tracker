@@ -1,0 +1,1 @@
+import{At as e,Ot as t,Ut as n,jt as r}from"./BzZea2CV.js";var i=n({queryKey:[`history`,`home`],queryFn:({signal:t})=>r(e.GET(`/api/v1/home`,{signal:t}))});function a(e,n){let{queryKey:r}=i;(e.getQueryData(r)?.scans_to_check!==n||e.isFetching({queryKey:r})>0)&&t(e,{queryKey:r})}export{a as n,i as t};

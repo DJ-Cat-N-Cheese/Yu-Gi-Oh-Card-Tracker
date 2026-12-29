@@ -318,8 +318,11 @@ test("an open page quietly renews its session and rechecks on return", async ({ 
     return route.continue();
   });
   const hour = 60 * 60 * 1000;
+  const renewal = page.waitForResponse("**/api/v1/session");
   await page.clock.fastForward(hour + 100);
   await expect.poll(() => checks).toEqual(["GET"]);
+  // The answer has to be there before the next hour passes: one that comes after it counts as new, and nothing is asked.
+  await (await renewal).finished();
   const visible = (shown: boolean) => page.evaluate((show) => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: show ? "visible" : "hidden" });
     document.dispatchEvent(new Event("visibilitychange"));

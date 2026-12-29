@@ -44,6 +44,7 @@ export const isSameAgain = ({ state, question, open }: Pick<Item, "state" | "que
 
 export function cameraLine({ camera, capture, session, problem, latest }: Situation): Line {
   if (camera === "blocked") return { tone: "bad", text: "The browser blocks the camera", action: { label: "Try again", does: "retry" } };
+  if (camera === "unavailable") return { tone: "bad", text: "Live camera unavailable at this address", action: { label: "Try again", does: "retry" } };
   if (camera === "none") return { tone: "bad", text: "No camera found", action: { label: "Try again", does: "retry" } };
   if (camera === "gone") return { tone: "bad", text: "Camera gone", action: { label: "Try again", does: "retry" } };
   if (camera === "starting" || !session) return { tone: "warn", text: "Starting the camera" };
