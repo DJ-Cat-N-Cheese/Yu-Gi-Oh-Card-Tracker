@@ -356,8 +356,12 @@ test.describe("Card", () => {
     await add.click();
     await expect(form.getByText("Trying again is safe")).toBeVisible();
     await expect(page.getByText("Connection lost, trying again")).toBeHidden(); // that one answer was lost, the server is there
+    // The bar comes with the first request that fails. Nothing is sent any more once the page's own question to the
+    // server has failed too.
+    const unanswered = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/api/v1/session"));
     await context.setOffline(true);
     await expect(page.getByText("Connection lost, trying again")).toBeVisible();
+    await unanswered;
     await form.getByRole("button", { name: "One more" }).click();
     await add.click();
     const notSent = page.locator(".toast").filter({ hasText: "No connection. This was not sent." });
