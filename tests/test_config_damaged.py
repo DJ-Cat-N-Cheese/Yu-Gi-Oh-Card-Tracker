@@ -48,4 +48,7 @@ def test_the_program_says_so_in_one_line(tmp_path, command):
                           capture_output=True, text=True, timeout=120)
     said = [line for line in done.stderr.splitlines() if "config.json" in line]
     assert done.returncode != 0 and len(said) == 1 and "Traceback" not in done.stderr, done.stderr
+    if "--no-browser" in command:  # the packaged app for Windows may have no console that stays: the log says it too
+        written = (tmp_path / "logs" / "app.log").read_text(encoding="utf-8")
+        assert written.count("\n") == 1 and said[0] in written and "owner" not in written, written
     assert (tmp_path / "config.json").read_bytes() == DAMAGED[0]

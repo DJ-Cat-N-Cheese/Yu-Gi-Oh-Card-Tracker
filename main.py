@@ -77,10 +77,13 @@ if __name__ != "__mp_main__":
     memory_budget.configure_allocator()  # before any thread: fewer glibc heaps that keep freed memory
 
     try:
-        from src.core.logging_setup import setup_logging
+        from src.core.logging_setup import note_in_log, setup_logging
         from src.web.app import create_app
         from src.web.data_guard import data_guard
         from src.web.server import GracefulServer, server_config
+    except SystemExit as error:  # the settings cannot be read; a console that closes at once does not show why
+        note_in_log(str(error))
+        raise
     except ModuleNotFoundError as error:
         if (error.name or "").split(".")[0] == "src":
             raise
