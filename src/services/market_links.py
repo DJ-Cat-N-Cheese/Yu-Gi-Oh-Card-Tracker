@@ -544,36 +544,45 @@ def _ordered(groups: Sequence[Tuple[str, Mapping[str, List[Printing]], List[int]
     now = _settled(ready, europe)
     ready = now.cards
     extra: Dict[Any, List[int]] = {}
+    turns: Dict[Any, bool] = {}  # whether one more statement changes the order: for every card of the same rarities alike
     contrary = Counter(pair for card in ready for pair in _shown(card, now.sure) if now.order.index(pair[0]) > now.order.index(pair[1]))
     contrary.update({(b, a): against for (a, b), (_, against) in now.votes.items() if against})
+
+    def turned(kept: Sequence[_Card], at_card: int) -> bool:
+        said = (frozenset(kept[at_card].printings), tuple(sorted(kept[at_card].stated.items())))
+        if said not in turns:
+            turns[said] = _set_order(kept, europe)[0] != now.order
+        return turns[said]
 
     def settles(at_card: int, rarity: str, product: int) -> int:
         """How many other cards of the set get fewer possible versions if a person keeps this product for this rarity."""
         card = ready[at_card]
         place = card.products.index(product)
         line = _line(now.order, card)
-        # Only worked out for the first one of cards that are alike; for the others it can differ by a card.
-        same = (tuple(line), tuple(sorted(card.stated.items())), rarity, place)
+        # Worked out once for cards that are alike: in everything their own prices show too, or a card could be counted
+        # for one that it does not help.
+        shown = tuple(_told_apart(card, line, i, j, europe) for i, j in combinations(range(len(line)), 2))
+        own = _own_line(card, europe)
+        same = (tuple(line), tuple(sorted(card.stated.items())), rarity, place, card.regular, card.doubtful, shown, own and tuple(own))
         if same not in extra:
             kept = [*ready[:at_card], replace(card, stated={**card.stated, rarity: place}), *ready[at_card + 1:]]
             if line[place] == rarity:  # the order stays, only more of it may be certain
                 sure = _by_statements(kept, now.order, now.votes, now.by_prices, europe)[0] if now.numbered else now.sure
                 after = [_open_pairs(c, line, sure, now.votes, europe) for c, line in zip(ready, now.lines)]
-            elif any(contrary[pair] for pair in _shown(kept[at_card], now.sure)):  # it can be the second card for another order
+            # It can be the second card for another order, or tip one where little else holds it.
+            elif any(contrary[pair] for pair in _shown(kept[at_card], now.sure)) or turned(kept, at_card):
                 then = _settled(kept, europe)
                 after = then.open
                 after[at_card] = _open_pairs(card, _card_line(card, then.order, europe), then.sure, then.votes, europe)  # as if it were another card
             else:
                 after = now.open
-            extra[same] = [i for i, pairs in enumerate(after) if len(pairs) < len(now.open[i])]
+            extra[same] = [i for i, pairs in enumerate(after)
+                           if _possible(len(now.lines[i]), pairs) < _possible(len(now.lines[i]), now.open[i])]
         return len(extra[same]) - (at_card in extra[same])
 
     links: Dict[Printing, Link] = {}
     for number, (card, line, open_pairs) in enumerate(zip(ready, now.lines, now.open)):
-        group_of = list(range(len(line)))  # versions that cannot be told apart, also through a third one
-        for i, j in open_pairs:
-            old, new = group_of[j], group_of[i]
-            group_of = [new if g == old else g for g in group_of]
+        group_of = _groups(len(line), open_pairs)
         fits = _fits(_line(now.order, card), card)
         disputed = {r for pair in combinations(line, 2) if pair in now.disputed for r in pair}
         if not fits and (not _shown(card, now.sure) or any(_told_apart(card, line, i, j, europe) is False for i, j in combinations(range(len(line)), 2))):
@@ -640,6 +649,20 @@ def _open_pairs(card: _Card, line: Sequence[str], sure: Set[Tuple[str, str]], vo
         return own is not False and (line[i] in stated or line[j] in stated or trusted and pair in sure)
 
     return [(i, j) for i, j in combinations(range(len(line)), 2) if not known(i, j)]
+
+
+def _groups(size: int, open_pairs: Sequence[Tuple[int, int]]) -> List[int]:
+    """Which places of a card's line cannot be told apart, also through a third one: the same number for those."""
+    group_of = list(range(size))
+    for i, j in open_pairs:
+        old, new = group_of[j], group_of[i]
+        group_of = [new if g == old else g for g in group_of]
+    return group_of
+
+
+def _possible(size: int, open_pairs: Sequence[Tuple[int, int]]) -> int:
+    """How many versions too many a card has to choose from, over all its rarities."""
+    return sum(n * (n - 1) for n in Counter(_groups(size, open_pairs)).values())
 
 
 def _suggested(card: _Card, line: Sequence[str], now: _Settled, europe: Prices) -> bool:
