@@ -551,24 +551,56 @@ test("a card whose picture was not sent yet is still there after the page is loa
   await expect.poll(() => copiesIn(page, file)).toBe(1);
 });
 
+/**
+ * A line that is cut for as long as the page that is open now is there. It sends again by itself, and must not get through
+ * just before it is left: then nothing is kept for the next one.
+ */
+async function cutUntilLeft(page: Page): Promise<() => boolean> {
+  let cut = true;
+  page.once("framenavigated", () => (cut = false));
+  return () => cut;
+}
+
 for (const [what, refused] of [["sent", false], ["told if the server will not have it", true]] as const) {
   test(`a picture that was not sent is ${what} also when the app is next opened on another page`, async ({ page }) => {
     await emptySession(page, "Elsewhere");
     await startScanning(page);
-    let cut = true;
+    const cut = await cutUntilLeft(page);
     await page.route("**/api/v1/scan/captures", (route) => {
-      if (cut) return route.abort("connectionreset");
+      if (cut()) return route.abort("connectionreset");
       return refused ? route.fulfill({ status: 413, json: { detail: "Too large", code: "too_large" } }) : route.fallback();
     });
     await lay(page, 60);
     await expect(recent(page).first()).toContainText("Sending picture");
     page.on("dialog", (dialog) => void dialog.accept()); // the browser asks before the page is left
-    cut = false;
     await page.goto("/");
     if (refused) await expect(page.getByRole("region", { name: "Messages" })).toContainText("Scan that card again");
     else await expect.poll(async () => (await items(page)).map(({ set_code: code }) => code), { timeout: 40_000 }).toEqual([expect.stringMatching(/EN060$/)]);
   });
 }
+
+test("a browser whose storage is slow to answer when the app opens still sends what it kept", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (location.pathname !== "/") return;
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (...args) => {
+      const request = open(...args);
+      const listen = request.addEventListener.bind(request);
+      request.addEventListener = (type: string, heard: EventListenerOrEventListenerObject) =>
+        listen(type, type === "success" ? (event) => setTimeout(() => (heard as EventListener)(event), 3000) : heard);
+      return request;
+    };
+  });
+  await emptySession(page, "Slow storage");
+  await startScanning(page);
+  const cut = await cutUntilLeft(page);
+  await page.route("**/api/v1/scan/captures", (route) => (cut() ? route.abort("connectionreset") : route.fallback()));
+  await lay(page, 60);
+  await expect(recent(page).first()).toContainText("Sending picture");
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.goto("/");
+  await expect.poll(async () => (await items(page)).map(({ set_code: code }) => code), { timeout: 40_000 }).toEqual([expect.stringMatching(/EN060$/)]);
+});
 
 test("a card every 1.2 seconds on a slow line: none is lost, none is twice, also when the page is left", async ({ page }) => {
   await emptySession(page, "Slow line");

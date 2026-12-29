@@ -18,7 +18,7 @@ interface Tools {
   onKept?: (picture: Blob, meta: CaptureMeta) => void;
   /** So many kept pictures were too old to be sent. */
   onTooOld?: (count: number) => void;
-  /** A kept picture was refused for good. Nothing else may show it: its page was left. */
+  /** A picture was refused for good, and nothing else may show it: its page was left. */
   onKeptRefused?: () => void;
 }
 export interface Kept {
@@ -35,6 +35,8 @@ export interface Keep {
   /** Whether something is kept, without reading the pictures. */
   any?: () => Promise<boolean>;
 }
+/** Seconds that new pictures wait for the kept ones of an earlier visit, which go first. */
+const RESTORE_S = 2;
 /** After a day nobody remembers the card, and it may have been scanned again elsewhere. */
 export const KEPT_FOR = 24 * 60 * 60 * 1000;
 interface Waiting {
@@ -73,13 +75,20 @@ export class Outbox {
   private round = 0;
   private readonly tools: Tools;
   /** Until the kept pictures of an earlier visit wait again: they go first. */
-  private readonly restored: Promise<void> | undefined;
+  private restoring = false;
   private written: Promise<unknown> = Promise.resolve();
 
   constructor(tools: Tools) {
     this.tools = tools;
-    this.restored = tools.keep?.all().then((kept) => this.restore(kept), () => undefined);
-    void this.restored?.then(() => this.sendNext());
+    if (!tools.keep) return;
+    this.restoring = true;
+    const go = () => {
+      this.restoring = false;
+      void this.sendNext();
+    };
+    // However long a busy browser takes to hand them out: they are sent then, and only new ones stop waiting for them.
+    void tools.keep.all().then((kept) => this.restore(kept)).catch(() => undefined).then(go);
+    tools.after(RESTORE_S, go);
   }
 
   get count(): number {
@@ -119,14 +128,8 @@ export class Outbox {
   }
 
   private async sendNext(): Promise<void> {
-    if (this.sending) return;
-    if (this.restored) {
-      this.sending = true;
-      await this.restored;
-      this.sending = false;
-    }
     const first = this.waiting[0];
-    if (!first || this.sending) return;
+    if (!first || this.sending || this.restoring) return;
     this.sending = true;
     const { meta } = first;
     let pause = 0;
@@ -151,8 +154,8 @@ export class Outbox {
       else {
         this.gone(meta.capture_id);
         this.tools.onAnswer?.(meta, undefined);
+        if (first.kept || !this.listener) this.tools.onKeptRefused?.();
         this.listener?.onRefused(meta.capture_id);
-        if (first.kept) this.tools.onKeptRefused?.();
       }
     } finally {
       this.sending = false;

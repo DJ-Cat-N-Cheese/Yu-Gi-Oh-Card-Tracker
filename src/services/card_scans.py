@@ -29,9 +29,10 @@ import stat
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from contextvars import Context
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Set, Tuple, TypeVar
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, NamedTuple, Optional, Set, Tuple, TypeVar
 
 from src.core.actor_context import Actor, acting_as
 from src.core.audit import audit
@@ -77,6 +78,24 @@ _stores: Dict[str, "_Store"] = {}
 _keeping = threading.RLock()
 # The time stamp of a folder stands still for some milliseconds. One younger than this says nothing about a later change.
 _SETTLED_NS = 50_000_000
+# The folders that the question of this thread has read already, see `_one_question`.
+_asking = threading.local()
+
+
+@contextmanager
+def _one_question() -> Iterator[None]:
+    """One look for one question: what was read for it is not read again as long as the folder keeps its stamp, also a
+    young one, which the next question does not trust."""
+    if getattr(_asking, "read", None) is not None:
+        yield
+        return
+    _asking.read = set()
+    try:
+        yield
+    finally:
+        _asking.read = None
+
+
 _collections: Dict[str, Tuple[Any, "_Stacks"]] = {}
 _links_checked: Set[str] = set()
 _last_purge: Dict[str, float] = {}
@@ -318,7 +337,8 @@ class CardScans:
         try:
             stamp = os.stat(folder).st_mtime_ns  # before reading: a change meanwhile is noticed next time
             kept = _folders.get(folder)
-            if kept and kept[0] == stamp and time.time_ns() - stamp > _SETTLED_NS:
+            read = getattr(_asking, "read", None)
+            if kept and kept[0] == stamp and (time.time_ns() - stamp > _SETTLED_NS or read is not None and folder in read):
                 return kept[1]
             names = os.listdir(folder)
         except (FileNotFoundError, NotADirectoryError):
@@ -340,6 +360,8 @@ class CardScans:
         if kept and kept[1] == records:
             records = kept[1]  # the same object, so that nothing built from it is built again
         _folders[folder] = (stamp, records, damaged)
+        if read is not None:
+            read.add(folder)
         return records
 
     def damaged(self) -> List[str]:
@@ -348,6 +370,7 @@ class CardScans:
         return sorted(scan_id for folder, (_, _, ids) in list(_folders.items())
                       if os.path.dirname(folder) == self.records for scan_id in ids)
 
+    @_one_question()
     def all(self, deleted: bool = False) -> List[Record]:
         """Every scan, newest first; with ``deleted`` those that can still be brought back instead."""
         self._catch_up_for_reading()
@@ -370,6 +393,7 @@ class CardScans:
         except KeyError:
             raise UnknownScan(scan_id) from None
 
+    @_one_question()
     def get(self, scan_id: str) -> Record:
         """Raises ``UnknownScan`` (a ``KeyError``)."""
         self._catch_up_for_reading()
