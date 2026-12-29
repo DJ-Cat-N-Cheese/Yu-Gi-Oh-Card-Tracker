@@ -462,8 +462,14 @@ test("cards that come while a question is shown leave it where it is, and stand 
   await page.goto("/review");
   await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
   await expect(page.locator(".review-words").getByRole("button").first()).toBeVisible();
-  const places = () => page.locator(".review-one button, .review-top button").evaluateAll((all) => all.map((one) => [one.textContent, Math.round(one.getBoundingClientRect().x), Math.round(one.getBoundingClientRect().y)]));
+  // Only what is in view can be seen to move. The field for another card stands below it, and on this Mac Chromium
+  // gives its button a place a moment after the rest of the question.
+  const places = () => page.locator(".review-one button, .review-top button").evaluateAll((all) => all
+    .map((one) => ({ one, box: one.getBoundingClientRect() }))
+    .filter(({ box }) => box.width > 0 && box.top < innerHeight)
+    .map(({ one, box }) => [one.textContent, Math.round(box.x), Math.round(box.y)]));
   const before = await places();
+  expect(before.length).toBeGreaterThan(3);
   await change(page, "POST", `/review/items/${oldest!.id}/reopen`, undefined);
   await expect(waiting(page)).toHaveCount(2);
   await expect(waiting(page).last()).toContainText("Which rarity", { ignoreCase: true });
