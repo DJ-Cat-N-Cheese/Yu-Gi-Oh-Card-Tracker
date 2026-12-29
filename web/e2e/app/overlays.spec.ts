@@ -37,6 +37,27 @@ test("a window takes the focus, keeps it, and gives it back", async ({ page }) =
   await expect(opener).toBeFocused();
 });
 
+test("a window that just opened leaves the focus where somebody already put it", async ({ page }) => {
+  await openSignedIn(page, "/money/purchases");
+  const button = page.getByRole("button", { name: "Add entry" }).first();
+  // Faster than the window, which takes the focus a moment after it is there.
+  await button.evaluate(async (opener) => {
+    await new Promise<void>((done) => {
+      const observer = new MutationObserver(() => {
+        const field = [...document.querySelectorAll<HTMLInputElement>("[role=dialog] input")].find((one) => one.labels?.[0]?.textContent === "Seller");
+        if (!field) return;
+        observer.disconnect();
+        field.focus();
+        done();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      (opener as HTMLElement).click();
+    });
+    for (let frame = 0; frame < 5; frame += 1) await new Promise(requestAnimationFrame);
+  });
+  await expect(page.getByRole("dialog", { name: "Add entry" }).getByLabel("Seller")).toBeFocused();
+});
+
 test("a window closes with its button and with a press outside", async ({ page }) => {
   await open(page);
   const dialog = page.getByRole("dialog");

@@ -194,6 +194,17 @@ test("a single picture stands alone: no row of small ones, and no way to the sca
   await shot("two-pictures");
 });
 
+test("the link to Cardmarket stands beside price and number where there is room", async ({ page }) => {
+  test.skip(isPhone(page), "the price stands beside the picture there");
+  await openSignedIn(page, "/");
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await page.goto("/cards/1001");
+  const link = page.locator(".card-price .card-shop a");
+  await expect(link).toBeVisible();
+  const price = (await page.locator(".card-price .price").boundingBox())!;
+  expect((await link.boundingBox())!.y).toBeLessThan(price.y + price.height);
+});
+
 test("the buttons stay where they are when the scans arrive", async ({ page }) => {
   const { first } = await start(page);
   await addScan(page, { card_id: CARD, ...first, colour: RED! });

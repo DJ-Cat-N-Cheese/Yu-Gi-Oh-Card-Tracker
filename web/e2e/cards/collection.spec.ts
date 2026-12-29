@@ -326,13 +326,14 @@ test("type, race and level: a column of the list, on tiles only by choice, and r
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/facts-list-${test.info().project.name}.png` });
 });
 
-test("a rarity is said in words where they fit, on a phone's small picture in the form of Yugipedia", async ({ page }) => {
+test("a rarity is said in words where they fit beside the price, else in the form of Yugipedia", async ({ page }) => {
   await start(page, "Rarities", [{ ...WIZARD, card_id: 1005, set_code: "DS15-EN005", rarity: "Prismatic Collector's Rare" }, WIZARD]);
   const rare = tiles(page).filter({ hasText: "DS15-EN005" });
   await expect(rare.locator(".meta")).toContainText("No price");
   // The words lie on the short form. Without room for them they fall out of the line, which is cut off there.
   const wordsAreSeen = () => rare.locator(".stamp-fits").evaluate((box) => box.querySelector(".stamp-words > .stamp")!.getBoundingClientRect().top < box.getBoundingClientRect().bottom - 1);
-  await expect.poll(wordsAreSeen).toBe(!isPhone(page));
+  // A phone's and a tablet's tiles have no room for these words beside "No price"; those of a wide window have.
+  await expect.poll(wordsAreSeen).toBe(page.viewportSize()!.width >= 1400);
   await expect(rare.locator(".stamp-fits")).toContainText("PCR");
   await expect(rare.locator(".stamp-words")).toContainText("Prismatic Collector's");
   await expect(rare.locator(".stamp-fits")).toHaveAttribute("data-tip", "Prismatic Collector's Rare");
