@@ -919,19 +919,21 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
     @tool(destructive=True, needs=("DELETE", "/ledger/transactions/{transaction_id}", LEDGER))
     async def ledger_remove(
         transaction_id: str,
-        with_cards: Annotated[bool, Field(description="Of a purchase: also take out the cards it brought, unless sold or uncertain")] = False,
+        with_cards: Annotated[bool, Field(description="Of a purchase: also remove what came with it, its cards unless sold or uncertain and its sealed products")] = False,
         restore_prices: Annotated[bool, Field(description="Also undo prices it gave to cards owned before")] = False,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE. Ask first. Delete a transaction, keeping cards unless with_cards. Use undo_apply for sales with cards. Sales or
-        openings using copies block removal."""
-        if with_cards or restore_prices:
+        """DESTRUCTIVE. Ask first. Delete a transaction, keeping cards and sealed products unless with_cards (`kept_sealed`). Use
+        undo_apply for sales with cards. Sales or openings using copies block removal."""
+        if with_cards or restore_prices:  # without with_cards /purchases keeps the sealed products too
             r = await call("DELETE", f"/purchases/{seg(transaction_id)}", params={"remove_cards": with_cards, "restore_prices": restore_prices}, request_id=request_id)
             removed = sum(r.data["cards_removed"].values())
             return changed(r, f"Removed {transaction_id} and {removed} of its cards" if removed else f"Removed {transaction_id}; no card left a collection",
                            cards_removed=r.data["cards_removed"], prices_restored=r.data["prices_restored"], prices_kept=r.data["prices_kept"])
-        r = await call("DELETE", f"/ledger/transactions/{seg(transaction_id)}", request_id=request_id)
-        return changed(r, f"Removed {transaction_id}")
+        r = await call("DELETE", f"/ledger/transactions/{seg(transaction_id)}", params={"keep_sealed": True}, request_id=request_id)
+        kept = r.data["kept_sealed"]
+        said = f"; kept {kept} sealed {'product' if kept == 1 else 'products'} on the shelf, cost unknown" if kept else ""
+        return changed(r, f"Removed {transaction_id}{said}", **({"kept_sealed": kept} if kept else {}))
 
     @tool(needs=("POST", "/money/entries/{entry_id}/arrived", LEDGER))
     async def ledger_receive(

@@ -88,10 +88,12 @@ async def correct_transaction(transaction_id: str, data: TransactionInput, revis
 
 
 @router.delete("/ledger/transactions/{transaction_id}", response_model=RemovedOut)
-async def remove_transaction(transaction_id: str, key: Optional[str] = IdempotencyKey) -> RemovedOut:
+async def remove_transaction(transaction_id: str,
+                             keep_sealed: bool = Query(False, description="Of a purchase: its sealed products that are on the shelf stay, at an unknown cost"),
+                             key: Optional[str] = IdempotencyKey) -> RemovedOut:
     """Remove a transaction; refused while sales or openings use its copies."""
-    outcome = await call(ledger.ledger_service.void, transaction_id, request_id=key)
-    return RemovedOut(**await _with_collection_note(outcome, transaction_id), id=transaction_id)
+    outcome = await call(ledger.ledger_service.void, transaction_id, request_id=key, keep_sealed=keep_sealed)
+    return RemovedOut(**await _with_collection_note(outcome, transaction_id), id=transaction_id, kept_sealed=outcome.result.get("kept_sealed", 0))
 
 
 class ReceiveInput(BaseModel):

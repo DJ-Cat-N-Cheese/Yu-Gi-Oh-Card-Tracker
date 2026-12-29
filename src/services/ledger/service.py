@@ -654,18 +654,40 @@ class LedgerService:
         draft.put_transaction(self.prepare(draft, entry, old=old, allow_duplicate=allow_duplicate))
         return entry
 
-    def void(self, transaction_id: str, *, request_id: Optional[str] = None) -> Outcome:
-        """Remove a transaction. Refused while sales or openings use its copies."""
+    def keep_stock(self, draft: Draft, tx: Transaction, gone: Callable[[], None], note: str) -> int:
+        """Call ``gone`` to remove the purchase, and keep the sealed copies of it that the owner has: not sold, opened or lost,
+        and not still on their way. Cards stay in their collection by themselves, sealed products exist in the ledger alone.
+        From then on nobody knows what they cost. How many were kept."""
+        lots = draft.book().lots
+        have = ((line, lots.get(f"{tx.id}:{line.id}")) for line in tx.lines if line.item is not None and line.item.kind == "sealed")
+        lines = [LineInput(item=line.item, label=line.label, quantity=lot.on_hand, reason="opening_balance")
+                 for line, lot in have if lot is not None and lot.on_hand > 0]
+        gone()
+        if lines:
+            draft.put_transaction(self.prepare(draft, TransactionInput(type="adjust", date=tx.date, note=note, lines=lines)))
+        return sum(line.quantity for line in lines)
+
+    def void(self, transaction_id: str, *, request_id: Optional[str] = None, keep_sealed: bool = False) -> Outcome:
+        """Remove a transaction. Refused while sales or openings use its copies. ``keep_sealed``: of a purchase, the sealed
+        copies on the shelf stay, see :meth:`keep_stock`."""
         def change(draft: Draft) -> Dict[str, Any]:
             transaction = draft.get("tx", transaction_id, Transaction)
             if transaction.type == "open":
                 raise ConflictError("cancel the opening instead, so that its cards are released")
-            draft.remove("tx", transaction_id)
-            draft.remove(ORDER_TIMES, transaction_id)
-            draft.remove(ORDER_CHANGES, transaction_id)
+            def gone() -> None:
+                draft.remove("tx", transaction_id)
+                draft.remove(ORDER_TIMES, transaction_id)
+                draft.remove(ORDER_CHANGES, transaction_id)
+
+            kept: Dict[str, Any] = {}
+            if keep_sealed and transaction.type == "buy":
+                count = self.keep_stock(draft, transaction, gone, "Kept when a purchase was removed")
+                kept = {"kept_sealed": count} if count else {}
+            else:
+                gone()
             if transaction.type == "buy" and any("import" in line.link and line.item and line.item.kind == "card" for line in transaction.lines):
-                return {"id": transaction_id, "warnings": ["Any prices this purchase gave to cards already in the collection stay there."]}
-            return {"id": transaction_id}
+                return {"id": transaction_id, **kept, "warnings": ["Any prices this purchase gave to cards already in the collection stay there."]}
+            return {"id": transaction_id, **kept}
 
         return self.run("void", change, summary=f"Removed transaction {transaction_id}", request_id=request_id,
                         payload=transaction_id, action="delete")

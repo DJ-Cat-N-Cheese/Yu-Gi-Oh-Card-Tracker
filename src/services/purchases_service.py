@@ -320,30 +320,23 @@ class PurchasesService:
     def _delete(self, draft: Draft, orders: Orders, order: PurchaseOrder, release_sales: bool = False,
                 keep_stock: bool = False) -> Dict[str, Any]:
         record, tx = orders.parts(order.id)
-        kept = self._still_on_the_shelf(draft, tx) if keep_stock and tx is not None else []
         draft.remove(ORDER_TIMES, order.id)
         draft.remove(ORDER_CHANGES, order.id)
         if tx is not None:
-            if release_sales:
-                release(draft, tx)
-            draft.remove("tx", tx.id)
-        if kept:  # without a purchase record from now on: the cost is unknown
-            draft.put_transaction(self.ledger.prepare(draft, TransactionInput(
-                type="adjust", date=tx.date, note=f"Kept when order {order.external_order_id or order.id} was deleted", lines=kept)))
+            def gone() -> None:
+                if release_sales:
+                    release(draft, tx)
+                draft.remove("tx", tx.id)
+
+            if keep_stock:
+                self.ledger.keep_stock(draft, tx, gone, f"Kept when order {order.external_order_id or order.id} was deleted")
+            else:
+                gone()
         if order.id in self._old():  # so that it does not come back from there
             draft.put(KIND, order.id, OrderRecord(id=order.id, state="deleted", created_at=order.created_at, updated_at=draft.now))
         elif record is not None:
             draft.remove(KIND, order.id)
         return {"id": order.id}
-
-    @staticmethod
-    def _still_on_the_shelf(draft: Draft, tx: Transaction) -> List[LineInput]:
-        """The sealed copies of this purchase that the owner has: not sold, opened or lost, and not still on their way.
-        Cards stay in their collection by themselves, sealed products exist in the ledger alone."""
-        lots = draft.book().lots
-        have = ((line, lots.get(f"{tx.id}:{line.id}")) for line in tx.lines if line.item is not None and line.item.kind == "sealed")
-        return [LineInput(item=line.item, label=line.label, quantity=lot.on_hand, reason="opening_balance")
-                for line, lot in have if lot is not None and lot.on_hand > 0]
 
     def check_delete(self, order_id: str, release_sales: bool = False) -> None:
         """Raises what :meth:`delete_order` would, before anything else is changed for it."""

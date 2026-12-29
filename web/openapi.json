@@ -13266,6 +13266,18 @@
             }
           },
           {
+            "name": "keep_sealed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Of a purchase: its sealed products that are on the shelf stay, at an unknown cost",
+              "default": false,
+              "title": "Keep Sealed"
+            },
+            "description": "Of a purchase: its sealed products that are on the shelf stay, at an unknown cost"
+          },
+          {
             "name": "allow_incomplete",
             "in": "query",
             "required": false,
@@ -63096,6 +63108,11 @@
           "id": {
             "type": "string",
             "title": "Id"
+          },
+          "kept_sealed": {
+            "type": "integer",
+            "title": "Kept Sealed",
+            "default": 0
           }
         },
         "type": "object",

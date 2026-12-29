@@ -172,6 +172,7 @@ class TransactionChange(ChangeOut):
 
 class RemovedOut(ChangeOut):
     id: str
+    kept_sealed: int = 0  # sealed products of the removed purchase that stay on the shelf, at an unknown cost
 
 
 class TransactionList(BaseModel):

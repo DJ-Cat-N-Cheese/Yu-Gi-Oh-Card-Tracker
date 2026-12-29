@@ -86,6 +86,24 @@ def test_an_order_is_received_corrected_and_removed(world, agent):  # noqa: F811
     assert not world.ledger.book().lots and "undo_apply" in removed["undo"]
 
 
+def test_removing_a_purchase_keeps_its_sealed_products_unless_told_otherwise(world, agent):  # noqa: F811
+    product = _data(agent("sealed_create", product={"name": "Test Box", "type": "booster_box", "set_codes": ["TDE"], "packs_per_box": 2,
+                                                    "cards_per_pack": 2}))["product"]["product"]["id"]
+    line = {"item": {"kind": "sealed", "key": product}, "quantity": 2, "amount": "16.00"}
+
+    def buy(request_id):
+        return _data(agent("ledger_record", transaction={"type": "buy", "date": "2026-12-01", "lines": [line]}, request_id=request_id))["transaction"]["id"]
+
+    def on_the_shelf():
+        return _data(agent("sealed_list"))["products"][0]["stock"]["sealed"]
+
+    kept = _data(agent("ledger_remove", transaction_id=buy("first")))
+    assert kept["kept_sealed"] == 2 and "2 sealed products" in kept["changed"] and on_the_shelf() == 2
+    assert _data(agent("sealed_list"))["products"][0]["stock"]["known_cost"] in (None, "0.00")
+    gone = _data(agent("ledger_remove", transaction_id=buy("second"), with_cards=True))
+    assert not gone.get("kept_sealed") and on_the_shelf() == 2
+
+
 def test_an_order_with_an_accessory_is_corrected(world, agent):  # noqa: F811
     lines = [{"item": card(1).item().model_dump(), "quantity": 1}, {"item": {"kind": "accessory", "key": "test sleeves"}, "quantity": 2, "amount": "3.00"}]
     order = _data(agent("ledger_record", transaction={"type": "buy", "date": "2026-12-01", "lines": lines}, request_id="o"))["transaction"]

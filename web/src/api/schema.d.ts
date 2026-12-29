@@ -18444,6 +18444,11 @@ export interface components {
             warnings: string[];
             /** Id */
             id: string;
+            /**
+             * Kept Sealed
+             * @default 0
+             */
+            kept_sealed: number;
         };
         /** RemovedPrinting */
         RemovedPrinting: {
@@ -31247,6 +31252,8 @@ export interface operations {
     remove_transaction_api_v1_ledger_transactions__transaction_id__delete: {
         parameters: {
             query?: {
+                /** @description Of a purchase: its sealed products that are on the shelf stay, at an unknown cost */
+                keep_sealed?: boolean;
                 /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
                 allow_incomplete?: boolean;
             };
