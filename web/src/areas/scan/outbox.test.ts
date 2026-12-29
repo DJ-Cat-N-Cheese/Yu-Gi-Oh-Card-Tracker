@@ -18,6 +18,8 @@ function browser() {
   return { kept, keep };
 }
 
+const PAGE = { onChange: () => undefined, onSent: () => undefined, onRefused: () => undefined };
+
 function page(keep: Keep, sent: CaptureMeta[], online: boolean, told: string[] = []) {
   return new Outbox({
     send: (_, one) => {
@@ -97,7 +99,40 @@ test("a kept picture that the server refuses for good is told", async () => {
     onKeptRefused: () => told.push("refused"),
   });
   await settled();
+  outbox.tell(PAGE);
   outbox.add(Promise.resolve(new Blob(["2"])), Promise.resolve(undefined), meta("b")); // a new one is told by its page
   await settled();
   expect([told, kept.size]).toEqual([["refused"], 0]);
+});
+
+test("a refusal that no page is there to show is said, also for a picture of this visit", async () => {
+  const told: string[] = [];
+  const outbox = new Outbox({
+    send: () => Promise.reject(new Error("too large")), mayPass: () => false, after: () => undefined,
+    onKeptRefused: () => told.push("refused"),
+  });
+  outbox.add(Promise.resolve(new Blob(["1"])), Promise.resolve(undefined), meta("a")); // the scan page was left
+  await settled();
+  expect([told, outbox.count]).toEqual([["refused"], 0]);
+});
+
+test("a storage that does not answer holds up new pictures only for a moment, and what it kept still goes", async () => {
+  let answer: ((kept: Kept[]) => void) | undefined;
+  const stuck = new Promise<Kept[]>((resolve) => (answer = resolve));
+  const waits: (() => void)[] = [];
+  const sent: CaptureMeta[] = [];
+  const outbox = new Outbox({
+    send: (_, one) => Promise.resolve(void sent.push(one)).then(() => ({ accepted: true, queue: 0 })),
+    mayPass: () => true, after: (__, run) => void waits.push(run),
+    keep: { all: () => stuck, put: () => Promise.resolve(), delete: () => Promise.resolve() },
+  });
+  outbox.add(Promise.resolve(new Blob(["1"])), Promise.resolve(undefined), meta("new"));
+  await settled();
+  expect(sent).toEqual([]);
+  waits.shift()!();
+  await settled();
+  expect(sent.map(({ capture_id: id }) => id)).toEqual(["new"]);
+  answer!([{ id: "old", picture: new Blob(["0"]), meta: meta("old"), taken: Date.now() }]);
+  await settled();
+  expect(sent.map(({ capture_id: id }) => id)).toEqual(["new", "old"]);
 });

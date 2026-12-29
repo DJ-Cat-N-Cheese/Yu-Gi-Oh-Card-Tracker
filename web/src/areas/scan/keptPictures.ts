@@ -35,14 +35,15 @@ const soon = <Result>(work: Promise<Result>): Promise<Result> =>
 
 /** The pictures that are not at the server yet, kept by the browser. Without a storage nothing is kept. */
 export const keptPictures: Required<Keep> | undefined = typeof indexedDB === "undefined" ? undefined : {
-  all: () => soon((async () => {
+  // Reading takes as long as it takes: a slow start of the app must not leave the pictures lying.
+  all: async () => {
     const stored = (await done((await store("readonly")).getAll())) as Stored[];
     return stored.map(({ id, bytes, meta, taken }): Kept => ({ id, meta, taken, picture: new Blob([bytes], { type: "image/jpeg" }) }));
-  })()),
+  },
   put: async ({ id, picture, meta, taken }) => {
     const bytes = await picture.arrayBuffer();
     await soon((async () => void (await done((await store("readwrite")).put({ id, bytes, meta, taken } satisfies Stored))))());
   },
-  any: () => soon((async () => (await done((await store("readonly")).count())) > 0)()),
+  any: async () => (await done((await store("readonly")).count())) > 0,
   delete: (id) => soon((async () => void (await done((await store("readwrite")).delete(id))))()),
 };
