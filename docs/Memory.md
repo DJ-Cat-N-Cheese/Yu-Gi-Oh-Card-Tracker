@@ -8,8 +8,8 @@ keeps that work within bounds.
 
 ## Low Memory mode
 
-**Settings → Performance** shows the memory limit and the CPUs found, the expensive jobs running right now and the
-server process's memory. Choose:
+**Settings → Performance** shows the memory limit and the CPUs found, the update running right now and the server
+process's memory (not on macOS and Windows, which have no `/proc`). Choose:
 
 | Setting | Behaviour |
 | --- | --- |
@@ -17,20 +17,17 @@ server process's memory. Choose:
 | **On** | Always on |
 | **Off** | Always off |
 
-The limits come from the container's cgroup (`memory.max`, `cpu.max`; cgroup v1 too), not from the host. If there is
-no cgroup, the machine's memory and CPUs count. Where the system does not say (Windows), no limit is found and Auto
-stays off.
+The limits are the smallest ones of the cgroup the server runs in and of those above it (`memory.max`, `cpu.max`;
+cgroup v1 too): that of a container, or of a systemd service with `MemoryMax`. They are never more than the machine
+has. Where the system does not say (Windows), no memory limit is found and Auto stays off.
 
-Expensive work takes a turn on one shared slot (`src/services/memory_budget.py`, `heavy`). The automatic updates use
-it. Normal work, such as browsing and editing the collection, never waits for it.
+The automatic updates run one at a time, in every mode. In Low Memory mode an update first waits up to two minutes
+while memory is short, and says so ("Waiting for free memory"). The signal is the cgroup's pressure information (v2):
+work waited for memory in at least 10 % of the last 10 s. Browsing and editing never wait.
 
-| Mode | Expensive jobs at a time |
-| --- | --- |
-| On | 1 |
-| Off | half the CPUs, at least 1, at most 3 |
-
-In Low Memory mode, an expensive job that got its turn first waits up to two minutes while the container is short of
-memory. The signal is the cgroup's pressure information: work waited for memory in at least 10 % of the last 10 s.
+Each update takes a turn on one shared slot (`src/services/memory_budget.py`, `heavy`). Nothing else uses it yet. Other
+expensive work that does will run one at a time with the updates in Low Memory mode, else up to half the CPUs, at most
+three.
 
 The setting is `low_memory_mode` in `config.json` (`auto`, `on`, `off`). It is recorded in the history. Programs read
 and change it with `GET`/`PATCH /api/v1/settings/memory`; changing it needs the scope `admin`.

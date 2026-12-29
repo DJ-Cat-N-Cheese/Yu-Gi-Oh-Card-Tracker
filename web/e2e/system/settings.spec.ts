@@ -487,12 +487,10 @@ test("Low Memory mode shows what was found, holds a choice, and a refused choice
   await expect(mode).toHaveValue("auto");
   await expect(mode).toHaveAccessibleDescription(/^Found: .*(MB memory|no memory limit found), .*CPU/);
   const facts = part(page).getByRole("definition");
-  await expect(facts.nth(1)).toHaveText(/^[1-3]$/); // expensive jobs at once
-  await expect(facts.nth(3)).toHaveText(/^[\d,]+ MB$/); // the server process
+  await expect(facts.nth(2)).toHaveText(/^([\d,]+ MB|not known on this system)$/); // the server process
 
   await mode.selectOption("on");
   await expect(facts.nth(0)).toHaveText("on");
-  await expect(facts.nth(1)).toHaveText("1");
   await page.reload();
   await expect(part(page).getByLabel("Low Memory mode")).toHaveValue("on");
 

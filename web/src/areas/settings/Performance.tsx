@@ -33,9 +33,8 @@ export function Performance() {
   return (
     <>
       <p className="settings-text">
-        In Low Memory mode at most one expensive background job runs at a time: collecting prices, building values,
-        updating the catalog, building the deck indexes, deep deck generation. Normal work is never held up. Such a job
-        also waits up to two minutes while the container is short of memory.
+        In Low Memory mode an automatic update that finds the container short of memory waits up to two minutes before it
+        starts. Normal work is never held up.
       </p>
       <Select
         label="Low Memory mode"
@@ -52,7 +51,6 @@ export function Performance() {
       <NotSavedNote change={change} />
       <dl className="settings-facts" aria-label="Memory now">
         <dt>Low Memory mode</dt><dd>{data.low_memory ? "on" : "off"}</dd>
-        <dt>Expensive jobs at once</dt><dd>{data.heavy_limit}</dd>
         <dt>Running now</dt><dd>{data.running.length ? data.running.join(", ") : "none"}</dd>
         <dt>Server process</dt><dd>{data.server_mb === null ? "not known on this system" : `${data.server_mb.toLocaleString("en-US")} MB`}</dd>
       </dl>
