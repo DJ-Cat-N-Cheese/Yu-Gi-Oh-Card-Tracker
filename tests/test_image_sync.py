@@ -1062,3 +1062,37 @@ def test_an_unreachable_yugipedia_is_asked_once_and_the_run_goes_on(folder, fail
     sync, report = run_sync(folder, {"en": [two]}, Down(), dry_run=False)
     assert Down.asked == (1 if failure == "raises" else 1 + sync.fetcher.retries)
     assert report["printings"]["unmatched"] == 2 and (folder.images / "46986414.jpg").exists()
+
+
+def test_looking_up_tells_how_far_it_is(folder):
+    told = []
+    sync = ImageSync(no_sleep_fetcher(FakeHttp()), index=SourceIndex(folder.index), images_dir=str(folder.images),
+                     manifest_path=folder.manifest)
+    asyncio.run(sync.run(build_plan({"en": [DMG, TELEPORT]}, {}), SyncOptions(dry_run=True), told.append))
+    total = told[-1]["total"]
+    assert total > 0 and [one["done"] for one in told] == list(range(total + 1))
+    assert {one["step"] for one in told} == {"Looking up"}
+
+
+def test_a_site_that_does_not_answer_is_named(folder):
+    class Slow(FakeHttp):
+        async def get(self, url, params=None, max_bytes=None):
+            await asyncio.sleep(0.2)
+            return await super().get(url, params, max_bytes)
+
+    told = []
+    fetcher = no_sleep_fetcher(Slow(), slow_after=0.05)
+    fetcher.on_slow = told.append
+    asyncio.run(fetcher.get(art_sources.YGORESOURCES_MANIFEST, max_bytes=art_sources.MANIFEST_MAX_BYTES))
+    assert told == ["YGOResources", None]
+
+
+def test_stop_does_not_wait_for_a_site_that_does_not_answer(folder):
+    class Silent(FakeHttp):
+        async def get(self, url, params=None, max_bytes=None):
+            await asyncio.sleep(60)
+
+    fetcher = no_sleep_fetcher(Silent(), slow_after=0.01)
+    fetcher.on_slow, fetcher.stopped = (lambda site: None), (lambda: True)
+    with pytest.raises(image_sync.Stopped):
+        asyncio.run(asyncio.wait_for(fetcher.get(art_sources.YGORESOURCES_MANIFEST), 5))

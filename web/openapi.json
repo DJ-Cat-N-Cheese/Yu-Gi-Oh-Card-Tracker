@@ -58090,6 +58090,18 @@
               }
             ],
             "title": "At"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For `/db/edits/{edit_id}/undo`. Null: not noted any more"
           }
         },
         "type": "object",

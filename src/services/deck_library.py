@@ -279,10 +279,11 @@ def _record_metadata_changes(before: Dict[str, Dict[str, Any]], after: Dict[str,
                              else {f: None for f in new_value})
             if old_value == new_value:
                 continue
-            audit_snapshots.record_document_change(
-                entity_type, key, old_value, new_value, depth=1, action="update",
-                summary=f"Updated {'deck details' if section == 'decks' else 'folder style'} of {key}",
-            )
+            what = "deck details of" if section == "decks" else "folder style of"
+            if section == "decks" and {f for f in new_value if new_value[f] != old_value.get(f)} == {"banlist"}:
+                what = "the ban list of deck"
+            audit_snapshots.record_document_change(entity_type, key, old_value, new_value, depth=1, action="update",
+                                                   summary=f"Updated {what} {key}")
 
 
 class DeckDetailsUnreadable(ValueError):

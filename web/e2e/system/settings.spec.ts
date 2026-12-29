@@ -521,3 +521,10 @@ test("the language of the card texts is sent also when the page is left at once"
   await page.getByLabel("Language of card texts").selectOption("de");
   await expect(page.locator("html")).toHaveAttribute("data-kept-alive", "true");
 });
+
+test("the old change logs are counted in whole sentences", async ({ page }) => {
+  await page.route("**/api/v1/history/legacy-import", (route) => route.fulfill({ json: { files: [], totals: { lines: 3, converted: 2, already_present: 1, superseded: 0, invalid: 0 } } }));
+  await openSignedIn(page, "/settings?tab=data");
+  await part(page).getByRole("button", { name: "Add to the history" }).click();
+  await expect(part(page).getByText("2 lines added, 1 line was there already")).toBeVisible();
+});

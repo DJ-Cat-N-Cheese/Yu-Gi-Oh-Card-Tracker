@@ -53,9 +53,20 @@ def _validate_no_traversal(raw_value: str, *, allow_slash: bool, label: str) -> 
         if '\0' in candidate:
             raise ValueError(f'{label} cannot contain null bytes')
         if ':' in candidate:
+            if label == "Deck filename":
+                raise ValueError("A deck name cannot have : in it.")
             raise ValueError(f'{label} cannot contain drive or colon characters')
         if any(token in candidate for token in forbidden):
+            if label == "Deck filename":
+                raise ValueError("A deck name cannot have / or \\ or .. in it.")
             raise ValueError(f"{label} cannot include path separators or '..'")
+
+
+def _name_taken(filename: str, group: Optional[str] = None) -> FileExistsError:
+    """``group``: where the other one is, if that is not the folder of the deck itself."""
+    name = filename[:-4] if filename.lower().endswith(".ydk") else filename
+    where = "there" if group is None else "already outside the folders" if group == "main" else f"already in {group}"
+    return FileExistsError(f"A deck named {name} is {where}{' already' if group is None else ''}.")
 
 
 def _deck_names_locked(method: Callable[..., Any]) -> Callable[..., Any]:
@@ -1450,7 +1461,7 @@ class PersistenceManager:
     @staticmethod
     def _check_name_is_free(group: str, filename: str, filepath: str) -> None:
         if _names_like(os.path.dirname(filepath), filename):
-            raise FileExistsError(f"A deck with the name '{filename[:-4]}' already exists in the folder '{group}'")
+            raise _name_taken(filename)
 
     @_deck_names_locked_if_new
     def save_deck(self, deck: Deck, filename: str, group: str = 'main', *, force: bool = False,
@@ -1646,7 +1657,7 @@ class PersistenceManager:
         if not os.path.exists(old_path):
             raise FileNotFoundError(f"Deck file {clean_old} not found in group {clean_group}")
         if any(name != clean_old for name in _names_like(group_dir, clean_new)):
-            raise FileExistsError(f"Deck file {clean_new} already exists in group {clean_group}")
+            raise _name_taken(clean_new)
 
         if same_name(clean_old) == same_name(clean_new):
             fd, tmp_path = tempfile.mkstemp(prefix=".openyugi-rename-", suffix=".tmp", dir=group_dir)
@@ -1695,7 +1706,7 @@ class PersistenceManager:
         else:
             clean_dest = self.new_deck_filename(new_filename)
             if _names_like(dest_dir, clean_dest):
-                raise FileExistsError(f"Deck file {clean_dest} already exists in group {clean_target_group}")
+                raise _name_taken(clean_dest, clean_target_group)
 
         dest_path = self._deck_file_path(clean_target_group, clean_dest, create_dir=True)
         with locks_for([src_path, dest_path]):
@@ -1727,7 +1738,7 @@ class PersistenceManager:
 
         destination_path = self._deck_file_path(clean_dest, filename, create_dir=True)
         if _names_like(os.path.dirname(destination_path), filename):
-            raise FileExistsError(f"Deck file {filename} already exists in group {clean_dest}")
+            raise _name_taken(filename, clean_dest)
 
         logger.info(
             "Moving deck %s from group %s to group %s",
@@ -1739,7 +1750,7 @@ class PersistenceManager:
             if not os.path.exists(source_path):
                 raise FileNotFoundError(f"Deck file {filename} not found in group {clean_source}")
             if os.path.exists(destination_path):
-                raise FileExistsError(f"Deck file {filename} already exists in group {clean_dest}")
+                raise _name_taken(filename, clean_dest)
             move_to_new(source_path, destination_path)
             self._record_deck_move(clean_source, clean_dest, filename)
 

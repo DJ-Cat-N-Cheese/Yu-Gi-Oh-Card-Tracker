@@ -36,7 +36,17 @@ export function MenuPopup({ anchor, label, entries, onClose }: MenuPopupProps) {
     >
       <Menu.Portal>
         <Menu.Positioner anchor={anchor} align="end" sideOffset={6} collisionPadding={8} className="popup-place">
-          <Menu.Popup className="menu" aria-label={label} finalFocus={() => (isBehindWindow(anchor) ? false : focusAfter(anchor))}>
+          <Menu.Popup
+            className="menu"
+            aria-label={label}
+            finalFocus={() => (isBehindWindow(anchor) ? false : focusAfter(anchor))}
+            onKeyDown={(event) => {
+              // Else the focus goes on into the page behind, and the menu stays open over it.
+              if (event.key !== "Tab") return;
+              event.preventDefault();
+              setOpen(false);
+            }}
+          >
             {entries.map((entry, index) =>
               entry === "line" ? (
                 <Menu.Separator key={`line-${index}`} className="menu-line" />

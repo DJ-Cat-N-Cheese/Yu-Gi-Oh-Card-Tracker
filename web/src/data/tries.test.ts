@@ -135,3 +135,9 @@ test("in a message too, a lost answer is not called a refusal", () => {
   expect(failedText(new ConnectionError(), "Not deleted")).toBe("The connection broke off before the answer came. Trying again is safe: nothing is done twice.");
   expect(failedText(taken, "Not deleted")).toBe("Not deleted. The name is taken.");
 });
+
+test("a refusal that sending the same again cannot change is final", () => {
+  for (const code of ["name_taken", "validation_failed"]) expect(failOnce(new ApiError(409, { code, detail: "No." }, RESULT)).problem.final).toBe(true);
+    expect(failOnce(new ApiError(409, { code: "conflict", field: "undo_id", detail: "No." }, RESULT)).problem.final).toBe(true); // a refused Undo
+  expect(failOnce(new ApiError(409, { code: "conflict", detail: "No." }, RESULT)).problem.final).toBe(false);
+});

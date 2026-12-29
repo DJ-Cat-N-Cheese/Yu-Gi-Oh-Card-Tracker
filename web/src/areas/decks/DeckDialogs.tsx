@@ -137,7 +137,7 @@ function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder:
     if (file.size > 1_000_000) return setError("This file is too large for a deck.");
     setReading(true);
     try {
-      setSource({ ydk: await file.text(), name: deckName(file.name) });
+      setSource({ ydk: await file.text(), name: deckName(file.name.replace(/\.txt$/i, "")) });
     } catch {
       setError("This file cannot be read.");
       setWanted(false);
@@ -188,7 +188,7 @@ function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder:
           }}
         />
       )}
-      {from === "file" && <FileDrop label={source && "name" in source ? `${source.name}.ydk` : "Choose a .ydk file"} hint="Or drop it here" accept=".ydk,text/plain" onFiles={(files) => void read(files)} />}
+      {from === "file" && <FileDrop label={source && "name" in source ? `${source.name}.ydk` : "Choose a .ydk file"} hint="Or drop it here" accept=".ydk,.txt" onFiles={(files) => void read(files)} />}
       {from === "link" && (
         <TextField
           label="Link to the deck"
@@ -285,7 +285,11 @@ const moveDecks = ({ places, to }: { places: readonly Place[]; to: string }, onc
 export function MoveDecksDialog({ decks, onClose, onMoved }: { decks: readonly Place[]; onClose: () => void; onMoved?: ((to: string) => void) | undefined }) {
   const client = useQueryClient();
   const only = decks.length === 1 ? decks[0] : undefined;
-  const [folder, setFolder] = useState(only && only.folder !== NO_FOLDER ? NO_FOLDER : (only?.folder ?? NO_FOLDER));
+  const shared = decks.every((one) => one.folder === decks[0]?.folder) ? decks[0]?.folder : undefined; // where all of them are
+  const { data: folders } = useQuery(foldersQuery);
+  const [chosen, setFolder] = useState<string>();
+  // Without a choice: out of the folders, or for decks that are there, into the first one.
+  const folder = chosen ?? (shared !== NO_FOLDER ? NO_FOLDER : flatFolders(folders ?? []).find(({ path }) => path !== NO_FOLDER)?.path);
   const move = useChange({
     send: moveDecks,
     refreshes: ["decks"],
@@ -303,9 +307,9 @@ export function MoveDecksDialog({ decks, onClose, onMoved }: { decks: readonly P
     },
   });
   return (
-    <FormDialog open title="Move" onClose={onClose} onSubmit={() => move.run({ places: decks, to: folder })} submit="Move" busy={move.busy}>
+    <FormDialog open title="Move" onClose={onClose} onSubmit={() => (folder === undefined ? onClose() : move.run({ places: decks.filter((one) => one.folder !== folder), to: folder }))} submit="Move" busy={move.busy}>
       <p>Move <b>{only ? deckName(only.filename) : decksCounted(decks.length)}</b> to</p>
-      <FolderSelect value={folder} onChange={setFolder} without={(path) => only !== undefined && path === only.folder} />
+      {folder === undefined ? <p>There is no other folder yet.</p> : <FolderSelect value={folder} onChange={setFolder} without={(path) => path === shared} />}
       <NotSavedNote change={move} />
     </FormDialog>
   );

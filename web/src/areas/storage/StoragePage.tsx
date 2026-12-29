@@ -520,5 +520,5 @@ function byPosition(library: Library, result: Result, descending: boolean): Resu
   const direction = descending ? -1 : 1;
   const order = Array.from(result.stack, (_, row) => row).toSorted((a, b) => direction * comparePositions(position[result.stack[a]!]!, position[result.stack[b]!]!) || a - b);
   const sorted = (column: Int32Array) => Int32Array.from(order, (row) => column[row]!);
-  return { ...result, card: sorted(result.card), printing: sorted(result.printing), stack: sorted(result.stack), copies: sorted(result.copies), from: Uint8Array.from(order, (row) => result.from[row]!) };
+  return { ...result, card: sorted(result.card), printing: sorted(result.printing), stack: sorted(result.stack), copies: Float64Array.from(order, (row) => result.copies[row]!), from: Uint8Array.from(order, (row) => result.from[row]!) };
 }

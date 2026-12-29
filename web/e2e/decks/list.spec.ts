@@ -35,11 +35,23 @@ test("a new deck opens; a name that is taken is refused with the reason", async 
   await expect(dialog.getByText("Give the deck a name.")).toBeVisible();
   await dialog.getByLabel("Name").fill("lantern");
   await dialog.getByLabel("Name").press("Enter");
-  await expect(dialog.getByText(/exists/)).toBeVisible();
+  await expect(dialog.getByText("Not saved. A deck named lantern is there already.")).toBeVisible();
   await expectAccessible(page, "[role=dialog]");
   await dialog.getByLabel("Name").fill("Harbour");
   await dialog.getByLabel("Name").press("Enter");
   await expect(page).toHaveURL(new RegExp(`/decks/${encodeURIComponent(folder)}/Harbour$`));
+});
+
+test("a rename to a name that is taken says so and offers nothing that cannot work", async ({ page }) => {
+  const folder = await ownDecks(page, ["Lantern", "Harbour"]);
+  await open(page, folder);
+  await page.getByRole("button", { name: "More for Lantern" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Harbour");
+  await dialog.getByLabel("Name").press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText("Not saved. A deck named Harbour is there already.");
+  await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(0);
 });
 
 test("a file is shown before it is saved, and keeps both if the name is taken", async ({ page }) => {
@@ -53,6 +65,21 @@ test("a file is shown before it is saved, and keeps both if the name is taken", 
   await expect(dialog).toContainText("A deck named Lantern exists.");
   await dialog.getByRole("button", { name: "Import" }).click();
   await expect(page).toHaveURL(/\/Lantern%20\(?\d\)?$|\/Lantern.+$/);
+});
+
+test("a .txt file with a deck in it is taken, an empty one and notes are not", async ({ page }) => {
+  const folder = await ownDecks(page, ["Lantern"]);
+  await open(page, folder);
+  await page.getByRole("button", { name: isPhone(page) ? "More" : "Import", exact: true }).first().click();
+  if (isPhone(page)) await page.getByRole("menuitem", { name: "Import a file" }).click();
+  const dialog = page.getByRole("dialog");
+  const drop = (name: string, text: string) => dialog.locator("input[type=file]").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
+  await drop("empty.ydk", "");
+  await expect(dialog).toContainText("The file is empty.");
+  await drop("notes.txt", "Buy sleeves");
+  await expect(dialog).toContainText("The file has no card numbers in it.");
+  await drop("Harbour.txt", "#main\n1001\n");
+  await expect(dialog).toContainText("Harbour: 1 main, 0 extra, 0 side.");
 });
 
 test("deletes without a question, and Undo brings the deck back with its notes", async ({ page }) => {
@@ -186,4 +213,21 @@ test("a list that cannot be loaded says so and can be tried again", async ({ pag
     if (!(await list.isVisible())) await page.getByRole("button", { name: "Try again" }).click({ timeout: 500 });
     await expect(list).toBeVisible({ timeout: 1000 });
   }).toPass();
+});
+
+test("Move does not offer the place the decks are already in", async ({ page }) => {
+  const names = ["Stays Here", "Stays Too"].map((name) => `${name} ${test.info().project.name}`);
+  const folder = await ownDecks(page, names);
+  const moved = await page.request.post("/api/v1/decks/bulk-move", { headers: { "X-OpenYuGi-Client": "web" }, data: { decks: names.map((name) => ({ folder, filename: `${name}.ydk` })), destination_folder: "main" } });
+  expect(moved.ok()).toBe(true);
+  await open(page, "main");
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  for (const name of names) await row(page, name).click();
+  await page.getByRole("group", { name: "Selection" }).getByRole("button", { name: "Move" }).click();
+  const dialog = page.getByRole("dialog", { name: "Move" });
+  const where = dialog.getByLabel("Folder");
+  await expect(where).toBeVisible();
+  await expect(where.locator('option[value="main"]')).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Move", exact: true }).click();
+  await expect(page.locator(".toast-text").first()).toContainText("2 decks moved to");
 });

@@ -613,3 +613,12 @@ def test_serialize_playtest_state_strict_opponent_hidden_masking(tmp_path):
     assert state_p2["players"]["p1"]["stz"][0]["peek"] is None
     assert state_p2["players"]["p1"]["stz"][0]["img"] is None
     assert state_p2["players"]["p2"]["stz"][0]["peek"]["name"] == "P2 Spell 2000"
+
+
+def test_the_log_says_how_much_the_life_points_changed():
+    engine = PlaytestEngine()
+    engine.start_duel(_sample_deck("A"), _sample_deck("B", 2000), seed=1, starting_lp=7000, opening_hand=5)
+    engine.adjust_lp("p1", -999999, "delta")
+    assert engine.state.log[0].message == "LP 7000 → 0 (-7000)."
+    engine.adjust_lp("p1", 500, "delta")
+    assert engine.state.log[0].message == "LP 0 → 500 (+500)."

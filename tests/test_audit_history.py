@@ -1081,3 +1081,21 @@ def test_a_filtered_first_page_of_a_large_log_is_fast(tmp_path, monkeypatch):  #
     assert len(parsed) == 5  # the other 99,995 lines are not parsed
     # 200 ms on a developer's computer; a shared machine of GitHub is several times slower.
     assert took < (1.0 if os.environ.get("CI") else 0.2), took
+
+
+def test_a_change_of_a_deck_s_ban_list_alone_is_named_so(tmp_path, monkeypatch):
+    from src.services import deck_library
+
+    said = []
+    monkeypatch.setattr(deck_library.audit_snapshots, "record_document_change", lambda *_, **named: said.append(named["summary"]))
+    deck = {"decks": {"main/A.ydk": {"banlist": None, "notes": ""}}, "folders": {}}
+    deck_library._record_metadata_changes(deck, {"decks": {"main/A.ydk": {"banlist": "tcg", "notes": ""}}, "folders": {}})
+    deck_library._record_metadata_changes(deck, {"decks": {"main/A.ydk": {"banlist": "tcg", "notes": "x"}}, "folders": {}})
+    assert said == ["Updated the ban list of deck main/A.ydk", "Updated deck details of main/A.ydk"]
+
+
+def test_the_log_says_what_was_undone_in_words():
+    from src.core import changelog_manager
+
+    change = {"action": "REMOVE", "quantity": 3, "card_data": {"name": "Iron Golem"}}
+    assert changelog_manager._describe_change(change) == "removing 3x Iron Golem"

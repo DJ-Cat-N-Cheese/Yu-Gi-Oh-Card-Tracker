@@ -25,7 +25,7 @@ import { RarityStamp } from "../../ui/Rarity";
 import { List, Row, Thumb } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { AddPicture } from "./AddPicture";
-import { type Card, type CardChanges, changesOf, type Entry, entryQuery, type FieldName, fieldText, findPrinting, imageOf, imagesOf, mainImage, nameOf, NUMBERS, type Printing, TEXTS, textsOf, wrongField } from "./data";
+import { changesOf, entryQuery, fieldText, findPrinting, imageOf, imagesOf, mainImage, nameOf, notASetCode, NUMBERS, TEXTS, textsOf, type Card, type CardChanges, type Entry, type FieldName, type Printing, wrongField } from "./data";
 
 const LANGUAGES = new Intl.DisplayNames("en", { type: "language" });
 const FRAMES = ["normal", "effect", "ritual", "fusion", "synchro", "xyz", "link", "normal_pendulum", "effect_pendulum", "ritual_pendulum", "fusion_pendulum", "synchro_pendulum", "xyz_pendulum", "spell", "trap", "token", "skill"];
@@ -155,7 +155,7 @@ function PrintingForm({ library, entry, id, language, to, card, printing }: Abou
   const form = useFormStart({ cardmarket_url: now.cardmarket_url }, { cardmarket_url: values.cardmarket_url.trim() }, (put) => setTyped((all) => ({ ...all, ...put })));
   const code = values.set_code.trim();
   const link = values.cardmarket_url.trim();
-  const wrong = { code: code === "" ? "Enter the set code." : undefined, link: link !== "" && !/^https:\/\/\S+$/i.test(link) ? "Enter a link that starts with https://" : undefined };
+  const wrong = { code: code === "" ? "Enter the set code." : code === now.set_code ? undefined : notASetCode(code), link: link !== "" && !/^https:\/\/\S+$/i.test(link) ? "Enter a link that starts with https://" : undefined };
   const changes: Partial<PrintingValues> = {
     ...(code !== now.set_code && { set_code: code }), ...(values.set_rarity !== now.set_rarity && { set_rarity: values.set_rarity }),
     ...(values.image_id !== now.image_id && { image_id: values.image_id }), ...(link !== now.cardmarket_url && { cardmarket_url: link }),

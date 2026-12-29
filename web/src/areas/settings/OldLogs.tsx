@@ -19,7 +19,7 @@ export function OldLogs() {
       const { lines: all, converted, already_present, superseded, invalid } = saved.totals;
       setResult(all === 0 ? "There are no old change logs." : [
         `${lines(converted)} added`,
-        already_present + superseded > 0 && `${lines(already_present + superseded)} were there already`,
+        already_present + superseded > 0 && `${lines(already_present + superseded)} ${already_present + superseded === 1 ? "was" : "were"} there already`,
         invalid > 0 && `${lines(invalid)} cannot be read`,
       ].filter(Boolean).join(", "));
     },

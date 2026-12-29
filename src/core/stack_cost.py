@@ -71,9 +71,24 @@ def set_price(entry: Any, price: Optional[float]) -> None:
     entry.purchase_price, entry.priced_quantity = price, None
 
 
+MAX_STACK = 99_999
+TOO_MANY = f"At most {MAX_STACK:,} copies of one stack."
+
+
+class EditError(ValueError):
+    """The edit is not possible as asked; the message is for the user, nothing was changed."""
+
+
+def check_stack(before: int, after: int) -> None:
+    """Refuse a stack that grows past the limit. A file that holds more is read and can be reduced."""
+    if after > max(before, MAX_STACK):
+        raise EditError(TOO_MANY)
+
+
 def add_copies(entry: Any, quantity: int, cost: Cost = UNKNOWN) -> None:
     """Add copies; without a known ``cost`` they stay unpriced."""
     old = entry_cost(entry)
+    check_stack(entry.quantity, entry.quantity + quantity)
     entry.quantity += quantity
     set_cost(entry, Cost(old.priced + cost.priced, old.total + cost.total))
 

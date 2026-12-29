@@ -216,6 +216,7 @@ A `set_code` without letters that neither the catalog nor the collection has, bu
 - `GET/PATCH/DELETE /collections/{f}/cards/{card_id}`
 - `PATCH /collections/{f}/entries` (`{entry, changes, copies, printing}`: condition, language, edition, storage, position, quantity, purchase price/date, market value; merges into a matching stack; `copies` changes only so many of the stack; `printing` (`set_code`, `rarity`, `image_id`) corrects the printing: cost, dates and links of scans stay, and the purchase in the ledger goes along, for exactly these copies; its `undo_id` then names an operation, not a change of the file. Not in one batch with `set`, `remove` or a new `quantity`)
 - `POST /collections/{f}/entries/move` (`{entry, to_storage, to_position, quantity}`)
+- One stack holds at most 99,999 copies; a change that would make it larger is refused (`422`), an import says so on the row
 - `POST /collections/{f}/batch` (`add`/`set`/`remove`/`edit`/`move`, up to 10,000, all or nothing, one history operation; to change picked copies, one `edit` per stack with `changes`, `copies` for a part of the stack, `expected_quantity` in `entry`, and for another language `printing` with the set code of that language; `new_storage` is made first and undone with it; `of_change`, an earlier `undo_id`: refused with `409` if another collection has the name now)
 - `GET /collections/{f}/last-changes` (when each card and printing was changed last)
 
@@ -649,12 +650,12 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | `POST /api/v1/db/cards` | Add a custom card (`name`, `type`, optional `id`, text and stats) |
 | `PATCH /api/v1/db/cards/{id}` | Edit card fields (`name`, `desc`, `atk`, `def`, `level`, `archetype`, ...). Send the `undo` of the answer to `POST /api/v1/db/cards/{id}/undo` to take the edit back; `409` if the card was edited again |
 | `DELETE /api/v1/db/cards/{id}` | Delete a card (stays deleted after refreshes) |
-| `POST /api/v1/db/cards/{id}/variants` | Add a variant (`set_code`, `set_rarity`, optional `set_name`, `image_id`) |
+| `POST /api/v1/db/cards/{id}/variants` | Add a variant (`set_code`, `set_rarity`, optional `set_name`, `image_id`); `409` `code_taken` if `set_name` would be a new set with the code of another one |
 | `PATCH /api/v1/db/cards/{id}/variants/{variant_id}` | Edit a variant (`set_code`, `set_rarity`, `image_id`, `cardmarket_url`); `409` if it would duplicate another printing |
 | `DELETE /api/v1/db/cards/{id}/variants/{variant_id}` | Delete a variant |
 | `PATCH /api/v1/db/sets/{prefix}` | Correct the name or the day of one set (`{"set_name": "Name now", "name": "...", "date": "2002-03-08"}`). `set_name` tells sets with the same prefix apart |
 | `POST /api/v1/db/sets/{prefix}/picture` | Another picture for one set: form with `set_name` and `file` or `link` |
-| `POST /api/v1/db/sets/{prefix}/rename` | Rename a set prefix (`{"new_prefix": "LOB2"}`); `409` if it would duplicate printings |
+| `POST /api/v1/db/sets/{prefix}/rename` | Rename a set prefix (`{"new_prefix": "LOB2"}`); `409` if it would duplicate printings, or with `code_taken` if the new code belongs to another set |
 | `POST /api/v1/db/sets/{prefix}/rarities` | Add a rarity to every card of a set (`{"rarity": "Starlight Rare"}`) |
 | `DELETE /api/v1/db/sets/{prefix}` | Delete every variant of a set |
 | `POST /api/v1/db/import/card`, `POST /api/v1/db/import/set` | Import from Yugipedia (`{"url": ...}`). `warnings` says so if a set is not released yet; its `preview` has `released` |

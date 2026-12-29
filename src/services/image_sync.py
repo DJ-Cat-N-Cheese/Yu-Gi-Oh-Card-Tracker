@@ -177,13 +177,23 @@ class AiohttpClient:
             self._session = None
 
 
+SITE_NAMES = {"ygoprodeck": "YGOPRODeck", "yugipedia": "Yugipedia", "ygoresources": "YGOResources", "konami": "Konami"}
+
+
+class Stopped(RuntimeError):
+    """A person stopped the run while a site was not answering."""
+
+
 class PoliteFetcher:
     """Per-host minimum interval and concurrency, retries with backoff on 429/5xx."""
 
     def __init__(self, client: HttpClient, *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                  clock: Callable[[], float] = time.monotonic, host_limits: Optional[Dict[str, Tuple[int, float]]] = None,
-                 retries: int = 4, max_backoff: float = 60.0, allow_other: bool = False):
+                 retries: int = 4, max_backoff: float = 60.0, allow_other: bool = False, slow_after: float = 10.0):
         self.client = client
+        self.slow_after = slow_after
+        self.on_slow: Optional[Callable[[Optional[str]], None]] = None  # the site waited for, then None
+        self.stopped: Callable[[], bool] = lambda: False  # asked once a second while a request takes long
         self.sleep = sleep
         self.clock = clock
         # host group -> (concurrency, minimum seconds between request starts)
@@ -231,7 +241,7 @@ class PoliteFetcher:
             while True:
                 await self._wait_turn(group, interval)
                 self.requests.append(url)
-                response = await self.client.get(url, params, max_bytes=max_bytes)
+                response = await self._answer(group, url, params, max_bytes)
                 lagged = group == "yugipedia" and _is_maxlag(response)
                 if response.status not in (429, 500, 502, 503, 504) and not lagged:
                     return response
@@ -239,6 +249,26 @@ class PoliteFetcher:
                 if attempt > self.retries:
                     return response
                 await self.sleep(_backoff(response, attempt, self.max_backoff))
+
+    async def _answer(self, group: str, url: str, params: Optional[Mapping[str, Any]], max_bytes: int) -> HttpResponse:
+        """One request. If it takes long, ``on_slow`` hears which site it is."""
+        if self.on_slow is None:
+            return await self.client.get(url, params, max_bytes=max_bytes)
+        request = asyncio.ensure_future(self.client.get(url, params, max_bytes=max_bytes))
+        slow = False
+        try:
+            wait = self.slow_after
+            while not (await asyncio.wait({request}, timeout=wait))[0]:
+                if self.stopped():
+                    raise Stopped("Stopped")
+                if not slow:
+                    slow, wait = True, min(1.0, self.slow_after)
+                    self.on_slow(SITE_NAMES.get(group) or urlsplit(url).hostname)
+            return request.result()
+        finally:
+            request.cancel()  # nothing happens if it is done
+            if slow:
+                self.on_slow(None)
 
 
 def _is_maxlag(response: HttpResponse) -> bool:
@@ -1078,7 +1108,9 @@ class ImageSync:
 
         # 1. resolve every image id
         saved_at = self.art.lookups
-        for image_id, target in sorted(plan.targets.items()):
+        for looked, (image_id, target) in enumerate(sorted(plan.targets.items())):
+            if progress:
+                progress({"step": "Looking up", "done": looked, "total": len(plan.targets)})
             if self.art.lookups - saved_at >= 20:
                 self.index.save()  # resumable even if the run is stopped
                 saved_at = self.art.lookups
@@ -1109,6 +1141,9 @@ class ImageSync:
                 unresolved[image_id] = {"status": "missing", "reason": "no image URL and no printing to look up"}
             if self.cancelled:
                 break
+        else:
+            if progress:
+                progress({"step": "Looking up", "done": len(plan.targets), "total": len(plan.targets)})
 
         # 1b. which art every printing of a multi-art card has (Konami), before counting it
         art_status = await self.check_printing_arts(plan, options) if options.konami and not self.cancelled else {}
@@ -1431,30 +1466,36 @@ class SyncJob:
 
         with jobs.follow("image_sync", "Looking for missing card pictures" if options.dry_run else "Fetching card pictures",
                          cancel=self.cancel) as job:
+            def silent(site: Optional[str]) -> None:
+                job.step = f"{site} does not answer" if site else None
+                jobs.tell_now(job)
+
             def tell(info: Dict[str, Any]) -> None:
-                job.done, job.total = info.get("done") or 0, info.get("total")
+                job.done, job.total, job.step = info.get("done") or 0, info.get("total"), info.get("step")
                 jobs.tell(job)
                 if progress:
                     progress(info)
 
-            report = await self._work(options, client, tell)
+            report = await self._work(options, client, tell, silent)
             job.counts.update({name: value for name, value in report["download"].items()
                                if isinstance(value, int) and not isinstance(value, bool)})
             if report.get("cancelled"):
                 job.state = "cancelled"
             return report
 
-    async def _work(self, options: SyncOptions, client: Optional[HttpClient],
-                    progress: Callable[[Dict[str, Any]], None]) -> Dict[str, Any]:
+    async def _work(self, options: SyncOptions, client: Optional[HttpClient], progress: Callable[[Dict[str, Any]], None],
+                    silent: Callable[[Optional[str]], None]) -> Dict[str, Any]:
         owned = None
         try:
             catalog, collections = await self.load_inputs()
             plan = build_plan(catalog, collections)
             self._sync, owned = self._make(options, client)
             self._sync.cancelled = self._cancel_asked
+            self._sync.fetcher.on_slow = silent
+            self._sync.fetcher.stopped = lambda: self._cancel_asked
 
             def on_progress(info: Dict[str, Any]) -> None:
-                self.status.update(info)
+                self.status.update({name: value for name, value in info.items() if name != "step"})
                 progress(info)
 
             report = await self._sync.run(plan, options, on_progress)
@@ -1469,6 +1510,9 @@ class SyncJob:
                            "dry_run": options.dry_run, "finished_at": report.get("finished_at")}
             return report
         except Exception as exc:
+            if self._cancel_asked:  # what fails after Stop, a request given up, is no failure
+                self.status = {"state": "cancelled", "dry_run": options.dry_run}
+                return {"cancelled": True, "download": {}}
             self.status = {"state": "failed", "error": plain_reason(exc)[:300]}
             raise
         finally:

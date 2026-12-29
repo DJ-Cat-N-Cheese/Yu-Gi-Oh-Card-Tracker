@@ -66,4 +66,4 @@ const strength = (value: number) => (value < 0 ? "?" : value);
 export const countersOf = (card: Card): number => Object.values(card.counters).reduce((sum, count) => sum + count, 0);
 
 /** The log calls the sides P1 and P2. */
-export const readable = (text: string): string => text.replace(/\bP([12])\b/g, "Player $1").replace(/\bthe GY\b/g, "the graveyard").replace(/\bin DEF\b/g, "in defence").replace(/\bin ATK\b/g, "in attack");
+export const readable = (text: string): string => text.replace(/\bP([12])\b/g, "Player $1").replace(/\b(?:the )?GY\b/g, "the graveyard").replace(/\bin DEF\b/g, "in defence").replace(/\bin ATK\b/g, "in attack");

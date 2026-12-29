@@ -339,3 +339,23 @@ test("everything for offline use: the size first, then progress, stop and go on"
   await expect(part).toContainText("3,120 of 28,714");
   expect(started).toBe(2);
 });
+
+test("a source that is left alone says for how long, and offers nothing that cannot work", async ({ page }) => {
+  const words = "YGOPRODeck can be asked again in 5 minutes, not before: the last try failed.";
+  await page.route("**/api/v1/db/refresh", (route) => route.fulfill({ status: 503, headers: { "Idempotency-Replayed": "false" }, json: { detail: words, code: "source_waiting" } }));
+  await openSignedIn(page, "/updates");
+  await page.locator("summary", { hasText: "Do it by hand" }).click();
+  await page.getByRole("button", { name: "Download again" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Download", exact: true }).click();
+  await expect(dialog.getByText(words)).toBeVisible();
+  await expect(dialog.getByText("Not saved")).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(0);
+});
+
+test("the summary of many failed updates stays a sentence", async ({ page }) => {
+  const failed = { last_error: "The source did not answer" };
+  await withUpdates(page, { ...STATUS, jobs: [job("prices_cardmarket", "Cardmarket prices", failed), job("prices_tcgplayer", "TCGplayer prices", failed), job("ban_lists", "Ban lists", failed)] });
+  await openSignedIn(page, "/updates");
+  await expect(page.getByText("Current, except 3 updates.")).toBeVisible();
+});

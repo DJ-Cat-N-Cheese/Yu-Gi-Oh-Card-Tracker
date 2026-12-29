@@ -12,6 +12,7 @@ from src.api.errors import install_error_handlers
 from src.core.audit import AuditLog, audit
 from src.core.models import Deck
 from src.services import operations
+from src.api import routes_history
 from src.services.history_events import CARDS_KEPT, HistoryEvents, history_events
 from tests.api_coverage_helpers import client, env  # noqa: F401
 from tests.ledger_helpers import card, line, tx, world  # noqa: F401
@@ -335,3 +336,12 @@ def test_a_new_folder_with_its_style_is_one_event_in_plain_words(web):
     assert (event["folders"], event["entries"]) == (["Store"], 2) and event["summary"].startswith("Created deck folder Store")
     web("DELETE", "/deck-folders?path=Store")
     assert newest(web)["summary"] == "Deleted deck folder Store, its decks moved to the main folder"
+
+
+@pytest.mark.parametrize("types, place", [(("catalog_overlay", "card"), "Card catalog"), (("card",), "Updates of cards"),
+                                          (("catalog_overlay", "catalog"), "Updates of cards"), (("price",), "Updates of cards")])
+def test_a_change_of_a_card_by_hand_names_the_card_catalog(tmp_path, types, place):
+    write(tmp_path, "2026-12", *(entry(number, "2026-12-01T10:00:00.000Z", "a", entity_type=kind, entity_id=kind)
+                                 for number, kind in enumerate(types, 1)))
+    event = HistoryEvents(AuditLog(str(tmp_path))).page()[0][0]
+    assert place in routes_history._why_not(event)

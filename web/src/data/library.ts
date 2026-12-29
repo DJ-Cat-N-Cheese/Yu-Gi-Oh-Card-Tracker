@@ -107,7 +107,7 @@ export interface Library {
   };
   stacks: {
     printing: Int32Array;
-    quantity: Int32Array;
+    quantity: Float64Array; // a file can hold more than 32 bits count
     condition: Int32Array;
     language: Int32Array;
     storage: Int32Array; // -1 without one
@@ -421,7 +421,7 @@ export function buildLibrary(sources: Sources): Library {
     },
     stacks: {
       printing: stackPrinting,
-      quantity: Int32Array.from(entries?.quantity ?? []),
+      quantity: Float64Array.from(entries?.quantity ?? []),
       condition: Int32Array.from(entries?.condition ?? []),
       language: Int32Array.from(entries?.language ?? [], (language) => languageOf[language]!),
       storage: Int32Array.from(entries?.storage ?? [], (storage) => storage ?? -1),

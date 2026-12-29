@@ -113,9 +113,16 @@ export const textsOf = (card: Card): Record<FieldName, string> =>
 
 const NEEDED: Partial<Record<FieldName, string>> = { name: "Enter the name.", type: "Choose the card type.", frameType: "Choose the frame." };
 
+/** What the server takes. */
+const MOST: Partial<Record<FieldName, number>> = { level: 13, scale: 13, linkval: 8 };
+
 export function wrongField(name: FieldName, text: string): string | undefined {
   if (NEEDED[name] && !text.trim()) return NEEDED[name];
-  return isNumber(name) && readValue(text) === undefined ? "Enter a number, ? or nothing." : undefined;
+  if (!isNumber(name)) return undefined;
+  const value = readValue(text);
+  if (value === undefined) return "Enter a number, ? or nothing.";
+  const most = MOST[name];
+  return most !== undefined && value !== null && value > most ? `Enter a number from 0 to ${most}.` : undefined;
 }
 
 /** Only what is different: every field that is sent stays a change for good. */
@@ -163,3 +170,7 @@ export function keptWords({ kind, set_code, set_rarity, fields }: Kept): string 
 /** "Use the source" gives up every own value of the card, also those that did not come from the old version. */
 export const alsoGivenUp = ({ card_id, fields }: Kept, own: readonly OwnCard[] | undefined): string[] =>
   (own?.find((card) => card.card_id === card_id)?.fields ?? []).filter((name) => !fields.some(({ field }) => field === name)).map((name) => capital(WORDS[name] ?? name));
+
+/** The form that set codes have, as the server asks for it. */
+export const notASetCode = (code: string): string | undefined =>
+  code.length > 20 || !/^[A-Za-z0-9?]+(-[A-Za-z0-9?]+)*$/.test(code) ? "Only letters, digits and hyphens, at most 20." : undefined;
