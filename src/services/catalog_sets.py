@@ -21,7 +21,7 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 SCHEMA_VERSION = 1
 FILENAME = "set_catalog.json"
@@ -210,3 +210,22 @@ class SetMatcher:
 
     def set_id(self, set_code: Optional[str], set_name: Optional[str]) -> Optional[str]:
         return self.exact(set_code, set_name) or self.primary.get(prefix_of(set_code or "").upper())
+
+
+def date_finder(registry: Mapping[str, Mapping[str, Any]]) -> Callable[[str, str], Optional[str]]:
+    """``(set code, set name)`` -> the day the set came or comes out."""
+    prefixes: Dict[str, List[str]] = {}
+    dates: Dict[Tuple[str, str], str] = {}
+    for entry in registry.values():
+        code, day = str(entry.get("code") or "").upper(), entry.get("date")
+        if day:
+            prefixes.setdefault(code, []).append(day)
+            for name in [entry.get("name"), *(entry.get("names") or [])]:
+                dates[(code, name_key(name))] = day
+
+    def find(set_code: str, set_name: str) -> Optional[str]:
+        prefix = prefix_of(set_code).upper()
+        # Without the set's own name, only a date that holds for every set with this prefix counts.
+        return dates.get((prefix, name_key(set_name))) or max(prefixes.get(prefix) or [""]) or None
+
+    return find

@@ -456,7 +456,8 @@ def drafts_lock(data_dir: str) -> Iterator[None]:
             _held.drafts = False
 
 
-def _files(data_dir: str) -> List[str]:
+def record_files(data_dir: str) -> List[str]:
+    """The files besides the collections and the ledger that name printings."""
     imports = os.path.join(data_dir, "imports")
     drafts = [os.path.join(imports, name, "draft.json") for name in sorted(os.listdir(imports))
               if _DRAFT.match(name)] if os.path.isdir(imports) else []
@@ -573,7 +574,7 @@ def files_follow(data_dir: str, moves: Moves, kept_at: str, links_only: bool = F
     if not moves:
         return
     kept: Dict[str, Any] = {"files": {}, "prices": {}, "links": {}, **(read_json(kept_at) or {})}
-    for path in _files(data_dir) if not links_only else ():
+    for path in record_files(data_dir) if not links_only else ():
         name = os.path.relpath(path, data_dir)
         places: List[Place] = []
         known = kept["files"].get(name, [])

@@ -372,6 +372,8 @@ ADMIN_CALLS = [
     ("POST", "/api/v1/db/update/undo", {}),
     ("POST", "/api/v1/db/duplicates/merge", {"dry_run": True}),
     ("POST", "/api/v1/db/duplicates/undo", {}),
+    ("GET", "/api/v1/db/unreleased", None),
+    ("POST", "/api/v1/db/unreleased/remove", {"variant_ids": ["v"]}),
 ]
 READ_CALLS = [
     ("GET", "/api/v1/db/overlay"), ("GET", "/api/v1/db/overlay/summary"), ("GET", "/api/v1/db/overlay/baked"), ("GET", "/api/v1/db/overlay/migration"),

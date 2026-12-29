@@ -124,6 +124,18 @@ are open again. Undo takes back only what that answer changed; other corrections
 each source says per code, also for regional codes (`LOB-G001`). Your answers cannot be built again: if `review.json` is
 damaged, the update stops and says so.
 
+## Printings that are not released yet
+
+A printing is unreleased if Yugipedia's lists announce it for a later day, or the day of its set is still to come. Where
+no day is known, it counts as released. The automatic update and the whole download (`POST /api/v1/db/refresh`, which
+says how many in `unreleased_skipped`) leave such printings out; one that is already in the card database stays. A new
+card that has only such printings comes with the first one that is out.
+
+Those already there are listed on the page **Card catalog → Changed** (`GET /api/v1/db/unreleased`), where they can be
+removed (`POST /api/v1/db/unreleased/remove`), with Undo (`POST /api/v1/db/edits/{id}/undo`). One that a collection,
+purchase, sale, opening, import draft or waiting scan names is never removed, nor is the last printing of a card that a
+deck uses. A removed one comes back by itself on its release day.
+
 ## Repair of existing entries
 
 Card databases, local edits and collections from earlier versions can hold wrong entries. The last step of every update

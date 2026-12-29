@@ -35,9 +35,10 @@ from src.core.utils import (
     normalize_card_name,
 )
 from src.core.constants import RARITY_RANKING, RARITY_ABBREVIATIONS
-from src.services import catalog_base, catalog_duplicates, catalog_migration, catalog_overlay, catalog_sets
+from src.services import catalog_base, catalog_duplicates, catalog_migration, catalog_overlay, catalog_sets, unreleased
 from src.services.catalog_base import Packed
 from src.services.catalog_duplicates import DuplicatePasscodeError
+from src.services.catalog_printings import PrintingStore
 from src.services.catalog_corrections import correct_preview_rarities
 from src.services.catalog_overlay import OverlayStore
 import contextlib
@@ -167,6 +168,7 @@ class YugiohService:
         self._filter_metadata: Dict[str, Dict[str, List[str]]] = {}
         self._sets_cache: Dict[str, Dict[str, Any]] = {} # set_code_prefix -> {name, code, image, date, count}
         self._set_registry: Dict[str, Dict[str, Any]] = {}  # set id -> set, with the source's prefix (catalog_sets)
+        self.skipped_unreleased: Dict[str, int] = {}  # printings the last full refresh did not take over, by language
         self._all_sets: List[Dict[str, Any]] = []  # every set, local prefix renames applied
         self._write_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Dict[str, asyncio.Lock]]" = (
             weakref.WeakKeyDictionary()
@@ -501,6 +503,14 @@ class YugiohService:
             await self._run_off_loop(lambda: self._migrate_language_sync(
                 language, self._local_cards(language), cards[0], set_dates))
 
+        # The days of the sets, for what is not released yet (#631). A current list if possible, else the stored one.
+        for force in (True, False):
+            try:
+                await self.fetch_all_sets(force_refresh=force)
+                break
+            except Exception as exc:
+                logger.warning(f"Current set list unavailable for the refresh: {exc}")
+
         lang_doc = (await self._run_off_loop(self._overlay_to_read))["languages"].get(language)
         await self._store_refreshed(language, cards, lang_doc)
         return len(self._cards_cache[language])
@@ -542,11 +552,25 @@ class YugiohService:
                 logger.info(f"Took local edits out of the base card database ({language}): {baked}")
             result = Packed()
             local_printings = set()
+            find_release = unreleased.release_finder(self._set_registry, PrintingStore().announced())
+            edited = (lang_doc or {}).get("cards") or {}
+            skipped = 0
 
             def merge(mine: Optional[Dict[str, Any]], theirs: Optional[Dict[str, Any]]) -> None:
+                nonlocal skipped
                 ours = parse_cards_data([mine] if mine else [])
                 from_file = {id(s) for c in ours for s in c.card_sets}
-                merged, = self._merge_database_data(ours, parse_cards_data([theirs] if theirs else []))
+                fresh_cards = parse_cards_data([theirs] if theirs else [])
+                # A printing that is not released yet is not taken over; one that is already here stays.
+                for card in fresh_cards:
+                    here = {(s.set_code, s.set_rarity) for c in ours for s in c.card_sets}
+                    listed = card.card_sets
+                    card.card_sets = [s for s in listed if (s.set_code, s.set_rarity) in here
+                                      or not find_release(s.set_code, s.set_name, s.set_rarity)]
+                    skipped += len(listed) - len(card.card_sets)
+                    if listed and not card.card_sets and not mine and str(card.id) not in edited:
+                        return  # a card that has only such printings comes when the first one is out
+                merged, = self._merge_database_data(ours, fresh_cards)
                 local_printings.update((len(result), k) for k, s in enumerate(merged.card_sets) if id(s) in from_file)
                 result.append(_serialize_cards([merged])[0])
 
@@ -560,6 +584,9 @@ class YugiohService:
             if stats.get("errors"):
                 raise catalog_overlay.OverlayError(f"{stats['errors']} overlay entries could not be applied")
             catalog_base.check_view(shown, view, lang_doc)
+            if skipped:
+                logger.info(f"Card database refresh ({language}): {skipped} printings are not released yet and were left out")
+            self.skipped_unreleased[language] = skipped
             return view, result, *catalog_base.changed_cards(shown, view), stats
 
         try:

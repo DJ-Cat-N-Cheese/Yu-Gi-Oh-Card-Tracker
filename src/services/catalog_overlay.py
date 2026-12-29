@@ -57,7 +57,7 @@ import os
 import re
 import shutil
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 from src.core.file_locks import lock_for
@@ -873,6 +873,12 @@ def record_variant_edit(lang_doc: Dict[str, Any], card_id: int, original: ApiCar
     variants[vid] = {"op": "edit", "match": variant_identity(original), "data": changed}
 
 
+def is_hiding(op: Mapping[str, Any]) -> bool:
+    """A deletion that is in force. One with ``until`` (a printing removed because it was not out, #631) ends by itself
+    on that day, and the printing is back."""
+    return op.get("op") == "delete" and (op.get("until") or "9999") > date.today().isoformat()
+
+
 def record_variant_delete(lang_doc: Dict[str, Any], card_id: int, variant: ApiCardSet) -> None:
     entry = _card_entry(lang_doc, card_id)
     variants = entry.setdefault("variants", {})
@@ -1139,7 +1145,7 @@ def apply_overlay(
         sets = list(card.card_sets)
         # Deletions
         for vid, op in variants_ops.items():
-            if op.get("op") != "delete":
+            if not is_hiding(op):
                 continue
             keys = _match_keys(cid, op.get("match"), rules)
             before = len(sets)

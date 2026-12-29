@@ -13,6 +13,7 @@ import uuid
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Set, Tuple, TypeVar
 
 from src.core.file_locks import lock_for
+from src.services import catalog_overlay
 from src.services.catalog_base import json_items
 from src.services.catalog_overlay import EDITABLE_VARIANT_FIELDS, _set_field
 from src.services.offload import io_bound
@@ -217,7 +218,7 @@ class CatalogEdits:
 
     @staticmethod
     def _line(card_id: int, entry: Mapping[str, Any], card: Any, old_name: Optional[str] = None) -> Dict[str, Any]:
-        ops = [op.get("op") for op in (entry.get("variants") or {}).values()]
+        ops = [op.get("op") for op in _in_force(entry).values()]
         own = entry.get("card")
         return {"card_id": card_id, "name": card.name if card else (own or {}).get("name") or old_name or f"Card {card_id}",
                 "image_id": card.card_images[0].id if card and card.card_images else None, "is_own": own is not None,
@@ -225,9 +226,15 @@ class CatalogEdits:
                 "added": ops.count("add"), "edited": ops.count("edit"), "removed": ops.count("delete")}
 
 
+def _in_force(entry: Mapping[str, Any]) -> Dict[str, Any]:
+    """The printings changed by hand, without removals that have ended (:func:`catalog_overlay.is_hiding`)."""
+    return {vid: op for vid, op in (entry.get("variants") or {}).items() if op["op"] != "delete" or catalog_overlay.is_hiding(op)}
+
+
 def edited_parts(entry: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
     """What of one card was changed by hand, for its form."""
     entry = entry or {}
+    entry = {**entry, "variants": _in_force(entry)}
     return {"is_own": entry.get("card") is not None, "fields": sorted(entry.get("fields") or {}),
             "printings": {vid: op["op"] for vid, op in (entry.get("variants") or {}).items()},
             "removed": [{"variant_id": vid, "set_code": (op.get("match") or {}).get("set_code") or "",
