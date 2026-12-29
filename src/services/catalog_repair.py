@@ -12,8 +12,9 @@ It runs at the end of every catalog update. :mod:`catalog_faults` decides; here 
 
 Every file is replaced as a whole and is valid with the old and with the new state of the others, so it can stop
 anywhere; the next run does the rest. The result depends only on the files and the lists, not on time or device: two
-devices with a shared folder write the same. Before a file changes, a copy goes to ``data/catalog/repairs/<id>/``.
-Undo puts the copies back; what was changed since is taken back piece by piece. An undone or refused correction is
+devices with a shared folder write the same. What a repair changes is noted in ``data/catalog/repairs/<id>/``: of the card
+databases the cards it touches, as they were and as they are then; of the own changes a copy; of a collection what is
+different from the file as it is then. Undo puts that back; what was changed since is taken back piece by piece. An undone or refused correction is
 never made again.
 """
 
@@ -30,6 +31,7 @@ import shutil
 import threading
 import time
 import uuid
+import zlib
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -1535,6 +1537,7 @@ class CatalogRepair:
         if record["changes"]:
             record["state"] = "done"
             self._save(record)
+            self._shrink(record)
             if self.count(record["changes"]):
                 last = self._listed(record)
             self._drop_old()
@@ -1698,8 +1701,8 @@ class CatalogRepair:
             cards = {str(old["id"]): [old, new] for old, new in zip(plan.base, plan.new_base) if old != new}
             if edits and overlay_path not in record["files"]:
                 self._keep(record, overlay_path)
-            if cards:
-                self._keep(record, path)
+            if cards:  # no copy: the pairs below have the cards that change, as they were
+                record["files"][path] = {"before": _digest(path), "after": None}
             record["changes"] += [{**c, "language": language} for c in plan.changes]
             record["languages"].append(language)
             # Printings a collection had before the catalog did: undo takes them out of the catalog again.
@@ -1963,11 +1966,41 @@ class CatalogRepair:
         await io_bound(write_json, self._path("repair.json"), {**state, "stamp": None})
         return {"id": repair_id, "kept": kept}
 
-    def _restore(self, record: Mapping[str, Any], path: str) -> bytes:
+    def _shrink(self, record: Dict[str, Any]) -> None:
+        """A collection that is still as the correction left it is its own copy, but for the lines that were changed."""
+        folder = os.path.abspath(self.collections.data_dir)
+        for path, file in record["files"].items():
+            if os.path.abspath(os.path.dirname(path)) != folder or "copy" not in file or file.get("delta"):
+                continue
+            try:
+                with self.collections.collection_lock(os.path.basename(path)):
+                    with open(path, "rb") as handle:
+                        now_ = handle.read()
+                    if hashlib.sha256(now_).hexdigest() != file["after"]:
+                        continue
+                    old, target = file["copy"], f"{file['copy'][:-len('.gz')]}.delta.gz"
+                    before = self._restore(record, path)
+                    write_atomic(target, gzip.compress(json.dumps(_delta(before, now_), separators=(",", ":")).encode(), 6))
+                    record["files"][path] = {**file, "copy": target, "delta": True}
+                    if self._restore(record, path, now_) != before:
+                        raise RepairRefused("the copy before the repair could not be verified")
+                    self._save(record)
+                    os.remove(old)
+            except (OSError, RepairRefused) as exc:  # the whole copy stays
+                record["files"][path] = file
+                logger.warning("The copy of %s stays as large as it is: %s", os.path.basename(path), exc)
+
+    def _restore(self, record: Mapping[str, Any], path: str, after: Optional[bytes] = None) -> bytes:
+        """The file as it was before the repair. ``after``: as the repair left it, which a small copy builds on."""
         kept = record["files"][path]
-        with gzip.open(kept["copy"], "rb") as handle:
-            body = handle.read()
-        if hashlib.sha256(body).hexdigest() != kept["before"]:
+        try:
+            with gzip.open(kept["copy"], "rb") as handle:
+                body = handle.read()
+            if kept.get("delta"):
+                body = _patched(after or b"", json.loads(body))
+        except (ValueError, TypeError, EOFError, zlib.error):
+            body = None
+        if body is None or hashlib.sha256(body).hexdigest() != kept["before"]:
             raise RepairRefused(f"the copy of {os.path.basename(path)} is damaged")
         return body
 
@@ -2004,13 +2037,17 @@ class CatalogRepair:
             if operation["result"]["repair"] != record["id"]:
                 mine = read_original(self._record_path(operation["result"]["repair"])) or {"files": {}}
             untouched = _digest(path) == (mine["files"].get(path) or {"after": ""})["after"]
+            after = None
+            if untouched:
+                with open(path, "rb") as handle:
+                    after = handle.read()
             try:
                 self.operations.undo(operation["id"])
             except (ValueError, RuntimeError, LookupError) as exc:
                 kept.append({"what": filename, "reason": str(exc)})
                 continue
             if untouched:  # the content is the same again; also the order and layout of the file
-                body = self._restore(mine, path)
+                body = self._restore(mine, path, after)
                 with self.collections.collection_lock(filename):
                     now_ = self.collections.load_collection(filename)
                     write_atomic(f"{path}.check", body)
@@ -2108,6 +2145,45 @@ class CatalogRepair:
                 {**s, "set_price": prices.get(s.get("variant_id"), s.get("set_price"))} for s in old.get("card_sets") or []]})
             reverted = True
         return doc, result, changed, reverted, kept, back
+
+
+def _pieces(data: bytes) -> Iterator[bytes]:
+    """``data`` cut where its own content says so, so that equal parts are found wherever they moved."""
+    lines = re.findall(rb"[^\n}]*[\n}]|[^\n}]+$", data)
+    start = 0
+    for at in range(len(lines)):
+        if zlib.crc32(b"".join(lines[max(at - 2, 0):at + 1])) % 8 == 0:
+            yield b"".join(lines[start:at + 1])
+            start = at + 1
+    if start < len(lines):
+        yield b"".join(lines[start:])
+
+
+def _delta(before: bytes, after: bytes) -> List[Any]:
+    """``before`` told by ``after``: ``[offset, length]`` of a part of it, or the text that it does not have."""
+    known: Dict[bytes, int] = {}
+    offset = 0
+    for piece in _pieces(after):
+        known.setdefault(piece, offset)
+        offset += len(piece)
+    found: List[Any] = []
+    for piece in _pieces(before):
+        at = known.get(piece)
+        if at is None:
+            text = piece.decode("latin-1")
+            if found and isinstance(found[-1], str):
+                found[-1] += text
+            else:
+                found.append(text)
+        elif found and isinstance(found[-1], list) and sum(found[-1]) == at:
+            found[-1][1] += len(piece)
+        else:
+            found.append([at, len(piece)])
+    return found
+
+
+def _patched(after: bytes, delta: List[Any]) -> bytes:
+    return b"".join(part.encode("latin-1") if isinstance(part, str) else after[part[0]:part[0] + part[1]] for part in delta)
 
 
 def _with_new(card: RawCard, old: RawCard, new: RawCard) -> RawCard:
