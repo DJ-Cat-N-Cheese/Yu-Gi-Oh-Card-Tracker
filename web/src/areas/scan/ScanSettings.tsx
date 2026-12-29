@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { NOT_HERE, recordingType } from "../../data/recorder";
 import { labQuery, type ScanSession } from "../../data/scan";
@@ -74,12 +74,33 @@ export function NextSlot({ slot, onChange }: { slot: Settings["auto_slot"]; onCh
       />
       {slot.enabled && (
         <div className="scan-slots">
-          <Count label="Page" value={slot.page} most={10_000} onChange={(page) => onChange({ auto_slot: { page, slot: slot.slot } })} />
-          <Count label="Slot" value={slot.slot} most={slot.slots_per_page} onChange={(next) => onChange({ auto_slot: { page: slot.page, slot: next } })} />
-          <Count label="Slots a page" value={slot.slots_per_page} most={100} onChange={(size) => onChange({ auto_slot: { slots_per_page: size, ...(slot.slot > size && { slot: 1 }) } })} />
+          <Place slot={slot} onChange={onChange} />
+          <Count label="Slots a page" value={slot.slots_per_page} most={100} onChange={(size) => size !== slot.slots_per_page && onChange({ auto_slot: { slots_per_page: size, ...(slot.slot > size && { slot: 1 }) } })} />
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * Page and slot are one place. They are saved together when neither field is being used any more: a page saved by itself
+ * with the old slot would go on to the next page if that slot is taken there.
+ */
+function Place({ slot, onChange }: { slot: Settings["auto_slot"]; onChange: ScanSettingsProps["onChange"] }) {
+  const typed = useRef<{ page?: number; slot?: number }>({});
+  return (
+    <div
+      className="scan-place"
+      onBlur={({ currentTarget, relatedTarget }) => {
+        if (currentTarget.contains(relatedTarget)) return;
+        const { page = slot.page, slot: next = slot.slot } = typed.current;
+        typed.current = {};
+        if (page !== slot.page || next !== slot.slot) onChange({ auto_slot: { page, slot: next } });
+      }}
+    >
+      <Count label="Page" value={slot.page} most={10_000} onChange={(page) => (typed.current.page = page)} />
+      <Count label="Slot" value={slot.slot} most={slot.slots_per_page} onChange={(next) => (typed.current.slot = next)} />
+    </div>
   );
 }
 
@@ -102,7 +123,7 @@ function Count({ label, value, most, onChange }: { label: string; value: number;
       onBlur={() => {
         field.props.onBlur();
         setTyping(false);
-        if (isTyping && field.problem === undefined && Number(field.value) !== value) onChange(Number(field.value));
+        if (isTyping && field.problem === undefined) onChange(Number(field.value));
       }}
     />
   );
