@@ -1,7 +1,7 @@
 import "./merge.css";
 
 import { type QueryClient, queryOptions, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { Fragment, type FormEvent, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { api, take } from "../../api/client";
@@ -93,16 +93,25 @@ async function bringBack(client: QueryClient, id: string, names: string): Promis
 type OpenMerge = Schemas["OpenMerge"];
 
 // What is said of a merge and which buttons it has can change under a finger, on another device. So a merge has one row,
-// which keeps the space it had: an old sentence stays in it unseen and gives the height, a new one stands over it, and a
-// button that no longer applies stays too. A sentence that is new while the page is open is short, so that it fits.
-const detailOf = ({ left, back, changed }: OpenMerge, isShort = false): string => {
-  if (changed.length > 0) return `${changed.map(collectionName).join(" and ")} changed since the merge${isShort ? "" : ". Look at it, then delete it from the menu of the collection."}`;
-  const names = left.map(collectionName).join(" and ");
-  const missing = back.map(collectionName).join(" and ");
-  if (left.length === 0) return `${missing} can be brought back`;
-  const there = `${names} ${left.length === 1 ? "is" : "are"} still there`;
-  return missing ? `${there}, ${missing} is missing` : there;
-};
+// which keeps the space it had: an old sentence stays in it unseen and gives the height, a new one stands over it, a
+// button that no longer applies stays, and none comes that was not there. A sentence that is new while the page is open
+// is one short line: there the names give way, never what is said of them.
+/** The names, and what is said of them. */
+type Said = readonly [names: string, state: string];
+
+const named = (files: string[]): string => files.map(collectionName).join(" and ");
+
+function saidOf({ left, back, changed }: OpenMerge, canBringBack: boolean): Said[] {
+  if (changed.length > 0) return [[named(changed), "changed since the merge"]];
+  if (left.length === 0) return [[named(back), canBringBack ? "can be brought back" : `${back.length === 1 ? "is" : "are"} missing`]];
+  const there: Said = [named(left), `${left.length === 1 ? "is" : "are"} still there`];
+  return back.length > 0 ? [there, [named(back), "is missing"]] : [there];
+}
+
+function detailOf(merge: OpenMerge): string {
+  const text = saidOf(merge, true).map((said) => said.join(" ")).join(", ");
+  return merge.changed.length > 0 ? `${text}. Look at it, then delete it from the menu of the collection.` : text;
+}
 
 /** Earlier merges whose old collections are still there, so their copies count twice. */
 function Earlier() {
@@ -123,7 +132,7 @@ function Earlier() {
           const { file, left, back, changed } = merge ?? first;
           const gone = !merge;
           const was = detailOf(first);
-          const detail = detailOf(merge ?? first, first.changed.length === 0);
+          const detail = detailOf(merge ?? first);
           // As first shown where it no longer applies, so that its button keeps its space.
           const old = left.length > 0 ? left : first.left;
           const missing = (back.length > 0 ? back : first.back).map(collectionName).join(" and ");
@@ -135,11 +144,11 @@ function Earlier() {
               key={id}
               title={collectionName(file)}
               detail={gone || detail !== was
-                ? <span className={gone ? "cards-merge-gone" : "cards-merge-was"}><span aria-hidden="true">{was}</span><span>{gone ? "No longer listed" : detail}</span></span>
+                ? <span className={gone ? "cards-merge-gone" : "cards-merge-was"}><span aria-hidden="true">{was}</span>{gone ? <span>No longer listed</span> : <NewSentence said={saidOf(merge, first.back.length > 0)} />}</span>
                 : detail}
               actions={
                 <>
-                  {missing && <span className={back.length > 0 ? undefined : "cards-merge-unavailable"}><Button small disabled={gone || back.length === 0} aria-label={`Bring back the old collections: ${missing}`} onClick={() => void bringBack(client, id, missing)}>Bring back the old collections</Button></span>}
+                  {first.back.length > 0 && <span className={back.length > 0 ? undefined : "cards-merge-unavailable"}><Button small disabled={gone || back.length === 0} aria-label={`Bring back the old collections: ${missing}`} onClick={() => void bringBack(client, id, missing)}>Bring back the old collections</Button></span>}
                   {(deletable || (first.changed.length === 0 && first.left.length > 0)) && <span className={deletable ? undefined : "cards-merge-unavailable"}><Button small disabled={gone || !deletable} aria-label={`${what}: ${names}, merged into ${collectionName(file)}`} onClick={() => deleteOld(client, id, names)}>{what === firstWhat || first.left.length === 0 ? what : <span className="cards-merge-was"><span aria-hidden="true">{firstWhat}</span><span>{what}</span></span>}</Button></span>}
                 </>
               }
@@ -150,6 +159,16 @@ function Earlier() {
     </section>
   );
 }
+function NewSentence({ said }: { said: Said[] }) {
+  return (
+    <span className="cards-merge-new">
+      {said.map(([names, state], at) => (
+        <Fragment key={state}><span>{names}</span><span>{` ${state}${at < said.length - 1 ? ", " : ""}`}</span></Fragment>
+      ))}
+    </span>
+  );
+}
+
 const mergesQuery = queryOptions({ queryKey: ["collections", "merges"], queryFn: ({ signal }) => take(api.GET("/api/v1/collections/merges", { signal })) });
 
 const AFTER = ["collections", "images", "purchases"] as const;
