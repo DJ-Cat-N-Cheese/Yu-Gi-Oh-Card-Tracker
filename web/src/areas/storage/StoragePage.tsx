@@ -453,7 +453,7 @@ function StorageView({ name }: { name: string }) {
             : (
               <>
                 <Button small look="main" onClick={() => setWindow("move")}>{asPages ? "Other storage" : "Move"}</Button>
-                <Button small onClick={() => toTarget({ to: null })}>Take out</Button>
+                <Button small data-saves onClick={() => toTarget({ to: null })}>Take out</Button>
               </>
             )}
         </SelectionBar>

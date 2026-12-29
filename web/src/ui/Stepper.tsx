@@ -90,10 +90,14 @@ export function Stepper({ label, value, min = 0, max = 9999, isChange = false, d
   const stop = useEffectEvent((event: Event) => {
     const own = root.current;
     const button = event.target instanceof Element ? event.target.closest("button") : null;
-    if (!isWrong || !button || !own || own.contains(button) || !(own.closest("dialog, [role=dialog]") ?? own.closest("form, section, main"))?.contains(button)) return;
+    if (!isWrong || !button || !own || own.contains(button)) return;
+    const saves = button.matches('[type="submit"], .btn--main, .btn--danger, .btn--confirm, [data-saves]');
+    // A window saves what is in it. On a page the button that saves can stand anywhere, on a phone in a bar of its own.
+    const around = own.closest("dialog, [role=dialog]");
+    if (around ? !around.contains(button) : !saves && !own.closest("form, section, main")?.contains(button)) return;
     // The number keeps the focus, or its message would come now and move the button away from under the pointer.
     if (event.type === "mousedown") return event.preventDefault();
-    if (!button.matches('[type="submit"], .btn--main, .btn--danger, .btn--confirm')) return;
+    if (!saves) return;
     event.preventDefault();
     event.stopPropagation();
     setSaid(true);

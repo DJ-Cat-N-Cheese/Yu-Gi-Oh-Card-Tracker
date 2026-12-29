@@ -765,3 +765,14 @@ test("a table with one line has one row", async ({ page }) => {
   await page.goto(`/import/${id}/columns`);
   await expect(page.getByText("one.csv, 1 row", { exact: true })).toBeVisible();
 });
+
+test("a wrong number of copies keeps the import from being saved, also on a phone", async ({ page }) => {
+  const file = await ownFile(page, "Wrong", [], ["Blue Binder"]);
+  const id = await makeImport(page, file, TABLE);
+  await page.goto(`/import/${id}/rows`);
+  await page.getByRole("textbox", { name: "Copies of Crimson Dragon 3" }).fill("1,5");
+  await saveButton(page, /^Import \d+ copies/).click();
+  await expect(page.getByText("Enter a whole number from 1 to 100,000")).toBeVisible();
+  await expect(message(page).getByText(/added/)).toHaveCount(0);
+  expect(await copiesIn(page, file)).toBe(0);
+});

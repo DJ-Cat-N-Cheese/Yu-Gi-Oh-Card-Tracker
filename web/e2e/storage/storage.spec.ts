@@ -535,3 +535,15 @@ test("a link finds its card far down a long list, as pictures and as lines, and 
   await expectNoSidewaysScroll(page);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/here-line-${test.info().project.name}.png` });
 });
+
+test("Take out does nothing while the number of copies does not fit", async ({ page }) => {
+  const file = await stored(page, "Wrong", [BOX], [{ copy: { ...copies[11]!, quantity: 2 }, storage: "Staples" }]);
+  await openSignedIn(page, "/storage/Staples");
+  await button(page, "Move").click();
+  await tiles(page).first().click();
+  await bar(page).getByRole("textbox", { name: /^How many copies/ }).fill("1,5");
+  await bar(page).getByRole("button", { name: "Take out" }).click();
+  await expect(page.getByText("Enter a whole number from 1 to 2")).toBeVisible();
+  await expect(toast(page, /^Took/)).toHaveCount(0);
+  expect(await places(page, file)).toEqual([expect.stringMatching(/Staples.* x2$/)]);
+});
