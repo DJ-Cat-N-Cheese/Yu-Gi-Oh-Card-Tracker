@@ -17,11 +17,11 @@ HELD = ("condition", "language", "first_edition", "quantity", "storage_location"
 STACKS = sorted([("Good", "DE", True, 2, "Box", "P3-S5", None, None), ("Near Mint", "EN", False, 1, None, None, None, None)], key=str)
 
 
-def bring_in(imports, text, filename):
+def bring_in(imports, text, filename, **how):
     imports.world.store.save_collection(Collection(name="Back"), "back.json")
     view = read(imports, text, filename, collection="back.json")
     assert view.plan.block_reason is None, view.plan.block_reason
-    imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)
+    imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base, **how)
     return view, imports.world.store.load_collection("back.json")
 
 
@@ -34,3 +34,26 @@ def test_the_json_of_the_cards_page_keeps_storage_and_slot(imports):
     view, back = bring_in(imports, json.dumps(SHOWN), "Main.json")
     assert stacks(back) == STACKS
     assert any("price" in warning and "not" in warning for warning in view.draft.warnings), view.draft.warnings
+
+
+def scanned(**more):
+    """One card of ``GET /scan/session/export``."""
+    return {"id": "s1", "state": "ready", "card_id": 1001, "name": "Test Dragon", "set_code": "TDE-EN001", "rarity": "Ultra Rare",
+            "variant_id": "v1001-0", "image_id": 1001, "language": "DE", "first_edition": True, "condition": "Good", "storage": "Box",
+            "position": "P3-S5", "quantity": 1, "open": [], "question": None, **more}
+
+
+def test_the_file_of_a_scan_session_is_read_and_open_questions_are_not_guessed(imports):
+    open_one = scanned(id="s2", state="needs_review", open=["rarity"], question="rarity", quantity=3, language="FR")
+    session = {"exported_at": "2026-12-29T10:00:00Z", "items": [scanned(), scanned(id="s1b"), open_one]}
+    view, back = bring_in(imports, json.dumps(session), "scans-2026-12-29.json", unresolved="keep")
+    assert view.draft.kind == "scan_export"
+    assert stacks(back) == [("Good", "DE", True, 2, "Box", "P3-S5", None, None)]
+    [left] = [row for row in view.draft.rows if row.kind == "unread"]
+    assert "rarity" in left.problem and "Test Dragon" in left.problem
+
+
+def test_a_scan_session_with_only_open_questions_is_listed_not_refused(imports):
+    session = {"exported_at": "2026-12-29T10:00:00Z", "items": [scanned(state="needs_review", open=["card"], card_id=None, name=None)]}
+    view = read(imports, json.dumps(session), "scans-2026-12-29.json")
+    assert [row.kind for row in view.draft.rows] == ["unread"]

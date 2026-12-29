@@ -71,6 +71,11 @@ SHOWN_PRICE_NOT_IMPORTED = ("The column price is what a card was worth when the 
                             "it is not imported.")
 
 
+def _is_session(payload: Any) -> bool:
+    """What ``GET /scan/session/export`` writes."""
+    return isinstance(payload, dict) and isinstance(payload.get("items"), list) and "exported_at" in payload
+
+
 def _collection_of(payload: Any) -> Any:
     """The collection in ``payload``: the export route puts it under ``collection``."""
     if isinstance(payload, dict) and "cards" not in payload and isinstance(payload.get("collection"), dict):
@@ -364,7 +369,7 @@ class ScanExportAdapter(ImportAdapter):
             parsed = json.loads(_decode_bytes(content))
         except Exception:
             return False
-        if isinstance(parsed, list):
+        if isinstance(parsed, list) or _is_session(parsed):
             return True
         if isinstance(parsed, dict) and "cards" in parsed and "scan" in lower:
             return True
@@ -385,6 +390,9 @@ class ScanExportAdapter(ImportAdapter):
                 source_format=self.format_name,
             )
 
+        session = _is_session(data)
+        if session:
+            data = data["items"]
         if isinstance(data, dict):
             return _parse_nested_collection_dict(data, source_format=self.format_name, allow_unlisted_variant=True)
 
@@ -409,6 +417,18 @@ class ScanExportAdapter(ImportAdapter):
                         reason="Malformed scan item (expected object)",
                         source_line=str(item),
                         row_index=idx,
+                    )
+                )
+                continue
+
+            if session and (item.get("open") or item.get("state") != "ready"):
+                unsure = ", ".join(str(part) for part in item.get("open") or ()) or "the card"
+                failed_rows.append(
+                    FailedImportRow(
+                        reason=f"{item.get('name') or 'A card'} still had an open question in the scan list ({unsure}); it is not imported.",
+                        source_line=json.dumps(item, ensure_ascii=False),
+                        row_index=idx,
+                        raw_data=item,
                     )
                 )
                 continue

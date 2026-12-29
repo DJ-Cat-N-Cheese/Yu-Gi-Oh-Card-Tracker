@@ -541,7 +541,7 @@ def _read_backup(draft: Draft, text: str, resolver: VariantResolver, kind: Optio
     else:
         draft.kind, adapter = "collection_backup", JsonBackupAdapter()
     parsed = adapter.parse(content, name)
-    if not parsed.records and not parsed.storage_definitions:
+    if not parsed.records and not parsed.storage_definitions and not (scans and parsed.failed_rows):  # open scans are listed
         raise UnreadableSource(parsed.failed_rows[0].reason if parsed.failed_rows else "there is nothing to import")
     for storage in parsed.storage_definitions:
         draft.rows.append(Row(id=len(draft.rows) + 1, kind="storage", name=storage.name, storage=storage.name, quantity=0,
