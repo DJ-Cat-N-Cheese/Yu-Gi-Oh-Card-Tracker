@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-import { makeCollection, openSignedIn, ownPreferences } from "../app/helpers";
+import { makeCollection, openSignedIn, ownPreferences, silent } from "../app/helpers";
 import { whatMoves } from "../app/standsStill";
 import { test } from "../quiet";
 import { noSealed, product } from "../sealed/helpers";
@@ -72,6 +72,7 @@ test("what is brought into sight does not end under a note at the lower edge", a
 
 test("late parts of Money and Settings move no button", async ({ page }) => {
   test.setTimeout(180_000);
+  await silent(page); // what other tests change at the same time loads nothing anew
   await openSignedIn(page, "/");
   const bought = await page.request.post("/api/v1/ledger/transactions", { data: { type: "expense", date: "2026-11-01", platform: "Cardmarket", lines: [{ label: "Sleeves", quantity: 1, amount: "3.00" }] }, headers: { "X-OpenYuGi-Client": "web" } });
   expect(bought.status(), await bought.text()).toBeLessThan(300);
