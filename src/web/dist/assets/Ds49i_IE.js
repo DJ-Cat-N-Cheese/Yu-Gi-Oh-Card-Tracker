@@ -1,0 +1,1 @@
+import{_n as e,mn as t,t as n}from"./BW-Ta93t.js";var r=e(t(),1);function i(e,t){let[i,a]=n(),[o]=(0,r.useState)(t),s=i.get(`tab`);return[e.find(e=>e===s)??o,e=>a(t=>{let n=new URLSearchParams(t);return n.set(`tab`,e),n},{replace:!0,preventScrollReset:!0,flushSync:!0})]}export{i as t};
