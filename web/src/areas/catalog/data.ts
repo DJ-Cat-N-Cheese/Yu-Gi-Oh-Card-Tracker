@@ -170,3 +170,7 @@ export function keptWords({ kind, set_code, set_rarity, fields }: Kept): string 
 /** "Use the source" gives up every own value of the card, also those that did not come from the old version. */
 export const alsoGivenUp = ({ card_id, fields }: Kept, own: readonly OwnCard[] | undefined): string[] =>
   (own?.find((card) => card.card_id === card_id)?.fields ?? []).filter((name) => !fields.some(({ field }) => field === name)).map((name) => capital(WORDS[name] ?? name));
+
+/** The form that set codes have, as the server asks for it. */
+export const notASetCode = (code: string): string | undefined =>
+  code.length > 20 || !/^[A-Za-z0-9?]+(-[A-Za-z0-9?]+)*$/.test(code) ? "Only letters, digits and hyphens, at most 20." : undefined;

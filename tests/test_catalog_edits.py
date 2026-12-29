@@ -525,3 +525,18 @@ def test_a_new_set_cannot_take_the_code_of_another_set(api, hand):
     # Alpha and its anniversary edition share a code at the source.
     _ok(api.post(path, json={"set_code": "ALP-EN009", "set_rarity": "Common", "set_name": "Alpha (Anniversary Edition)"}))
     _ok(api.post(path, json={"set_code": "NEW-EN009", "set_rarity": "Common", "set_name": "Brand New"}))
+
+
+@pytest.mark.parametrize("code", ["a b/c", "ALP-EN0 01", "ALP\U0001F600-EN001", "A" * 21, "ALP--001", "-EN001"])
+def test_a_set_code_that_is_no_code_is_refused(api, hand, code):
+    first = run(hand.service.load_card_database("en"))[0]
+    path = f"/api/v1/db/cards/{first.id}/variants"
+    answer = api.post(path, json={"set_code": code, "set_rarity": "Common"})
+    assert answer.status_code == 422 and "letters, digits" in answer.text
+    assert api.patch(f"{path}/{first.card_sets[0].variant_id}", json={"set_code": code}).status_code == 422
+    assert api.post("/api/v1/db/sets/ALP/rename", json={"new_prefix": code}).status_code == 422
+
+
+@pytest.mark.parametrize("code", ["LOB-EN001", "MF03-EN0??", "DL17-002", "STP7-ENS02"])
+def test_the_codes_of_real_sets_pass(code):
+    assert routes_catalog.VariantCreate(set_code=code, set_rarity="Common").set_code == code

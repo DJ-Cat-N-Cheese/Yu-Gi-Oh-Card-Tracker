@@ -240,6 +240,9 @@ test("a set does not take the code of another set", async ({ page }) => {
   expect((await stored(page, id)).card_sets.map((one: { set_code: string }) => one.set_code)).toEqual([`${code}-EN001`]);
   await editor(page).getByLabel("Set code").fill(`${code}N`);
   await expect(editor(page).getByText(/ is the code of /)).toHaveCount(0);
+  await editor(page).getByLabel("Set code").fill("a b/c");
+  await editor(page).getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor(page).getByText("Only letters, digits and hyphens, at most 20.")).toBeVisible();
 });
 
 test("a set that was renamed or deleted by hand is taken back under Changed", async ({ page }) => {

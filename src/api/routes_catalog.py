@@ -113,10 +113,23 @@ def _required_text(value: Optional[str]) -> Optional[str]:
     return value
 
 
+# The form that codes have, up to twice the longest of a real set ("?" stands in some numbers not yet known).
+SET_CODE = re.compile(r"[A-Za-z0-9?]+(-[A-Za-z0-9?]+)*")
+NO_SET_CODE = "A set code has letters, digits and hyphens, such as LOB-EN001, at most 20 characters."
+
+
+def _set_code(value: Optional[str]) -> Optional[str]:
+    value = _required_text(value)
+    if value is not None and (len(value) > 20 or not SET_CODE.fullmatch(value)):
+        raise ValueError(NO_SET_CODE)
+    return value
+
+
 class VariantCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    _strip = field_validator("set_code", "set_rarity")(classmethod(lambda cls, v: _required_text(v)))
+    _strip = field_validator("set_rarity")(classmethod(lambda cls, v: _required_text(v)))
+    _code = field_validator("set_code")(classmethod(lambda cls, v: _set_code(v)))
 
     set_code: str = Field(..., min_length=1)
     set_rarity: str = Field(..., min_length=1)
@@ -129,7 +142,8 @@ class VariantCreate(BaseModel):
 class VariantUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    _strip = field_validator("set_code", "set_rarity")(classmethod(lambda cls, v: _required_text(v)))
+    _strip = field_validator("set_rarity")(classmethod(lambda cls, v: _required_text(v)))
+    _code = field_validator("set_code")(classmethod(lambda cls, v: _set_code(v)))
 
     set_code: Optional[str] = Field(None, min_length=1)
     set_rarity: Optional[str] = Field(None, min_length=1)
@@ -167,7 +181,7 @@ class PrefixRename(BaseModel):
         value = value.strip()
         if not value or "-" in value:
             raise ValueError("new_prefix must be a set prefix without '-'")
-        return value
+        return _set_code(value)
 
 
 class RarityAdd(BaseModel):

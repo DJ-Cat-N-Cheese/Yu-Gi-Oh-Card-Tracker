@@ -21,6 +21,7 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Thumb } from "../../ui/Row";
 import { type SetTask, SetWindow } from "../../ui/SetWindows";
+import { notASetCode } from "./data";
 
 interface Props {
   library: Library;
@@ -91,7 +92,7 @@ function CodeForm({ library, code, printings, example, onRenamed }: About & { ex
   const [typed, setTyped] = useState(code);
   const [checked, setChecked] = useState(false);
   const next = typed.trim();
-  const wrong = next === "" ? "Enter the set code." : next.includes("-") ? "Only what stands before the dash, such as LOB." : undefined;
+  const wrong = next === "" ? "Enter the set code." : next.includes("-") ? "Only what stands before the dash, such as LOB." : notASetCode(next);
   const taken = next.toUpperCase() !== code.toUpperCase() && library.sets.some((one) => one.code.toUpperCase() === next.toUpperCase());
   const save = useChange({
     send: (body: { new_prefix: string }, once) => take(api.POST("/api/v1/db/sets/{prefix}/rename", { params: { path: { prefix: code } }, body, headers: once })),
@@ -147,6 +148,7 @@ function AddPrinting({ library, code }: About) {
   const options = useMemo(() => library.cards.id.map((id, at) => ({ value: `${id}`, label: library.cards.name[at]! })).toSorted((a, b) => a.label.localeCompare(b.label, "en")), [library]);
   const whole = number.trim().toUpperCase();
   const bare = whole.startsWith(`${code.toUpperCase()}-`) ? whole.slice(code.length + 1) : whole; // somebody may type the whole code
+  const wrong = bare === "" ? "Enter the number." : notASetCode(`${code}-${bare}`);
   const add = useChange({
     send: ({ card: id, ...body }: { card: number; set_code: string; set_rarity: string }, once) => take(api.POST("/api/v1/db/cards/{card_id}/variants", { params: { path: { card_id: id } }, body, headers: once })),
     refreshes: ["app"],
@@ -160,7 +162,7 @@ function AddPrinting({ library, code }: About) {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setChecked(true);
-    if (card !== null && bare !== "" && rarity !== "") add.run({ card: Number(card), set_code: `${code}-${bare}`, set_rarity: rarity });
+    if (card !== null && !wrong && rarity !== "") add.run({ card: Number(card), set_code: `${code}-${bare}`, set_rarity: rarity });
   };
   return (
     <form className="catalog-form" onSubmit={submit}>
@@ -169,7 +171,7 @@ function AddPrinting({ library, code }: About) {
           <Combobox label="Card" options={options} value={card} onChange={setCard} placeholder="Type a name" />
           {checked && card === null && <p className="catalog-missing" role="alert">Choose a card.</p>}
         </div>
-        <TextField label="Number" placeholder="EN001" autoCapitalize="characters" autoComplete="off" spellCheck={false} value={number} hint={bare ? `${code}-${bare}` : undefined} error={checked && !bare ? "Enter the number." : undefined} onChange={({ target }) => setNumber(target.value)} />
+        <TextField label="Number" placeholder="EN001" autoCapitalize="characters" autoComplete="off" spellCheck={false} value={number} hint={bare ? `${code}-${bare}` : undefined} error={checked ? wrong : undefined} onChange={({ target }) => setNumber(target.value)} />
         <RarityChoice library={library} value={rarity} onChange={setRarity} error={checked && !rarity ? "Choose a rarity." : undefined} />
       </div>
       <NotSavedNote change={add} />
