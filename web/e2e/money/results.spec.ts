@@ -11,7 +11,7 @@ const button = (page: Page | Locator, name: string | RegExp) => page.getByRole("
 const results = (page: Page, query: string) => send<Schemas["ResultsOut"]>(page, "GET", `/ledger/results?${query}`);
 
 /** The figures of the approved design, with a name and an amount that are as long as they get. */
-async function withFigures(page: Page): Promise<void> {
+async function withFigures(page: Page, putIn?: string): Promise<void> {
   const empty = await results(page, "group_by=area&from=1990-01-01&to=1990-01-02");
   const of = (key: string, more: Partial<Schemas["ResultLineOut"]>): Schemas["ResultLineOut"] => ({ ...empty.totals, key, label: key, item: null, copies_held: 1, unknown: { ...empty.totals.unknown, copies_held: 0, value_held: 0, money_out: 0, money_in: 0 }, ...more });
   const totals = of("total", {
@@ -24,7 +24,7 @@ async function withFigures(page: Page): Promise<void> {
     of("opened", { cost: "211.93", held_value: "229.50", money_in: null, result: "17.57", provisional: true }),
     of("sealed", { cost: "108.67", held_value: null, money_in: null, result: null }),
   ];
-  const timeline = Array.from({ length: 11 }, (_, at) => ({ month: `2026-${`${at + 2}`.padStart(2, "0")}`, money_in: "0.00", money_out: "50.00", realized: "0.00", net_so_far: `${(at + 1) * 50}.00` }));
+  const timeline = Array.from({ length: 11 }, (_, at) => ({ month: `2026-${`${at + 2}`.padStart(2, "0")}`, money_in: "0.00", money_out: "50.00", realized: "0.00", net_so_far: putIn ?? `${(at + 1) * 50}.00` }));
   await page.route("**/api/v1/ledger/results?*", (route) => route.fulfill({ json: { ...empty, totals, lines, total: 4, timeline, notes: [] } }));
   await page.route("**/value-history", (route) => route.fulfill({ json: { collection: "Demo.json", currency: "EUR", open_versions: Array.from({ length: 25 }, (_, at) => ({ card_id: 89631139, name: "Azure Dragon", set_code: `DS12-EN${`${at + 1}`.padStart(3, "0")}`, rarity: "Ultra Rare", copies: at ? 1 : 2 })), points: Array.from({ length: 300 }, (_, at) => ({ date: new Date(Date.UTC(2026, 1, 20 + at)).toISOString().slice(0, 10), value: (300 + at * 3).toFixed(2) })) } }));
 }
@@ -307,4 +307,15 @@ test("the note about shares being worked out goes when the amount is no longer o
   await expect(amount).toHaveAttribute("aria-invalid", "true");
   await expect(waiting).toHaveCount(0);
   release.resolve();
+});
+
+test("the amounts at the end of the chart's lines are whole, however large", async ({ page }) => {
+  test.skip(isPhone(page), "a phone has the amounts under the chart");
+  await signIn(page);
+  await ownPreferences(page, { collection: "Demo.json" });
+  await withFigures(page, "-998643.25");
+  await openSignedIn(page, "/money");
+  const end = page.locator(".money-end").filter({ hasText: "Put in" });
+  await expect(end).toBeVisible();
+  await expect.poll(() => end.evaluate((text: SVGTextElement) => text.ownerSVGElement!.getBoundingClientRect().right - text.getBoundingClientRect().right)).toBeGreaterThanOrEqual(0);
 });
