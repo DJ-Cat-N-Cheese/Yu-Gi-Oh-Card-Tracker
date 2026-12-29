@@ -1,6 +1,7 @@
 """Memory limits from the cgroup, the Low Memory mode and the shared slot for expensive work."""
 
 import asyncio
+import gc
 import os
 import subprocess
 import sys
@@ -292,3 +293,17 @@ def test_choosing_off_ends_the_wait_for_memory(monkeypatch):
 
     asyncio.run(job())
     assert slept == [5.0]
+
+
+def test_the_clean_up_does_not_collect_while_page_work_runs_without_the_collector():
+    from src.services.offload import without_collector
+
+    full = []
+    count = lambda phase, info: full.append(info) if phase == "start" and info["generation"] == 2 else None
+    with without_collector():
+        gc.callbacks.append(count)
+        try:
+            mb.release()
+        finally:
+            gc.callbacks.remove(count)
+    assert full == []

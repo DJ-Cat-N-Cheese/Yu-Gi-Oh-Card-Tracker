@@ -221,12 +221,9 @@ def _libc() -> Optional[Any]:
 def release() -> None:
     """Free what finished work left (also circles set aside earlier) and give memory that Python freed back to the
     operating system (glibc keeps it in its heaps otherwise)."""
-    import gc
-
     from src.services.offload import settle
 
-    if not settle():  # expensive work runs right now: a plain collection, nothing is set aside
-        gc.collect()
+    settle()  # not while work runs without the collector: a collection would hold up everything for up to a second
     libc = _libc()
     trim: Optional[Callable[..., int]] = getattr(libc, "malloc_trim", None) if libc else None
     if trim is not None:
