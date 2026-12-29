@@ -66,6 +66,13 @@ def _parse_storage_definitions(raw_defs: Any, failed_rows: List[FailedImportRow]
     return defs
 
 
+def _collection_of(payload: Any) -> Any:
+    """The collection in ``payload``: the export route puts it under ``collection``."""
+    if isinstance(payload, dict) and "cards" not in payload and isinstance(payload.get("collection"), dict):
+        return payload["collection"]
+    return payload
+
+
 def _parse_nested_collection_dict(
     data: Dict[str, Any],
     source_format: str,
@@ -271,7 +278,7 @@ class JsonBackupAdapter(ImportAdapter):
             return True
         if lower.endswith(".json"):
             try:
-                parsed = json.loads(_decode_bytes(content))
+                parsed = _collection_of(json.loads(_decode_bytes(content)))
                 return isinstance(parsed, dict) and "cards" in parsed
             except Exception:
                 return False
@@ -321,6 +328,7 @@ class JsonBackupAdapter(ImportAdapter):
                     source_format=self.format_name,
                 )
 
+        data = _collection_of(data)
         if not isinstance(data, dict):
             return AdapterParseResult(
                 failed_rows=[

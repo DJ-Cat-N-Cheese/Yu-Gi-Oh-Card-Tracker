@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.api import common, routes_imports
+from src.api.models import CollectionExport
 from src.core import live, persistence
 from src.core.models import ApiCard, ApiCardSet, Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
 from src.services.import_drafts import pdf, pdf_child, reader
@@ -569,6 +570,23 @@ def test_backup_files_keep_storages(imports):
     row = view.draft.rows[2]
     assert (row.unit_amount, row.unit_exact, row.market_amount, row.notes) == (333, 3.3333, None, [])
     assert view.plan.new_storages == ["Shelf"] and view.plan.block_reason is None
+
+
+def test_what_the_export_route_gives_comes_back_with_every_field(imports):
+    """``GET /collections/{f}/export`` puts the collection under ``collection``."""
+    entry = CollectionEntry(quantity=2, condition="Good", language="DE", first_edition=True, storage_location="Box",
+                            storage_position="P3-S5", purchase_price=1.25, purchase_date="2026-05-05", market_value=9.5)
+    source = Collection(name="Mine", storage_definitions=[StorageDefinition(name="Box")], cards=[CollectionCard(
+        card_id=1001, name="Test Dragon", variants=[CollectionVariant(variant_id="v1001-0", set_code="TDE-EN001",
+                                                                      rarity="Ultra Rare", image_id=1001, entries=[entry])])])
+    export = CollectionExport(exported_at="2026-12-29T00:00:00Z", filename="mine.json", collection=source)
+    imports.world.store.save_collection(Collection(name="Back"), "back.json")
+    view = read(imports, json.dumps(export.model_dump(mode="json")), "Mine.export.json", collection="back.json")
+    assert view.draft.kind == "collection_backup" and view.plan.block_reason is None
+    imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)
+    back = imports.world.store.load_collection("back.json")
+    assert [e.model_dump() for e in back.cards[0].variants[0].entries] == [entry.model_dump()]
+    assert [one.name for one in back.storage_definitions] == ["Box"]
 
 
 # --------------------------------------------------------------------------- hostile and broken files
