@@ -156,7 +156,7 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
   const all = groupOf(library.printingsOfCard, card);
   const cardId = cards.id[card]!;
   useEffect(() => rememberCard(cardId), [cardId]); // for "Last opened" in the quick search
-  const [tab, setTab] = useAddressTab(TABS, copies > 0 ? "copies" : "printings");
+  const [tab, setTab] = useAddressTab(TABS, copies > 0 ? "copies" : "printings", true); // the copies can be news
   useEffect(() => {
     if (settled.current || !elsewhere) return;
     settled.current = true;

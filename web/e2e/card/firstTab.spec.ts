@@ -1,0 +1,80 @@
+import { expect, type Page } from "@playwright/test";
+
+import { test } from "../quiet";
+import { change, makeCollection, openSignedIn, ownPreferences } from "../app/helpers";
+import { CARD, printingsOf } from "./helpers";
+
+const go = (page: Page, to: string) => page.evaluate((address) => { history.pushState(null, "", address); dispatchEvent(new PopStateEvent("popstate")); }, to);
+const chosen = (page: Page) => page.getByRole("tab", { selected: true });
+const mine = (page: Page) => page.getByRole("tab", { name: /^My copies/ });
+
+/**
+ * The page knows the collection, and somebody elsewhere changes it. The news waits until `tell`, so the card is opened
+ * with what was known before. `owned`: copies that are there at first; else one comes.
+ */
+async function lateNews(page: Page, owned: boolean, to = `/cards/${CARD}`): Promise<{ tell: () => void }> {
+  const file = await makeCollection(page, "Late");
+  await ownPreferences(page, { collection: file });
+  const [first] = await printingsOf(page, CARD);
+  const copy = { set_code: first!.set_code, rarity: first!.rarity, card_id: CARD };
+  const batch = (op: object) => change(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [op] });
+  if (owned) await batch({ op: "add", quantity: 1, ...copy });
+  const waiting: (() => void)[] = [];
+  let holding = false;
+  await page.routeWebSocket(/\/api\/v1\/live/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => (holding ? waiting.push(() => socket.send(message)) : socket.send(message)));
+  });
+  await openSignedIn(page, `/cards/${CARD}`);
+  await expect(mine(page)).toHaveText(`My copies ${owned ? 1 : 0}`);
+  await go(page, "/");
+  await expect(page.getByRole("tab", { name: /^My copies/ })).toHaveCount(0);
+  holding = true;
+  await batch(owned ? { op: "set", quantity: 0, ...copy } : { op: "add", quantity: 1, ...copy });
+  await expect.poll(() => waiting.length).toBeGreaterThan(0);
+  await go(page, to);
+  await expect(chosen(page)).toBeVisible();
+  return {
+    tell: () => {
+      holding = false;
+      for (const send of waiting.splice(0)) send();
+    },
+  };
+}
+
+test("a copy that the page hears of just after opening is what the card opens on", async ({ page }) => {
+  const { tell } = await lateNews(page, false);
+  await expect(chosen(page)).toHaveText(/^Printings/);
+  tell();
+  await expect(mine(page)).toHaveText("My copies 1");
+  await expect(chosen(page)).toHaveText("My copies 1");
+});
+
+test("if the last copy went before the card was opened, it moves to the printings", async ({ page }) => {
+  const { tell } = await lateNews(page, true);
+  await expect(chosen(page)).toHaveText("My copies 1");
+  tell();
+  await expect(mine(page)).toHaveText("My copies 0");
+  await expect(chosen(page)).toHaveText(/^Printings/);
+});
+
+for (const [what, act] of [
+  ["pressed", (page: Page) => page.getByRole("heading", { level: 1 }).click()],
+  ["typed", (page: Page) => page.keyboard.press("Shift")],
+  ["scrolled with a wheel", (page: Page) => page.evaluate(() => dispatchEvent(new WheelEvent("wheel", { deltaY: 100 })))],
+] as const) {
+  test(`somebody who has ${what} on the page is not moved`, async ({ page }) => {
+    const { tell } = await lateNews(page, false);
+    await act(page);
+    tell();
+    await expect(mine(page)).toHaveText("My copies 1");
+    await expect(chosen(page)).toHaveText(/^Printings/);
+  });
+}
+
+test("a link that names the part keeps it", async ({ page }) => {
+  const { tell } = await lateNews(page, false, `/cards/${CARD}?tab=printings`);
+  tell();
+  await expect(mine(page)).toHaveText("My copies 1");
+  await expect(chosen(page)).toHaveText(/^Printings/);
+});
