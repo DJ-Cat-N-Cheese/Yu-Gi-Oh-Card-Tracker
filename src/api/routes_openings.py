@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Dict, List, Literal, Optional
+import json
+from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.api.ledger_common import IdempotencyKey, answer, call, change_fields, ledger_router
 from src.api.ledger_views import (
@@ -62,6 +63,16 @@ class ScannedCard(_Input):
 class SuggestInput(_Input):
     cards: List[ScannedCard] = Field(min_length=1, max_length=1000)
     preferred_opening_id: Optional[str] = Field(None, description="Overrides the remembered product to scan into")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _whole_characters(cls, data: Any) -> Any:
+        """The answer repeats what was sent, and half a surrogate pair cannot be written."""
+        try:
+            json.dumps(data, ensure_ascii=False, default=str).encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("the text holds half a character (a lone surrogate)") from None
+        return data
 
 
 @router.post("/openings/suggest", response_model=SuggestionList)

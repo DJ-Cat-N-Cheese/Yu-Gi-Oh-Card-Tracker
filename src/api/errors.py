@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import errno
 import logging
+import math
 from typing import Any, Dict, List, Optional, Union
 
 import requests
@@ -98,9 +99,11 @@ class ApiError(HTTPException):
 
 
 def _printable(value: Any) -> Any:
-    """An answer may repeat what was sent. Half a surrogate pair in it cannot be written as UTF-8, so it becomes "?"."""
+    """An answer may repeat what was sent. Half a surrogate pair in it cannot be written as UTF-8, so it becomes "?"; a number that is none becomes null."""
     if isinstance(value, str):
         return value.encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, float) and not math.isfinite(value):  # NaN and Infinity cannot be written as JSON
+        return None
     if isinstance(value, dict):
         return {_printable(key): _printable(item) for key, item in value.items()}
     return [_printable(item) for item in value] if isinstance(value, list) else value
