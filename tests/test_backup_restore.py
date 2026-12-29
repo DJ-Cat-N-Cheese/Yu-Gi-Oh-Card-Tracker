@@ -1158,3 +1158,16 @@ def test_the_cards_of_an_open_scan_session_keep_their_pictures(instance, tmp_pat
     # Pictures without a session would look like a session that was lost.
     assert [p.name for p in (instance / "scan_frames").glob("*")] == (["a.jpg"] if session else [])
     assert (Path(report["pre_restore_backup"]) / "scan_frames" / "a.jpg").read_bytes() == b"picture"
+
+
+@pytest.mark.parametrize("network", [False, True])
+def test_the_downloaded_second_look_stays_with_the_data_after_a_complete_restore(instance, tmp_path, network):
+    """1.6 GB that no backup has: it goes over to the restored data, instead of staying with the data from before."""
+    if network:  # the folder of the models is in the bundle too
+        _write(str(instance / "models" / "small_print" / "glyphs.json"), "{}")
+    bundle = _bundle(instance, tmp_path)
+    _write(str(instance / "models" / "second_look" / "model.gguf"), "the model")
+    report = bs.restore_bundle(bundle, str(instance), mode="replace")
+    assert (instance / "models" / "second_look" / "model.gguf").read_text() == "the model"
+    assert (instance / "models" / "small_print" / "glyphs.json").exists() is network
+    assert not os.path.exists(os.path.join(report["pre_restore_backup"], "models", "second_look"))

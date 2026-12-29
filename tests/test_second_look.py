@@ -560,3 +560,45 @@ def test_only_an_admin_key_downloads_runs_or_deletes_it(app, look, monkeypatch):
     assert client.patch(f"{API}/scan/session", json={"hands_free": True}, headers=write).status_code == 200
     assert client.get(f"{API}/scan/second-look", headers=write).status_code == 200
     assert client.patch(f"{API}/scan/session", json={"second_look": False}, headers=admin).status_code == 200
+
+
+# -- a source that sends nothing -------------------------------------------
+
+
+@pytest.mark.parametrize("stuck", ["before the answer", "in the middle"])
+def test_a_download_that_gets_no_data_is_cancelled_at_once(tmp_path, monkeypatch, stuck):
+    makers, waiting, release = Makers(monkeypatch), threading.Event(), threading.Event()
+
+    def silent(url, headers, **_):
+        def blocks(_size):
+            yield b"mo"
+            waiting.set()
+            release.wait(30)
+
+        if stuck == "before the answer":
+            waiting.set()
+            release.wait(30)
+        return Got(200, blocks)
+
+    monkeypatch.setattr(local_model.requests, "get", silent)
+    look = SecondLook("", lambda _answer: None, makers.files(tmp_path / "model"))
+    try:
+        look.switch(True)
+        assert waiting.wait(10)
+        look.switch(False)
+        wait_for(lambda: look._download is None, seconds=3.0)
+        look.delete()
+        assert not look.state().on_disk
+    finally:
+        release.set()
+
+
+def test_a_file_that_is_gone_while_the_app_runs_offers_the_download_again(look):
+    look._files.folder.joinpath("model").unlink()
+    look.next["no_start"] = True
+    look.offer(question("a"))
+    wait_for(lambda: look.state().state in ("missing", "paused"))
+    assert (look.state().state, look.state().message, look.state().downloaded) == ("missing", None, False)
+    look.next.clear()
+    look.switch(True)  # a person asks for it again
+    wait_for(lambda: look.state().state == "ready")

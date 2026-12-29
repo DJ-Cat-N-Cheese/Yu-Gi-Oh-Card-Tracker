@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { NOT_HERE, recordingType } from "../../data/recorder";
 import { labQuery, type ScanSession } from "../../data/scan";
@@ -74,18 +74,56 @@ export function NextSlot({ slot, onChange }: { slot: Settings["auto_slot"]; onCh
       />
       {slot.enabled && (
         <div className="scan-slots">
-          <Count label="Page" value={slot.page} most={10_000} onChange={(page) => onChange({ auto_slot: { page, slot: slot.slot } })} />
-          <Count label="Slot" value={slot.slot} most={slot.slots_per_page} onChange={(next) => onChange({ auto_slot: { page: slot.page, slot: next } })} />
-          <Count label="Slots a page" value={slot.slots_per_page} most={100} onChange={(size) => onChange({ auto_slot: { slots_per_page: size, ...(slot.slot > size && { slot: 1 }) } })} />
+          <Place slot={slot} onChange={onChange} />
+          <Count label="Slots a page" value={slot.slots_per_page} most={100} onChange={(size) => size !== slot.slots_per_page && onChange({ auto_slot: { slots_per_page: size, ...(slot.slot > size && { slot: 1 }) } })} />
         </div>
       )}
     </>
   );
 }
 
+/**
+ * Page and slot are one place. They are saved together when neither field is being used any more: a page saved by itself
+ * with the old slot would go on to the next page if that slot is taken there.
+ */
+function Place({ slot, onChange }: { slot: Settings["auto_slot"]; onChange: ScanSettingsProps["onChange"] }) {
+  const typed = useRef<{ page?: number; slot?: number }>({});
+  const save = () => {
+    const { page = slot.page, slot: next = slot.slot } = typed.current;
+    typed.current = {};
+    if (page !== slot.page || next !== slot.slot) onChange({ auto_slot: { page, slot: next } });
+  };
+  // Escape and Back close the window while a field is still being used: then no field is left, it just goes.
+  const atTheEnd = useRef(save);
+  useEffect(() => {
+    atTheEnd.current = save;
+  });
+  useEffect(() => () => atTheEnd.current(), []);
+  return (
+    <div
+      className="scan-place"
+      onBlur={({ currentTarget, relatedTarget }) => {
+        if (!currentTarget.contains(relatedTarget)) save();
+      }}
+    >
+      <Count label="Page" value={slot.page} most={10_000} onType={(page) => (typed.current.page = page)} />
+      <Count label="Slot" value={slot.slot} most={slot.slots_per_page} onType={(next) => (typed.current.slot = next)} />
+    </div>
+  );
+}
+
 /** Shows `value`, also when it changes, but never replaces what somebody is typing. */
-function Count({ label, value, most, onChange }: { label: string; value: number; most: number; onChange: (value: number) => void }) {
-  const field = useField(`${value}`, (text) => (/^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= most ? undefined : `Enter 1 to ${most}`));
+function Count({ label, value, most, onChange, onType }: {
+  label: string;
+  value: number;
+  most: number;
+  /** When the field is left. */
+  onChange?: (value: number) => void;
+  /** With every change; `undefined` while it is no number that goes. */
+  onType?: (value: number | undefined) => void;
+}) {
+  const wrong = (text: string) => (/^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= most ? undefined : `Enter 1 to ${most}`);
+  const field = useField(`${value}`, wrong);
   const [shown, setShown] = useState(value);
   const [isTyping, setTyping] = useState(false);
   if (shown !== value && !isTyping) {
@@ -98,11 +136,13 @@ function Count({ label, value, most, onChange }: { label: string; value: number;
       onChange={(event) => {
         setTyping(true);
         field.props.onChange(event);
+        const { value: text } = event.target;
+        onType?.(wrong(text) ? undefined : Number(text));
       }}
       onBlur={() => {
         field.props.onBlur();
         setTyping(false);
-        if (isTyping && field.problem === undefined && Number(field.value) !== value) onChange(Number(field.value));
+        if (isTyping && field.problem === undefined) onChange?.(Number(field.value));
       }}
     />
   );

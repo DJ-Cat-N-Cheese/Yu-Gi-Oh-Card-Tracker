@@ -108,6 +108,7 @@
   .scan-one--asked .scan-compare figure { flex-basis: 104px; }
 }
 .scan-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); align-items: start; }
+.scan-place { display: contents; }
 .scan-facts { display: grid; gap: 8px; margin: 0 0 14px; font-size: var(--t-ui); }
 .scan-facts > div { display: flex; justify-content: space-between; gap: 16px; }
 .scan-facts dt { color: var(--mute); }

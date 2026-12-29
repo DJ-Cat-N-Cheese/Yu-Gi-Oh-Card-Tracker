@@ -159,7 +159,7 @@ class ScanSaver:
         if "take_back" in data:
             self.session.taken_back(data["item_ids"][0], data["take_back"], data["step"])
         elif "fields" in data:
-            self.session.follow_operation(data["item_ids"], data["fields"], data.get("undoes"))
+            self.session.follow_operation(data["item_ids"], data["fields"], data.get("undoes"), data.get("stay", ()))
         elif data.get("undoes"):
             self.session.mark_unsaved([ScanItem.model_validate(item) for item in data["items"]], data["undoes"], filed=data.get("filed", False))
         else:

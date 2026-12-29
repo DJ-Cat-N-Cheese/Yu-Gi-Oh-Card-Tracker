@@ -235,7 +235,12 @@ class SecondLook:
         except (ModelFailed, OSError) as error:
             if self._model is model:
                 logger.warning("The second look did not start (%s)", error)
-                self._failed(NO_START)
+                if self._files.ready():
+                    self._failed(NO_START)
+                else:  # a file was deleted meanwhile: that is what to say, and the download is offered
+                    with self._changed:
+                        self._ready, self._message = False, None
+                        self._forget()
             return None
         with self._changed:
             if self._model is not model:

@@ -75,6 +75,8 @@ _stores: Dict[str, "_Store"] = {}
 # take the lock of the scans, and what was read before a change must not be kept after it: the time stamp of a folder
 # does not always tell, as it can stand still for some milliseconds. Never wait for another lock while holding it.
 _keeping = threading.RLock()
+# The time stamp of a folder stands still for some milliseconds. One younger than this says nothing about a later change.
+_SETTLED_NS = 50_000_000
 _collections: Dict[str, Tuple[Any, "_Stacks"]] = {}
 _links_checked: Set[str] = set()
 _last_purge: Dict[str, float] = {}
@@ -316,7 +318,7 @@ class CardScans:
         try:
             stamp = os.stat(folder).st_mtime_ns  # before reading: a change meanwhile is noticed next time
             kept = _folders.get(folder)
-            if kept and kept[0] == stamp:
+            if kept and kept[0] == stamp and time.time_ns() - stamp > _SETTLED_NS:
                 return kept[1]
             names = os.listdir(folder)
         except (FileNotFoundError, NotADirectoryError):
@@ -335,6 +337,8 @@ class CardScans:
                 # One damaged file must not hide all others. It is left as it is, and counted.
                 logger.error("Scan record %s cannot be read: %s", scan_id, error)
                 damaged.append(scan_id)
+        if kept and kept[1] == records:
+            records = kept[1]  # the same object, so that nothing built from it is built again
         _folders[folder] = (stamp, records, damaged)
         return records
 
@@ -951,7 +955,8 @@ class CardScans:
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return
         if stored != record:  # changed behind our back: look again next time
-            _folders.pop(os.path.dirname(path), None)
+            with _keeping:
+                _folders.pop(os.path.dirname(path), None)
             return
         with _keeping:
             for ending in (".webp", "_t.webp", ".json"):  # the record last, so that a stopped removal goes on

@@ -82,10 +82,10 @@ def _read(persistence: Any, name: str) -> Tuple[str, Any, Collection]:
 
 
 def waiting(persistence: Any) -> List[Dict[str, Any]]:
-    """The recovery files: ``{"name", "collection", "interrupted", "problem"}``, oldest first per collection.
+    """The recovery files: ``{"name", "collection", "interrupted", "problem", "why"}``, oldest first per collection.
     ``interrupted``: see the module text. ``problem``: ``None``, or why nobody can say what is in it. ``"busy"`` (the
     collection is in use elsewhere) and ``"not_opened"`` (the disk refuses the file) pass, so such edits must not be
-    thrown away. ``"damaged"``: its content makes no sense; only then ``collection`` is ``None``."""
+    thrown away; ``why`` is the reason the disk gives. ``"damaged"``: its content makes no sense; only then ``collection`` is ``None``."""
     if not os.path.isdir(persistence.data_dir):
         return []
     found: List[Dict[str, Any]] = []
@@ -98,7 +98,7 @@ def waiting(persistence: Any) -> List[Dict[str, Any]]:
         return _settled(persistence, name)
 
     for name in sorted(n for n in os.listdir(persistence.data_dir) if n.endswith(SUFFIX)):
-        filename = problem = None
+        filename = problem = why = None
         try:
             if name.endswith(SAVING):
                 name = settled(name)
@@ -114,13 +114,13 @@ def waiting(persistence: Any) -> List[Dict[str, Any]]:
             in_use.add(filename)
         except OSError as error:
             logger.warning("Cannot open the recovery file %s now: %s", name, error)
-            filename, problem = _collection_of(name), "not_opened"
+            filename, problem, why = _collection_of(name), "not_opened", error.strerror or type(error).__name__
         except Exception as error:  # whatever is wrong with one file must not hide the others
             logger.error("Cannot read the recovery file %s: %s", name, error)
             problem = "damaged"
         if name not in seen:
             seen.add(name)
-            found.append({"name": name, "collection": filename, "interrupted": name.endswith(SAVING), "problem": problem})
+            found.append({"name": name, "collection": filename, "interrupted": name.endswith(SAVING), "problem": problem, "why": why})
     return found
 
 

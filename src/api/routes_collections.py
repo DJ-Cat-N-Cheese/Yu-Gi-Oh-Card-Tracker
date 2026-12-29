@@ -168,6 +168,11 @@ class _TypedCodes:
         else:
             held = [variant for variant in variants if code_of(variant.set_code) == code and _same_rarity(variant.rarity) == rarity]
         if isinstance(request, CardSetQuantityRequest) and len({variant.image_id or first for variant in held}) > 1:
+            place = (request.language, request.condition, request.first_edition, request.storage_location or None, None)
+            there = [variant for variant in held if any((entry.language, entry.condition, entry.first_edition, entry.storage_location or None,
+                                                         entry.storage_position) == place for entry in variant.entries)]
+            if len(there) == 1:  # only one of them lies where it was asked for
+                return request.model_copy(update={"variant_id": there[0].variant_id})
             # Adding is safe to guess; a new number would replace that of another artwork.
             which = " or ".join(f"{variant.variant_id} (image_id {variant.image_id or 'none'})" for variant in held)
             raise ops.OperationError(f"The collection has {code} ({request.rarity}) with more than one artwork, so nothing was changed. "

@@ -19,7 +19,7 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import astuple, dataclass, replace
 from datetime import datetime
-from typing import Any, Callable, Container, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Container, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from src.core import rarities
 from src.core.audit import audit
@@ -331,6 +331,18 @@ def scans_follow(session: Dict[str, Any], moves: Moves, by: str, places: List[Pl
     return changed
 
 
+def line_stays(line: Dict[str, Any], stay: Iterable[Sequence[Any]]) -> bool:
+    """A line whose copy comes back into the collection under the name it had before a correction: it takes that name back
+    too, and says so, so the next repair corrects both. True if the line changed."""
+    kept = {tuple(key) for key in stay}
+    changed = False
+    for by, text in list((line.get("corrected") or {}).items()):
+        old = json.loads(text)["old"]
+        if "variant_id" in old and (old.get("card_id", line.get("card_id")), old["variant_id"]) in kept:
+            changed = scans_back({"items": {line["id"]: line}}, (), by) or changed
+    return changed
+
+
 def scans_back(session: Dict[str, Any], places: Iterable[Place], by: str) -> bool:
     """Only where it still says what the correction wrote."""
     changed = False
@@ -352,6 +364,8 @@ def kept_steps_follow(steps: Iterable[Mapping[str, Any]], moves: Moves, by: str,
     moves = moves.without(stay).sure()
     for step in steps:
         data = step["data"]
+        if stay and "item_ids" in data and isinstance(data.get("fields"), dict):  # a scanned card that was taken out comes back
+            data["stay"] = sorted(map(list, stay), key=str)
         fields = [data["fields"]] if isinstance(data.get("fields"), dict) else []
         found = [line for line in (*(data.get("items") or ()), *fields) if isinstance(line, dict) and "corrected" in line]
         if not found:  # no scans, or from an older version
@@ -623,4 +637,4 @@ def files_back(data_dir: str, kept_at: str, without: Container[str] = ()) -> Non
                  metadata={"files": sorted(kept["files"]), "price_series": len(kept["prices"]), "product_links": sorted(links)})
 
 
-__all__ = ["NAMES", "Move", "Moves", "chosen_now", "drafts_lock", "files_back", "files_follow", "holds_drafts", "kept_steps_follow", "ledger_changes", "ledger_entry", "names_before", "printings", "put_back", "scan_lines", "scans_back", "scans_by", "scans_follow", "told_apart"]
+__all__ = ["NAMES", "Move", "Moves", "chosen_now", "drafts_lock", "files_back", "files_follow", "holds_drafts", "kept_steps_follow", "ledger_changes", "ledger_entry", "line_stays", "names_before", "printings", "put_back", "scan_lines", "scans_back", "scans_by", "scans_follow", "told_apart"]

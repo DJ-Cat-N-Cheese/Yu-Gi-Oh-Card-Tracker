@@ -50713,6 +50713,30 @@
             ],
             "title": "Kept At"
           },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why",
+            "description": "Of `not_opened`: the reason the disk gives"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File",
+            "description": "Of `not_opened`: where the file lies"
+          },
           "stacks": {
             "items": {
               "$ref": "#/components/schemas/KeptStack"
