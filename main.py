@@ -62,9 +62,10 @@ def parse_options(arguments: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(arguments)
 
 
-from src.services import memory_budget  # noqa: E402
+if __name__ != "__mp_main__":  # a helper process of a running app, such as the scanner's, stays as it is
+    from src.services import memory_budget
 
-memory_budget.configure_allocator()  # before any thread: fewer glibc heaps that keep freed memory
+    memory_budget.configure_allocator()  # before any thread: fewer glibc heaps that keep freed memory
 
 if __name__ == "__main__":  # before anything of the app reads the data
     multiprocessing.freeze_support()

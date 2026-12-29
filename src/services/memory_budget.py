@@ -1,12 +1,11 @@
 """Memory and CPU limits of this installation, and one place that keeps expensive work from piling up.
 
-* :func:`limits` reads the container's cgroup (memory.max, cpu.max), not the host: an LXC or Docker container with
-  4 GB and 2 CPUs must not plan for the host's 64 GB and 24 cores.
+* :func:`limits` reads the cgroup this process runs in, not the host: an LXC or Docker container with 4 GB and 2 CPUs,
+  or a systemd service with ``MemoryMax``, must not plan for the host's 64 GB and 24 cores.
 * :func:`low_memory` says whether the Low Memory mode applies: ``config.json`` → ``low_memory_mode`` is ``"on"``,
   ``"off"`` or ``"auto"`` (default: on when the memory limit is 6 GB or less).
-* :func:`heavy` is one slot for work that needs hundreds of MB: price collection, building values, marketplace links,
-  catalog and localized updates, index builds, deep deck generation. In Low Memory mode one runs at a time; others
-  wait for it. Normal page work never waits for it.
+* :func:`heavy` is one slot for work that needs hundreds of MB. The automatic updates use it. In Low Memory mode one
+  runs at a time, and it waits a little while memory is short. Page work never waits for it.
 * :func:`release` gives freed memory back to the operating system after such work (glibc keeps it otherwise), and
   :func:`configure_allocator` limits glibc's per-thread arenas, which otherwise grow with the I/O thread pool.
 """
@@ -17,13 +16,13 @@ import asyncio
 import contextlib
 import contextvars
 import ctypes
-import ctypes.util
 import logging
 import os
+import sys
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, AsyncIterator, Callable, Dict, Iterator, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -45,24 +44,38 @@ def _read(path: str) -> str:
         return ""
 
 
+CGROUP = "/sys/fs/cgroup"
+
+
+def _cgroup_folders(controller: str = "") -> List[str]:
+    """The folders of this process's cgroup and of those above it, its own first. ``controller``: of cgroup v1; without
+    one, v2. In a container with a namespace of its own all of this is the root folder."""
+    base, path = f"{CGROUP}/{controller}" if controller else CGROUP, ""
+    for line in _read("/proc/self/cgroup").splitlines():
+        _, names, found = (line.split(":", 2) + ["", ""])[:3]
+        if (controller in names.split(",")) if controller else not names:
+            path = found
+    parts = [part for part in path.split("/") if part]
+    return ["/".join([base, *parts[:end]]) for end in range(len(parts), -1, -1)]
+
+
 def limits() -> Limits:
-    """The memory and CPU limits of the cgroup this process runs in (v2, else v1), else the machine's."""
-    memory: Optional[int] = None
-    for path in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
-        text = _read(path)
-        if text and text != "max" and text.isdigit() and int(text) < 1 << 60:
-            memory = int(text)
-            break
-    if memory is None:
-        try:
-            memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-        except (ValueError, OSError, AttributeError):  # Windows has no os.sysconf
-            memory = None
+    """The smallest memory and CPU limits on this process's cgroup and above (v2 and v1), at most the machine's."""
+    found = [_read(f"{folder}/memory.max") for folder in _cgroup_folders()]
+    found += [_read(f"{folder}/memory.limit_in_bytes") for folder in _cgroup_folders("memory")]
+    memories = [int(text) for text in found if text.isdigit() and int(text) < 1 << 60]  # "max" or huge: no limit
+    try:
+        memories.append(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
+    except (ValueError, OSError, AttributeError):  # Windows has no os.sysconf
+        pass
     cpus = float(len(os.sched_getaffinity(0))) if hasattr(os, "sched_getaffinity") else float(os.cpu_count() or 1)
-    quota = _read("/sys/fs/cgroup/cpu.max").split()
-    if len(quota) == 2 and quota[0] != "max":
-        cpus = min(cpus, max(1.0, int(quota[0]) / int(quota[1])))
-    return Limits(memory, cpus)
+    quotas = [_read(f"{folder}/cpu.max").split() for folder in _cgroup_folders()]
+    quotas += [[_read(f"{folder}/cpu.cfs_quota_us"), _read(f"{folder}/cpu.cfs_period_us")]
+               for folder in _cgroup_folders("cpu")]
+    for quota in quotas:  # "max" or -1: no quota
+        if len(quota) == 2 and quota[0].isdigit() and quota[1].isdigit() and int(quota[1]):
+            cpus = min(cpus, max(1.0, int(quota[0]) / int(quota[1])))
+    return Limits(min(memories) if memories else None, cpus)
 
 
 def _mode_setting() -> str:
@@ -91,22 +104,21 @@ def heavy_limit() -> int:
     return max(1, min(3, int(limits().cpus // 2)))
 
 
-# ---------------------------------------------------------------- the heavy slot (threads and asyncio alike)
+# ---------------------------------------------------------------- the heavy slot
 
-_lock = threading.Condition()
+_lock = threading.Lock()  # the slot is taken on the event loop; the status reads it from a worker
 _running: Dict[int, str] = {}
 _next_id = 0
-# Work that already holds the slot (and threads it starts, which copy the context) never waits for itself.
+# Work that already holds the slot (and tasks it starts, which copy the context) never waits for itself.
 _holding: contextvars.ContextVar[bool] = contextvars.ContextVar("openyugi_heavy_slot", default=False)
 
 
-def _acquire(what: str, wait: bool = True) -> Optional[int]:
+def _acquire(what: str) -> Optional[int]:
+    """The slot's ticket, or ``None`` while it is taken."""
     global _next_id
     with _lock:
-        while len(_running) >= heavy_limit():
-            if not wait:
-                return None
-            _lock.wait(1.0)
+        if len(_running) >= heavy_limit():
+            return None
         _next_id += 1
         _running[_next_id] = what
         return _next_id
@@ -115,7 +127,6 @@ def _acquire(what: str, wait: bool = True) -> Optional[int]:
 def _release_slot(token: int) -> None:
     with _lock:
         _running.pop(token, None)
-        _lock.notify_all()
 
 
 def running() -> Dict[int, str]:
@@ -123,53 +134,37 @@ def running() -> Dict[int, str]:
         return dict(_running)
 
 
-@contextlib.contextmanager
-def heavy_sync(what: str) -> Iterator[None]:
-    """For work in a thread or a child process started from a thread."""
+@contextlib.asynccontextmanager
+async def heavy(what: str, on_wait: Optional[Callable[[str], None]] = None) -> AsyncIterator[None]:
+    """Waiting for the slot never blocks the event loop. ``on_wait`` is told what the work waits for (to show it to
+    the user)."""
     if _holding.get():  # this work holds the slot already
         yield
         return
     token = _acquire(what)
-    mark = _holding.set(True)
-    started, before = time.monotonic(), rss_mb()
-    try:
-        yield
-    finally:
-        _holding.reset(mark)
-        _release_slot(token)
-        release()
-        logger.info("Heavy work %s: %.1f s, server %s → %s MB", what, time.monotonic() - started, before, rss_mb())
-
-
-@contextlib.asynccontextmanager
-async def heavy(what: str, on_wait: Optional[Callable[[str], None]] = None) -> AsyncIterator[None]:
-    """For work on the event loop: waiting for the slot never blocks the loop. ``on_wait`` is told what it waits
-    for (to show it to the user)."""
-    if _holding.get():  # this work holds the slot already
-        yield
-        return
-    token = _acquire(what, wait=False)
     while token is None:
         if on_wait is not None:
             on_wait(", ".join(running().values()) or "another job")
         await asyncio.sleep(1.0)
-        token = _acquire(what, wait=False)
-    if low_memory():  # the system is short of memory right now: wait a little, it may pass
-        until = time.monotonic() + PRESSURE_WAIT
-        while under_pressure() and time.monotonic() < until:
-            if on_wait is not None:
-                on_wait("free memory")
-            await asyncio.sleep(5.0)
-    mark = _holding.set(True)
-    started, before = time.monotonic(), rss_mb()
-    try:
-        yield
+        token = _acquire(what)
+    try:  # from here on a cancellation or an error gives the slot back
+        if low_memory():  # the system is short of memory right now: wait a little, it may pass
+            until = time.monotonic() + PRESSURE_WAIT
+            while under_pressure() and time.monotonic() < until:
+                if on_wait is not None:
+                    on_wait("free memory")
+                await asyncio.sleep(5.0)
+        started, before = time.monotonic(), rss_mb()
+        mark = _holding.set(True)
+        try:
+            yield
+        finally:
+            _holding.reset(mark)
+            # Not awaited: the work is finished and has told its result; waiting here would only delay it, and a
+            # cancellation during the wait (a shutdown) would turn a finished job into a cancelled one.
+            asyncio.get_running_loop().run_in_executor(None, _released, what, time.monotonic() - started, before)
     finally:
-        _holding.reset(mark)
         _release_slot(token)
-        # Not awaited: the work is finished and has told its result; waiting here would only delay it, and a
-        # cancellation during the wait (a shutdown) would turn a finished job into a cancelled one.
-        asyncio.get_running_loop().run_in_executor(None, _released, what, time.monotonic() - started, before)
 
 
 def _released(what: str, seconds: float, before: int) -> None:
@@ -187,8 +182,9 @@ PRESSURE_LIMIT = 10.0  # percent of the last 10 s in which some work waited for 
 
 
 def under_pressure() -> bool:
-    """Whether work in this container waited for memory recently (Linux pressure stall information of the cgroup)."""
-    for line in _read("/sys/fs/cgroup/memory.pressure").splitlines():
+    """Whether work in this cgroup waited for memory recently (Linux pressure stall information, cgroup v2)."""
+    texts = (_read(f"{folder}/memory.pressure") for folder in _cgroup_folders())
+    for line in next(filter(None, texts), "").splitlines():
         if line.startswith("some "):
             fields = dict(part.split("=", 1) for part in line.split()[1:] if "=" in part)
             try:
@@ -210,11 +206,11 @@ def rss_mb() -> Optional[int]:
 
 
 def _libc() -> Optional[Any]:
-    name = ctypes.util.find_library("c")
-    if not name:
+    """The C library this process has loaded. Not looked up by name: that runs ``ldconfig``."""
+    if not sys.platform.startswith("linux"):
         return None
     try:
-        return ctypes.CDLL(name)
+        return ctypes.CDLL(None)
     except OSError:
         return None
 

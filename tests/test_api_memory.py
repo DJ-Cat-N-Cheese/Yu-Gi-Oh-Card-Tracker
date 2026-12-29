@@ -1,6 +1,7 @@
 """Low Memory mode on /api/v1/settings/memory: what the app found, choosing the mode, scopes."""
 
 import json
+import sys
 
 import pytest
 
@@ -23,7 +24,8 @@ def test_the_status_names_the_limits_the_mode_and_the_jobs(client, settings_file
     body = client.get("/api/v1/settings/memory").json()
     assert body["mode"] == "auto" and body["low_memory"] is True  # 4 GB: on by itself
     assert body["memory_limit_mb"] == 4096 and body["cpus"] == 2.0 and body["heavy_limit"] == 1
-    assert body["running"] == [] and body["server_mb"] > 0  # Linux: from /proc (tests/test_memory_budget.py covers a system without it)
+    assert body["running"] == []
+    assert body["server_mb"] > 0 if sys.platform.startswith("linux") else body["server_mb"] is None  # from /proc
 
 
 def test_choosing_the_mode_is_saved_and_in_the_history(client, settings_files, monkeypatch):  # noqa: F811

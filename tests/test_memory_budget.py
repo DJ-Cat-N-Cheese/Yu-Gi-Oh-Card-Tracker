@@ -1,8 +1,13 @@
 """Memory limits from the cgroup, the Low Memory mode and the shared slot for expensive work."""
 
 import asyncio
+import os
+import subprocess
+import sys
 import threading
 import time
+
+import pytest
 
 from src.services import memory_budget as mb
 
@@ -50,34 +55,17 @@ def test_the_slot_is_reentrant_for_the_same_work(monkeypatch):
     async def outer():
         async with mb.heavy("values"):
             async with mb.heavy("nested"):  # would wait for itself forever otherwise
-                await asyncio.to_thread(lambda: mb.heavy_sync("thread").__enter__())
                 return True
 
-    started = time.time()
-    assert asyncio.run(asyncio.wait_for(outer(), 5)) and time.time() - started < 5
+    assert asyncio.run(asyncio.wait_for(outer(), 5))
     assert mb.running() == {}
-
-
-def test_threads_wait_for_the_slot_too(monkeypatch):
-    monkeypatch.setattr(mb, "heavy_limit", lambda: 1)
-    seen = []
-
-    def work(name):
-        with mb.heavy_sync(name):
-            seen.append(name)
-            time.sleep(0.2)
-            seen.append(name)
-
-    threads = [threading.Thread(target=work, args=(n,)) for n in ("a", "b")]
-    [t.start() for t in threads]
-    [t.join() for t in threads]
-    assert seen in (["a", "a", "b", "b"], ["b", "b", "a", "a"])
 
 
 def test_release_and_allocator_do_not_fail():
     mb.release()
     assert isinstance(mb.configure_allocator(), bool)
-    assert mb.rss_mb() > 0 and set(mb.summary()) >= {"mode", "low_memory", "memory_limit_mb", "cpus", "heavy_limit"}
+    assert not sys.platform.startswith("linux") or mb.rss_mb() > 0  # only Linux has /proc
+    assert set(mb.summary()) >= {"mode", "low_memory", "memory_limit_mb", "cpus", "heavy_limit"}
 
 
 def test_expensive_work_waits_while_memory_is_short(monkeypatch):
@@ -108,9 +96,7 @@ def test_expensive_work_waits_while_memory_is_short(monkeypatch):
 def test_a_finished_job_is_not_held_up_or_cancelled_by_the_clean_up(monkeypatch):
     """The clean-up after expensive work runs on its own: a cancellation right after the work (a shutdown, the end of
     a test) must not reach the work's own code, which would report a finished job as cancelled."""
-    import threading as _threading
-
-    gate = _threading.Event()
+    gate = threading.Event()
     monkeypatch.setattr(mb, "release", lambda: gate.wait(5))
     seen = []
 
@@ -152,3 +138,127 @@ def test_without_proc_the_server_memory_is_unknown_and_nothing_breaks(monkeypatc
     with caplog.at_level("INFO", logger=mb.logger.name):
         asyncio.run(run())
     assert "server None → None MB" in caplog.text and "Logging error" not in caplog.text
+
+
+def _short_of_memory(monkeypatch):
+    monkeypatch.setattr(mb, "heavy_limit", lambda: 1)
+    monkeypatch.setattr(mb, "low_memory", lambda: True)
+    monkeypatch.setattr(mb, "under_pressure", lambda: True)
+    monkeypatch.setattr(mb, "_running", {})
+
+
+def test_a_job_cancelled_while_it_waits_for_memory_gives_the_slot_back(monkeypatch):
+    _short_of_memory(monkeypatch)
+
+    async def job():
+        async with mb.heavy("values"):
+            raise AssertionError("it was cancelled before its turn")
+
+    async def go():
+        task = asyncio.ensure_future(job())
+        await asyncio.sleep(0.05)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(go())
+    assert mb.running() == {}
+
+
+@pytest.mark.parametrize("broken", ["on_wait", "under_pressure", "low_memory"])
+def test_an_error_before_the_work_gives_the_slot_back(monkeypatch, broken):
+    _short_of_memory(monkeypatch)
+
+    def boom(*_):
+        if broken == "low_memory" and not mb.running():  # asked for the limit of the slot first
+            return True
+        raise RuntimeError("boom")
+
+    if broken != "on_wait":
+        monkeypatch.setattr(mb, broken, boom)
+
+    async def job():
+        async with mb.heavy("values", on_wait=boom if broken == "on_wait" else None):
+            pass
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(job())
+    assert mb.running() == {}
+
+
+GB = 1024 ** 3
+
+
+def _system(monkeypatch, files, machine=16 * GB, cpus=8):
+    monkeypatch.setattr(mb, "_read", lambda path: files.get(path, ""))
+    monkeypatch.setattr(mb.os, "sysconf", lambda name: {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": machine // 4096}[name],
+                        raising=False)
+    monkeypatch.setattr(mb.os, "sched_getaffinity", lambda pid: set(range(cpus)), raising=False)
+
+
+def test_the_limits_of_a_service_lie_in_its_own_cgroup_or_above(monkeypatch):
+    """A systemd service with MemoryMax and CPUQuota: the root folder names no limit."""
+    root = "/sys/fs/cgroup"
+    _system(monkeypatch, {
+        "/proc/self/cgroup": "0::/system.slice/openyugi.service",
+        f"{root}/system.slice/openyugi.service/memory.max": str(6 * GB),
+        f"{root}/system.slice/openyugi.service/cpu.max": "max 100000",
+        f"{root}/system.slice/memory.max": str(4 * GB),  # the smallest one on the way up counts
+        f"{root}/system.slice/cpu.max": "200000 100000",
+    })
+    assert mb.limits() == mb.Limits(4 * GB, 2.0)
+
+
+def test_the_limits_of_cgroup_v1(monkeypatch):
+    root = "/sys/fs/cgroup"
+    _system(monkeypatch, {
+        "/proc/self/cgroup": "5:memory:/docker/abc\n3:cpu,cpuacct:/docker/abc\n1:name=systemd:/docker/abc",
+        f"{root}/memory/memory.limit_in_bytes": str(2 * GB),  # inside the container its own folder is the root
+        f"{root}/cpu/cpu.cfs_quota_us": "150000",
+        f"{root}/cpu/cpu.cfs_period_us": "100000",
+    })
+    assert mb.limits() == mb.Limits(2 * GB, 1.5)
+
+
+def test_a_limit_above_the_machine_and_no_quota_do_not_count(monkeypatch):
+    root = "/sys/fs/cgroup"
+    _system(monkeypatch, {
+        f"{root}/memory/memory.limit_in_bytes": str(64 * GB),
+        f"{root}/cpu/cpu.cfs_quota_us": "-1",
+        f"{root}/cpu/cpu.cfs_period_us": "100000",
+    })
+    assert mb.limits() == mb.Limits(16 * GB, 8.0)
+
+
+def test_the_pressure_is_that_of_the_own_cgroup(monkeypatch):
+    calm, short = "some avg10=0.00 avg60=0 avg300=0 total=0", "some avg10=42.00 avg60=0 avg300=0 total=0"
+    _system(monkeypatch, {"/proc/self/cgroup": "0::/system.slice/openyugi.service",
+                          "/sys/fs/cgroup/system.slice/openyugi.service/memory.pressure": short,
+                          "/sys/fs/cgroup/memory.pressure": calm})
+    assert mb.under_pressure() is True
+
+
+def test_the_allocator_is_reached_without_starting_a_program(monkeypatch):
+    """``find_library`` runs ldconfig on Linux, at every start of the app and of each of its helper processes."""
+    import ctypes.util
+
+    def looked(name):
+        raise AssertionError("searched for the C library")
+
+    monkeypatch.setattr(ctypes.util, "find_library", looked)
+    mb.configure_allocator()
+    mb.release()
+
+
+@pytest.mark.parametrize("name, configured", [("__mp_main__", False), ("main", True)])
+def test_main_leaves_helper_processes_as_they_were(tmp_path, name, configured):
+    """The scanner's own process loads main.py again (as ``__mp_main__``)."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import runpy, sys\nsys.path.insert(0, sys.argv[1])\n"
+            "from src.services import memory_budget\nfrom src.core import waiting_restore\n"
+            "waiting_restore.before_start = lambda *a, **k: None\n"
+            "memory_budget.configure_allocator = lambda: print('configured')\n"
+            "runpy.run_path(sys.argv[1] + '/main.py', run_name=sys.argv[2])")
+    done = subprocess.run([sys.executable, "-c", code, root, name], cwd=tmp_path, capture_output=True, text=True,
+                          env={**os.environ, "OPENYUGI_AUTO_UPDATES": "off"}, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert ("configured" in done.stdout) is configured
