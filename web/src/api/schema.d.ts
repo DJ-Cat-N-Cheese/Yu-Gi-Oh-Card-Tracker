@@ -17471,6 +17471,11 @@ export interface components {
              * @description That of the link to take again; null if there was none
              */
             recorded_at?: string | null;
+            /**
+             * Made
+             * @description `recorded.recorded_at` of the answer to the change that is taken back, empty if it forgot the choice. Given, nothing is undone if something else was chosen since (409)
+             */
+            made?: string | null;
         };
         /** ProductLinkIn */
         ProductLinkIn: {

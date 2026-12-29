@@ -105,6 +105,10 @@ class Value:
 NOTHING = Combined(None, None, None, None, price_rule.NONE, ("no product found",), None)
 
 
+class ChosenSince(Exception):
+    """An undo came too late: it would take back what somebody else chose."""
+
+
 def set_of(code: str) -> str:
     return code.split("-")[0].upper()
 
@@ -186,15 +190,22 @@ class PriceBook:
         """The earlier stated links of an item, newest first, and the one of now."""
         return [*reversed((document.get("before") or {}).get(key, ())), *filter(None, [(document.get("links") or {}).get(key)])]
 
-    def restore_link(self, key: str, recorded_at: str, summary: str) -> None:
-        """Take a link again that was replaced or forgotten, exactly as it was. The caller only says when it was recorded:
-        what else is known of it, as that it came with a correction (``moved``), is remembered here."""
+    def restore_link(self, key: str, recorded_at: Optional[str], summary: str, made: Optional[str] = None) -> None:
+        """Take a link again that was replaced or forgotten, exactly as it was (None: there was none). The caller only says
+        when it was recorded: what else is known of it, as that it came with a correction (``moved``), is remembered here.
+        ``made``: when the choice was recorded that is being taken back, "" for a forgetting. Nothing is changed if
+        something else was chosen since (:class:`ChosenSince`)."""
         with lock_for(self.recorded_path):
             document = read_original(self.recorded_path) or {}
+            current = ((document.get("links") or {}).get(key) or {}).get("recorded_at") or ""
+            if made is not None and current != made:
+                if current != (recorded_at or ""):
+                    raise ChosenSince("The version was chosen again since. That choice stays.")
+                return  # it is as before already
             link = next((one for one in self._known(document, key) if one.get("recorded_at") == recorded_at), None)
-            if link is None:
+            if recorded_at is not None and link is None:
                 raise LookupError("This choice is not known any more")
-            self._store_link(document, key, link, summary)
+            self._store_link(document, key, link if recorded_at is not None else None, summary)
 
     def _store_link(self, document: Dict[str, Any], key: str, link: Optional[Dict[str, Any]], summary: str) -> Optional[Dict[str, Any]]:
         links, earlier = dict(document.get("links") or {}), dict(document.get("before") or {})

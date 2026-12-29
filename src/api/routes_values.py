@@ -18,12 +18,12 @@ from fastapi import HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
 from src.api import common
-from src.api.common import bad_request, make_router, not_found, safe_collection_filename
+from src.api.common import bad_request, conflict, make_router, not_found, safe_collection_filename
 from src.api.errors import NOTHING_SAVED
 from src.services import market_links, offload, price_rule, updates
 from src.services.art_sources import code_key, same_print
 from src.services.collection_values import open_versions, with_offers
-from src.services.market_values import ITEM, CardRef, PriceBook, Value, rarity_name
+from src.services.market_values import ITEM, CardRef, ChosenSince, PriceBook, Value, rarity_name
 from src.services.price_import import cardmarket_link
 from src.services.sources import Unreadable
 
@@ -159,6 +159,9 @@ class ProductLinkIn(BaseModel):
 class ProductLinkBack(BaseModel):
     item: str = Field(description=ITEM_HELP)
     recorded_at: Optional[str] = Field(None, max_length=40, description="That of the link to take again; null if there was none")
+    made: Optional[str] = Field(None, max_length=40, description="`recorded.recorded_at` of the answer to the change that is "
+                                "taken back, empty if it forgot the choice. Given, nothing is undone if something else was chosen "
+                                "since (409)")
 
 
 class PriceTable(BaseModel):
@@ -429,11 +432,14 @@ async def record_product_link(body: ProductLinkIn) -> Any:
 @router.post("/prices/links/undo", response_model=ProductLink)
 async def restore_product_link(body: ProductLinkBack) -> Any:
     """Undo the last change of a stated link: the one from before counts again, exactly as it was."""
-    if body.recorded_at is None:
+    if body.recorded_at is None and body.made is None:
         return await forget_product_link(body.item)
     book, found = updates.price_book, await resolve(body.item)
+    said = "Took back the stated product of" if body.recorded_at is None else "Took the earlier product again of"
     try:
-        await io_bound(book.restore_link, book.link_key(found), body.recorded_at, f"Took the earlier product of {body.item} again")
+        await io_bound(book.restore_link, book.link_key(found), body.recorded_at, f"{said} {body.item}", body.made)
+    except ChosenSince as exc:
+        raise conflict(str(exc)) from exc
     except LookupError as exc:
         raise not_found(str(exc)) from exc
     return await io_bound(_link, book, body.item, found)

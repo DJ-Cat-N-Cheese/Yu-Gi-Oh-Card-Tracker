@@ -682,3 +682,28 @@ def test_a_proof_of_last_time_is_given_up_when_a_statement_it_may_rest_on_is_tak
     assert world.book._proven_before(stated) == proven
     assert not any(code.startswith("PLN-") for _, code, _ in world.book._proven_before({}))
     assert any(code.startswith("PLN-") for _, code, _ in proven)
+
+
+def test_undo_takes_back_only_its_own_choice(world):
+    """Undo of a first "Keep" also forgot what another device had chosen since."""
+    run(world)
+    item = "card:3/secret3"
+
+    def keep(product):
+        body = {"item": item, "cardmarket_product": product, "source": "manual", "chosen": True}
+        return world.api.put("/api/v1/prices/links", json=body).json()["recorded"]["recorded_at"]
+
+    def undo(recorded_at, made):
+        return world.api.post("/api/v1/prices/links/undo", json={"item": item, "recorded_at": recorded_at, "made": made})
+
+    def now():
+        return (world.api.get("/api/v1/prices/links", params={"item": item}).json()["recorded"] or {}).get("cardmarket")
+
+    mine = keep(3003)
+    keep(3004)  # the other device
+    for answer in (undo(None, mine), undo(mine, "2026-01-01T00:00:00Z")):
+        assert answer.status_code == 409 and now() == 3004
+    theirs = world.api.get("/api/v1/prices/links", params={"item": item}).json()["recorded"]["recorded_at"]
+    assert undo(None, theirs).status_code == 200 and now() is None
+    assert undo(None, theirs).status_code == 200  # sent again after a lost answer
+    assert undo(theirs, "").status_code == 200 and now() == 3004  # taking back the forgetting
