@@ -74,3 +74,17 @@ test("a browser that keeps nothing still sends", async () => {
   await settled();
   expect(sent).toHaveLength(1);
 });
+
+test("a kept picture that the server refuses for good is told", async () => {
+  const { kept, keep } = browser();
+  kept.set("a", { id: "a", picture: new Blob(["1"]), meta: meta("a"), taken: Date.now() });
+  const told: string[] = [];
+  const outbox = new Outbox({
+    send: () => Promise.reject(new Error("too large")), mayPass: () => false, after: () => undefined, keep,
+    onKeptRefused: () => told.push("refused"),
+  });
+  await settled();
+  outbox.add(Promise.resolve(new Blob(["2"])), Promise.resolve(undefined), meta("b")); // a new one is told by its page
+  await settled();
+  expect([told, kept.size]).toEqual([["refused"], 0]);
+});

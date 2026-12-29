@@ -24,7 +24,10 @@ function done<Result>(request: IDBRequest<Result>): Promise<Result> {
 async function store(mode: IDBTransactionMode): Promise<IDBObjectStore> {
   const opening = indexedDB.open(NAME, 1);
   opening.addEventListener("upgradeneeded", () => void opening.result.createObjectStore(STORE, { keyPath: "id" }));
-  return (await done(opening)).transaction(STORE, mode).objectStore(STORE);
+  const database = await done(opening);
+  const transaction = database.transaction(STORE, mode);
+  database.close(); // happens when the transaction is over
+  return transaction.objectStore(STORE);
 }
 
 const soon = <Result>(work: Promise<Result>): Promise<Result> =>

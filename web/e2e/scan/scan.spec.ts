@@ -513,11 +513,26 @@ test("cards laid down while the line is cut all arrive when it is back", async (
 
 test("a card whose picture was not sent yet is still there after the page is loaded again", async ({ page }) => {
   const file = await emptySession(page, "Loaded again");
+  await page.addInitScript(() => {
+    // How many connections to the browser's storage are not closed again.
+    const counts = (window as unknown as { storage: { opened: number; closed: number } }).storage = { opened: 0, closed: 0 };
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (...args) => (counts.opened++, open(...args));
+    const close = IDBDatabase.prototype.close;
+    IDBDatabase.prototype.close = function () {
+      counts.closed++;
+      close.call(this);
+    };
+  });
   await startScanning(page);
   let cut = true;
   await page.route("**/api/v1/scan/captures", (route) => (cut ? route.abort("connectionreset") : route.fallback()));
   await lay(page, 60);
   await expect(recent(page).first()).toContainText("Sending picture");
+  await expect.poll(() => page.evaluate(() => {
+    const { opened, closed } = (window as unknown as { storage: { opened: number; closed: number } }).storage;
+    return opened - closed;
+  })).toBe(0);
   page.on("dialog", (dialog) => void dialog.accept()); // the browser asks before the page is left
   await page.reload();
   await expect(recent(page).first()).toContainText("Sending picture");
