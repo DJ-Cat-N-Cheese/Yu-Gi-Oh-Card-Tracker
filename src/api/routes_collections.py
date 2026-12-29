@@ -53,7 +53,7 @@ from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
 from src.core.persistence import RevisionError, check_new_collection_name, moving_files
-from src.core.utils import generate_variant_id
+from src.core.utils import code_contradiction, generate_variant_id
 from src.services import collection_operations as ops
 from src.services import operations as combined
 from src.services import preferences, printing_correction
@@ -146,7 +146,16 @@ class _TypedCodes:
         """The request with the code that is stored."""
         request = self._lettered(collection, request)
         self._refuse_unknown(collection, request)
+        self._hint_language(request)
         return self._with_picture(collection, request) if _lacks_picture(request) else request
+
+    def _hint_language(self, request: Any) -> None:
+        """Stored as sent; only said, because the owner may be right."""
+        if not isinstance(request, CardMutationRequest) or not request.quantity:
+            return
+        said = code_contradiction(request.set_code, request.language)
+        if said and said not in self.warnings:
+            self.warnings.append(said)
 
     def _with_picture(self, collection: Collection, request: CardMutationRequest) -> CardMutationRequest:
         """Without a picture number the same copies would be another stack than with it. If there is such a stack
