@@ -34,7 +34,7 @@ def test_choosing_the_mode_is_saved_and_in_the_history(client, settings_files, m
     body = client.patch("/api/v1/settings/memory", json={"mode": "on"}).json()
     assert body["mode"] == "on" and body["low_memory"] is True and body["heavy_limit"] == 1
     assert json.loads(open(settings_files.config_file).read())["low_memory_mode"] == "on"
-    assert "config" in {e["entity_id"] for e in history("settings")}
+    assert {"low_memory_mode": "on"} in [e.get("after") for e in history("settings")]
     for wrong in ({"mode": "sometimes"}, {}, {"mode": "on", "other": 1}):
         assert client.patch("/api/v1/settings/memory", json=wrong).status_code == 422, wrong
     assert client.patch("/api/v1/settings/memory", json={"mode": "auto"}).json()["low_memory"] is False
