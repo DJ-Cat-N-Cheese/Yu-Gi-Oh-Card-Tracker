@@ -165,6 +165,7 @@ def _move_all(source: str, target: str, but: Iterable[str] = ()) -> None:
 def _move_some(names: Iterable[str], source: str, target: str) -> None:
     for name in names:
         if os.path.lexists(os.path.join(source, name)) and not os.path.lexists(os.path.join(target, name)):
+            os.makedirs(os.path.dirname(os.path.join(target, name)), exist_ok=True)  # one may stand in a folder of its own
             os.replace(os.path.join(source, name), os.path.join(target, name))
 
 
