@@ -529,16 +529,22 @@ test("a card whose picture was not sent yet is still there after the page is loa
   await page.route("**/api/v1/scan/captures", (route) => (cut ? route.abort("connectionreset") : route.fallback()));
   await lay(page, 60);
   await expect(recent(page).first()).toContainText("Sending picture");
+  const laid = Date.now();
   await expect.poll(() => page.evaluate(() => {
     const { opened, closed } = (window as unknown as { storage: { opened: number; closed: number } }).storage;
     return opened - closed;
   })).toBe(0);
   page.on("dialog", (dialog) => void dialog.accept()); // the browser asks before the page is left
+  await page.waitForTimeout(3000);
   await page.reload();
   await expect(recent(page).first()).toContainText("Sending picture");
+  const reloaded = Date.now();
   cut = false;
   await expect(recent(page).first()).toContainText("EN060", { timeout: 40_000 });
   await expect(recent(page)).toHaveCount(1);
+  // The line counts from when the card was laid down, so a product opened since does not take it.
+  const [first] = await items(page);
+  expect(Date.parse(String(first!.created_at))).toBeLessThan(Math.min(reloaded - 2000, laid + 1000));
   await page.reload(); // sent: nothing is left that would be sent again
   await expect(recent(page)).toHaveCount(1);
   await page.getByRole("button", { name: "Save 1 card" }).click();

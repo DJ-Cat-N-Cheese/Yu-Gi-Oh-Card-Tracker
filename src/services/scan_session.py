@@ -58,6 +58,7 @@ QUESTIONS = {
 }
 MAX_WAITING = 60  # pictures that wait to be read: more than anybody lays down while a slow computer catches up
 ARRIVING = 1.0  # seconds; nobody lays down two cards this fast
+KEPT_AT_MOST = 24 * 60 * 60  # seconds; a device throws away an older picture, so no longer wait is believed
 MAX_TRIES = 3
 SETTLE_SECONDS = 5.0  # without a new useful picture the card on the table is as clear as it gets
 UNAVAILABLE_SECONDS = 30.0  # then look again whether the scanner works
@@ -451,6 +452,14 @@ def _iso(seconds: Optional[float] = None) -> str:
     return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def _laid_down(waited: Optional[float]) -> Optional[str]:
+    """When a card was laid down whose picture waited on the device that long; None if it came at once or that is nonsense.
+    Seconds and not a time of day: the clocks of the two may differ."""
+    if waited is None or not 0 < waited < float("inf"):
+        return None
+    return _iso(time.time() - min(waited, KEPT_AT_MOST))
+
+
 def _digest(text: str, length: int) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:length]
 
@@ -803,7 +812,7 @@ class _Draft:
         """Condition and place of a new card: what stood on the page when its picture was taken. It may be read much later,
         when the next cards already go somewhere else; then it gets no slot of theirs."""
         place = {**_place_now(self.state.settings), **capture.meta.get("place", {})}
-        return {"created_at": capture.received_at, "condition": place["condition"], "storage": place["storage"], "position": self.position(place["storage"], _slot_shown(place)) if place["slot"] else None}
+        return {"created_at": capture.meta.get("since", capture.received_at), "condition": place["condition"], "storage": place["storage"], "position": self.position(place["storage"], _slot_shown(place)) if place["slot"] else None}
 
     def position(self, storage: Optional[str], shown: Optional[Tuple[int, int]] = None) -> Optional[str]:
         """The slot of a card: the one that the page showed when it was laid down (``shown``), or the next free one after it.
@@ -842,7 +851,7 @@ class _Draft:
         place = {**_place_now(self.state.settings), **capture.meta["place"]}
         self.add(item_id, order=capture.order, state="reading", question="card", unseen=True, slot_due=bool(place["slot"]), slot_shown=_slot_shown(place),
                  condition=place["condition"], storage=place["storage"], device=capture.meta["device"], laid_at=capture.meta.get("at"),
-                 laid_clearly=capture.meta.get("began") == "laid")
+                 laid_clearly=capture.meta.get("began") == "laid", created_at=capture.meta.get("since", self.now))
 
 
 def _place_now(settings: SessionSettings) -> Dict[str, Any]:
@@ -1450,6 +1459,10 @@ class ScanSession:
             capture = Capture(id=capture_id, order=state.order + 1, digest=digest, received_at=_iso(),
                               meta={"rotation": state.settings.rotation, **meta, "capture_id": capture_id, "device": device_id,
                                     "place": {**_place_now(state.settings), **(meta.get("place") or {})}})
+            since = _laid_down(meta.get("waited"))
+            capture.meta.pop("waited", None)
+            if since:
+                capture.meta["since"] = since  # the line counts from then: a product opened later does not take the card
             if self._put_down(capture):
                 capture.meta["placement"] = self._own_name(capture.meta)
             laid = self._put_down(capture)
@@ -1926,7 +1939,7 @@ class ScanSession:
         laid = draft.state.laid.get(card.id)
         meta = {"device": laid.device, "at": laid.at, "began": laid.began} if laid else capture.meta if capture else {}
         place = capture and {**_place_now(draft.state.settings), **capture.meta.get("place", {})}
-        read = ScanItem(**{"id": card.id, "order": laid.order if laid else capture.order if capture else draft.state.order, "created_at": draft.now, "changed_at": draft.now,
+        read = ScanItem(**{"id": card.id, "order": laid.order if laid else capture.order if capture else draft.state.order, "created_at": capture and capture.meta.get("since") or draft.now, "changed_at": draft.now,
                            **({name: getattr(old, name) for name in ("order", "created_at", "condition", "storage", "position", "slot_due", "slot_shown", "laid_at", "laid_clearly", "device")} if old else
                               {**({"condition": place["condition"], "storage": place["storage"], "slot_due": bool(place["slot"]), "slot_shown": _slot_shown(place)} if place else {}), "device": meta.get("device"), "laid_at": meta.get("at"), "laid_clearly": meta.get("began") == "laid"}),
                            **fields})

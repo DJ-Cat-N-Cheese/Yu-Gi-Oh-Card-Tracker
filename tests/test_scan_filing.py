@@ -162,6 +162,35 @@ def test_a_picture_that_waited_for_the_accurate_reader_does_not_go_into_a_box_op
     assert packs(box, opening) == {"later": 1}
 
 
+def test_a_picture_that_arrives_late_does_not_go_into_a_box_opened_after_the_card_was_laid_down(box):
+    opening = box.running_box()
+    box.desk.scan(tde("late"), waited=60 * 60)  # kept by the phone for an hour, and the box is just opened
+    assert states(box) == {"late": ("ready", None)} and packs(box, opening) == {} and copies(box) == 0
+
+
+def test_the_line_of_a_card_that_was_seen_at_once_counts_from_when_it_was_laid_down_too(box):
+    assert box.desk.send(waited=60 * 60, card=True, placement="1")["accepted"]  # its line is there before it is read
+    [item] = box.desk.items()
+    ago = datetime.now(timezone.utc) - datetime.fromisoformat(item.created_at.replace("Z", "+00:00"))
+    assert 3599 < ago.total_seconds() < 3660
+
+
+def test_a_picture_that_waited_a_few_seconds_during_an_opening_still_goes_in(box, monkeypatch):
+    opening = box.running_box()
+    tx = box.view(opening).transaction.model_copy(update={"created_at": scan_session._iso(time.time() - 600)})
+    monkeypatch.setattr(type(box.filer), "_running", lambda self: {opening: tx})
+    box.desk.scan(tde("late"), waited=5)
+    assert packs(box, opening) == {"late": 1}
+
+
+@pytest.mark.parametrize("waited,ago", [(None, 0), (-50.0, 0), (float("nan"), 0), (float("inf"), 0), (30.0, 30), (10.0 ** 9, 24 * 60 * 60)])
+def test_the_line_counts_from_when_the_card_was_laid_down_at_most_a_day_back(box, waited, ago):
+    box.desk.scan(tde("a"), waited=waited)
+    [item] = box.desk.items()
+    now = datetime.now(timezone.utc)
+    assert abs((now - datetime.fromisoformat(item.created_at.replace("Z", "+00:00"))).total_seconds() - ago) < 10
+
+
 def test_two_boxes_that_fit_are_asked_about_and_nothing_is_saved_before(box):
     first, second = box.running_box(), box.running_box(name="Another Box")
     box.desk.scan(tde("a"))

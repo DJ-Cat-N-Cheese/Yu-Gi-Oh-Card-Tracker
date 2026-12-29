@@ -23,6 +23,8 @@ export interface CaptureMeta {
   /** Where the page says new cards go. */
   place?: { condition: Schemas["ScanDefaults"]["condition"]; storage: string | null; slot?: { page: number; slot: number } | null };
   at?: number;
+  /** Seconds the picture waited here since it was taken; set as it is sent. */
+  waited?: number;
   rotation: Rotation;
   /** The running recording for the scanner tests, and the page's clock. */
   recording?: string;

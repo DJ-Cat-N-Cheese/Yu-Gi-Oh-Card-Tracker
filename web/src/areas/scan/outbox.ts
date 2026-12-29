@@ -41,6 +41,8 @@ interface Waiting {
   picture: Promise<Blob>;
   place: Promise<CaptureMeta["place"]>;
   meta: CaptureMeta;
+  /** `Date.now()` when it was taken. */
+  taken: number;
   pause: number;
   /** From an earlier visit. */
   kept?: boolean;
@@ -103,8 +105,9 @@ export class Outbox {
 
   add(picture: Promise<Blob>, place: Waiting["place"], meta: CaptureMeta): void {
     picture.catch(() => undefined); // looked at when it is its turn
-    this.waiting.push({ picture, place, meta, pause: 1 });
-    this.keepAll(picture, place, meta);
+    const taken = Date.now();
+    this.waiting.push({ picture, place, meta, taken, pause: 1 });
+    this.keepAll(picture, place, meta, taken);
     this.changed();
     void this.sendNext();
   }
@@ -129,7 +132,10 @@ export class Outbox {
     let pause = 0;
     try {
       const place = await first.place;
-      const { accepted, reason, item_id: item } = await this.tools.send(await first.picture, { ...meta, ...(place && { place }) });
+      const picture = await first.picture;
+      // How long it waited, not at what time: the server's clock may differ. Its line counts from when the card was laid down.
+      const waited = Math.floor((Date.now() - first.taken) / 1000);
+      const { accepted, reason, item_id: item } = await this.tools.send(picture, { ...meta, ...(place && { place }), ...(waited > 0 && { waited }) });
       this.stuck = accepted ? undefined : (reason ?? "refused");
       // Whatever the reason, the card was laid down before: its picture stays until the server takes it.
       if (accepted) {
@@ -171,9 +177,8 @@ export class Outbox {
   }
 
   /** At once, and again when it is known where its card goes: the page may be gone before that. */
-  private keepAll(picture: Promise<Blob>, place: Waiting["place"], meta: CaptureMeta): void {
+  private keepAll(picture: Promise<Blob>, place: Waiting["place"], meta: CaptureMeta, taken: number): void {
     if (!this.tools.keep) return;
-    const taken = Date.now();
     const put = (blob: Blob, more?: CaptureMeta["place"]) =>
       this.write((keep) => (this.has(meta.capture_id) ? keep.put({ id: meta.capture_id, picture: blob, meta: { ...meta, ...(more && { place: more }) }, taken }) : Promise.resolve()));
     picture.then((blob) => {
@@ -195,7 +200,7 @@ export class Outbox {
     const fresh = kept
       .filter((one) => !old.includes(one) && !this.has(one.id))
       .toSorted((a, b) => a.taken - b.taken || a.meta.sequence - b.meta.sequence);
-    this.waiting.unshift(...fresh.map(({ picture, meta }) => ({ picture: Promise.resolve(picture), place: Promise.resolve(meta.place), meta, pause: 1, kept: true })));
+    this.waiting.unshift(...fresh.map(({ picture, meta, taken }) => ({ picture: Promise.resolve(picture), place: Promise.resolve(meta.place), meta, taken, pause: 1, kept: true })));
     for (const { picture, meta } of fresh) this.tools.onKept?.(picture, meta);
     if (fresh.length) this.changed();
   }

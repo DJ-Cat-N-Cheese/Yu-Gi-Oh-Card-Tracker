@@ -266,6 +266,8 @@ class CaptureMeta(Strict):
                                                                         "Left out: if it is the same card again, its entry only says so (`seen_again`)")
     watched: bool = Field(False, description="The page saw the card without a gap since it was put down, and it did not change: whatever is read, it is one card")
     at: Optional[float] = Field(None, ge=0, description="The device's running clock in seconds")
+    waited: Optional[float] = Field(None, description="Seconds this picture waited on the device since it was taken, for example without a "
+                                                      "connection. Its card counts as laid down that long ago, at most a day")
     rotation: Optional[Literal[0, 90, 180, 270]] = Field(None, description="Default: that of the session")
     place: Optional[CapturePlace] = Field(None, description="What the page showed for new cards when the picture was taken. The card gets "
                                                             "this, also if it is read after a change. Default: the settings when it arrives")

@@ -57,6 +57,19 @@ test("what arrived is kept no longer, also when it arrived before it was written
   expect(kept.size).toBe(0);
 });
 
+test("a picture that waited says for how many seconds, one that goes at once says nothing", async () => {
+  const { kept, keep } = browser();
+  kept.set("a", { id: "a", picture: new Blob(["1"]), meta: meta("a"), taken: Date.now() - 90_000 });
+  const sent: CaptureMeta[] = [];
+  const outbox = page(keep, sent, true);
+  outbox.add(Promise.resolve(new Blob(["2"])), Promise.resolve(undefined), meta("b"));
+  await settled();
+  expect(sent.map(({ capture_id: id }) => id)).toEqual(["a", "b"]);
+  expect(sent[0]!.waited).toBeGreaterThanOrEqual(90);
+  expect(sent[0]!.waited).toBeLessThan(100);
+  expect(sent[1]).not.toHaveProperty("waited");
+});
+
 test("a picture from more than a day ago is not sent, and that is said", async () => {
   const { kept, keep } = browser();
   kept.set("a", { id: "a", picture: new Blob(["1"]), meta: meta("a"), taken: Date.now() - KEPT_FOR - 1000 });
