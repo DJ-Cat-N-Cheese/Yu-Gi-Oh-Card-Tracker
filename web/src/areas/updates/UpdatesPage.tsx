@@ -123,7 +123,9 @@ function Summary({ status }: { status: UpdateStatus }) {
   const failed = status.jobs.filter(({ last_error, state }) => last_error && state !== "off");
   if (failed.length === 0) return null;
   const next = failed.map(({ retry_at }) => retry_at).filter((at) => at !== null && at !== undefined).toSorted()[0];
-  return <Note kind="warn"><b>Current, except {failed.map(({ key, title }) => TITLES[key] ?? title).join(" and ")}.</b> The old data stays in use.{next && ` Next try: ${whenShort(next)}.`}</Note>;
+  // Names with commas in a long chain of "and" cannot be read; the lines below say which they are.
+  const which = failed.length > 2 ? `${failed.length} updates` : failed.map(({ key, title }) => TITLES[key] ?? title).join(" and ");
+  return <Note kind="warn"><b>Current, except {which}.</b> The old data stays in use.{next && ` Next try: ${whenShort(next)}.`}</Note>;
 }
 
 function Questions() {

@@ -352,3 +352,10 @@ test("a source that is left alone says for how long, and offers nothing that can
   await expect(dialog.getByText("Not saved")).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(0);
 });
+
+test("the summary of many failed updates stays a sentence", async ({ page }) => {
+  const failed = { last_error: "The source did not answer" };
+  await withUpdates(page, { ...STATUS, jobs: [job("prices_cardmarket", "Cardmarket prices", failed), job("prices_tcgplayer", "TCGplayer prices", failed), job("ban_lists", "Ban lists", failed)] });
+  await openSignedIn(page, "/updates");
+  await expect(page.getByText("Current, except 3 updates.")).toBeVisible();
+});
