@@ -110,6 +110,10 @@ test("before saving: German, another card, one missing, a gift and a tip", async
   await page.goto(`/import/${await makeImport(page, file, purchase(reference, seller))}`);
   await expect(page.getByText("This order is recorded already. It is not added again.")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Import \d/ })).toHaveCount(0);
+  // Nothing else is asked of an order that is recorded: no printing, no collection, no rate.
+  await expect(page.getByRole("region", { name: "Rows" })).toHaveCount(0);
+  await expect(page.getByText("Where the cards go")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^View (the row|all)/ })).toBeVisible();
 });
 
 test("a saved order: one change of everything, seen before it is saved, and one Undo", async ({ page }) => {
