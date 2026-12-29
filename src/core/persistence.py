@@ -468,6 +468,8 @@ class PersistenceManager:
                 data = yaml.safe_load(f)
             else:
                 raise ValueError("Unsupported file format")
+        if not isinstance(data, dict):
+            raise ValueError(f"{filename} is damaged: it holds no collection (an object with a name and its cards)")
         return Collection(**data)
 
     def _atomic_write_text(self, filepath: str, writer: Callable[[Any], None],
