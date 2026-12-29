@@ -54,6 +54,7 @@ from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
 from src.core.persistence import RevisionError, check_new_collection_name, moving_files
 from src.core.utils import code_contradiction, generate_variant_id
+from src.services import printing_names
 from src.services import collection_operations as ops
 from src.services import operations as combined
 from src.services import preferences, printing_correction
@@ -162,7 +163,8 @@ class _TypedCodes:
         already, it is the one that is meant."""
         code, rarity, first = code_of(request.set_code), _same_rarity(request.rarity), self.standard_image(request.card_id)
         held = [variant for card in collection.cards if card.card_id == request.card_id for variant in card.variants
-                if code_of(variant.set_code) == code and _same_rarity(variant.rarity) == rarity]
+                if code_of(variant.set_code) == code and _same_rarity(variant.rarity) == rarity
+                or printing_names.is_named(request.card_id, variant, code, request.rarity)]
         if isinstance(request, CardSetQuantityRequest) and len({variant.image_id or first for variant in held}) > 1:
             # Adding is safe to guess; a new number would replace that of another artwork.
             which = " or ".join(f"{variant.variant_id} (image_id {variant.image_id or 'none'})" for variant in held)
@@ -508,7 +510,8 @@ async def delete_collection_card(
 
         def matches(variant: Any, entry: Any) -> bool:
             return ((not variant_id or variant.variant_id == variant_id)
-                    and _matches(variant.set_code, set_code) and _matches(variant.rarity, rarity)
+                    and (_matches(variant.set_code, set_code) and _matches(variant.rarity, rarity)
+                         or bool(set_code) and printing_names.is_named(card_id, variant, set_code, rarity))
                     and _matches(entry.language, language) and _matches(entry.condition, condition)
                     and (first_edition is None or entry.first_edition == first_edition)
                     and _matches(entry.storage_location, storage_location))
@@ -804,7 +807,7 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> A
         # What the caller saw is the collection before the batch, not between two of its steps.
         for index, op in enumerate(operations):
             with _naming(index, op, collection, api_cards):
-                ops.expect(collection, _seen_stack(op))
+                ops.expect(collection, _seen_stack(collection, op))
         total = ops.OperationResult(changed=request.new_storage is not None and make_storage(collection, request.new_storage))
         for index, op in enumerate(operations):
             with _naming(index, op, collection, api_cards):
@@ -824,7 +827,7 @@ def _naming(index: int, op: Any, collection: Collection, api_cards: Dict[int, Ap
     try:
         yield
     except ops.OperationError as exc:
-        ref = _seen_stack(op)
+        ref = _seen_stack(collection, op)
         card = next((one for one in collection.cards if one.card_id == ref.card_id), None)
         known = card or api_cards.get(ref.card_id) or ygo_service.get_card(ref.card_id)
         variant = next((one for one in card.variants if one.variant_id == ref.variant_id), None) if card else None
@@ -835,11 +838,11 @@ def _naming(index: int, op: Any, collection: Collection, api_cards: Dict[int, Ap
         raise
 
 
-def _seen_stack(op: Any) -> ops.EntryRef:
+def _seen_stack(collection: Collection, op: Any) -> ops.EntryRef:
     if not isinstance(op, (BatchAdd, BatchSet)):
         return _entry_ref(op.entry)
     return ops.EntryRef(
-        card_id=op.card_id, variant_id=op.variant_id or generate_variant_id(op.card_id, op.set_code, op.rarity, op.image_id),
+        card_id=op.card_id, variant_id=op.variant_id or ops.owned_or_new(collection, op.card_id, op.set_code, op.rarity, op.image_id),
         condition=op.condition, language=op.language, first_edition=op.first_edition,
         storage_location=op.storage_location, storage_position=op.storage_position,
         expected_quantity=op.expected_quantity)

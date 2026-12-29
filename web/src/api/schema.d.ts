@@ -9858,6 +9858,13 @@ export interface components {
                 [key: string]: string;
             };
             entries: components["schemas"]["CompactEntries"];
+            /**
+             * Former Codes
+             * @description By `variant_id`: the stored code, where `set_code` shows one that was corrected in the card catalog
+             */
+            former_codes?: {
+                [key: string]: string;
+            } | null;
         };
         /** CompactEntries */
         CompactEntries: {

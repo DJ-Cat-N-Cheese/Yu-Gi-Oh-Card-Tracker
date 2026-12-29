@@ -15,6 +15,7 @@ from src.core.audit_snapshots import entry_rows
 from src.core.models import ApiCard, Collection, CollectionCard, CollectionEntry, CollectionVariant
 from src.core.stack_cost import add_copies, merge_stack, set_price, take_copies
 from src.core.utils import generate_variant_id
+from src.services import printing_names
 from src.services.undo_service import record_change
 from src.services.collection_editor import CollectionEditor, _normalize_storage_position, remove_entry
 
@@ -129,6 +130,9 @@ def find_variant(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard,
             if v.set_code == ref.set_code and v.rarity == ref.rarity
             and (ref.image_id is None or v.image_id == ref.image_id)
         ]
+        if not matches:  # the code that is shown, after a correction in the card catalog
+            matches = [v for v in card.variants if printing_names.is_named(ref.card_id, v, ref.set_code, ref.rarity)
+                       and (ref.image_id is None or v.image_id == ref.image_id)]
     if not matches:
         raise OperationError(f"Variant of card {ref.card_id} not found in the collection", status=404)
     if len(matches) > 1:
@@ -321,6 +325,8 @@ def _known_variant(card: CollectionCard, printing: Printing, source: CollectionV
     where the copies are now, that would be no change; there the picture can still be given or taken away."""
     variant_id = _id_of(card, printing)
     same = [one for one in card.variants if (one.set_code, one.rarity) == (printing.set_code, printing.rarity)]
+    if not same:
+        same = [one for one in card.variants if printing_names.is_named(card.card_id, one, printing.set_code, printing.rarity)]
     exact = next((one for one in card.variants if one.variant_id == variant_id), None) or next((one for one in same if one.image_id == printing.image_id), None)
     standard = (None, printing.standard_image)
     if exact or printing.standard_image is None or printing.image_id not in standard:
@@ -377,6 +383,14 @@ def move_entry(
     return result
 
 
+def owned_or_new(collection: Collection, card_id: int, set_code: str, rarity: str, image_id: Optional[int]) -> str:
+    plain = generate_variant_id(card_id, set_code, rarity, image_id)
+    card = next((one for one in collection.cards if one.card_id == card_id), None)
+    if card is None or any(one.variant_id == plain for one in card.variants):
+        return plain
+    return printing_names.owned_id(card, card_id, set_code, rarity, image_id) or plain
+
+
 def apply_quantity_change(
     collection: Collection,
     api_card: ApiCard,
@@ -405,7 +419,7 @@ def apply_quantity_change(
     if quantity > 0:
         require_storage(collection, storage_location)
     expect(collection, EntryRef(
-        card_id=api_card.id, variant_id=variant_id or generate_variant_id(api_card.id, set_code, rarity, image_id),
+        card_id=api_card.id, variant_id=variant_id or owned_or_new(collection, api_card.id, set_code, rarity, image_id),
         condition=condition, language=language, first_edition=first_edition, storage_location=storage_location,
         storage_position=storage_position, expected_quantity=expected_quantity))
     return _recorded(collection, api_card.id, lambda: CollectionEditor.apply_change(

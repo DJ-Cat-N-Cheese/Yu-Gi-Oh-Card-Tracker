@@ -118,6 +118,8 @@ export interface Library {
     added: (string | null)[];
     /** As stored; the printing may be listed under another region. */
     code: string[];
+    /** Where `code` shows one that was corrected in the card catalog: the one that is stored. */
+    formerCode?: (string | null)[];
   };
   /** What the stacks were read from; a stack is a row of it. Undefined without a collection. */
   collection: Schemas["CompactCollection"] | undefined;
@@ -385,6 +387,7 @@ export function buildLibrary(sources: Sources): Library {
       bought: entries?.bought ?? [],
       added: entries?.added ?? [],
       code: entries?.set_code ?? [],
+      formerCode: entries?.variant_id.map((id) => collection?.former_codes?.[id] ?? null) ?? [],
     },
     collection,
     prices: prices ? "there" : sources.prices === "failed" ? "failed" : "loading",

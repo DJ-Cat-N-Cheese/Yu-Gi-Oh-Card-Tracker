@@ -124,6 +124,12 @@ are open again. Undo takes back only what that answer changed; other corrections
 each source says per code, also for regional codes (`LOB-G001`). Your answers cannot be built again: if `review.json` is
 damaged, the update stops and says so.
 
+## Correcting a code or rarity by hand
+
+A set code or rarity changed on the page Card catalog is shown on the copies, waiting scans, review lines and purchases
+of exactly that printing (by its id). Nothing in their files is rewritten, and undo of the change shows the old name
+again. A copy in another language keeps its own code. The collection finds the copies under the old and the new code.
+
 ## Printings that are not released yet
 
 A printing is unreleased if Yugipedia's lists announce it for a later day, or the day of its set is still to come. Where

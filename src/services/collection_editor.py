@@ -2,6 +2,7 @@ from src.core.models import Collection, CollectionCard, CollectionVariant, Colle
 from src.core import stack_origin
 from src.core.stack_cost import UNKNOWN, add_copies, cost_from, merge_stack, set_cost, set_price, take_copies
 from src.core.utils import generate_variant_id, printing_variant_id
+from src.services import printing_names
 import re
 from typing import Any, Dict, List, Optional
 
@@ -26,7 +27,10 @@ def _variant_id(collection: Collection, api_card: ApiCard, set_code: str, rarity
     """The id for a printing given by its details. Owned printings keep the id they have."""
     plain = generate_variant_id(api_card.id, set_code, rarity, image_id)
     owned = {v.variant_id for card in collection.cards if card.card_id == api_card.id for v in card.variants}
-    return plain if plain in owned else printing_variant_id(api_card, set_code, rarity, image_id)
+    if plain in owned:
+        return plain
+    card = next((one for one in collection.cards if one.card_id == api_card.id), None)
+    return printing_names.owned_id(card, api_card.id, set_code, rarity, image_id) or printing_variant_id(api_card, set_code, rarity, image_id)
 
 
 class CollectionEditor:

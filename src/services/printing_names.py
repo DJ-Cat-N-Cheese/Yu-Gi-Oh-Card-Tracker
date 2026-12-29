@@ -1,0 +1,184 @@
+"""What a set code or rarity that was corrected by hand in the card catalog is called where it is shown (#687).
+
+Copies, waiting scans and purchases belong to their printing by its id, so nothing of theirs is rewritten: the new name
+is looked up when they are read, for exactly the id that was corrected. A copy in another language keeps its own text.
+The corrections are those of the overlay (``data/db/overlay.json``); taking one back there takes it back here."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from src.core import rarities
+from src.core.utils import generate_variant_id, language_of_code
+
+logger = logging.getLogger(__name__)
+
+
+class Corrected(NamedTuple):
+    card_id: int
+    was_code: Optional[str]  # as the source of the catalog has it; None for an added printing
+    code: Optional[str]
+    rarity: Optional[str]
+
+
+class Index(NamedTuple):
+    printings: Dict[str, Corrected]
+    renames: List[Tuple[str, str, str]]  # language, old prefix, new prefix
+
+    def __bool__(self) -> bool:
+        return bool(self.printings or self.renames)
+
+
+_kept: Tuple[Any, Index] = (None, Index({}, []))
+
+
+def index() -> Index:
+    """Kept until the overlay file changes."""
+    global _kept
+    from src.services.ygo_api import overlay_path, ygo_service
+
+    try:
+        stat = os.stat(overlay_path())
+    except OSError:
+        return Index({}, [])
+    stamp = overlay_path(), stat.st_mtime_ns, stat.st_size
+    if _kept[0] == stamp:
+        return _kept[1]
+    try:
+        languages = ygo_service.overlay.load()["languages"]
+    except (OSError, ValueError) as exc:  # a damaged file is asked about on the page Card catalog
+        logger.warning("The corrections of the card catalog cannot be read: %s", exc)
+        return Index({}, [])
+    found = Index({}, [])
+    for language, document in sorted(languages.items(), key=lambda one: one[0] != "en"):
+        found.renames.extend((language, rule["old"], rule["new"]) for rule in document.get("set_rules", ()) if rule["op"] == "rename")
+        for card_id, entry in document.get("cards", {}).items():
+            for variant_id, op in (entry.get("variants") or {}).items():
+                data, match = op.get("data") or {}, op.get("match") or {}
+                if op["op"] != "delete" and ("set_code" in data or "set_rarity" in data):
+                    found.printings.setdefault(variant_id, Corrected(int(card_id), match.get("set_code"), data.get("set_code"), data.get("set_rarity")))
+    _kept = stamp, found
+    return found
+
+
+def version() -> str:
+    """Changes with the corrections; empty while there are none."""
+    return str(hash(_kept[0]) & 0xFFFFFFFF) if index() else ""
+
+
+def _language(code: str) -> str:
+    return (language_of_code(code) or "EN").upper()
+
+
+def shown(card_id: Optional[int], variant_id: Optional[str], code: str, rarity: str, image_id: Optional[int] = None,
+          found: Optional[Index] = None) -> Tuple[str, str]:
+    """What the stored ``code`` and ``rarity`` of this printing are shown as."""
+    found = index() if found is None else found
+    if not found or not variant_id:
+        return code, rarity
+    name, kind = code, rarity
+    for language, old, new in found.renames:
+        prefix, _, rest = name.partition("-")
+        # Exactly the printing of the card database: its id is made of the code it had there.
+        if (card_id is not None and rest and prefix == old and _language(name) == language.upper()
+                and variant_id in {generate_variant_id(card_id, code, rarity, image) for image in (image_id, None)}):
+            name = f"{new}-{rest}"
+    mine = found.printings.get(variant_id)
+    if mine is not None and card_id in (None, mine.card_id):
+        if mine.code and name and _language(name) in {_language(mine.code), _language(mine.was_code or mine.code)}:
+            name = mine.code
+        if mine.rarity and rarities.key(mine.rarity) != rarities.key(rarity):
+            kind = mine.rarity
+    return name, kind
+
+
+def is_named(card_id: int, variant: Any, code: str, rarity: Optional[str] = None) -> bool:
+    """Whether a printing of a collection is meant by this code (and rarity), as it is stored or as it is shown."""
+    names = ((variant.set_code, variant.rarity), shown(card_id, variant.variant_id, variant.set_code, variant.rarity, variant.image_id))
+    return any(own.upper() == code.upper() and (rarity is None or rarities.key(kind) == rarities.key(rarity)) for own, kind in names)
+
+
+def owned_id(card: Any, card_id: int, set_code: str, rarity: str, image_id: Optional[int]) -> Optional[str]:
+    """The id of the printing that the collection's ``card`` shows under these details, if exactly one does."""
+    if card is None or not index():
+        return None
+    fits = [v.variant_id for v in card.variants
+            if (image_id is None or v.image_id in (None, image_id)) and is_named(card_id, v, set_code, rarity)]
+    return fits[0] if len(fits) == 1 else None
+
+
+def former_code(card_id: int, variant_id: str, code: str, rarity: str, image_id: Optional[int]) -> Optional[str]:
+    """The stored code, if another one is shown: the search finds the copy under both."""
+    return code if shown(card_id, variant_id, code, rarity, image_id)[0] != code else None
+
+
+def _rewrite(node: Any, card_id: Optional[int], found: Index) -> bool:
+    changed = False
+    if isinstance(node, dict):
+        card_id = node["card_id"] if type(node.get("card_id")) is int else card_id
+        key = "rarity" if isinstance(node.get("rarity"), str) else "set_rarity"
+        variant_id, code, rarity = node.get("variant_id"), node.get("set_code"), node.get(key)
+        if isinstance(variant_id, str) and isinstance(code, str):
+            name, kind = shown(card_id, variant_id, code, rarity if isinstance(rarity, str) else "", node.get("image_id"), found)
+            if name != code:
+                node["set_code"], changed = name, True
+            if isinstance(rarity, str) and kind != rarity:
+                node[key], changed = kind, True
+        for value in node.values():
+            changed = _rewrite(value, card_id, found) or changed
+    elif isinstance(node, list):
+        for value in node:
+            changed = _rewrite(value, card_id, found) or changed
+    return changed
+
+
+# What these answer is the catalog itself (which is corrected already), a record of the past, or a file as it is stored.
+_AS_STORED = ("/db/", "/catalog", "/history", "/changelog", "/export", "/backup", "/updates", "/compact")
+
+
+class ShownNames:
+    """Gives the JSON answers of the API the corrected codes, without touching anything that is stored."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "")
+        if scope["type"] != "http" or not path.startswith("/api/v1/") or any(part in path for part in _AS_STORED):
+            await self.app(scope, receive, send)
+            return
+        held: List[Message] = []
+        body = bytearray()
+        is_json = False
+
+        async def rewrite(message: Message) -> None:
+            nonlocal is_json
+            if message["type"] == "http.response.start":
+                is_json = dict(message["headers"]).get(b"content-type", b"").startswith(b"application/json")
+                if is_json:
+                    held.append(message)
+                    return
+            elif is_json:
+                body.extend(message.get("body", b""))
+                if not message.get("more_body"):
+                    await finish()
+                return
+            await send(message)
+
+        async def finish() -> None:
+            content = bytes(body)
+            found = index()
+            if found and b'"variant_id"' in content:
+                document = json.loads(content)
+                if _rewrite(document, None, found):
+                    content = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
+            headers = [(name, value) for name, value in held[0]["headers"] if name != b"content-length"]
+            await send({**held[0], "headers": [*headers, (b"content-length", str(len(content)).encode())]})
+            await send({"type": "http.response.body", "body": content})
+
+        await self.app(scope, receive, rewrite)
