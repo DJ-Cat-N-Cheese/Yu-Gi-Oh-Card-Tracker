@@ -1209,7 +1209,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
                 "art_check", "attribution", "notes")
         out = {k: report[k] for k in keys if k in report}
         for key in ("missing", "ambiguous", "pending", "local_only", "failed", "printings_missing",
-                    "printings_art_mismatch", "printings_ambiguous", "printings_unmatched", "would_replace", "replaced"):
+                    "printings_art_mismatch", "printings_ambiguous", "printings_unmatched",
+                    "printings_yugipedia", "would_replace", "replaced"):
             items = report.get(key) or []
             out[key] = items[:DETAIL_LIMIT]
             if len(items) > DETAIL_LIMIT:

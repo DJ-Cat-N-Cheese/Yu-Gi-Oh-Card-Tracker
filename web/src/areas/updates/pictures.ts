@@ -42,6 +42,7 @@ export function missingPictures(report: PictureReport): { title: string; total: 
     { title: "Not looked up yet", all: lines(report.pending) },
     { title: "Konami lists another artwork", all: lines(report.printings_art_mismatch) },
     { title: "Not in Konami's list", all: lines(report.printings_unmatched, ({ konami_rarities: known }) => (known?.length ? `Konami has ${known.join(", ")}` : "")) },
+    { title: "Yugipedia's picture, not in Konami's list", all: lines(report.printings_yugipedia) },
     { title: "Only here", all: lines(report.local_only) },
     { title: "Failed", all: (report.failed ?? []).map(({ file, error }, at) => ({ key: `${at}`, name: file, detail: error })) },
   ].filter(({ all }) => all.length > 0).map(({ title, all }) => ({ title, total: all.length < LONGEST ? `${all.length}` : `${LONGEST} or more`, lines: all.slice(0, SHOWN) }));

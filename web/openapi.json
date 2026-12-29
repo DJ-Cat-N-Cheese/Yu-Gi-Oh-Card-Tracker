@@ -74565,6 +74565,11 @@
             "title": "Unmatched",
             "default": 0
           },
+          "yugipedia_fallback": {
+            "type": "integer",
+            "title": "Yugipedia Fallback",
+            "default": 0
+          },
           "missing_reasons": {
             "additionalProperties": {
               "type": "integer"
@@ -74654,6 +74659,14 @@
             },
             "type": "array",
             "title": "Printings Unmatched",
+            "default": []
+          },
+          "printings_yugipedia": {
+            "items": {
+              "$ref": "#/components/schemas/SyncEntry"
+            },
+            "type": "array",
+            "title": "Printings Yugipedia",
             "default": []
           },
           "failed": {

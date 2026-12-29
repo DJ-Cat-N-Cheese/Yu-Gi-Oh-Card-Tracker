@@ -22562,6 +22562,11 @@ export interface components {
              */
             unmatched: number;
             /**
+             * Yugipedia Fallback
+             * @default 0
+             */
+            yugipedia_fallback: number;
+            /**
              * Missing Reasons
              * @default {}
              */
@@ -22609,6 +22614,11 @@ export interface components {
              * @default []
              */
             printings_unmatched: components["schemas"]["SyncEntry"][];
+            /**
+             * Printings Yugipedia
+             * @default []
+             */
+            printings_yugipedia: components["schemas"]["SyncEntry"][];
             /**
              * Failed
              * @default []

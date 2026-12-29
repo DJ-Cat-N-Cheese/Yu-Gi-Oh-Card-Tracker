@@ -85,6 +85,10 @@ gets that art's own file, `data/images/<1000000000 + Konami id × 100 + art>.jpg
 never a passcode or an app-made id). The views (collection, DB editor) show it for that printing
 through `image_sync.display_image_id`; the catalog and collections are not changed.
 
+**Not in Konami's list.** Where stored Konami rows do not have a printing of a card with several artworks, and the
+catalog shows the card's default art for it, the sync takes Yugipedia's picture of that printing if Yugipedia has exactly
+one (an image id from 2,000,000,000 on). The report lists these under `printings_yugipedia`.
+
 **Replacing.** A valid file is replaced only when the sync wrote it for another Konami art than the
 one now confirmed (a changed URL or host alone only updates the record); the old file is kept in
 `data/images/.replaced/`. The dry
