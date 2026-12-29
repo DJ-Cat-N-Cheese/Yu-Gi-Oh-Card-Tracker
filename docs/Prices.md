@@ -69,6 +69,10 @@ out which is which. It does so from product numbers and prices; Cardmarket does 
    counts even against the order of the set.
 5. **A Short Print is a Common**, only printed less often. If a card has two products for these two, one is another
    print, and it stays open.
+6. **A proof stays until something contradicts it.** Prices move every week, and a set near a limit would be certain
+   one week and open the next. What its order proved last time stays proven while the order is still the same, the set
+   still has one, and nothing about the card speaks against it. It is given up when a stated version of that set is taken
+   back, and when the rules change.
 
 What cannot be proven stays open: the app shows the **range of the versions it can still be** (often two instead of
 seven), counts the **lowest**, and says "version not confirmed". The possible versions are listed by product number. One

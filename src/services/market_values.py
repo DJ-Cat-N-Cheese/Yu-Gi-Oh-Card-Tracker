@@ -105,6 +105,10 @@ class Value:
 NOTHING = Combined(None, None, None, None, price_rule.NONE, ("no product found",), None)
 
 
+def set_of(code: str) -> str:
+    return code.split("-")[0].upper()
+
+
 class PriceBook:
     """``sealed_number``: hook for other sealed product ids (the ledger's ``sp-...``) -> Cardmarket's number, or -1."""
 
@@ -274,8 +278,9 @@ class PriceBook:
         guide = self.series.table("cardmarket", day) if day else {}
         europe = {i: g["avg30"] or g["trend"] or 0.0 for i, g in guide.items()}
         typed = [getattr(p, "cardmarket_url", None) for card in cards for p in card.card_sets or []]
-        links = market_links.cardmarket_links(sets, singles, expansions, europe, us_price, self._stated_by_people(cards),
-                                              market_links.typed_versions(typed), american)
+        stated = self._stated_by_people(cards)
+        links = market_links.cardmarket_links(sets, singles, expansions, europe, us_price, stated,
+                                              market_links.typed_versions(typed), american, self._proven_before(stated))
         pages = market_links.page_paths(sets, singles, sealed, expansions, links, typed)
         del singles, sealed, europe, sets, american, typed
         check()
@@ -283,8 +288,19 @@ class PriceBook:
         rows = [[*p, found.products, found.method, only.get(p), int(found.guess),
                  *([found.settles, int(found.disputed)] if any(found.settles) or found.disputed else ())] for p in sorted({*links, *only})
                 for found in (links.get(p, nothing),)]
-        document = {"schema_version": LINKS_VERSION, "made_at": iso(now()), "printings": rows, "sealed": sealed_rows, "pages": pages}
+        document = {"schema_version": LINKS_VERSION, "made_at": iso(now()), "printings": rows, "sealed": sealed_rows, "pages": pages,
+                    "stated": [[*printing, product] for printing, product in sorted(stated.items())]}
         write_atomic(self.links_path, gzip.compress(json.dumps(document, separators=(",", ":")).encode(), 6, mtime=0))
+
+    def _proven_before(self, stated: Mapping[Printing, int]) -> Dict[Printing, int]:
+        """The products that the order of their set proved last time, by the same rules. Nothing of a card set in which
+        a statement was taken back since: the proof may have rested on it."""
+        document = self._load(self.links_path) or {}
+        if document.get("schema_version") != LINKS_VERSION:
+            return {}
+        gone = {set_of(code) for card, code, rarity, product in document.get("stated", ()) if stated.get((card, code, rarity)) != product}
+        return {(row[0], row[1], row[2]): row[3][0] for row in document["printings"]
+                if row[4] == market_links.ORDERED and set_of(row[1]) not in gone}
 
     def _stated_by_people(self, cards: Iterable[Any]) -> Dict[Printing, int]:
         """The products that people, not assistants, recorded. They also show the order of the versions in their set. One that

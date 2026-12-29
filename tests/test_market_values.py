@@ -668,3 +668,17 @@ def test_the_copies_whose_version_is_open_are_named_beside_the_values(world):
     answer = world.api.get("/api/v1/collections/Main.json/value-history").json()
     assert answer["open_versions"] == [{"card_id": 4, "name": "x", "set_code": "MIX-EN004", "rarity": "Secret Rare", "copies": 2}]
     assert answer["points"][-1]["high"] == "130.00"  # the range stays for programs
+
+
+def test_a_proof_of_last_time_is_given_up_when_a_statement_it_may_rest_on_is_taken_back(world, monkeypatch):
+    every_kind(world, monkeypatch)
+    stated = {(4, "PLN-EN004", "Ultra Rare"): 1004}
+    with gzip.open(world.book.links_path, "rb") as handle:
+        document = json.loads(handle.read())
+    proven = world.book._proven_before({})
+    assert proven
+    document["stated"] = [[*printing, product] for printing, product in stated.items()]
+    market_values.write_atomic(world.book.links_path, gzip.compress(json.dumps(document).encode()))
+    assert world.book._proven_before(stated) == proven
+    assert not any(code.startswith("PLN-") for _, code, _ in world.book._proven_before({}))
+    assert any(code.startswith("PLN-") for _, code, _ in proven)
