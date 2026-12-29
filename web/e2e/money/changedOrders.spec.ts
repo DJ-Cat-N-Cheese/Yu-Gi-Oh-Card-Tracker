@@ -151,6 +151,7 @@ test("a saved order: one change of everything, seen before it is saved, and one 
   const frozen = dialog(page, "Frozen Dragon 6");
   await frozen.getByRole("radio", { name: "Missing", exact: true }).check();
   await button(frozen, "Done").click();
+  await expect(window.locator(".money-bullets")).toContainText("1 copy not sent"); // with it the window grows, which moves the buttons
   await button(window, "Tip or refund").click();
   const money = dialog(page, "Tip or refund");
   await money.getByRole("radio", { name: "Refund", exact: true }).check();
