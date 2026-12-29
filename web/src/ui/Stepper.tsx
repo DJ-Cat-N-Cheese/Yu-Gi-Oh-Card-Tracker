@@ -45,6 +45,14 @@ export function Stepper({ label, value, min = 0, max = 9999, isChange = false, d
     setTyped(undefined);
     if (next !== value) onChange(next);
   };
+  // What did not fit can come to fit when another number changes: then it counts, or the field would show one number and another be saved.
+  const retake = useEffectEvent((_limits: string) => {
+    if (typed !== undefined && meant(typed) !== undefined) commit();
+  });
+  useEffect(() => {
+    const soon = setTimeout(retake, 0, `${min} ${max}`);
+    return () => clearTimeout(soon);
+  }, [min, max]);
   const set = (next: number) => {
     setTyped(undefined);
     const valid = Math.min(max, Math.max(min, next));
