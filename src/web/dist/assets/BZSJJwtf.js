@@ -1,0 +1,1 @@
+import{At as e,Kt as t,Mt as n,Pt as r}from"./Br_BJdwR.js";var i=t({queryKey:[`history`,`home`],queryFn:({signal:e})=>r(n.GET(`/api/v1/home`,{signal:e}))});function a(t,n){let{queryKey:r}=i;(t.getQueryData(r)?.scans_to_check!==n||t.isFetching({queryKey:r})>0)&&e(t,{queryKey:r})}export{a as n,i as t};
