@@ -436,3 +436,15 @@ test("a product that was bought is not deleted: the note names the way out", asy
   await expect(page).toHaveURL(/\/money\/purchases\?q=Kept\+Box$/);
   await expect(page.getByRole("main").getByText(/Kept Box/).first()).toBeVisible();
 });
+
+test("purchases that cannot be read are said as under Money, with the way to the repair", async ({ page }) => {
+  await emptySession(page, "Damaged");
+  await noSealed(page);
+  const body = { code: "ledger_damaged", detail: "Line 4 of the ledger is damaged (its checksum does not fit)" };
+  await page.route(/\/api\/v1\/(sealed\/products|openings)(\?.*)?$/, (route) => route.fulfill({ status: 503, json: body }));
+  await page.route("**/api/v1/ledger/status", (route) => route.fulfill({ json: { state: "damaged", missing: [], line: 4, message: body.detail } }));
+  await page.goto("/sealed");
+  await expect(page.getByText("A part of your purchases and sales cannot be read.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Look at it" })).toBeVisible();
+  await expect(page.getByText(/checksum/)).toHaveCount(0);
+});

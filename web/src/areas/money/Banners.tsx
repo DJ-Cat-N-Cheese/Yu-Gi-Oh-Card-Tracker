@@ -7,6 +7,7 @@ import { timeWords } from "../../data/text";
 import { say } from "../../ui/say";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
+import { LedgerNote } from "../../ui/LedgerNote";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { type Schemas, pendingQuery, statusQuery } from "./data";
@@ -26,9 +27,9 @@ export function Banners({ hasCheck = false }: { hasCheck?: boolean }) {
   const look = !hasCheck && <ButtonLink small to="/money/check">Look at it</ButtonLink>;
   return (
     <>
-      {status?.state === "damaged" && <Note kind="bad" action={look}><b>A part of your purchases and sales cannot be read.</b> Nothing new can be saved until this is repaired.</Note>}
+      {status?.state === "damaged" && <LedgerNote state="damaged" hasCheck={hasCheck} />}
       {status?.state === "missing_entries" && <Note kind="warn" action={look}><b>{some(status.missing.length, "entry", "entries")} {status.missing.length === 1 ? "is" : "are"} missing here</b> that the history knows, probably because an older backup was restored.</Note>}
-      {status?.state === "newer" && <Note kind="warn">Your purchases were saved by a newer version of OpenYuGi. Update the app to see them. Nothing is lost.</Note>}
+      {status?.state === "newer" && <LedgerNote state="newer" />}
       {pending.map((one) => <Pending key={one.id} operation={one} />)}
     </>
   );

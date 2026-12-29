@@ -12,6 +12,7 @@ import { Flag } from "../../ui/Flag";
 import { Icon } from "../../ui/Icon";
 import { LoadingRows } from "../../ui/Loading";
 import { MenuButton, type MenuEntry } from "../../ui/Menu";
+import { LedgerNote, ledgerState } from "../../ui/LedgerNote";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
@@ -92,7 +93,7 @@ export function Component() {
       title="Sealed products" intro={isReady && all.length > 0 && <SealedFigures products={all} running={running} />}
       actions={<Button look="main" onClick={() => setOpen({ is: "add" })}><Icon name="plus" />Add product</Button>}
     >
-      {error && !isLoaded && <Note kind="bad" action={<Button small onClick={() => void Promise.all([products.refetch(), openings.refetch()])}>Try again</Button>}>{messageOf(error)}</Note>}
+      {error && !isLoaded && (ledgerState(error) ? <LedgerNote state={ledgerState(error)!} /> : <Note kind="bad" action={<Button small onClick={() => void Promise.all([products.refetch(), openings.refetch()])}>Try again</Button>}>{messageOf(error)}</Note>)}
       {!isReady && (isLoaded || !error) && <LoadingRows count={4} label="Loading the sealed products" />}
       {remove.problem?.saved === "no" && removing !== undefined && remove.problem.error instanceof ApiError && remove.problem.error.code === "conflict" ? (
         // Sending it again cannot help: what still refers to the product has to go first.
