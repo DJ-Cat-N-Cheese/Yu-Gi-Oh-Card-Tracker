@@ -114,7 +114,7 @@ function CodeForm({ library, code, printings, example, onRenamed }: About & { ex
         autoComplete="off"
         spellCheck={false}
         error={checked ? wrong : undefined}
-        hint={next !== code && !wrong ? `${example ? `${example} becomes ${next}${example.slice(code.length)}` : "Changes every printing"}, ${counted(printings, "printing")} in all${taken ? `. ${next} exists already` : ""}. Your copies and waiting scans take the new code.` : undefined}
+        hint={next !== code && !wrong ? `${example ? `${example} becomes ${next}${example.slice(code.length)}` : "Changes every printing"}, ${counted(printings, "printing")} in all${taken ? `. ${next} exists already` : ""}` : undefined}
         onChange={({ target }) => setTyped(target.value)}
       />
       <NotSavedNote change={save} />
