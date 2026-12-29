@@ -477,3 +477,19 @@ test("About names the licenses, where the pictures come from, and where a proble
   await expectAccessible(page);
   await shot(page, "about");
 });
+
+test("the language of the card texts is sent also when the page is left at once", async ({ page }) => {
+  await page.addInitScript(() => {
+    const send = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (input instanceof Request && input.method === "PATCH" && input.url.endsWith("/settings/app")) document.documentElement.dataset.keptAlive = String(input.keepalive);
+      return send(input, init);
+    };
+  });
+  await page.route("**/api/v1/settings/app", (route) => (route.request().method() === "PATCH" ? undefined : route.fallback()));
+  await openSignedIn(page, "/settings?tab=general");
+  const general = page.locator("summary", { hasText: "General" });
+  if ((page.viewportSize()?.width ?? 0) < 900 && !(await page.getByLabel("Language of card texts").isVisible())) await general.click();
+  await page.getByLabel("Language of card texts").selectOption("de");
+  await expect(page.locator("html")).toHaveAttribute("data-kept-alive", "true");
+});
