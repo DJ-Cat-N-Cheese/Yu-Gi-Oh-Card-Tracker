@@ -81,6 +81,24 @@ test("Undo in the window brings the question back", async ({ page }) => {
   await expect(dialog(page).getByText(/^Answered(?! meanwhile).*: /)).toBeVisible();
 });
 
+test("Undo in the window takes back this answer, not a card read since", async ({ page }) => {
+  await emptySession(page, "Decide undo later");
+  await scanned(page, { number: 4, shows: "rarityUnclear" });
+  await page.goto("/scan");
+  await look(page, 0);
+  await choices(page).first().getByRole("button").click();
+  await expect(dialog(page).getByText(/^Answered(?! meanwhile).*: /)).toBeVisible();
+  const second = await page.context().newPage();
+  await fakeCamera(second);
+  await scanned(second, { number: 61 });
+  await second.close();
+  await expect(recent(page)).toHaveCount(2);
+  if (isPhone(page)) await dialog(page).getByRole("button", { name: "Undo" }).click();
+  else await page.keyboard.press("z");
+  await expect(asks(page, "Which rarity is it?")).toBeVisible();
+  expect((await items(page)).map(({ state }) => state)).toEqual(["needs_review", "ready"]);
+});
+
 test("a second press while the answer is on its way does nothing", async ({ page }) => {
   test.skip(isPhone(page), "keys");
   await emptySession(page, "Decide twice");

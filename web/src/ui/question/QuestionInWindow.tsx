@@ -38,7 +38,7 @@ export function QuestionInWindow({ item, library, isOpen, onAnswered, onNext, on
   const { details, shown, isOld } = useQuestion(item.id, item.revision, true);
   const [answered, setAnswered] = useState<number>();
   const loading = useIsFetching({ queryKey: itemsQuery.queryKey }) > 0;
-  const { undo } = useUndoHere(session, "review");
+  const { undo } = useUndoHere(session, "scan"); // the window is part of the scan page
   useKeys({ z: undo }, true);
   // Answered: the list with the next question or with the finished card is on its way.
   const isWaiting = isOld || (answered === item.revision && loading);

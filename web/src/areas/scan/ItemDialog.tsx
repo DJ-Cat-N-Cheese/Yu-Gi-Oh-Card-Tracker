@@ -7,7 +7,7 @@ import { ApiError } from "../../api/errors";
 import type { components } from "../../api/schema";
 import { useChoice } from "../../data/choice";
 import type { Library } from "../../data/library";
-import { cardsOf, type Item, itemsQuery, mine, sayStep, sessionQuery, useStep, useUndoHere } from "../../data/scan";
+import { cardsOf, type Item, itemsQuery, mine, sayStep, sessionQuery, useStep, takeBack } from "../../data/scan";
 import { codeOnCard, knownCodes, onCard } from "../../data/setCodes";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Artworks } from "../../ui/Artworks";
@@ -149,14 +149,18 @@ function FromTheTop() {
 
 /** What the card is now that its question is answered, and the way back to the question. */
 function Answered({ id, item, here, forWhom, onUndone }: { id: string; item: Item; here: boolean; forWhom: string | undefined; onUndone: () => void }) {
-  const { data: session } = useQuery(sessionQuery);
-  const { undo, tip } = useUndoHere(session, "review", onUndone);
+  const client = useQueryClient();
+  // This card's step, not the last one of the page: the camera may have read another card since.
+  const undo = item.undo_id ? () => {
+    onUndone();
+    void takeBack(client, item.undo_id!);
+  } : undefined;
   useKeys({ z: here ? undo : undefined }, true);
   const what = [item.set_code, item.rarity, item.first_edition !== null && (item.first_edition ? "1st Edition" : "Unlimited"), item.product?.name].filter(Boolean).join(", ");
   return (
     <p className="scan-answered" id={id}>
       <Icon name="check" /><span>{here ? "Answered" : isByScanner(item) ? "Read once more" : "Answered meanwhile"}{here && forWhom && ` ${forWhom}`}{what && `: ${what}`}</span>
-      {here && undo && <Button look="quiet" small onClick={undo} data-tip={tip}><Icon name="undo" />Undo <kbd>Z</kbd></Button>}
+      {here && undo && <Button look="quiet" small onClick={undo} ><Icon name="undo" />Undo <kbd>Z</kbd></Button>}
     </p>
   );
 }

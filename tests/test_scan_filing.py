@@ -202,7 +202,7 @@ def test_two_boxes_that_fit_are_asked_about_and_nothing_is_saved_before(box):
         box.filer.say({"a": item.revision}, first)  # another device, with what it saw before
     box.desk.work()
     assert packs(box, second) == {"a": 2} and packs(box, first) == {} and copies(box) == 1
-    undo_last(box)  # a person had decided: the question stands again
+    box.session.undo()  # a person had decided: the question stands again
     box.desk.work()
     assert states(box) == {"a": ("needs_review", "product")} and copies(box) == 0
 
@@ -230,6 +230,18 @@ def test_undo_of_an_answer_takes_the_card_out_of_the_pack_again(box, answers):
     assert packs(box, opening) == {} and copies(box) == 0 and states(box) == {"a": ("needs_review", "rarity")}
     assert not any(one["possible"] and one["operation_id"] for one in box.session.undo_list()), "the save went with it"
     assert not [lot for lot in box.ledger.book().lots.values() if lot.item.kind == "card" and lot.on_hand > 0]
+
+
+def test_the_last_step_after_an_answer_that_filed_a_card_is_the_answer(box, answers):
+    box.running_box()
+    box.desk.scan(tde("x", 2))  # filed by itself
+    unclear(box, "a")
+    answered(box, "a")
+    first = box.session.undo_list()[0]
+    assert (first["operation_id"], first["summary"].split()[0]) == (None, "Answered"), "not the saving that came of it"
+    box.session.undo(first["id"])
+    box.desk.work()
+    assert states(box) == {"x": ("saved", None), "a": ("needs_review", "rarity")} and copies(box) == 1
 
 
 def test_one_answer_for_several_filed_cards_is_undone_for_all(box, answers):
@@ -278,7 +290,7 @@ def test_after_undoing_only_the_saving_the_answer_can_still_be_undone(box, answe
     box.running_box()
     unclear(box, "a")
     answered(box, "a")
-    undo_last(box)
+    box.operations.undo(next(one["operation_id"] for one in box.session.undo_list() if one["operation_id"]))  # the saving alone, as in History
     assert states(box) == {"a": ("needs_review", "product")}
     box.session.undo(scope="review")
     box.desk.work()

@@ -38,8 +38,8 @@ function tabId(name: string): string {
     return newKey(); // no storage in this browser, or no browser
   }
 }
-/** Goes with every change, so that the step belongs to this tab: `{ body, headers: mine(once) }`. */
-export const mine = (once?: Once) => ({ ...once, "X-Device-Id": DEVICE });
+/** Goes with every change, so that the step belongs to this tab and to the page it was done on: `{ body, headers: mine(once) }`. */
+export const mine = (once?: Once) => ({ ...once, "X-Device-Id": DEVICE, "X-Scan-Page": String(globalThis.location?.pathname).startsWith("/review") ? "review" as const : "scan" as const });
 
 export const sessionQuery = queryOptions({
   queryKey: ["scan", "session"],
