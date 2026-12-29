@@ -1,8 +1,15 @@
 """Every export of this app is read by Import again, with what the file holds (tester T2, round 2)."""
 
 import json
+import re
+from pathlib import Path
 
-from src.core.models import Collection
+import pytest
+import yaml
+
+from src.api.models import CollectionExport
+from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
+from src.services.importers.adapters import SHOWN_COLUMNS
 from tests.ledger_helpers import world  # noqa: F401
 from tests.test_import_drafts import imports, read  # noqa: F401 (fixtures)
 
@@ -81,3 +88,47 @@ def test_the_apostrophe_of_the_csv_is_taken_off_again(imports):
     lines = [{**SHOWN[0], "storage": "-Box, the first", "position": "=1"}]
     _view, back = bring_in(imports, as_csv(lines), "Main.csv")
     assert stacks(back) == [("Good", "DE", True, 2, "-Box, the first", "=1", None, None)]
+
+
+def test_the_columns_of_the_cards_page_are_the_ones_the_importer_knows():
+    page = (Path(__file__).resolve().parents[1] / "web/src/areas/cards/exportList.ts").read_text(encoding="utf-8")
+    columns = re.search(r"const COLUMNS = \[(.*?)\]", page).group(1)
+    assert tuple(re.findall(r'"(\w+)"', columns)) == SHOWN_COLUMNS == tuple(SHOWN[0])
+
+
+def everything():
+    """A collection with every field of a stack and of a storage."""
+    entries = [CollectionEntry(quantity=3, condition="Good", language="DE", first_edition=True, storage_location="Binder",
+                               storage_position="P3-S5", purchase_price=1.25, priced_quantity=2, market_value=9.5,
+                               purchase_date="2026-05-05", scanned_at="2026-05-06T10:00:00+00:00"),
+               CollectionEntry(quantity=1, language="EN")]
+    own = [CollectionEntry(quantity=1, language="JP", condition="Played", storage_location="Box, the \u201cfirst\u201d")]
+    return Collection(name="Mine", storage_definitions=[
+        StorageDefinition(name="Binder", type="Binder", description="Blue", layout_type="binder", pages=4, rows=3, cols=3),
+        StorageDefinition(name="Box, the \u201cfirst\u201d", layout_type="box", dividers=["Traps", "Spells"])],
+        cards=[CollectionCard(card_id=1001, name="Test Dragon", variants=[
+            CollectionVariant(variant_id="v1001-0", set_code="TDE-EN001", rarity="Ultra Rare", image_id=1001, entries=entries)]),
+            CollectionCard(card_id=1004, name="Lonely Knight", variants=[
+                CollectionVariant(variant_id="own-1", set_code="XXX-EN777", rarity="Common", image_id=1004, entries=own)])])
+
+
+def held(collection):
+    """Every field. A variant the catalog does not know gets an id of its own, so ids are compared for the others only."""
+    found = [(card.card_id, variant.set_code, variant.rarity, variant.image_id, entry.model_dump())
+             for card in collection.cards for variant in card.variants for entry in variant.entries]
+    return (sorted(found, key=str), sorted((one.model_dump() for one in collection.storage_definitions), key=str))
+
+
+WHOLE = {
+    "window": ("Mine.json", lambda c: json.dumps(c.model_dump(mode="json"))),  # GET /collections/{file}, what the window saves
+    "api": ("Mine.export.json", lambda c: json.dumps(CollectionExport(
+        exported_at="2026-12-29T00:00:00Z", filename="Mine.json", collection=c).model_dump(mode="json"))),
+    "yaml": ("Mine.yaml", lambda c: yaml.safe_dump(c.model_dump(mode="json"), allow_unicode=True)),  # a collection file of that kind
+}
+
+
+@pytest.mark.parametrize("form", WHOLE)
+def test_a_whole_collection_comes_back_with_every_field(imports, form):
+    filename, write = WHOLE[form]
+    _view, back = bring_in(imports, write(everything()), filename)
+    assert held(back) == held(everything())
