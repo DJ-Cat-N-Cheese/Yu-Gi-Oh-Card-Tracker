@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 
-import { buildLibrary, copiesOf, printingPrice } from "./library";
+import { keyOf } from "./collectionChange";
+import { buildLibrary, copiesOf, entryOf, printingPrice } from "./library";
 import { type TestStack, testLibrary, testSources } from "./testLibrary";
 
 const DRAGON = {
@@ -127,4 +128,11 @@ test("the prices stated beside the catalog are read once each, however many copi
   const library = buildLibrary({ ...sources, prices: { ...sources.prices, unlisted } });
   expect(library.printings.cents[library.stacks.printing[0]!]).toBe(4400);
   expect(reads).toBeLessThan(5 * many);
+});
+
+test("two spellings of a language are one language to filter by, and each stack is named to the server as it is stored", () => {
+  const library = testLibrary([DRAGON], [stack({ language: "en", quantity: 2 }), stack({ language: "EN" })]);
+  expect(library.languages).toEqual(["EN"]);
+  expect([entryOf(library, 0).language, entryOf(library, 1).language]).toEqual(["en", "EN"]);
+  expect(keyOf(library.collection!, 0)).not.toBe(keyOf(library.collection!, 1));
 });
