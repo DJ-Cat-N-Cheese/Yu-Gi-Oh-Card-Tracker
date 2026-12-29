@@ -21,7 +21,7 @@ from src.core.actor_context import Actor, acting_as
 from src.core.audit import audit
 from src.core.file_locks import lock_for
 from src.services import memory_budget
-from src.services.offload import io_bound, settle
+from src.services.offload import io_bound
 from src.services.update_lock import UpdateLock
 from src.services.sources import SOURCES, SourceError, SourceStore, UpdateSettings, iso, now, parse_iso, read_json, reason, write_json
 
@@ -183,7 +183,6 @@ class UpdateScheduler:
             finally:
                 self.running, self.progress = None, ""
                 self._tell(job, **ended)
-                settle()  # free what the job left in reference circles; skipped while other heavy work runs
 
     async def _work(self, job: Job) -> Dict[str, Any]:
         """What to note about the run. A failure of the job is a result too."""
@@ -191,7 +190,9 @@ class UpdateScheduler:
         try:
             with acting_as(actor), audit.batch(job.title, source="system", correlation_id=str(uuid.uuid4())):
                 # One expensive job at a time across the app in Low Memory mode; freed memory goes back after it.
-                async with memory_budget.heavy(f"update {job.key}"):
+                async with memory_budget.heavy(job.title, on_wait=lambda what: self._report(f"Waiting for {what}")):
+                    if self.progress:
+                        self._report("")  # the wait is over
                     result = await job.run(self._report) or {}
             return {"last_success": iso(self.clock()), "last_error": None, "retry_at": None, "failures": 0, "result": result}
         except Exception as exc:
