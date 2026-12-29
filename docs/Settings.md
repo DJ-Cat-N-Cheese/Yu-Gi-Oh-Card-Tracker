@@ -6,7 +6,7 @@ OpenYuGi requires a login before any collection, API, image, debug, or settings 
 
 - **Username**: Change the single local account name (maximum 64 characters).
 - **Current password**: Required before either credential can be changed.
-- **New password / confirmation**: Passwords must match and contain at least 4 characters. Leave both blank to keep the current password.
+- **New password / confirmation**: Passwords must match and contain at least 8 characters. Leave both blank to keep the current password.
 - **Log out**: Ends the current authenticated session. Changing credentials also invalidates other existing sessions.
 
 OpenYuGi remembers this browser for up to 365 days since its last use. A visible tab checks in every hour,
