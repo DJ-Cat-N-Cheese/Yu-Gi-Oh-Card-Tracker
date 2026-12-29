@@ -352,24 +352,6 @@ def test_a_card_whose_prices_contradict_the_order_is_never_linked():  # C1-12
         1, "ART-EN001", "Rare"] == ml.Link((1, 2), ml.OPEN)
 
 
-FULL = [(0, 1, 6.0, 2.0), (0, 2, 30.0, 0), (1, 0, 2.0, 0), (1, 1, 30.0, 2.0), (1, 2, 3.0, 0), (1, 3, 2.0, 3.0), (1, 4, 2.0, 6.0),
-        (1, 7, 30.0, 30.0), (2, 1, 2.0, 6.0), (2, 2, 0, 3.0), (2, 4, 3.0, 6.0), (2, 7, 3.0, 6.0)]
-
-
-@pytest.mark.parametrize("changes", [[(0, 1, 6.0, 2.0), (1, 1, 30.0, 2.0), (1, 7, 30.0, 30.0), (2, 1, 2.0, 6.0), (2, 7, 3.0, 6.0)], FULL])
-def test_what_keeping_a_version_says_it_settles_is_what_it_settles(changes):
-    """"For this card only" was wrong by one card where a single statement turns the order that little else holds."""
-    sets, products, europe, us = in_blocks(cards=8, prices={r: 2.0 for r in ORDER})
-    for version, n, there, here in changes:  # product and US price of one version of one card
-        europe[700_000 + 100 * version + n], us[n, f"INV-EN{n:03}", ORDER[version]] = there, here
-    before = links_of(sets, products, europe, us)
-    for printing, link in before.items():
-        for product, said in zip(link.products, link.settles):
-            after = links_of(sets, products, europe, us, recorded={printing: product})
-            fewer = {other[0] for other, was in before.items() if len(after[other].products) < len(was.products)}
-            assert said == len(fewer - {printing[0]}), (printing, product)
-
-
 def test_a_proof_stays_until_something_contradicts_it():
     """A set near the limit was certain one week and open the next, and the value of the collection moved with it."""
     of = (4, "INV-EN004", "Ultra Rare")

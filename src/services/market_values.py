@@ -297,7 +297,7 @@ class PriceBook:
         typed = [getattr(p, "cardmarket_url", None) for card in cards for p in card.card_sets or []]
         stated = self._stated_by_people(cards)
         links = market_links.cardmarket_links(sets, singles, expansions, europe, us_price, stated,
-                                              market_links.typed_versions(typed), american, self._proven_before(stated))
+                                              market_links.typed_versions(typed), american, self._proven_before(stated), check)
         pages = market_links.page_paths(sets, singles, sealed, expansions, links, typed)
         del singles, sealed, europe, sets, american, typed
         check()
