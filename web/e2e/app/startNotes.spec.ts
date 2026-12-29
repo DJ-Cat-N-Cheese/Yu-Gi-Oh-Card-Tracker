@@ -165,10 +165,10 @@ test("a note about a file that the disk refuses says why and where, and can be p
   await expectAccessible(page);
   await note.getByRole("button", { name: "Put away" }).click();
   await expect(note).toHaveCount(0);
+  // For this visit only: at the next start the file is named again, as long as the disk refuses it.
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await expect(note).toHaveCount(0);
-  // It can be opened again: then it is mentioned again, and discarded here so that no test after this one sees it.
+  await expect(note).toHaveCount(1);
+  // It can be opened again: then it is discarded here, so that no test after this one sees it.
   await page.unroute(list);
   await page.reload();
   await noteOf(page, file).getByRole("button", { name: "View" }).click();

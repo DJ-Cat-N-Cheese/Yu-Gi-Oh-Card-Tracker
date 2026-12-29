@@ -25,7 +25,8 @@ type KeptEdits = components["schemas"]["KeptEdits"];
 type KeptStack = components["schemas"]["KeptStack"];
 
 const WAITING_POLL_MS = 3000;
-const PUT_AWAY = "openyugi-unsaved-put-away"; // files that this browser does not mention while the disk refuses them
+/** Files that are not mentioned for the rest of this visit while the disk refuses them. At the next start they are. */
+const putAway = new Set<string>();
 /** Nobody can say yet what these edits are, but soon: they are neither saved nor discarded before that. */
 const isWaiting = ({ state }: KeptEdits) => state === "busy" || state === "not_opened";
 /** The file has another name while its edits are being saved. */
@@ -46,16 +47,12 @@ export default function StartNotes() {
   const [opened, setOpened] = useState<string>();
   const { data: kept } = useQuery(keptEditsQuery);
   const one = kept?.files.find(({ name }) => fileOf(name) === opened);
-  const [putAway, setPutAway] = useState(readPutAway);
-  const putItAway = (name: string) => {
-    const all = [...new Set([...putAway, fileOf(name)])];
-    localStorage.setItem(PUT_AWAY, JSON.stringify(all));
-    setPutAway(all);
-  };
+  const [, setPutCount] = useState(putAway.size);
+  const putItAway = (name: string) => setPutCount(putAway.add(fileOf(name)).size);
   return (
     <>
       <BackupNote />
-      {kept?.files.filter((file) => file.state !== "not_opened" || !putAway.includes(fileOf(file.name))).map((file) => (
+      {kept?.files.filter((file) => file.state !== "not_opened" || !putAway.has(fileOf(file.name))).map((file) => (
         <div key={fileOf(file.name)} className="shell-note" role="status">
           <Note
             kind="warn"
@@ -73,15 +70,6 @@ export default function StartNotes() {
       {one && <KeptEditsDialog key={opened} edits={one} onClose={() => setOpened(undefined)} />}
     </>
   );
-}
-
-function readPutAway(): string[] {
-  try {
-    const names: unknown = JSON.parse(localStorage.getItem(PUT_AWAY) ?? "[]");
-    return Array.isArray(names) ? names.filter((one) => typeof one === "string") : [];
-  } catch {
-    return [];
-  }
 }
 
 function LookAgain({ small }: { small?: boolean }) {
