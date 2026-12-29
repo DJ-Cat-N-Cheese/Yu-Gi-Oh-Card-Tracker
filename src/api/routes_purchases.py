@@ -10,7 +10,7 @@ from datetime import date
 from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, Query, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.api import common
 from src.api.common import make_router
@@ -49,6 +49,33 @@ def _day(value: Optional[date]) -> Optional[str]:
 def _duplicate(error: DuplicateOrderError) -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT,
                          detail={"message": "Order already recorded", "existing_id": error.existing_id})
+
+
+# What an answer adds to an order: sent back with it, it says nothing.
+_ANSWERED = ("id", "source", "status", "attachments", "import_fingerprint", "created_at", "updated_at", "items_total", "item_count")
+
+
+class PurchaseItemRequest(PurchaseItem):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PurchaseOrderRequest(PurchaseOrderInput):
+    """An order as a caller sends it: what is not understood is refused, not left out."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: List[PurchaseItemRequest] = Field(default_factory=list, max_length=5000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_answered(cls, data: Any) -> Any:
+        return {key: value for key, value in data.items() if key not in _ANSWERED} if isinstance(data, dict) else data
+
+    @model_validator(mode="after")
+    def _says_something(self) -> "PurchaseOrderRequest":
+        if not self.items and not (self.seller or "").strip() and self.total is None and not self.shipping and not self.fees:
+            raise ValueError("an order needs items, an amount (total, shipping or fees) or a seller")
+        return self
 
 
 @router.get("/purchases")
@@ -167,7 +194,7 @@ def _create(data: PurchaseOrderInput, allow_duplicate: bool, request_id: Optiona
 
 
 @router.post("/purchases", status_code=status.HTTP_201_CREATED)
-async def create_purchase(data: PurchaseOrderInput, allow_duplicate: bool = False, key: Optional[str] = IdempotencyKey) -> Dict[str, Any]:
+async def create_purchase(data: PurchaseOrderRequest, allow_duplicate: bool = False, key: Optional[str] = IdempotencyKey) -> Dict[str, Any]:
     """Record an order. 409 if the platform's order id was already recorded (``allow_duplicate`` overrides).
     Undo it with ``POST /undo`` and the ``operation_id`` of the answer."""
     try:
@@ -179,8 +206,11 @@ async def create_purchase(data: PurchaseOrderInput, allow_duplicate: bool = Fals
 
 
 @router.put("/purchases/{order_id}")
-async def update_purchase(order_id: str, data: PurchaseOrderInput) -> Dict[str, Any]:
+async def update_purchase(order_id: str, data: PurchaseOrderRequest) -> Dict[str, Any]:
+    """Replace an order. One that has items needs ``items`` again; ``[]`` takes them all off."""
     try:
+        if "items" not in data.model_fields_set and (await _call(purchases_service.get_order, order_id)).items:
+            raise HTTPException(status_code=422, detail="Nothing was saved. Send the items of the order too; [] takes them all off")
         return (await _call(purchases_service.update_order, order_id, await _call(_validated, data, order_id))).public()
     except KeyError:
         raise _not_found(order_id) from None
