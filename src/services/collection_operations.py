@@ -125,13 +125,12 @@ def find_variant(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard,
     else:
         if not ref.set_code or not ref.rarity:
             raise OperationError("Give variant_id, or set_code and rarity")
-        matches = [
-            v for v in card.variants
-            if v.set_code == ref.set_code and v.rarity == ref.rarity
-            and (ref.image_id is None or v.image_id == ref.image_id)
-        ]
-        if not matches:  # the code that is shown, after a correction in the card catalog
-            matches = [v for v in card.variants if printing_names.is_named(ref.card_id, v, ref.set_code, ref.rarity)
+        if printing_names.corrected(ref.card_id, card.variants):
+            matches = printing_names.meant(ref.card_id, card.variants, ref.set_code, ref.rarity, ref.image_id)
+            if len(matches) > 1:
+                raise OperationError(str(printing_names.unclear(ref.set_code, ref.rarity, matches)), status=409)
+        else:
+            matches = [v for v in card.variants if v.set_code == ref.set_code and v.rarity == ref.rarity
                        and (ref.image_id is None or v.image_id == ref.image_id)]
     if not matches:
         raise OperationError(f"Variant of card {ref.card_id} not found in the collection", status=404)
@@ -316,17 +315,25 @@ def _edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any], 
             merge_stack(twin, entry)
 
 
+def _meant_id(card_id: int, variants: List[CollectionVariant], set_code: str, rarity: str, image_id: Optional[int]) -> Optional[str]:
+    try:
+        return printing_names.meant_id(card_id, variants, set_code, rarity, image_id)
+    except printing_names.Unclear as error:
+        raise OperationError(str(error), status=409) from error
+
+
 def _id_of(card: CollectionCard, printing: Printing) -> str:
-    return generate_variant_id(card.card_id, printing.set_code, printing.rarity, printing.image_id)
+    return _meant_id(card.card_id, card.variants, printing.set_code, printing.rarity, printing.image_id) or generate_variant_id(card.card_id, printing.set_code, printing.rarity, printing.image_id)
 
 
 def _known_variant(card: CollectionCard, printing: Printing, source: CollectionVariant) -> Optional[CollectionVariant]:
     """The variant that has this printing already, also if only one of them names the standard picture. Of ``source``,
     where the copies are now, that would be no change; there the picture can still be given or taken away."""
+    said = _meant_id(card.card_id, card.variants, printing.set_code, printing.rarity, printing.image_id)
+    if said:
+        return next((one for one in card.variants if one.variant_id == said), None)
     variant_id = _id_of(card, printing)
     same = [one for one in card.variants if (one.set_code, one.rarity) == (printing.set_code, printing.rarity)]
-    if not same:
-        same = [one for one in card.variants if printing_names.is_named(card.card_id, one, printing.set_code, printing.rarity)]
     exact = next((one for one in card.variants if one.variant_id == variant_id), None) or next((one for one in same if one.image_id == printing.image_id), None)
     standard = (None, printing.standard_image)
     if exact or printing.standard_image is None or printing.image_id not in standard:
@@ -384,11 +391,9 @@ def move_entry(
 
 
 def owned_or_new(collection: Collection, card_id: int, set_code: str, rarity: str, image_id: Optional[int]) -> str:
-    plain = generate_variant_id(card_id, set_code, rarity, image_id)
+    """The id of the printing that these details mean in this collection."""
     card = next((one for one in collection.cards if one.card_id == card_id), None)
-    if card is None or any(one.variant_id == plain for one in card.variants):
-        return plain
-    return printing_names.owned_id(card, card_id, set_code, rarity, image_id) or plain
+    return _meant_id(card_id, card.variants if card else [], set_code, rarity, image_id) or generate_variant_id(card_id, set_code, rarity, image_id)
 
 
 def apply_quantity_change(

@@ -858,7 +858,10 @@ def record_variant_edit(lang_doc: Dict[str, Any], card_id: int, original: ApiCar
     vid = updated.variant_id
     existing = variants.get(vid)
     if existing and existing.get("op") == "add":
-        existing["data"] = variant_dump(updated)
+        now = variant_dump(updated)
+        if any(existing["data"].get(k) != now.get(k) for k in ("set_code", "set_rarity")):
+            existing["renamed"] = True  # copies may carry what it was called before (#687)
+        existing["data"] = now
         for mark in ("origin", "confirmed"):  # somebody looked at it and said how it is
             existing.pop(mark, None)
         return
@@ -903,6 +906,8 @@ def record_prefix_rename(lang_doc: Dict[str, Any], old: str, new: str) -> None:
             code = data.get("set_code")
             if op.get("op") in ("add", "edit") and isinstance(code, str) and _prefix(code) == old:
                 data["set_code"] = _with_prefix(code, new)
+                if op["op"] == "add":
+                    op["renamed"] = True
 
 
 def record_prefix_delete(lang_doc: Dict[str, Any], prefix: str) -> None:

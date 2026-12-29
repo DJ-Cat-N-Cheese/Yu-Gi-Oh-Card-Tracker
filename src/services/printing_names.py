@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -25,6 +25,11 @@ class Corrected(NamedTuple):
     was_code: Optional[str]  # as the source of the catalog has it; None for an added printing
     code: Optional[str]
     rarity: Optional[str]
+    was_rarity: Optional[str] = None
+
+
+class Unclear(ValueError):
+    """A code can mean more than one printing: nothing is guessed."""
 
 
 class Index(NamedTuple):
@@ -76,8 +81,10 @@ def index() -> Index:
         for card_id, entry in document.get("cards", {}).items():
             for variant_id, op in (entry.get("variants") or {}).items():
                 data, match = op.get("data") or {}, op.get("match") or {}
-                if op["op"] != "delete" and ("set_code" in data or "set_rarity" in data):
-                    found.printings.setdefault(variant_id, Corrected(int(card_id), match.get("set_code"), data.get("set_code"), data.get("set_rarity")))
+                # Only what was really corrected: an added printing counts once its code or rarity was changed after that.
+                if (op["op"] == "edit" or op["op"] == "add" and op.get("renamed")) and ("set_code" in data or "set_rarity" in data):
+                    found.printings.setdefault(variant_id, Corrected(
+                        int(card_id), match.get("set_code"), data.get("set_code"), data.get("set_rarity"), match.get("set_rarity")))
     _kept = stamp, found
     return found
 
@@ -91,6 +98,14 @@ def _language(code: str) -> str:
     return (language_of_code(code) or "EN").upper()
 
 
+def _earlier(prefix: str, language: str, renames: List[Tuple[str, str, str]]) -> List[str]:
+    """The prefixes that a set with this one can have had before, itself first."""
+    found = [prefix]
+    for one in found:
+        found.extend(old for of, old, new in renames if new == one and of.upper() == language and old not in found)
+    return found
+
+
 def shown(card_id: Optional[int], variant_id: Optional[str], code: str, rarity: str, image_id: Optional[int] = None,
           found: Optional[Index] = None) -> Tuple[str, str]:
     """What the stored ``code`` and ``rarity`` of this printing are shown as."""
@@ -98,12 +113,16 @@ def shown(card_id: Optional[int], variant_id: Optional[str], code: str, rarity: 
     if not found or not variant_id:
         return code, rarity
     name, kind = code, rarity
-    for language, old, new in found.renames:
-        prefix, _, rest = name.partition("-")
-        # Exactly the printing of the card database: its id is made of the code it had there.
-        if (card_id is not None and rest and prefix == old and _language(name) == language.upper()
-                and variant_id in {generate_variant_id(card_id, code, rarity, image) for image in (image_id, None)}):
-            name = f"{new}-{rest}"
+    prefix, _, rest = code.partition("-")
+    if card_id is not None and rest and found.renames:
+        # The printing of the card database has an id made of the code it had first; a copy may have been added under any
+        # of the codes it had since.
+        ids = {generate_variant_id(card_id, f"{one}-{rest}", rarity, image)
+               for one in _earlier(prefix, _language(code), found.renames) for image in (image_id, None)}
+        if variant_id in ids:
+            for language, old, new in found.renames:
+                if name.partition("-")[0] == old and _language(name) == language.upper():
+                    name = f"{new}-{rest}"
     mine = found.printings.get(variant_id)
     if mine is not None and card_id in (None, mine.card_id):
         if mine.code and name and _language(name) in {_language(mine.code), _language(mine.was_code or mine.code)}:
@@ -113,24 +132,96 @@ def shown(card_id: Optional[int], variant_id: Optional[str], code: str, rarity: 
     return name, kind
 
 
+def _fits(code: str, rarity: str, wanted_code: Optional[str], wanted_rarity: Optional[str]) -> bool:
+    return ((wanted_code is None or code.upper() == wanted_code.upper())
+            and (wanted_rarity is None or rarities.key(rarity) == rarities.key(wanted_rarity)))
+
+
+def _shows(card_id: int, variant: Any, code: Optional[str], rarity: Optional[str]) -> bool:
+    return _fits(*shown(card_id, variant.variant_id, variant.set_code, variant.rarity, variant.image_id), code, rarity)
+
+
+def _renamed(card_id: int, variant: Any) -> bool:
+    return shown(card_id, variant.variant_id, variant.set_code, variant.rarity, variant.image_id) != (variant.set_code, variant.rarity)
+
+
+def corrected(card_id: int, variants: Iterable[Any]) -> bool:
+    """Whether a correction shows one of these owned printings differently from how it is stored."""
+    return bool(index()) and any(_renamed(card_id, one) for one in variants)
+
+
 def is_named(card_id: int, variant: Any, code: str, rarity: Optional[str] = None) -> bool:
-    """Whether a printing of a collection is meant by this code (and rarity), as it is stored or as it is shown."""
-    names = ((variant.set_code, variant.rarity), shown(card_id, variant.variant_id, variant.set_code, variant.rarity, variant.image_id))
-    return any(own.upper() == code.upper() and (rarity is None or rarities.key(kind) == rarities.key(rarity)) for own, kind in names)
+    """Whether a printing of a collection has this code (and rarity), as it is stored or as it is shown."""
+    return _fits(variant.set_code, variant.rarity, code, rarity) or _shows(card_id, variant, code, rarity)
 
 
-def owned_id(card: Any, card_id: int, set_code: str, rarity: str, image_id: Optional[int]) -> Optional[str]:
-    """The id of the printing that the collection's ``card`` shows under these details, if exactly one does."""
-    if card is None or not index():
+def meant(card_id: int, variants: Iterable[Any], code: Optional[str], rarity: Optional[str], image_id: Optional[int] = None) -> List[Any]:
+    """Of the owned printings of a card those that this code means: those that show it; only if none does, those that
+    store it. More than one is not clear."""
+    pool = [one for one in variants if image_id is None or one.image_id in (None, image_id)]
+    found = ([one for one in pool if _shows(card_id, one, code, rarity)]
+             or [one for one in pool if _fits(one.set_code, one.rarity, code, rarity)])
+    return [one for one in found if one.image_id == image_id] or found
+
+
+def unclear(code: Optional[str], rarity: Optional[str], variants: Iterable[Any]) -> Unclear:
+    named = " or ".join(f"{one.variant_id} (stored as {one.set_code}, {one.rarity}, image_id {one.image_id or 'none'})" for one in variants)
+    return Unclear(f"{' '.join(filter(None, (code, rarity and f'({rarity})')))} can be more than one printing of the collection, "
+                   f"so nothing was changed. Send variant_id to say which one: {named}")
+
+
+def _catalog_id(card_id: int, code: str, rarity: str, image_id: Optional[int]) -> Optional[str]:
+    """The id of the one printing that the card database has under this code now."""
+    from src.services.ygo_api import ygo_service
+
+    card = ygo_service.get_card(card_id)
+    ids = {one.variant_id for one in (card.card_sets if card else ())
+           if _fits(one.set_code, one.set_rarity, code, rarity) and (image_id is None or one.image_id in (None, image_id))}
+    return ids.pop() if len(ids) == 1 else None
+
+
+def meant_id(card_id: int, variants: List[Any], code: str, rarity: str, image_id: Optional[int]) -> Optional[str]:
+    """The id of the printing meant by these details, owned or new, where a correction has a say in it. ``None``: none
+    has, so go on as without corrections. Raises :class:`Unclear`."""
+    found = index()
+    if not found:
         return None
-    fits = [v.variant_id for v in card.variants
-            if (image_id is None or v.image_id in (None, image_id)) and is_named(card_id, v, set_code, rarity)]
-    return fits[0] if len(fits) == 1 else None
+    of_catalog = _catalog_id(card_id, code, rarity, image_id)
+    if of_catalog not in found.printings and not corrected(card_id, variants):
+        return None
+    owned = meant(card_id, variants, code, rarity, image_id)
+    showing = [one for one in owned if _shows(card_id, one, code, rarity)]
+    if len(showing) > 1:
+        if not any(_renamed(card_id, one) for one in showing):
+            return None
+        raise unclear(code, rarity, showing)
+    if showing:
+        return showing[0].variant_id
+    if of_catalog:
+        return of_catalog
+    if len(owned) > 1:
+        raise unclear(code, rarity, owned)
+    return owned[0].variant_id if owned else None
 
 
-def former_code(card_id: int, variant_id: str, code: str, rarity: str, image_id: Optional[int]) -> Optional[str]:
-    """The stored code, if another one is shown: the search finds the copy under both."""
-    return code if shown(card_id, variant_id, code, rarity, image_id)[0] != code else None
+def stored(card_id: int, variant_id: str, code: str, rarity: str, image_id: Optional[int] = None) -> Tuple[str, str]:
+    """What is written for a ``code`` and ``rarity`` that a page sends back as it was shown: the names under which the
+    printing was first stored, so that taking the correction back leaves nothing of it behind."""
+    found = index()
+    if not found or not variant_id:
+        return code, rarity
+    mine = found.printings.get(variant_id)
+    if mine is not None and card_id == mine.card_id:
+        if mine.code and mine.was_code and code.upper() == mine.code.upper():
+            code = mine.was_code
+        if mine.rarity and mine.was_rarity and rarities.key(rarity) == rarities.key(mine.rarity):
+            rarity = mine.was_rarity
+    prefix, _, rest = code.partition("-")
+    if rest and found.renames:
+        for one in _earlier(prefix, _language(code), found.renames)[1:]:
+            if variant_id in {generate_variant_id(card_id, f"{one}-{rest}", rarity, image) for image in (image_id, None)}:
+                code = f"{one}-{rest}"
+    return code, rarity
 
 
 def _rewrite(node: Any, card_id: Optional[int], found: Index) -> bool:
@@ -222,7 +313,9 @@ class ShownNames:
             if message["type"] == "http.response.start":
                 ready = _ready()
                 found = await io_bound(index) if ready is None else ready
-                if found and dict(message["headers"]).get(b"content-type", b"").startswith(b"application/json"):
+                headers = dict(message["headers"])
+                # A download is a file as it is stored.
+                if found and b"content-disposition" not in headers and headers.get(b"content-type", b"").startswith(b"application/json"):
                     held, mark = message, version()
                     return
             elif held is not None:

@@ -7,9 +7,9 @@ import pytest
 
 import src.services.ygo_api as ygo_api
 from src.api import common
-from src.core.models import Collection
+from src.core.models import ApiCardSet, Collection
 from src.core.utils import generate_variant_id
-from src.services import printing_names
+from src.services import catalog_overlay, printing_names
 from src.services.app_data import collection_columns
 from src.services.collection_editor import CollectionEditor
 from tests.api_coverage_helpers import client, env, make_card  # noqa: F401
@@ -213,3 +213,29 @@ def test_the_live_channel_tells_the_same_code_as_the_page(catalog):
     channel.publish("collection:main.json", "changed", {"changed": [stack]})
     events, _ = channel.read(0, ["collection"])
     assert json.loads(events[0].text)["data"]["changed"][0]["set_code"] == "ALP-EN011" and stack["set_code"] == "ALP-EN001"
+
+
+def test_a_download_is_as_stored_whatever_its_route(catalog):
+    """A recovery file, say."""
+    correct(catalog, set_code="ALP-EN011")
+    start, body = answer()
+    start["headers"].append((b"content-disposition", b'attachment; filename="kept.json"'))
+    sent = through("/api/v1/recovery/kept/file", [start, body])
+    assert sent[0] is start and sent[1] is body
+
+
+def test_an_added_printing_counts_only_once_its_code_was_corrected(catalog):
+    added = ApiCardSet(variant_id="own", set_name="Alpha", set_code="ALP-EN050", set_rarity=RARITY, card_image_id=1001)
+    document = {}
+    catalog_overlay.record_variant_add(document, 1, added)
+    write = lambda: (catalog / "overlay.json").write_text(json.dumps({"schema_version": 1, "languages": {"en": document}}))
+    for kept in catalog.glob("overlay.*"):
+        kept.unlink()
+    write()
+    assert not printing_names.index()
+    catalog_overlay.record_variant_edit(document, 1, added, added.model_copy(update={"set_price": "1.00"}))
+    write()
+    assert not printing_names.index()
+    catalog_overlay.record_variant_edit(document, 1, added, added.model_copy(update={"set_code": "ALP-EN051"}))
+    write()
+    assert printing_names.shown(1, "own", "ALP-EN050", RARITY)[0] == "ALP-EN051"

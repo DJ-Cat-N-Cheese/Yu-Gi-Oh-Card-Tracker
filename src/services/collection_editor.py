@@ -25,12 +25,14 @@ class EditError(ValueError):
 
 def _variant_id(collection: Collection, api_card: ApiCard, set_code: str, rarity: str, image_id: Optional[int]) -> str:
     """The id for a printing given by its details. Owned printings keep the id they have."""
-    plain = generate_variant_id(api_card.id, set_code, rarity, image_id)
-    owned = {v.variant_id for card in collection.cards if card.card_id == api_card.id for v in card.variants}
-    if plain in owned:
-        return plain
     card = next((one for one in collection.cards if one.card_id == api_card.id), None)
-    return printing_names.owned_id(card, api_card.id, set_code, rarity, image_id) or printing_variant_id(api_card, set_code, rarity, image_id)
+    said = printing_names.meant_id(api_card.id, card.variants if card else [], set_code, rarity, image_id)
+    if said:
+        return said
+    plain = generate_variant_id(api_card.id, set_code, rarity, image_id)
+    if card and any(v.variant_id == plain for v in card.variants):
+        return plain
+    return printing_variant_id(api_card, set_code, rarity, image_id)
 
 
 class CollectionEditor:
