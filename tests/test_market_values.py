@@ -651,3 +651,11 @@ def test_a_product_names_its_printings_only_if_the_link_is_certain_or_stated(wor
     assert 2003 not in found and 3003 not in found  # one of two versions, and nobody knows which
     world.book.record_link(OPEN.key, {"cardmarket": 3003}, "Stated")
     assert [ref.variant_id for ref in world.book.printings_by_product(catalog())[3003]] == ["secret3"]
+
+
+def test_the_total_of_a_day_looks_for_a_copy_as_money_does(world):
+    """The copy is German and has an id of its own; Money takes it as the printing of the catalog that it is."""
+    world.history.add_points([point(44.0)])  # recorded for the catalog's printing
+    world.files.save_collection(collection((3, "MIX-DE003", "Secret Rare", 1)), "Main.json")
+    run(world)
+    assert world.totals.history("Main.json")[DAY]["value"] == 4400

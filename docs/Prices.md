@@ -125,6 +125,8 @@ only if no printing has one.
 | `GET /prices/current`, `/prices/current/{version}` | Today's values of the whole catalog in one file, in whole cents |
 | `GET /collections/{file}/value-history` | One total per day: copies, value, lowest and highest possible value, copies without a price, and the value by mark (`kinds`) and by state |
 
+The total of a day counts each copy as the printing of the card database that it is, as Money and the collection do. Days that are recorded stay as they are; they are never calculated again.
+
 An item is `card:<card id>/<variant id>` or `sealed:cm-<Cardmarket product number>`.
 
 The total of a day is written after the prices came in, and again when a collection changes on the same day (at most
