@@ -113,6 +113,7 @@ class VariantResolver:
         # Lazy set-name -> prefix index keyed by (service_id, card_count)
         self._set_name_cache_key: Optional[Tuple[int, int]] = None
         self._set_name_to_prefix: Dict[str, str] = {}
+        self._set_name_prefixes: Dict[str, Set[str]] = {}
         self._letters_key: Optional[Tuple[int, int]] = None
         self._letters: Dict[str, Set[int]] = {}
 
@@ -171,20 +172,29 @@ class VariantResolver:
             return self._set_name_to_prefix
 
         mapping: Dict[str, str] = {}
+        every: Dict[str, Set[str]] = {}
         for card in cards:
             for card_set in card.card_sets:
                 if card_set.set_name and card_set.set_code and "-" in card_set.set_code:
                     prefix = card_set.set_code.split("-", 1)[0].upper()
                     mapping.setdefault(card_set.set_name.strip().lower(), prefix)
+                    every.setdefault(card_set.set_name.strip().lower(), set()).add(prefix)
         renamed = getattr(self.ygo_service, "source_set_names", None)
         names = renamed(self.default_language) if callable(renamed) else None
         if isinstance(names, dict):  # a file has the name of the sources, not a corrected one
             for (prefix, _), name in names.items():
                 mapping.setdefault(name.strip().lower(), prefix.upper())
+                every.setdefault(name.strip().lower(), set()).add(prefix.upper())
 
         self._set_name_cache_key = cache_key
-        self._set_name_to_prefix = mapping
+        self._set_name_to_prefix, self._set_name_prefixes = mapping, every
         return mapping
+
+    def prefix_of_set_name(self, name: Optional[str]) -> Optional[str]:
+        """The set code prefix, if ``name`` is the whole name of exactly one set."""
+        self._ensure_set_name_index()
+        prefixes = self._set_name_prefixes.get((name or "").strip().lower(), set())
+        return next(iter(prefixes)) if len(prefixes) == 1 else None
 
     def infer_set_prefix(self, set_name: Optional[str] = None, url: Optional[str] = None) -> Optional[str]:
         """Resolve a set name or Cardmarket URL slug to its set code prefix using the cached index."""

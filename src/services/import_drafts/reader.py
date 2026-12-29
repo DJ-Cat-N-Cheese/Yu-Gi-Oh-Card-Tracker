@@ -216,7 +216,12 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         draft.ignored_lines = [line for line in lines if line.startswith(("#", "//"))]
         _not_too_many(len(lines) - len(draft.ignored_lines))
-        _add_records(draft, CardmarketAdapter()._parse_wants_list(text), resolver)
+        parsed = CardmarketAdapter()._parse_wants_list(text)
+        for record in parsed.records:  # brackets may hold a set's name instead of its code
+            prefix = resolver.prefix_of_set_name(record.set_prefix or record.set_code)
+            if prefix:
+                record.set_prefix, record.set_code = prefix, None
+        _add_records(draft, parsed, resolver)
     return None
 
 

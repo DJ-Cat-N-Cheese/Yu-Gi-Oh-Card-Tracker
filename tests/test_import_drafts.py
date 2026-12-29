@@ -923,3 +923,12 @@ def test_too_few_to_take_away_says_in_which_storages_the_others_are(imports):
     assert reason == "Only 0 copies without a storage, not 2. In storages: 4 copies in Box."
     reason = mode_view(imports, "subtract", n=5).plan.rows[0].reason
     assert reason == "Only 4 copies in Box, not 5."
+
+
+def test_a_list_says_what_it_assumed_and_knows_a_set_by_its_name(imports):
+    view = read(imports, "1 Test Dragon [Mintish]\n1 Lonely Knight (Test Knights)\n1 Test Mage (Test Defenders) [LP]\n")
+    first, second, third = (plan.row for plan in view.plan.rows)
+    assert (first.condition, first.notes) == ("Near Mint", ["The condition 'Mintish' is not known; Near Mint is assumed."])
+    assert (second.printing.set_code, second.notes) == ("TLK-EN004", [])
+    # Test Mage has three printings in that set: it is asked which, among those alone.
+    assert {p.set_code.split("-")[0] for p in third.alternatives} == {"TDE"} and third.condition == "Light Played"
