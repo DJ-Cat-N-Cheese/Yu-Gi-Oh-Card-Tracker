@@ -66,8 +66,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(name)s - %(levelname)s - %(message)s")
     from src.core.actor_context import Actor, acting_as
     from src.core.audit import audit
-    from src.services import updates
+    from src.services import memory_budget, updates
     from src.services.sources import SOURCES, SourceError, iso
+    memory_budget.configure_allocator()  # the child's own heaps: as few as the server's
 
     job = updates.update_scheduler.jobs[key]
 

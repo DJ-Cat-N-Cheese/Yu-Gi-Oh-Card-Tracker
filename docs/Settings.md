@@ -38,6 +38,10 @@ The table shows each key's prefix, scope, creation, last-used and expiry times. 
 Lists load on while you scroll, so there is no page size to set any more. `deck_builder_page_size` and
 `bulk_add_page_size` stay in the API for programs that use them.
 
+## Performance
+
+**Low Memory mode** (Auto, On, Off), and what was found about memory and CPUs. See [Memory.md](Memory.md).
+
 ## Card images
 
 **System → Updates** fetches pictures by itself. **Updates → Offline use** loads all of them in one go (see [Updates.md](Updates.md)). **Updates → Do it by hand → Card pictures** has two buttons, described below. File names stay as they were: `data/images/<image id>.jpg` (lists and grids) and

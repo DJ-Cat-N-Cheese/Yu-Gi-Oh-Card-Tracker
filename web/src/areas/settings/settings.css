@@ -18,6 +18,9 @@
 .settings-before { display: grid; gap: var(--s3); justify-self: stretch; padding-top: var(--s3); }
 .settings-before :is(h4, p) { margin: 0; }
 .settings-line { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.settings-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px var(--s4); margin: 0; }
+.settings-facts dt { color: var(--mute); }
+.settings-facts dd { margin: 0; overflow-wrap: anywhere; }
 .settings-key input { font-family: ui-monospace, monospace; }
 .settings-counts { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .settings-counts :is(th, td) { padding: 6px 0 6px var(--s4); border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; }

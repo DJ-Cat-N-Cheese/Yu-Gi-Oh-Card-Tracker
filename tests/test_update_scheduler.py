@@ -396,3 +396,28 @@ def test_what_heavy_work_leaves_in_circles_is_freed_afterwards():
         assert settle() is True and ref() is None  # ... and looked at again the next time
     finally:
         gc.unfreeze()
+
+
+def test_a_job_that_waits_for_memory_says_so_and_does_not_hold_up_the_end(make, monkeypatch):
+    from src.services import memory_budget
+
+    monkeypatch.setattr(memory_budget, "low_memory", lambda: True)
+    monkeypatch.setattr(memory_budget, "under_pressure", lambda: True)
+    monkeypatch.setattr(memory_budget, "_running", {})
+    ran, told = [], []
+    scheduler = make([job("a", counting())], listener=told.append)
+
+    async def go():
+        scheduler.run_now(["a"])
+        for _ in range(200):
+            if scheduler.progress:
+                break
+            await asyncio.sleep(0.02)
+        seen = scheduler.status()["jobs"][0], list(memory_budget.running().values())
+        await asyncio.wait_for(scheduler.stop(), 2)
+        return seen
+
+    shown, running = asyncio.run(go())
+    assert (shown["state"], shown["progress"]) == ("running", "Waiting for free memory")
+    assert running == ["A"]  # its title, not the internal key
+    assert memory_budget.running() == {} and scheduler.running is None and told[-1]["state"] == "cancelled"
