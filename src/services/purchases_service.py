@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.services import operations
 from src.services.ledger.model import ItemRef, Line, Transaction
+from src.services.ledger.money import real_currency
 from src.services.ledger.service import (
     ORDER_CHANGES, ORDER_TIMES, ConflictError, Draft, LedgerService, LineInput, Outcome, TransactionInput, fingerprint, ledger_service)
 from src.services.order_copies import Given, Put, given, is_imported, of_lines, placed
@@ -270,6 +271,7 @@ class PurchasesService:
             return PurchaseOrder(**data.model_dump(), id=order_id, source=source, import_fingerprint=import_fingerprint, created_at=at, updated_at=at)
 
         def change(draft: Draft) -> Dict[str, Any]:
+            real_currency(data.currency)
             duplicate = None if allow_duplicate else self._duplicate(
                 self._all(draft).shown.values(), data.platform, data.external_order_id, import_fingerprint)
             if duplicate is not None:

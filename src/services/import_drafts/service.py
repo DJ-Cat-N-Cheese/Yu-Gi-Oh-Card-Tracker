@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from typing import AbstractSet, Annotated, Any, Callable, ContextManager, Dict, Iterator, List, Literal, NamedTuple, Optional, Set, Tuple, Union
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from src.core import live
 from src.core.audit import audit
@@ -43,7 +43,7 @@ from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan,
 from src.services.import_drafts.reader import UnreadableSource, printings, read_source, table_lines
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.model import Transaction
-from src.services.ledger.money import BASE_CURRENCY, MoneyError, exponent, parse_amount, parse_rate
+from src.services.ledger.money import BASE_CURRENCY, MoneyError, exponent, parse_amount, parse_rate, real_currency
 from src.core.process_lock import process_lock
 from src.core.work_done import note_replayed
 from src.services.order_times import Moments, OrderTimes, news
@@ -77,7 +77,7 @@ class OrderInput(_Input):
     reference: Optional[str] = Field(None, max_length=120)
     seller: Optional[str] = Field(None, max_length=200)
     date: Optional[date_type] = None
-    currency: Optional[str] = Field(None, pattern=r"^[A-Z]{3}$")
+    currency: Optional[Annotated[str, Field(pattern=r"^[A-Z]{3}$"), AfterValidator(real_currency)]] = None
     fx_rate: Optional[Amount] = Field(None, description="EUR for one unit of the currency. null: the rate of the order's day is used")
     fx_source: Optional[Literal["typed"]] = Field(None, description="\"typed\": a person entered fx_rate for this order. Without it, a rate that is only sent back "
                                                                   "as it was shown is not taken for a typed one")

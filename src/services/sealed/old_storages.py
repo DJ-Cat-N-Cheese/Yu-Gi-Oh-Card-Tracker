@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 from datetime import date as date_type
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from src.core.models import Collection, StorageDefinition
 from src.core.persistence import CollectionFile
 from src.services import operations as combined
+from src.services.ledger.money import real_currency
 from src.services.ledger.service import Amount, ConflictError, Draft, LineInput, NotFoundError, Outcome, TransactionInput
 from src.services.operations import Parts
 from src.services.sealed import products as sealed
@@ -43,7 +44,7 @@ class Conversion(BaseModel):
     quantity: int = Field(ge=1, le=10_000, description="Sealed copies you have")
     date: Optional[str] = Field(None, description="When it was bought or counted, YYYY-MM-DD; default: today")
     total: Optional[Amount] = Field(None, description="Paid for all copies together; leave out if unknown")
-    currency: str = Field("EUR", pattern=r"^[A-Z]{3}$")
+    currency: Annotated[str, AfterValidator(real_currency)] = Field("EUR", pattern=r"^[A-Z]{3}$")
     fx_rate: Optional[Amount] = None
     language: Optional[str] = None
 

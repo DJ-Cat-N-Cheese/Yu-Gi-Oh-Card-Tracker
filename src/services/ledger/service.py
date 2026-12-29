@@ -30,7 +30,7 @@ from src.services.exchange_rates import Rate, exchange_rates, is_close
 from src.services.ledger.book import Book, LedgerError, Lot, build_book, update_book
 from src.services.ledger.journal import Fault, Journal, JournalFault, Key, Operation
 from src.services.ledger.model import ADJUST_OUT, ESTIMATE, NEVER_ARRIVED, Extra, Hold, ItemRef, Line, Pull, Source, Transaction
-from src.services.ledger.money import BASE_CURRENCY, MoneyError, parse_amount, parse_rate
+from src.services.ledger.money import BASE_CURRENCY, MoneyError, parse_amount, parse_rate, real_currency
 from src.services.ledger.repair import RepairLine, RepairRefused, accept_missing, history_details, missing_entries, missing_token
 
 logger = logging.getLogger(__name__)
@@ -613,6 +613,7 @@ class LedgerService:
             if revision is not None:
                 self._still_as_seen(draft, data, revision)
             entry = complete(data, draft) if complete else data
+            real_currency(data.currency)
             tx = draft.put_transaction(self.prepare(draft, entry, allow_duplicate=allow_duplicate))
             return {"id": tx.id}
 
@@ -643,6 +644,8 @@ class LedgerService:
                 allow_duplicate: bool = False, complete: Optional[Complete] = None) -> TransactionInput:
         """The part of :meth:`update` inside an operation. Returns the completed input."""
         old = draft.get("tx", transaction_id, Transaction)
+        if data.currency != old.currency:  # one that is stored already stays, however it came in
+            real_currency(data.currency)
         if old.type != data.type:
             raise ConflictError(f"this is a {old.type!r} transaction; remove it and record a {data.type!r} instead")
         if revision is not None and revision != old.revision:

@@ -25,12 +25,27 @@ MAX_MINOR = 10 ** 12
 _AMOUNT = re.compile(r"(-?)([0-9]{1,12})(?:\.([0-9]{1,10}))?")
 _RATE = re.compile(r"[0-9]{1,7}(?:\.[0-9]{1,12})?")
 _NO_MINOR_UNIT = frozenset({"JPY", "KRW"})
+# The codes of ISO 4217, with those of the list of rates that ended since 1999.
+CURRENCIES = frozenset("""
+AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BYR BZD CAD CDF CHF CLP CNY COP
+CRC CUP CVE CYP CZK DJF DKK DOP DZD EEK EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR
+IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LTL LVL LYD MAD MDL MGA MKD MMK MNT MOP MRO MRU
+MTL MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR ROL RON RSD RUB RWF SAR SBD SCR SDG SEK
+SGD SHP SIT SKK SLE SLL SOS SRD SSP STD STN SVC SYP SZL THB TJS TMT TND TOP TRL TRY TTD TWD TZS UAH UGX USD UYU UZS VED VEF VES
+VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG ZWL""".split())
 
 AmountInput = Union[str, int, float, Decimal]
 
 
 class MoneyError(ValueError):
     """An amount or exchange rate that cannot be recorded exactly."""
+
+
+def real_currency(code: str) -> str:
+    """The code itself, if there is such a currency; any three letters are not one."""
+    if code not in CURRENCIES:
+        raise MoneyError(f"{code[:20]!r} is not a currency, such as EUR or USD")
+    return code
 
 
 def exponent(currency: str) -> int:
