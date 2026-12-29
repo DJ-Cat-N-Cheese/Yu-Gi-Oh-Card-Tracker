@@ -17,6 +17,7 @@ import logging
 import multiprocessing
 import os
 import platform
+import queue
 import secrets
 import shutil
 import signal
@@ -29,7 +30,7 @@ import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Generator, List, Optional, Tuple
 
 import requests
 
@@ -77,6 +78,48 @@ class DownloadFailed(RuntimeError):
 
 class FilesChanged(RuntimeError):
     """A file is not the one that was downloaded. It was deleted."""
+
+
+def _asked(wanted: Download, headers: Dict[str, str], cancelled: threading.Event) -> Generator[Any, None, None]:
+    """The status of the answer, then its blocks. It is asked in a thread of its own: a source that sends nothing holds up
+    that one, for up to a minute, and not whoever cancels."""
+    got: "queue.Queue[Any]" = queue.Queue(4)
+    over = threading.Event()  # nobody waits for more
+
+    def put(item: Any) -> None:
+        while not over.is_set():
+            with contextlib.suppress(queue.Full):
+                return got.put(item, timeout=0.2)
+
+    def read() -> None:
+        try:
+            with requests.get(wanted.url, stream=True, timeout=(15, 60), headers=headers) as answer:
+                answer.raise_for_status()
+                put(answer.status_code)
+                for block in answer.iter_content(1 << 20):
+                    if over.is_set():
+                        return
+                    put(block)
+            put(None)
+        except Exception as error:
+            put(error)
+
+    threading.Thread(target=read, name="second-look-source", daemon=True).start()
+    try:
+        while True:
+            if cancelled.is_set():
+                raise Cancelled
+            try:
+                item = got.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if item is None:
+                return
+            if isinstance(item, Exception):
+                raise item
+            yield item
+    finally:
+        over.set()
 
 
 class ModelFiles:
@@ -158,13 +201,10 @@ class ModelFiles:
             have = 0
         if have < wanted.size:
             headers = {"User-Agent": "OpenYuGi", **({"Range": f"bytes={have}-"} if have else {})}
-            with requests.get(wanted.url, stream=True, timeout=(15, 60), headers=headers) as answer:
-                answer.raise_for_status()
-                have = have if answer.status_code == 206 else 0
+            with contextlib.closing(_asked(wanted, headers, cancelled)) as answer:
+                have = have if next(answer) == 206 else 0
                 with open(part, "ab" if have else "wb") as file:
-                    for block in answer.iter_content(1 << 20):
-                        if cancelled.is_set():
-                            raise Cancelled
+                    for block in answer:
                         file.write(block)
                         have += len(block)
                         progress(have)
