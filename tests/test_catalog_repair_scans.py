@@ -37,7 +37,7 @@ NO_PRINTING = {
     "picture_problem", "picture_note", "product", "product_pack", "product_order", "product_note", "filed", "corrected", "scan_of"}
 NO_PRINTING_IN_SESSION = {"version", "revision", "order", "settings", "captures", "results", "gone", "joined", "last_seen", "laid", "cleared", "taken_over",
                           "older_held", "kept_files", "hide_scans", "storage_returns"}
-NO_PRINTING_IN_STEP = {"id", "at", "scope", "summary", "after", "captures", "by_scanner", "slot", "same", "device", "operation_id", "about"}
+NO_PRINTING_IN_STEP = {"id", "at", "scope", "summary", "after", "captures", "by_scanner", "slot", "same", "device", "operation_id", "about", "named", "final"}
 
 
 @pytest.fixture
