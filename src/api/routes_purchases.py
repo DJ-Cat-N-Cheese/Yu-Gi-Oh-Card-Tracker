@@ -209,7 +209,8 @@ async def create_purchase(data: PurchaseOrderRequest, allow_duplicate: bool = Fa
 
 @router.put("/purchases/{order_id}")
 async def update_purchase(order_id: str, data: PurchaseOrderRequest) -> Dict[str, Any]:
-    """Replace an order. One that has items, ``shipping`` or ``fees`` needs them again; ``[]`` and 0 take them off."""
+    """Replace an order. One that has items, ``shipping``, ``fees`` or an entered ``total`` needs them again;
+    ``[]``, 0 and, for the total, null take them off."""
     try:
         now = await _call(purchases_service.get_order, order_id)
         if "items" not in data.model_fields_set and now.items:
@@ -217,6 +218,8 @@ async def update_purchase(order_id: str, data: PurchaseOrderRequest) -> Dict[str
         for name in ("shipping", "fees"):
             if name not in data.model_fields_set and getattr(now, name):
                 raise HTTPException(status_code=422, detail=f"Nothing was saved. Send the {name} of the order too; 0 takes it off")
+        if "total" not in data.model_fields_set and now.total is not None:  # 0 is an entered total, too
+            raise HTTPException(status_code=422, detail="Nothing was saved. Send the total of the order too; null takes it off")
         return (await _call(purchases_service.update_order, order_id, await _call(_validated, data, order_id))).public()
     except KeyError:
         raise _not_found(order_id) from None
