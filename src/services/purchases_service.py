@@ -20,7 +20,8 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.services import operations
 from src.services.ledger.model import ItemRef, Line, Transaction
-from src.services.ledger.service import ORDER_CHANGES, ORDER_TIMES, ConflictError, Draft, LedgerService, Outcome, fingerprint, ledger_service
+from src.services.ledger.service import (
+    ORDER_CHANGES, ORDER_TIMES, ConflictError, Draft, LedgerService, LineInput, Outcome, TransactionInput, fingerprint, ledger_service)
 from src.services.order_copies import Given, Put, given, is_imported, of_lines, placed
 from src.services.purchase_models import (  # noqa: F401 - names used by callers of this module
     CONDITIONS, PLATFORMS, DuplicateOrderError, PurchaseItem, PurchaseOrder, PurchaseOrderInput, order_fingerprint,
@@ -314,19 +315,33 @@ class PurchasesService:
         done = self._change("undo order", order_id, change, summary=f"Marked order {order_id} undone (import undone)")
         return self.get_order(done.result["id"])
 
-    def _delete(self, draft: Draft, orders: Orders, order: PurchaseOrder, release_sales: bool = False) -> Dict[str, Any]:
+    def _delete(self, draft: Draft, orders: Orders, order: PurchaseOrder, release_sales: bool = False,
+                keep_stock: bool = False) -> Dict[str, Any]:
         record, tx = orders.parts(order.id)
+        kept = self._still_on_the_shelf(draft, tx) if keep_stock and tx is not None else []
         draft.remove(ORDER_TIMES, order.id)
         draft.remove(ORDER_CHANGES, order.id)
         if tx is not None:
             if release_sales:
                 release(draft, tx)
             draft.remove("tx", tx.id)
+        if kept:  # without a purchase record from now on: the cost is unknown
+            draft.put_transaction(self.ledger.prepare(draft, TransactionInput(
+                type="adjust", date=tx.date, note=f"Kept when order {order.external_order_id or order.id} was deleted", lines=kept)))
         if order.id in self._old():  # so that it does not come back from there
             draft.put(KIND, order.id, OrderRecord(id=order.id, state="deleted", created_at=order.created_at, updated_at=draft.now))
         elif record is not None:
             draft.remove(KIND, order.id)
         return {"id": order.id}
+
+    @staticmethod
+    def _still_on_the_shelf(draft: Draft, tx: Transaction) -> List[LineInput]:
+        """The sealed copies of this purchase that the owner has: not sold, opened or lost, and not still on their way.
+        Cards stay in their collection by themselves, sealed products exist in the ledger alone."""
+        lots = draft.book().lots
+        have = ((line, lots.get(f"{tx.id}:{line.id}")) for line in tx.lines if line.item is not None and line.item.kind == "sealed")
+        return [LineInput(item=line.item, label=line.label, quantity=lot.on_hand, reason="opening_balance")
+                for line, lot in have if lot is not None and lot.on_hand > 0]
 
     def check_delete(self, order_id: str, release_sales: bool = False) -> None:
         """Raises what :meth:`delete_order` would, before anything else is changed for it."""
@@ -337,11 +352,12 @@ class PurchasesService:
             self._delete(draft, orders, self._get(orders, order_id), release_sales)
             draft.book()
 
-    def delete_order(self, order_id: str, request_id: Optional[str] = None, *, release_sales: bool = False) -> Outcome:
+    def delete_order(self, order_id: str, request_id: Optional[str] = None, *, release_sales: bool = False,
+                     keep_stock: bool = False) -> Outcome:
         """Only the order. Refused while sales or openings use its copies; with ``release_sales`` its sales stay with an
-        unknown cost, and only openings refuse. With its cards and prices as one step:
+        unknown cost, and only openings refuse. With ``keep_stock`` the sealed copies on the shelf stay. With its cards and prices as one step:
         :func:`src.services.purchase_import.delete_order_with_cards`."""
-        return self._change("delete order", order_id, partial(self._delete, release_sales=release_sales), summary=f"Deleted order {order_id}", action="delete", request_id=request_id)
+        return self._change("delete order", order_id, partial(self._delete, release_sales=release_sales, keep_stock=keep_stock), summary=f"Deleted order {order_id}", action="delete", request_id=request_id)
 
     def brought(self, order_id: str) -> Tuple[Optional[Transaction], List[Tuple[Line, Put, int]]]:
         """An imported order, and which copies it put into a collection that are neither sold nor lost: ``(line, where, copies)``."""

@@ -55,6 +55,7 @@ class EntryLine:
     amount: Optional[int]
     reason: Optional[str] = None
     expected: int = 0  # copies on their way
+    in_stock: int = 0  # sealed copies of it that the owner has
     never_came: int = 0  # reported missing, not sent or cancelled
     not_refunded: int = 0  # of those: nobody recorded money back
     extras: Optional[int] = None  # share of postage and fees less discounts, base cents
@@ -761,6 +762,7 @@ def _purchase(order: PurchaseOrder, record: Optional[OrderRecord], tx: Optional[
         line.gone = list(back.get(f"{tx.id}:{line.id}", ()))
         if lot is not None:
             line.expected, line.never_came = lot.expected, lot.never_came
+            line.in_stock = lot.on_hand if lot.item.kind == "sealed" else 0
             line.not_refunded = 0 if lot.refunded else sum(move.quantity for move in lost.get(lot.id, ()) if not move.proceeds)
         share = shares.get(line.id)
         line.extras = 0 if share is None else None if None in share else share.fees - share.discounts

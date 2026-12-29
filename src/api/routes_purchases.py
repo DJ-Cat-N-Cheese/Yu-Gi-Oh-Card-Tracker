@@ -200,13 +200,14 @@ class PurchaseDeleted(ChangeOut):
 
 
 @router.delete("/purchases/{order_id}", response_model=PurchaseDeleted)
-async def delete_purchase(order_id: str, remove_cards: bool = Query(..., description="Also remove the order's cards from their collections"),
+async def delete_purchase(order_id: str, remove_cards: bool = Query(..., description="Also remove what came with the order: its cards from their collections, its sealed products"),
                           release_sales: bool = Query(False, description="Also if copies were sold or lost: those sales stay, their cost becomes "
                                                                          "unknown, and losses reported for this order go. Default: 409"),
                           restore_prices: bool = Query(False, description="Also take back the price and day that its import gave to copies which were there before. "
                                                                           "One that was changed since stays; `warnings` names it"),
                           key: Optional[str] = IdempotencyKey) -> Dict[str, Any]:
-    """Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them. Only copies that are
+    """Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them,
+    and its sealed products stay on the shelf at an unknown cost. Only copies that are
     certainly of this order are removed; ``warnings`` names the others. ``POST /undo`` with the ``operation_id`` of the answer
     brings back all of it: order, cards and price points."""
     return await guarded(_delete, order_id, remove_cards, release_sales, restore_prices, key)

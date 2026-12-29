@@ -3,7 +3,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { expectAccessible, expectNoSidewaysScroll, openSignedIn } from "../app/helpers";
 import { draftOf, makeImport, ownFile } from "../import/draft";
 import { test } from "../quiet";
-import { entriesOf, entryOf, line, message, ownName, record, send } from "./helpers";
+import { entriesOf, entryOf, line, message, ownName, product, record, send } from "./helpers";
 
 /** The layout of a downloaded purchase that arrived. Names, numbers and days are invented. */
 const purchase = (reference: string, seller: string) => `Purchase #${reference}
@@ -316,4 +316,31 @@ test("a recorded order, read again from a page that says it is on its way: both 
     await expect.poll(async () => (await draftOf(page, id)).options).toMatchObject({ record_purchase: false, arrived: true });
     expect((await draftOf(page, id)).block_reason ?? "").not.toMatch(/on their way|have arrived/);
   }
+});
+
+test("deleting an order says what stays, sealed products too", async ({ page }) => {
+  await openSignedIn(page, "/import");
+  const file = await ownFile(page, "Boxes");
+  const [reference, name] = [numbered(), ownName("Crate")];
+  const box = await product(page, name);
+  const text = purchase(reference, ownName("Kistenhaus")).replace("Contents 4", "Contents 8") + `Yugioh Boosters:\n3 ${name} EN DS10 sealed 50,00 EUR\nSleeves:\n1 50 Test Sleeves EN TSLV new 2,00 EUR\n`;
+  await page.goto(`/import/${await makeImport(page, file, text)}`);
+  await expect(rows(page)).toHaveCount(5);
+  // Another run's product has nearly the same name; then the row asks which one is meant.
+  if (await button(rows(page), name).count()) await button(rows(page), name).click();
+  await button(page, /^Import \d/).click();
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+  const stock = async () => (await send<{ products: { product: { id: string }; stock: { sealed: number } }[] }>(page, "GET", "/sealed/products")).products.find((one) => one.product.id === box)!.stock.sealed;
+  expect(await stock()).toBe(3);
+  await page.goto(`/money/purchases/${(await entriesOf(page, reference)).entries[0]!.id}`);
+  await button(page, "Delete").click();
+  const window = dialog(page, "Delete this order?");
+  await expect(window.getByRole("radio", { name: /Keep the cards and sealed products/ })).toBeChecked();
+  await expect(window).toContainText("4 cards and 3 sealed products stay, their cost becomes unknown");
+  await expect(window).toContainText("4 cards and 3 sealed products leave");
+  await expectAccessible(page, "[role=dialog]");
+  await expectNoSidewaysScroll(page);
+  await button(window, "Delete order").click();
+  await expect(window).toHaveCount(0);
+  await expect.poll(stock).toBe(3);
 });

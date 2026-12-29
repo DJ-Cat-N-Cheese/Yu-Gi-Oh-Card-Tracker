@@ -21236,7 +21236,7 @@
           "purchases"
         ],
         "summary": "Delete Purchase",
-        "description": "Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them. Only copies that are\ncertainly of this order are removed; ``warnings`` names the others. ``POST /undo`` with the ``operation_id`` of the answer\nbrings back all of it: order, cards and price points.",
+        "description": "Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them,\nand its sealed products stay on the shelf at an unknown cost. Only copies that are\ncertainly of this order are removed; ``warnings`` names the others. ``POST /undo`` with the ``operation_id`` of the answer\nbrings back all of it: order, cards and price points.",
         "operationId": "delete_purchase_api_v1_purchases__order_id__delete",
         "security": [
           {
@@ -21259,10 +21259,10 @@
             "required": true,
             "schema": {
               "type": "boolean",
-              "description": "Also remove the order's cards from their collections",
+              "description": "Also remove what came with the order: its cards from their collections, its sealed products",
               "title": "Remove Cards"
             },
-            "description": "Also remove the order's cards from their collections"
+            "description": "Also remove what came with the order: its cards from their collections, its sealed products"
           },
           {
             "name": "release_sales",
@@ -52903,6 +52903,11 @@
             "type": "integer",
             "title": "Removable",
             "description": "Copies that `DELETE /purchases/{id}?remove_cards=true` looks for in the collection: put there by this order, not sold"
+          },
+          "in_stock": {
+            "type": "integer",
+            "title": "In Stock",
+            "description": "Sealed copies of this line that the owner has: `DELETE /purchases/{id}` keeps them unless `remove_cards=true`"
           }
         },
         "type": "object",
@@ -52926,7 +52931,8 @@
           "added_to_collection",
           "gone",
           "changes",
-          "removable"
+          "removable",
+          "in_stock"
         ],
         "title": "LineDetail"
       },
