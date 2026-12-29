@@ -2,7 +2,7 @@ import "./storage.css";
 
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useLocation } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardAddress, storageAddress } from "../../data/addresses";
@@ -94,6 +94,14 @@ function StorageView({ name }: { name: string }) {
   const remove = useDeleteStorage(() => void navigate("/storage", { replace: true }));
 
   const storage = storages.data?.find((one) => one.name === name);
+  // Given a new name here: once the old one is back, by Undo, the page goes back to it. Each name is a new page.
+  const before = (useLocation().state as { renamedFrom?: string } | null)?.renamedFrom;
+  const wasThere = useRef(false);
+  useEffect(() => {
+    if (before === undefined || !storages.data) return;
+    if (storage) wasThere.current = true;
+    else if (wasThere.current && storages.data.some((one) => one.name === before)) void navigate(storageAddress(before), { replace: true });
+  }, [before, storages.data, storage, navigate]);
   const binder = useMemo(() => binderOf(storage), [storage]);
   const at = params.get("at");
   const passcode = params.get("card");
@@ -483,7 +491,7 @@ function StorageView({ name }: { name: string }) {
             names={storages.data.map((one) => one.name)}
             sections={sections}
             onClose={() => setWindow(undefined)}
-            onSaved={(next) => next !== name && void navigate(storageAddress(next), { replace: true })}
+            onSaved={(next) => next !== name && void navigate(storageAddress(next), { replace: true, state: { renamedFrom: name } })}
           />
           <more.DeleteStorageDialog open={window_ === "delete"} file={file} name={name} copies={copiesIn(library, inside)} others={storages.data.filter((one) => one.name !== name).map((one) => one.name)} change={remove} onClose={() => setWindow(undefined)} />
         </>

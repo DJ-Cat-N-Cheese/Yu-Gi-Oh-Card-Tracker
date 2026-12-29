@@ -102,6 +102,19 @@ test("names that differ in signs, emoji or capitals are different storages, as t
   await expect(page.locator(".storage-name")).toHaveCount(6);
 });
 
+test("Undo of a new name leads back to the storage under its old one", async ({ page }) => {
+  await stored(page, "Back", [{ name: "Box A" }], [{ copy: copies[0]!, storage: "Box A" }]);
+  await openSignedIn(page, "/storage/Box%20A");
+  await menu(page, "More", "Edit");
+  const dialog = page.getByRole("dialog", { name: /Edit/ });
+  await dialog.getByLabel("Name", { exact: true }).fill("Box B");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("h1")).toHaveText("Box B");
+  await undo(page);
+  await expect(page).toHaveURL(/\/storage\/Box%20A$/);
+  await expect(page.locator("h1")).toHaveText("Box A");
+});
+
 test("an older storage with a slash in its name can be opened, renamed and deleted", async ({ page }) => {
   const file = await stored(page, "Slash", [], [{ copy: copies[0]!, storage: null }]);
   for (const name of ["Rares/Holos", "Old/Tin"]) expect((await page.request.post(`/e2e/old-storage?${new URLSearchParams({ file, name })}`)).ok()).toBe(true);
