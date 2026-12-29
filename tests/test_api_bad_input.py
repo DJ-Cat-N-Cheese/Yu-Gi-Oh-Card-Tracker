@@ -165,6 +165,20 @@ def test_replacing_an_order_does_not_drop_an_amount_that_is_left_out(api, name):
     assert api.client.put(path, json={"seller": "z", "items": []}, headers=w).status_code == 200  # nothing there to lose
 
 
+def test_replacing_an_order_does_not_drop_an_entered_total_that_is_left_out(api):
+    w = auth(api.keys["write"])
+    made = api.client.post("/api/v1/purchases", json={"seller": "x", "items": [], "total": 0}, headers=w).json()
+    path = f"/api/v1/purchases/{made['id']}"
+    r = api.client.put(path, json={"seller": "y", "items": []}, headers=w)
+    assert r.status_code == 422 and "total" in r.text and "null" in r.text, r.text
+    assert orders(api)[0]["total"] == 0
+    assert api.client.put(path, json={"seller": "y", "items": [], "total": None}, headers=w).status_code == 200
+    assert api.client.put(path, json={"seller": "z", "items": []}, headers=w).status_code == 200  # nothing there to lose
+    priced = [{"card_id": 1, "set_code": "AAA-EN001", "unit_price": 2.0}]  # their sum is not a total that somebody entered
+    assert api.client.put(path, json={"seller": "z", "items": priced}, headers=w).status_code == 200
+    assert api.client.put(path, json={"seller": "w", "items": priced}, headers=w).status_code == 200
+
+
 def test_a_body_of_bytes_is_refused_and_not_a_failure_of_the_server(api):
     r = api.client.post("/api/v1/imports", files={"file": ("a.pdf", b"%PDF-\x89\xff\xfe", "application/pdf")}, headers=auth(api.keys["write"]))
     assert r.status_code == 422, r.text
