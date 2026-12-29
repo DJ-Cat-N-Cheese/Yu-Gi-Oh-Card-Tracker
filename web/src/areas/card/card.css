@@ -13,10 +13,9 @@
 .card-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .card-price .price { font-size: var(--t-figure); font-weight: 700; color: var(--ink); }
 .card-shop { display: inline-flex; max-width: 100%; align-self: center; min-height: var(--h-s); } /* centred: empty while it loads, it has no baseline */
-/* Where the link would not fit beside price and number it has a line of its own from the start: it comes later, and must
-   not push the buttons down then. */
-.card-price { container-type: inline-size; }
-@container (max-width: 600px) { .card-price .card-shop { flex-basis: 100%; } }
+/* The link to Cardmarket comes later and must not push the buttons down then: it has the room of its widest form from the
+   start, beside price and number where they leave that much, else on a line of its own. */
+.card-price .card-shop { min-width: min(100%, 206px); }
 .card-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .card-text { max-width: 68ch; white-space: pre-line; }
 .card-copy-lines { display: grid; justify-items: start; gap: 4px; margin-top: 4px; }
