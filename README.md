@@ -438,7 +438,7 @@ Quick fixes for the most common snags are below. For scanner-specific issues and
 - Run `python main.py` from the repository root.
 - Read the terminal output and `logs/app.log` for the first exception.
 - If port 8080 is already occupied, stop the other process or start OpenYuGi with `--port 8081`.
-- If `config.json` is invalid, move it aside while OpenYuGi is stopped and restart to generate defaults. Keep the old file until any needed settings are recovered.
+- If `config.json` cannot be read, OpenYuGi does not start and leaves the file as it is. Repair it, or move it aside and start again for new settings (the sign-in is then `admin`/`admin`: change it at once). Keep the old file until any needed settings are recovered.
 </details>
 
 <details>
