@@ -1,5 +1,6 @@
 import type { components } from "../../api/schema";
 import { dayNumber, shortDate, today } from "../../data/money";
+import { withoutNotSaved } from "../../data/tries";
 
 type FieldValue = components["schemas"]["CatalogQuestion"]["current"];
 
@@ -35,8 +36,7 @@ export function timeNeeded(seconds: number): string {
   return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
-/** For a button that saves nothing of yours: "Not saved." would only raise a question. */
-export const withoutNotSaved = (text: string): string => sentence(text.replace(/^Not saved[.:,]? /, ""));
+export { withoutNotSaved };
 
 /** What the server says about an error, as a sentence. */
 export const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);

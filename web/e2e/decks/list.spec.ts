@@ -35,11 +35,23 @@ test("a new deck opens; a name that is taken is refused with the reason", async 
   await expect(dialog.getByText("Give the deck a name.")).toBeVisible();
   await dialog.getByLabel("Name").fill("lantern");
   await dialog.getByLabel("Name").press("Enter");
-  await expect(dialog.getByText(/exists/)).toBeVisible();
+  await expect(dialog.getByText("Not saved. A deck named lantern is there already.")).toBeVisible();
   await expectAccessible(page, "[role=dialog]");
   await dialog.getByLabel("Name").fill("Harbour");
   await dialog.getByLabel("Name").press("Enter");
   await expect(page).toHaveURL(new RegExp(`/decks/${encodeURIComponent(folder)}/Harbour$`));
+});
+
+test("a rename to a name that is taken says so and offers nothing that cannot work", async ({ page }) => {
+  const folder = await ownDecks(page, ["Lantern", "Harbour"]);
+  await open(page, folder);
+  await page.getByRole("button", { name: "More for Lantern" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Harbour");
+  await dialog.getByLabel("Name").press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText("Not saved. A deck named Harbour is there already.");
+  await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(0);
 });
 
 test("a file is shown before it is saved, and keeps both if the name is taken", async ({ page }) => {
@@ -61,12 +73,12 @@ test("a .txt file with a deck in it is taken, an empty one and notes are not", a
   await page.getByRole("button", { name: isPhone(page) ? "More" : "Import", exact: true }).first().click();
   if (isPhone(page)) await page.getByRole("menuitem", { name: "Import a file" }).click();
   const dialog = page.getByRole("dialog");
-  const choose = (name: string, text: string) => dialog.locator("input[type=file]").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
-  await choose("empty.ydk", "");
+  const drop = (name: string, text: string) => dialog.locator("input[type=file]").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
+  await drop("empty.ydk", "");
   await expect(dialog).toContainText("The file is empty.");
-  await choose("notes.txt", "Buy sleeves");
+  await drop("notes.txt", "Buy sleeves");
   await expect(dialog).toContainText("The file has no card numbers in it.");
-  await choose("Harbour.txt", "#main\n1001\n");
+  await drop("Harbour.txt", "#main\n1001\n");
   await expect(dialog).toContainText("Harbour: 1 main, 0 extra, 0 side.");
 });
 

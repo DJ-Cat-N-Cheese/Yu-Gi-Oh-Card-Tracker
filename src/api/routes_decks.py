@@ -90,7 +90,7 @@ def _deck_path(filename: str, folder: str) -> Tuple[str, str]:
     try:
         clean_folder, clean_name, _ = common.persistence_manager().resolve_deck(filename, folder)
     except ValueError as exc:
-        raise bad_request(str(exc)) from exc
+        raise ApiError(400, str(exc), "validation_failed") from exc
     return clean_folder, clean_name
 
 
@@ -99,7 +99,7 @@ def _new_name(name: str) -> str:
     try:
         return common.persistence_manager().new_deck_filename(name)
     except ValueError as exc:
-        raise bad_request(str(exc)) from exc
+        raise ApiError(400, str(exc), "validation_failed", field="name") from exc
 
 
 def _folder(path: str) -> str:
@@ -119,7 +119,7 @@ def _map_errors(exc: Exception) -> HTTPException:
     if isinstance(exc, FileNotFoundError):
         return not_found(str(exc) or "Not found")
     if isinstance(exc, FileExistsError):
-        return conflict(str(exc) or "Already exists")
+        return ApiError(409, str(exc) or "Already exists", "name_taken")
     return bad_request(str(exc))
 
 
