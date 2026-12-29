@@ -914,3 +914,12 @@ def test_codes_say_what_the_page_must_know_without_reading_the_sentences(imports
     doubtful = read(imports, "name,set code,rarity,quantity,price\nTest Dragon,TDE-EN001,Ultra Rare,1,1.500\n", "p.csv").draft.id
     [row] = api("GET", f"/imports/{doubtful}/rows", scope="read").json()["rows"]
     assert row["price_unclear"], row
+
+
+def test_too_few_to_take_away_says_in_which_storages_the_others_are(imports):
+    view = mode_view(imports, "subtract", "Test Dragon,TDE-EN001,{n},1st,,", n=2)
+    reason = view.plan.rows[0].reason
+    assert view.plan.rows[0].status == "needs_decision"
+    assert reason == "Only 0 copies without a storage, not 2. In storages: 4 copies in Box."
+    reason = mode_view(imports, "subtract", n=5).plan.rows[0].reason
+    assert reason == "Only 4 copies in Box, not 5."
