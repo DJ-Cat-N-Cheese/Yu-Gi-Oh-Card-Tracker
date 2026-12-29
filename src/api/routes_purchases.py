@@ -6,6 +6,7 @@ Kept in its own router module (the collection API lives in ``routes.py``).
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, Query, status
@@ -41,6 +42,10 @@ def _not_found(order_id: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Order {order_id} not found")
 
 
+def _day(value: Optional[date]) -> Optional[str]:
+    return value and value.isoformat()
+
+
 def _duplicate(error: DuplicateOrderError) -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT,
                          detail={"message": "Order already recorded", "existing_id": error.existing_id})
@@ -48,10 +53,11 @@ def _duplicate(error: DuplicateOrderError) -> HTTPException:
 
 @router.get("/purchases")
 async def list_purchases(
-    platform: Optional[str] = None, seller: Optional[str] = None, since: Optional[str] = None,
-    until: Optional[str] = None, card_id: Optional[int] = None, q: Optional[str] = None,
+    platform: Optional[str] = None, seller: Optional[str] = None, since: Optional[date] = None,
+    until: Optional[date] = None, card_id: Optional[int] = None, q: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Orders (newest first) with totals per currency for the same filters."""
+    since, until = _day(since), _day(until)
     orders = await _call(purchases_service.list_orders, platform=platform, seller=seller, since=since,
                             until=until, card_id=card_id, query=q)
     summary = await _call(purchases_service.spend_summary, since=since, until=until, platform=platform)
@@ -59,9 +65,9 @@ async def list_purchases(
 
 
 @router.get("/purchases/summary")
-async def spend_summary(since: Optional[str] = None, until: Optional[str] = None,
+async def spend_summary(since: Optional[date] = None, until: Optional[date] = None,
                         platform: Optional[str] = None) -> Dict[str, Any]:
-    return await _call(purchases_service.spend_summary, since=since, until=until, platform=platform)
+    return await _call(purchases_service.spend_summary, since=_day(since), until=_day(until), platform=platform)
 
 
 class CardPurchase(PurchaseItem):
