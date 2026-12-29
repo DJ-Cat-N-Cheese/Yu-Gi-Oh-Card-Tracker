@@ -897,6 +897,12 @@ def test_codes_say_what_the_page_must_know_without_reading_the_sentences(imports
     unclear = ORDER.replace("EUR", "GBP").encode()
     other = api("POST", "/imports", {"filename": "other.txt", "content_base64": base64.b64encode(unclear).decode()}, key="codes-2").json()
     assert other["block_code"] == "rate", other["block_reason"]
+    imports.store.save_collection(Collection(name="Main", cards=[CollectionCard(card_id=1002, name="Test Mage", variants=[CollectionVariant(
+        variant_id="1002-0", set_code="TDE-EN002", rarity="Common", entries=[CollectionEntry(quantity=2)])])]), "codes.json")
+    gone = read(imports, "name,set code,rarity\nTest Mage,TDE-EN002,Common\n", "r.csv", collection="codes.json", mode="replace").draft.id
+    api("PATCH", f"/imports/{gone}/rows/1", {"exclude": True})
+    [row] = api("GET", f"/imports/{gone}/rows", scope="read").json()["rows"]
+    assert "will be removed" in row["reason"] and row["reason_code"] == "left_out_removes", row
     doubtful = read(imports, "name,set code,rarity,quantity,price\nTest Dragon,TDE-EN001,Ultra Rare,1,1.500\n", "p.csv").draft.id
     [row] = api("GET", f"/imports/{doubtful}/rows", scope="read").json()["rows"]
     assert row["price_unclear"], row

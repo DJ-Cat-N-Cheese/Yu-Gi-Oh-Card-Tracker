@@ -860,7 +860,8 @@ def reason_code(plan: "RowPlan", options: "Options") -> Optional[str]:
     """What a page must know about the sentence of a row without reading it."""
     row = plan.row
     if plan.status == "skipped" and row.excluded:
-        return "left_out_removes" if (plan.after or 0) < (plan.before or 0) else "left_out"
+        # "left_out" only where the sentence says nothing more: else copies go, and the page has to show that.
+        return "left_out" if plan.reason == "Left out by you." else "left_out_removes"
     if plan.status in ("new", "adds_to_existing") and row.kind in ("card", "sealed") and (not options.arrived or row.arrived < row.quantity):
         return "arrival"
     if plan.status == "needs_decision" and row.kind == "card" and row.printing is None and not row.version_hint \
