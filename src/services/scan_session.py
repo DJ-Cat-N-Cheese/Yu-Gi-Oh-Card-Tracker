@@ -325,6 +325,7 @@ class UndoEntry(BaseModel):
     operation_id: Optional[str] = None  # a save: undone in the collection, and this step goes with it
     saved_from: Dict[str, ScanItem] = Field(default_factory=dict)  # a card that was filed by itself, as it was before
     about: List[str] = Field(default_factory=list)  # saved cards that ``operation_id`` changed later
+    named: bool = False  # the page said which one it is; one from before an update does not
 
 
 class NewPrinting(BaseModel):
@@ -1294,7 +1295,7 @@ class ScanSession:
 
     @staticmethod
     def _undo_entry(scope: Scope, summary: str, ids: Sequence[str], old: SessionState, new: SessionState, now: str) -> UndoEntry:
-        return UndoEntry(id=f"scan-{uuid.uuid4().hex[:12]}", at=now, scope=scope, summary=summary, device=acting_device.get(), before={i: old.items.get(i) for i in ids},
+        return UndoEntry(id=f"scan-{uuid.uuid4().hex[:12]}", at=now, scope=scope, summary=summary, device=acting_device.get(), named=acting_page.get() is not None, before={i: old.items.get(i) for i in ids},
                          after={i: new.items[i].revision if i in new.items else None for i in ids},
                          slot=(old.settings.auto_slot, new.settings.auto_slot), same=(old.settings.same_for_all, new.settings.same_for_all))
 
@@ -2533,7 +2534,8 @@ class ScanSession:
                 step = step.model_copy(update={"device": device, "operation_id": operation_id, "saved_from": {item.id: item for item in waiting} if filed else {}})
                 # What an answer sent into a product is no step of its own to the person: "Undo" means the answer.
                 answer = next((entry for entry in reversed(draft.state.undo) if not entry.by_scanner and saved[0].id in entry.after), None) if filed else None
-                if answer:
+                # A page from before the update looks for the saving itself: its answers are steps of Review to it.
+                if answer and answer.named:
                     draft.state.undo.insert(draft.state.undo.index(answer), step.model_copy(update={"scope": answer.scope, "device": answer.device}))
                 else:
                     draft.state.undo.append(step)
