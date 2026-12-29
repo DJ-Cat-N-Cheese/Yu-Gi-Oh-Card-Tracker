@@ -64,7 +64,7 @@ export interface Scanner {
 }
 
 /** Camera, pictures, server and signals together. */
-export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore: (item: Item) => void): Scanner {
+export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore: (item: Item & { again?: string | null }) => void): Scanner {
   const client = useQueryClient();
   const camera = useCamera(video);
   const { data: session } = useQuery(sessionQuery);
@@ -89,6 +89,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   }));
   const [problem, setProblem] = useState<{ reason: string; placement: number }>();
   const [latestId, setLatestId] = useState<string>();
+  const [againId, setAgainId] = useState<string>(); // the line that says "seen again" since a moment
   const [unknown, setUnknown] = useState(false);
   const [joined, setJoined] = useState<Scanner["joined"]>();
   const [flash, setFlash] = useState<Scanner["flash"]>();
@@ -147,10 +148,26 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
     if (state === "needs_review" && id === capture.item) signals.give("question");
   }
 
+  // A card that only got the mark "seen again" is news too: no new line shows it, and its own may be far up.
+  const marks = useRef<Map<string, string | null>>(undefined);
+  const noteAgain = useEffectEvent((list: readonly Item[]) => {
+    const before = marks.current;
+    marks.current = new Map(list.map(({ id, seen_again: said }) => [id, said]));
+    const marked = before && list.find(({ id, seen_again: said }) => said !== null && said !== before.get(id));
+    if (!marked || !looking) return;
+    setLatestId(marked.id);
+    setAgainId(marked.id);
+    light("seen");
+  });
+  useEffect(() => {
+    if (items) noteAgain(items);
+  }, [items]);
+
   // A card is news for a moment; one that is still being read, until it is read.
   const latest = items?.find(({ id }) => id === latestId);
   const shownMs = settings?.result_ms ?? 2500;
-  const settled = latest && latest.state !== "reading" && !isSameAgain(latest);
+  const seenAgain = latest !== undefined && latest.id === againId && latest.seen_again !== null;
+  const settled = latest && latest.state !== "reading" && !isSameAgain(latest) && !seenAgain;
   useEffect(() => {
     if (!settled) return;
     const timer = setTimeout(() => setLatestId((id) => (id === latestId ? undefined : id)), shownMs);
@@ -187,6 +204,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
       if (!outbox.full) light("seen");
       setProblem(undefined);
       setLatestId(undefined); // what was read before says nothing about this one
+      setAgainId(undefined);
       setUnknown(true);
     }
   });
@@ -259,7 +277,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
     else say(files.length === 1 ? "Picture sent, reading" : `${cardsOf(sent).replace("card", "picture")} sent, reading`);
   };
 
-  const line = cameraLine({ camera: camera.status, capture, session, problem: problem?.placement === capture.placement ? problem.reason : undefined, latest });
+  const line = cameraLine({ camera: camera.status, capture, session, problem: problem?.placement === capture.placement ? problem.reason : undefined, latest, seenAgain });
   return {
     recording, sharing, camera, line, latest, hint: looking ? lampHint(capture, items) : undefined, unknown: unknown && looking, joined, flash, plane, start, pause, sendFiles, sendingFiles,
     takePicture: () => capturer.press(),
@@ -276,7 +294,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
       if (doing === "takeOver") void holdCamera(true);
       if (doing === "resume") pause(false);
       if (doing === "read") change({ reading_paused: false });
-      if (doing === "oneMore" && latest) onOneMore(latest);
+      if (doing === "oneMore" && latest) onOneMore(seenAgain ? { ...latest, again: latest.seen_again } : latest);
     },
   };
 }

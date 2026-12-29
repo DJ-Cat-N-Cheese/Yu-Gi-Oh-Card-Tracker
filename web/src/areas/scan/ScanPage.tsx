@@ -74,7 +74,7 @@ function Scan({ session, items }: { session: ScanSession; items: Item[] }) {
   const copy = useOneMore();
   const again = useSameAgain();
   const edition = useEditionForAll();
-  const oneMore = (item: Item) => (isSameAgain(item) ? again : copy).run(item);
+  const oneMore = (item: Item & { again?: string | null }) => (isSameAgain(item) ? again : copy).run(item);
   const scanner = useScanner(video, oneMore);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const { settings, counts } = session;

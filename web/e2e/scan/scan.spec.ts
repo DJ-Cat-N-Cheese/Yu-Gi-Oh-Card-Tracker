@@ -97,6 +97,7 @@ test("the same card scanned again is no line and no question; one press counts i
   await lay(page, 31, "sameCard");
   const again = page.getByRole("button", { name: /^Seen again: one more/ });
   await expect(again).toBeVisible();
+  await expect(line(page)).toContainText("Seen again: "); // also when its line is far up in the list
   await expect(recent(page)).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Save 1 card" })).toBeEnabled();
   expect(await items(page)).toMatchObject([{ state: "ready", seen_again: expect.any(String) }]);

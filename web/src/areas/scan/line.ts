@@ -19,6 +19,8 @@ export interface Situation {
   problem: string | undefined;
   /** The card that was just read; undefined after a moment. */
   latest: Pick<Item, "state" | "question" | "name" | "open" | "set_code"> | undefined;
+  /** It was seen once more just now, and got no line of its own for that. */
+  seenAgain?: boolean;
 }
 
 const PROBLEMS: Record<string, string> = {
@@ -42,7 +44,7 @@ export function missingOf({ open, question }: Pick<Item, "open" | "question">): 
 export const isSameAgain = ({ state, question, open }: Pick<Item, "state" | "question" | "open">): boolean =>
   state === "needs_review" && question === "possible_copy" && open.length === 0;
 
-export function cameraLine({ camera, capture, session, problem, latest }: Situation): Line {
+export function cameraLine({ camera, capture, session, problem, latest, seenAgain }: Situation): Line {
   if (camera === "blocked") return { tone: "bad", text: "The browser blocks the camera", action: { label: "Try again", does: "retry" } };
   if (camera === "unavailable") return { tone: "bad", text: "Live camera unavailable at this address", action: { label: "Try again", does: "retry" } };
   if (camera === "none") return { tone: "bad", text: "No camera found", action: { label: "Try again", does: "retry" } };
@@ -66,6 +68,8 @@ export function cameraLine({ camera, capture, session, problem, latest }: Situat
   }
   if (session.engine.status === "starting") return { tone: "warn", text: "The scanner is starting" };
   if (problem) return { tone: "warn", text: PROBLEMS[problem] ?? "Hold still" };
+  // Its mark stands in its line, which may be far up in the list.
+  if (latest && seenAgain) return { tone: "warn", text: `Seen again: ${latest.name ?? "card"}. Next card`, action: { label: "One more", does: "oneMore" } };
   if (latest?.state === "needs_review") {
     if (isSameAgain(latest)) return { tone: "warn", text: "Same card again, or one more?", action: { label: "Yes, one more", does: "oneMore" } };
     if (latest.question === "possible_copy") return { tone: "warn", text: "Same card again, or one more? Answer in the list" };
