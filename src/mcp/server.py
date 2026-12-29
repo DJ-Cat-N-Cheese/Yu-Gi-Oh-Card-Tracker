@@ -911,7 +911,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         request_id: NEW_ID,
     ) -> Dict[str, Any]:
         """DESTRUCTIVE (replaces the entry; lines left out are gone): correct a purchase, sale, expense or adjustment.
-        Read it with ledger_list first."""
+        Read it with ledger_list first. If it has `extras` (postage, fees), send them; [] removes them."""
         r = await call("PUT", f"/ledger/transactions/{seg(transaction_id)}", json=transaction, params={"revision": revision},
                        request_id=request_id)
         return changed(r, f"Corrected {transaction_id}", transaction=r.data["transaction"])

@@ -2673,6 +2673,7 @@ export interface paths {
         /**
          * Correct Transaction
          * @description Replace a transaction. Send each kept line with its ``id``, and ``revision`` to notice changes made elsewhere.
+         *     422 if it has ``extras`` and they are left out; ``[]`` empties them.
          */
         put: operations["correct_transaction_api_v1_ledger_transactions__transaction_id__put"];
         post?: never;
@@ -2934,6 +2935,7 @@ export interface paths {
          * Correct Entry
          * @description Replace an entry, as one operation with one undo. Send each kept line with its ``id``. An order that was only a note
          *     then counts. 409 if it was changed since ``revision``, if the order number is already recorded, or if copies would not add up.
+         *     422 if it has ``extras`` and they are left out; ``[]`` empties them.
          */
         put: operations["correct_entry_api_v1_money_entries__entry_id__put"];
         post?: never;

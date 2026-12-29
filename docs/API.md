@@ -354,7 +354,7 @@ Whole tables as columns, for clients that keep a copy:
 ### Money
 
 - `GET /money/entries`
-- `GET/PUT /money/entries/{id}`
+- `GET/PUT /money/entries/{id}` (`PUT` needs `extras` if the entry has any: 422 that names the list; `[]` empties it)
 - `POST /money/entries/{id}/arrived`
 - `GET /money/entries/{id}/documents/{number}`
 - `GET /money/sale-options` (see "Money" below)
@@ -377,7 +377,7 @@ Whole tables as columns, for clients that keep a copy:
 ### Ledger
 
 - `GET/POST /ledger/transactions`
-- `GET/PUT/DELETE /ledger/transactions/{id}`
+- `GET/PUT/DELETE /ledger/transactions/{id}` (`PUT` needs `extras` if the transaction has any: 422 that names the list; `[]` empties it)
 - `POST /ledger/transactions/{id}/receive`
 - `GET /ledger/results`
 - `GET /ledger/items/{ref}`

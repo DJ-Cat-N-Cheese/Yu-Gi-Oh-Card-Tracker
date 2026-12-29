@@ -797,7 +797,7 @@ def test_an_imported_order_with_an_accessory_can_be_corrected(imports, api):  # 
     [sleeves] = [line for line in lines if line["item"]["kind"] == "accessory"]
     sleeves["amount"] = "2.50"
     lines.append({"item": {"kind": "accessory", "key": "new", "label": "Test Binder"}, "quantity": 1, "amount": "1.00"})
-    body = {"type": "buy", "date": read_back["date"], "lines": lines}
+    body = {"type": "buy", "date": read_back["date"], "lines": lines, "extras": read_back["extras"]}
     answer = api("PUT", f"/ledger/transactions/{entry.id}", body)
     assert answer.status_code == 200, answer.text
     kept = {line["item"]["key"]: line["amount"] for line in answer.json()["transaction"]["lines"] if line["item"]["kind"] == "accessory"}
