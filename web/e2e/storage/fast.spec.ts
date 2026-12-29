@@ -706,3 +706,44 @@ test("a change by another device to the same card is still refused with a messag
   await expect.poll(() => count(page, file, "Staples - x3")).toBe(2); // one went on the other device, one here
   expect(await count(page, file, ": - - x1")).toBe(1);
 });
+
+test("moves from two pages of one collection are not shown twice while they wait", async ({ page }) => {
+  test.skip(!isWide(page), "a mouse");
+  const [first, second, third] = await demoCopies(page, 3);
+  await stored(page, "Two pages", [{ name: "One", type: "Box" }, { name: "Two", type: "Box" }], [
+    { copy: { ...first!, quantity: 2 }, storage: "One" }, { copy: { ...second!, quantity: 3 }, storage: "One" }, { copy: { ...third!, quantity: 2 }, storage: "Two" },
+  ]);
+  const go = (address: string) => page.evaluate((to) => {
+    history.pushState({}, "", to);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, address);
+  await openSignedIn(page, "/storage/One");
+  const tiles = page.locator(".wall:not(.wall--measure) .tile");
+  await expect(tiles).toHaveCount(2);
+  const releases: (() => void)[] = [];
+  await page.route("**/batch?*", async (route) => {
+    const held = later();
+    releases.push(() => held.resolve());
+    await held.promise;
+    await route.continue().catch(() => undefined);
+  });
+  const named = (copy: { set_code: string }) => tiles.filter({ hasText: copy.set_code });
+  await named(first!).locator(".art").click({ button: "right" });
+  await named(second!).locator(".art").click({ button: "right" }); // waits for the one before
+  await expect(named(second!).locator(".count")).toContainText("2");
+  // Another page in between: each box then has a page of its own.
+  await go("/storage");
+  await expect(page.getByRole("heading", { level: 1, name: "Storage" })).toBeVisible();
+  await go("/storage/Two");
+  await expect(named(third!)).toHaveCount(1);
+  await named(third!).locator(".art").click({ button: "right" });
+  await expect.poll(() => releases.length).toBe(2);
+  releases[0]!();
+  await expect.poll(() => releases.length).toBe(3); // the second move of the first box is on its way
+  await go("/storage");
+  await expect(page.getByRole("heading", { level: 1, name: "Storage" })).toBeVisible();
+  await go("/storage/One");
+  await expect(tiles).toHaveCount(2);
+  await expect(named(second!).locator(".count")).toContainText("2");
+  releases.slice(1).forEach((release) => release());
+});
