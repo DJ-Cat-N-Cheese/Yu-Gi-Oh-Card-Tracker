@@ -608,10 +608,11 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(destructive=True)
     async def deck_save(
-        name: str, main: List[int], extra: List[int] = [], side: List[int] = [], folder: FOLDER = "main",
+        name: str, main: List[int], extra: Optional[List[int]] = None, side: Optional[List[int]] = None, folder: FOLDER = "main",
         revision: Annotated[Optional[str], Field(description="Of the deck you read")] = None,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE: replace a deck's cards with exactly these lists. Read it first and give its revision."""
+        """DESTRUCTIVE: replace a deck's cards with exactly these lists. Read it first and give its revision. A list that holds cards
+        has to be given; [] empties it."""
         try:
             before = (await call("GET", f"/decks/{seg(name)}", params={"folder": folder})).data
         except ApiError as exc:
@@ -620,9 +621,17 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
             before = None
         old = {k: before[k] for k in ("main", "extra", "side")} if before else None
         # At least what was read right now, so that `previous` is always what this call replaces.
-        r = await call("PUT", f"/decks/{seg(name)}", json={"main": main, "extra": extra, "side": side},
+        lists = {"main": main, "extra": extra, "side": side}
+        # A list left out that holds nothing is empty. One that holds cards stays out, and the server refuses that.
+        lists = {part: cards or [] for part, cards in lists.items() if cards is not None or not (old or {}).get(part)}
+        r = await call("PUT", f"/decks/{seg(name)}", json=lists,
                        params={"folder": folder}, if_match=revision or (before or {}).get("revision"))
         return changed(r, f"Saved deck {named(name)}", deck=r.data, previous=old, undo="deck_save with the previous lists" if old else NO_DECK)
+
+    # An argument nobody knows is a misspelled list: refused, not ignored.
+    arguments = server._tool_manager.get_tool("deck_save").fn_metadata.arg_model
+    arguments.model_config["extra"] = "forbid"
+    arguments.model_rebuild(force=True)
 
     @tool(destructive=True)
     async def deck_import(

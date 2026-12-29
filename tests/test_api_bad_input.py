@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.test_mcp_server import _calls, _error, app_env, run  # noqa: F401 (fixtures)
+from tests.test_mcp_server import _calls, _data, _error, app_env, run  # noqa: F401 (fixtures)
 from tests.test_purchases_prices_api import api, auth, stores  # noqa: F401
 
 
@@ -132,3 +132,21 @@ def test_the_limit_of_a_card_id_holds_however_it_is_written(card_id):
 
     with pytest.raises(ValueError):
         CustomCardCreate.model_validate({"id": card_id, "name": "Too far", "type": "Spell Card"})
+
+
+def test_an_assistant_does_not_empty_a_list_it_left_out_or_misspelled(app_env):
+    api = app_env.api("write")
+    made, typo, left, after, emptied, fresh = run(_calls(
+        api,
+        ("deck_create", {"name": "Dragons", "main": [1], "side": [2]}),
+        ("deck_save", {"name": "Dragons", "main": [2], "sidee": [2]}),
+        ("deck_save", {"name": "Dragons", "main": [2]}),
+        ("deck_get", {"name": "Dragons"}),
+        ("deck_save", {"name": "Dragons", "main": [2], "side": []}),  # extra holds nothing, so it may stay away
+        ("deck_save", {"name": "Newer", "main": [1]}),
+    ))
+    assert "sidee" in _error(typo)
+    assert "side" in _error(left)
+    assert _data(after)["main"] == [1] and _data(after)["side"] == [2]
+    assert _data(emptied)["deck"]["side"] == [] and _data(emptied)["deck"]["main"] == [2]
+    assert _data(fresh)["deck"]["main"] == [1]
