@@ -50,7 +50,8 @@ export function Window(props: WindowProps) {
   };
   const focus = {
     // On touch the window itself takes the focus, so that the keyboard does not jump up; not where somebody came to type.
-    initialFocus: () => (isByTouch() && !props.bare ? popup.current : (firstField(popup) ?? popup.current)),
+    // Not at all where somebody already put it, inside this window: what they type next would land elsewhere.
+    initialFocus: () => (popup.current?.contains(document.activeElement) ? false : isByTouch() && !props.bare ? popup.current : (firstField(popup) ?? popup.current)),
     finalFocus: () => focusAfter(opener),
   };
   const className = wide ? `dialog dialog--${wide === true ? "wide" : wide}` : "dialog";
