@@ -58,6 +58,8 @@ test("profit and loss: what is known, what is not, and a table that adds up", as
   await page.keyboard.press("ArrowLeft");
   await expect(day).toHaveAttribute("aria-valuetext", /Value €.+, Put in €/);
   await day.blur();
+  // What was put in holds until it changes: the line runs level, as the pointer reads it.
+  await expect(page.locator(".money-line--second path")).toHaveAttribute("d", /^M[\d.]+ [\d.]+(H[\d.]+(V[\d.]+)?)+$/);
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
 });

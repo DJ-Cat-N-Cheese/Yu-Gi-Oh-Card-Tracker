@@ -50,6 +50,10 @@ export function ValueChart({ value, putIn, from, to }: Props) {
   const x = (day: number) => Math.round((left + ((day - from) / Math.max(1, to - from)) * (right - left)) * 10) / 10;
   const y = (amount: number) => Math.round((14 + ((high - amount / 100) / (high - low || 1)) * (bottom - 14)) * 10) / 10;
   const path = (points: readonly Point[]) => points.map((point, index) => `${index > 0 && point.day - points[index - 1]!.day <= GAP ? "L" : "M"}${x(point.day)} ${y(point.cents)}`).join("");
+  // What was put in holds from the end of one month to the next: level, then a step. A slope would show amounts that
+  // the pointer never reads, and that nobody ever had put in.
+  const stairs = (points: readonly Point[]) => points.map((point, index) => (index ? `H${x(point.day)}V${y(point.cents)}` : `M${x(point.day)} ${y(point.cents)}`)).join("")
+    + (points.length > 1 && points.at(-1)!.day < to ? `H${x(to)}` : "");
   const parts = value.reduce<Point[][]>((all, point) => {
     const part = all.at(-1);
     if (part && point.day - part.at(-1)!.day <= GAP) part.push(point);
@@ -90,7 +94,7 @@ export function ValueChart({ value, putIn, from, to }: Props) {
             {parts.map((part) => <path key={part[0]!.day} className="money-area" d={`${path(part)}L${x(part.at(-1)!.day)} ${y(0)}L${x(part[0]!.day)} ${y(0)}Z`} />)}
             {lines.map(({ name, look, points }) => (
               <g key={name} className={`money-line money-line--${look}`}>
-                <path d={path(points)} />
+                <path d={look === "second" ? stairs(points) : path(points)} />
                 {points.length === 1 && <circle cx={x(points[0]!.day)} cy={y(points[0]!.cents)} r="4" />}
               </g>
             ))}
