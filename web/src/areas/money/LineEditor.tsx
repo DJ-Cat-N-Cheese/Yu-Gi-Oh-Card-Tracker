@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type Ref, useEffect, useImperativeHandle, useState } from "react";
 
+import { ConnectionError } from "../../api/errors";
 import { signOf } from "../../data/currency";
 import type { Library } from "../../data/library";
 import { collectionName } from "../../data/openCollection";
@@ -48,6 +49,8 @@ export interface EditorProps {
   ref: Ref<EditorHandle>;
 }
 
+const ASK_AGAIN_MS = 3000;
+
 const itemOf = (printing: CardPrinting, facets: Record<string, string>): Item => ({
   kind: "card", key: `${printing.card_id}/${printing.variant_id}`, game: "yugioh", label: `${printing.name} ${printing.set_code}`, facets,
   info: { set_code: printing.set_code, rarity: printing.rarity, image_id: printing.image_id ?? null },
@@ -70,7 +73,7 @@ export function LineEditor({ line, type, library, about, collection, isSaving, i
   const [language, setLanguage] = useState(facets["language"] ?? "");
   const [condition, setCondition] = useState(facets["condition"] ?? "");
   const [edition, setEdition] = useState(facets["edition"] ?? "");
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<string | null>(); // null: what stands in the way of the purchases, as long as it does
   const products = useQuery({ ...productsQuery, enabled: kind === "sealed" });
   const isExpense = type === "expense";
   const isText = isExpense || kind === "accessory";
@@ -92,8 +95,9 @@ export function LineEditor({ line, type, library, about, collection, isSaving, i
   useImperativeHandle(ref, () => ({
     fields: [...(isText ? [name] : []), ...(line.reason === "refund" ? [] : [count]), paid],
     line: () => {
-      const missing = isText || item ? sale.problem : kind === "card" ? "Choose the card and its printing." : "Choose the product.";
-      setProblem(missing);
+      const chosenNothing = isText || item ? undefined : kind === "card" ? "Choose the card and its printing." : "Choose the product.";
+      const missing = chosenNothing ?? sale.problem;
+      setProblem(chosenNothing ?? (sale.problem === undefined ? undefined : null));
       if (missing || !sale.isAnswered()) return undefined;
       const same = item !== null && item.key === line.item?.key && item.kind === line.item.kind;
       return {
@@ -142,7 +146,7 @@ export function LineEditor({ line, type, library, about, collection, isSaving, i
         </div>
       )}
       {isSale && !isText && item && sale.part}
-      <div role="alert">{problem && <Note kind="bad">{problem}</Note>}</div>
+      <div role="alert">{(problem === null ? !sale.failed && sale.problem : problem) && <Note kind="bad">{problem ?? sale.problem}</Note>}</div>
     </div>
   );
 }
@@ -166,7 +170,8 @@ function useSale({ line, item, quantity, cents, about, collection, isSaving, isU
   // very sale, and only the same request again is not done twice. Who changes the form gets the present state.
   const asks = JSON.stringify(question);
   const [sent, setSent] = useState<{ asks: string; data: Schemas["SaleOptionsOut"] | undefined }>();
-  const { data: loaded, error, isFetching } = useQuery({ ...saleOptionsQuery(question), enabled: enabled && sent?.asks !== asks });
+  // Without an answer it asks again by itself, as the server may only be starting anew. A refusal stays as it is.
+  const { data: loaded, error, isFetching, refetch } = useQuery({ ...saleOptionsQuery(question), enabled: enabled && sent?.asks !== asks, refetchInterval: ({ state }) => (state.error instanceof ConnectionError ? ASK_AGAIN_MS : false) });
   // Snapshot only the editor present when saving starts. A line opened while waiting still needs its own answer.
   const [wasSaving, setWasSaving] = useState(isSaving);
   if (wasSaving !== isSaving) setWasSaving(isSaving);
@@ -197,7 +202,9 @@ function useSale({ line, item, quantity, cents, about, collection, isSaving, isU
     return !isOther;
   };
   if (!enabled || !data) {
-    return { isAnswered, result: untouched ? kept : { sources: undefined, unknown: undefined, takes: [] }, problem: enabled && !untouched ? (error ? `The purchases could not be loaded. ${reasonOf(error)}` : "The purchases are still loading.") : undefined, part: !enabled ? null : error ? null : <Loading lines={1} label="Loading the purchases" /> };
+    return { isAnswered, result: untouched ? kept : { sources: undefined, unknown: undefined, takes: [] }, problem: enabled && !untouched ? (error ? `The purchases could not be loaded. ${reasonOf(error)}` : "The purchases are still loading.") : undefined, failed: enabled && !!error, part: !enabled ? null : error
+      ? <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>The purchases could not be loaded. {reasonOf(error)}</Note>
+      : <Loading lines={1} label="Loading the purchases" /> };
   }
   const result = { ...from, takes: taken ?? [], asked };
   const problem = collection && take && stacks.length > 0 && !taken ? `${collectionName(collection)} has only ${copies(stacks.reduce((sum, one) => sum + one.quantity, 0))}. Change the number, or do not take them out.` : undefined;
@@ -238,7 +245,7 @@ function useSale({ line, item, quantity, cents, about, collection, isSaving, isU
       )}
     </>
   );
-  return { isAnswered, result, problem, part };
+  return { isAnswered, result, problem, failed: false, part };
 }
 
 /**

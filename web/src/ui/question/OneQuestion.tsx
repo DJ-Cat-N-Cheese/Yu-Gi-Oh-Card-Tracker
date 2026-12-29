@@ -132,8 +132,8 @@ export function OneQuestion({ details: latest, members, isAnswered, edition, onD
   const forAll = edition.open && !edition.mixed && !together && !details.from_import;
   const sayMore = (word: Said, all_ = false) => send(chosen?.what ?? {}, chosen?.printing, { ...said, ...word }, all_);
   // A word is enough: these answers have buttons of their own instead of pictures.
-  const words: { label: string; best?: boolean; run: () => void }[] = asksCopy
-    ? [{ label: members ? `Yes, ${members.length} more copies` : "Yes, one more copy", run: () => (isPrintingClear(details) && (details.open.length === 0 || likely !== undefined) ? send({}) : oneMore.run(members ?? [details])) }, { label: "No, the same card", run: () => onDiscard(members ?? [details]) }]
+  const words: { label: string; best?: boolean; discards?: boolean; run: () => void }[] = asksCopy
+    ? [{ label: members ? `Yes, ${members.length} more copies` : "Yes, one more copy", run: () => (isPrintingClear(details) && (details.open.length === 0 || likely !== undefined) ? send({}) : oneMore.run(members ?? [details])) }, { label: "No, the same card", discards: true, run: () => onDiscard(members ?? [details]) }]
     : part === "edition" ? (likely === false ? [false, true] : [true, false]).map((first) => ({ label: first ? "1st Edition" : "Unlimited", best: first === likely, run: () => sayMore({ first_edition: first }, forAll) }))
     : part === "language" ? languagesFirst(library, [follow?.first, suggested.language, session?.settings.defaults.language]).map(({ id, label }) => ({ label, run: () => sayMore({ language: id }) }))
     : [];
@@ -212,7 +212,7 @@ export function OneQuestion({ details: latest, members, isAnswered, edition, onD
           {artworks.length > 0 ? artworks.map((image, index) => (
             <li key={image} {...pointing(image)}>
               <PictureButton name={`Artwork ${index + 1}`} onOpen={() => setLooked(image)}><CatalogPicture image={image} /></PictureButton><b>Artwork {index + 1}</b>
-              <Button small busy={answer.busy} onClick={() => choose(chosen!.printing!, image)}>This one <span className="sr">Artwork {index + 1}</span>{index < 9 && <kbd>{index + 1}</kbd>}</Button>
+              <Button data-saves small busy={answer.busy} onClick={() => choose(chosen!.printing!, image)}>This one <span className="sr">Artwork {index + 1}</span>{index < 9 && <kbd>{index + 1}</kbd>}</Button>
             </li>
           )) : shown.map((one, index) => {
             const image = one.image_id ?? seenImage;
@@ -225,14 +225,14 @@ export function OneQuestion({ details: latest, members, isAnswered, edition, onD
                 <b>{name}</b>
                 <span className="review-printing">{one.code} {rarity && <RarityStamp rarity={rarity} />}</span>
                 {one.source === "region" && <small>Known from another language</small>}
-                <Button {...(best && { look: "main" as const })} small busy={answer.busy && one.id === printing?.id} onClick={() => choose(one)}>{together && equal ? `All ${equal.items.length}` : "This one"} <span className="sr">{name}, {one.code}</span>{index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>
+                <Button data-saves {...(best && { look: "main" as const })} small busy={answer.busy && one.id === printing?.id} onClick={() => choose(one)}>{together && equal ? `All ${equal.items.length}` : "This one"} <span className="sr">{name}, {one.code}</span>{index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>
               </li>
             );
           })}
         </ul>
       ) : (
         <div className="review-words">
-          {words.map(({ label, best, run }, index) => <Button key={label} {...(best && { look: "main" as const })} busy={answer.busy || oneMore.busy} onClick={run}>{label} {index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>)}
+          {words.map(({ label, best, discards, run }, index) => <Button key={label} data-saves={!discards || undefined} {...(best && { look: "main" as const })} busy={answer.busy || oneMore.busy} onClick={run}>{label} {index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>)}
           {part === "edition" && forAll && <p className="small">Counts for all cards of this session. <Button small onClick={() => edition.setMixed(true)}>Only this card</Button></p>}
           {part === "edition" && edition.open && edition.mixed && <p className="small">Counts only for this card. <Button small onClick={() => edition.setMixed(false)}>All cards of this session</Button></p>}
         </div>

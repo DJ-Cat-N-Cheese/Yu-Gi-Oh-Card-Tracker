@@ -932,3 +932,27 @@ def test_codes_say_what_the_page_must_know_without_reading_the_sentences(imports
     doubtful = read(imports, "name,set code,rarity,quantity,price\nTest Dragon,TDE-EN001,Ultra Rare,1,1.500\n", "p.csv").draft.id
     [row] = api("GET", f"/imports/{doubtful}/rows", scope="read").json()["rows"]
     assert row["price_unclear"], row
+
+
+def test_too_few_to_take_away_says_in_which_storages_the_others_are(imports):
+    view = mode_view(imports, "subtract", "Test Dragon,TDE-EN001,{n},1st,,", n=2)
+    reason = view.plan.rows[0].reason
+    assert view.plan.rows[0].status == "needs_decision"
+    assert reason == "Only 0 copies without a storage, not 2. In storages: 4 copies in Box."
+    reason = mode_view(imports, "subtract", n=5).plan.rows[0].reason
+    assert reason == "Only 4 copies in Box, not 5."
+
+
+def test_a_list_says_what_it_assumed_and_knows_a_set_by_its_name(imports):
+    view = read(imports, "1 Test Dragon [Mintish]\n1 Lonely Knight (Test Knights)\n1 Test Mage (Test Defenders) [LP]\n")
+    first, second, third = (plan.row for plan in view.plan.rows)
+    assert (first.condition, first.notes) == ("Near Mint", ["The condition 'Mintish' is not known; Near Mint is assumed."])
+    assert (second.printing.set_code, second.notes) == ("TLK-EN004", [])
+    # Test Mage has three printings in that set: it is asked which, among those alone.
+    assert {p.set_code.split("-")[0] for p in third.alternatives} == {"TDE"} and third.condition == "Light Played"
+
+
+def test_a_broken_pdf_is_said_without_the_name_of_an_error(imports):
+    with pytest.raises(ValueError) as refused:
+        read(imports, b"%PDF-1.4 broken", "a.pdf")
+    assert str(refused.value).endswith("this PDF is damaged or not a PDF")

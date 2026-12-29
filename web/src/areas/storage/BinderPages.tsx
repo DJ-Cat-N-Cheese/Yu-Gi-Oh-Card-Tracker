@@ -213,7 +213,7 @@ function SlotPlace({ slot, library, overview, slots, at, matching, picked, signs
   let inside: ReactNode;
   if (!first) {
     inside = moving
-      ? <button type="button" className="tile-open" aria-label={`Put it in ${words.toLowerCase()}`} onClick={(event) => onPlace(slot, event.currentTarget)}><Icon name="plus" /><small aria-hidden="true">{slot}</small></button>
+      ? <button type="button" data-saves className="tile-open" aria-label={`Put it in ${words.toLowerCase()}`} onClick={(event) => onPlace(slot, event.currentTarget)}><Icon name="plus" /><small aria-hidden="true">{slot}</small></button>
       : <span className="tile-open"><span className="sr">{words}, empty</span><small aria-hidden="true">{slot}</small></span>;
   } else {
     const label = `${words}: ${[first, ...others].map((one) => `${one.name}, ${one.code}, ${counted(one.quantity, "copy")}, ${one.words}`).join("; ")}`;
@@ -225,7 +225,7 @@ function SlotPlace({ slot, library, overview, slots, at, matching, picked, signs
       </>
     );
     inside = picked
-      ? <button type="button" className="tile-open" aria-pressed={isPicked} data-opens={moving && !isPicked ? undefined : ""} onClick={(event) => (moving && !isPicked ? onPlace(slot, event.currentTarget) : onPick(keys, !isPicked))}>{look}</button>
+      ? <button type="button" className="tile-open" aria-pressed={isPicked} data-opens={moving && !isPicked ? undefined : ""} data-saves={(moving && !isPicked) || undefined} onClick={(event) => (moving && !isPicked ? onPlace(slot, event.currentTarget) : onPick(keys, !isPicked))}>{look}</button>
       : others.length === 0
         ? <Link className="tile-open" to={first.to} draggable={false}>{look}</Link>
         : <button type="button" className="tile-open" aria-haspopup="menu" onClick={(event) => setAnchor(event.currentTarget)}>{look}</button>;

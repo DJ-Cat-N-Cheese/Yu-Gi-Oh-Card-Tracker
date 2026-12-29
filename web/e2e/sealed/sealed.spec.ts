@@ -393,3 +393,92 @@ for (const look of ["tiles", "list"]) {
     await expect(packs.getByRole("listitem")).toHaveCount(1);
   });
 }
+
+test("copies typed wrong are said beside the number, and nothing is saved with another number", async ({ page }) => {
+  await emptySession(page, "Typed");
+  await noSealed(page);
+  await product(page, "Typed Box");
+  await page.goto("/sealed");
+  await page.getByRole("button", { name: "More about Typed Box" }).click();
+  await page.getByRole("menuitem", { name: "Add copies" }).click();
+  const box = field(page, "Copies");
+  const add = dialog(page).getByRole("button", { name: "Add", exact: true });
+  for (const typed of ["0", "1,5", "abc", "999999999"]) {
+    await box.fill(typed);
+    await add.click();
+    await expect(dialog(page)).toContainText("Enter a whole number from 1 to 10,000");
+    await expect(box).toHaveValue(typed);
+    await expect(box).toBeFocused();
+    await box.press("Enter");
+    await expect(dialog(page)).toBeVisible();
+  }
+  await expectAccessible(page, "[role=dialog]");
+  await expectNoSidewaysScroll(page);
+  expect((await productsNow(page))[0]?.stock.sealed).toBe(1);
+  // Right again: the message goes and one press saves.
+  await box.fill("3");
+  await add.click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await productsNow(page))[0]?.stock.sealed).toBe(4);
+});
+
+test("a product that was bought is not deleted: the note names the way out", async ({ page }) => {
+  await emptySession(page, "Kept");
+  await noSealed(page);
+  await product(page, "Kept Box");
+  await page.goto("/sealed");
+  await page.getByRole("button", { name: "More about Kept Box" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  const note = page.getByRole("alert").filter({ hasText: "Not saved" });
+  await expect(note).toContainText("remove those first");
+  await expect(note.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await note.getByRole("link", { name: "Show its purchases" }).click();
+  await expect(page).toHaveURL(/\/money\/purchases\?q=Kept\+Box$/);
+  await expect(page.getByRole("main").getByText(/Kept Box/).first()).toBeVisible();
+});
+
+test("purchases that cannot be read are said as under Money, with the way to the repair", async ({ page }) => {
+  await emptySession(page, "Damaged");
+  await noSealed(page);
+  const body = { code: "ledger_damaged", detail: "Line 4 of the ledger is damaged (its checksum does not fit)" };
+  await page.route(/\/api\/v1\/(sealed\/products|openings)(\?.*)?$/, (route) => route.fulfill({ status: 503, json: body }));
+  await page.route("**/api/v1/ledger/status", (route) => route.fulfill({ json: { state: "damaged", missing: [], line: 4, message: body.detail } }));
+  await page.goto("/sealed");
+  await expect(page.getByText("A part of your purchases and sales cannot be read.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Look at it" })).toBeVisible();
+  await expect(page.getByText(/checksum/)).toHaveCount(0);
+});
+
+test("the sale window loads the purchases again by itself once the server answers", async ({ page }) => {
+  await emptySession(page, "Sale");
+  await noSealed(page);
+  const id = await product(page, "Demo Box");
+  let down = true;
+  await page.route("**/api/v1/money/sale-options*", (route) => (down ? route.abort() : route.continue()));
+  await page.goto(`/money/purchases?sell=${id}`);
+  const window = dialog(page);
+  const note = window.getByText("The purchases could not be loaded.");
+  await expect(note).toBeVisible({ timeout: 15_000 });
+  await expect(window.getByRole("button", { name: "Try again" })).toBeVisible();
+  down = false;
+  await expect(note).toHaveCount(0, { timeout: 10_000 });
+  await expect(window.getByRole("radio", { name: /bought 1 Dec 2026/ })).toBeVisible();
+});
+
+test("a refusal that will not change by itself is not asked again and again", async ({ page }) => {
+  await emptySession(page, "Refused");
+  await noSealed(page);
+  const id = await product(page, "Demo Box");
+  let asked = 0;
+  await page.route("**/api/v1/money/sale-options*", (route) => {
+    asked++;
+    return route.fulfill({ status: 422, json: { code: "invalid", detail: "This product cannot be sold" } });
+  });
+  await page.clock.install();
+  await page.goto(`/money/purchases?sell=${id}`);
+  const note = dialog(page).getByText("The purchases could not be loaded.");
+  await expect.poll(async () => { await page.clock.runFor(2000); return note.count(); }).toBe(1);
+  const before = asked;
+  await page.clock.runFor(30_000);
+  expect(asked).toBe(before);
+});

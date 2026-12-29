@@ -335,6 +335,8 @@ class OpeningService:
             missing = product.missing_values()
             if missing and not data.allow_unknown:
                 raise MissingValues(missing)
+            if product.packs_per_box == 0 and product.fixed_total == 0:
+                raise ValueError("there must be at least one pack, or cards that lie in every copy")
             lot = self._sealed_lot(draft, product, data.lot_id, data.language, day)
             language = lot.item.facets.get("language") or data.language
             plan = {"product_id": product.id, "product_name": product.name, "product_type": product.type,
@@ -1227,13 +1229,36 @@ class OpeningService:
             if found is None or found.type != "open":
                 raise NotFoundError(f"opening {opening_id} not found")
             mine = {p.id: p for p in draft.pulls().values() if p.opening_id == opening_id}
+            packs = {p.item.key for p in mine.values() if p.whole_unit} | {self._linked_pack(draft, found)}
             self._release(draft, mine)
             self._drop(draft, {h.source_ref for h in draft.holds().values() if h.opening_id == opening_id})
             draft.remove("tx", opening_id)
+            self._drop_unused_packs(draft, packs - {None})
             return {"id": opening_id, "released": len(mine)}
 
         return self.ledger.run("cancel opening", change, summary=lambda r: f"Cancelled an opening, released {_count(r['released'], 'card')}",
                                request_id=request_id, payload=opening_id, entity="opening", action="delete")
+
+    @staticmethod
+    def _linked_pack(draft: Draft, tx: Transaction) -> Optional[str]:
+        box = draft.all("product", SealedProduct).get(tx.open.plan.get("product_id") or "")
+        return box.contains_product_id if box and box.origin.get("contains_product_id") == "packs taken out" else None
+
+    @staticmethod
+    def _drop_unused_packs(draft: Draft, ids: Iterable[str]) -> None:
+        """Remove the single packs that taking packs out had made and that no entry knows any more."""
+        products = draft.all("product", SealedProduct)
+        used = {line.item.key for tx in draft.transactions().values() for line in tx.lines if line.item}
+        used |= {pull.item.key for pull in draft.pulls().values()}
+        for pack_id in ids:
+            pack = products.get(pack_id)
+            if pack is None or pack_id in used or not pack.name.endswith(": single pack") or pack.origin.get("set_codes") != "box":
+                continue  # one that was there before, has another name by now, or has a history
+            draft.remove("product", pack_id)
+            for box in products.values():
+                if box.contains_product_id == pack_id:
+                    origin = {key: value for key, value in box.origin.items() if key != "contains_product_id"}
+                    draft.put("product", box.id, box.model_copy(update={"contains_product_id": None, "origin": origin}))
 
     # ------------------------------------------------------------------ reading
     def name_of(self, opening_id: str) -> str:

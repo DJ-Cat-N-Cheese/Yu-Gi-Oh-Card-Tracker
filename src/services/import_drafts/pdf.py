@@ -53,4 +53,4 @@ def pdf_text(content: bytes) -> Tuple[str, List[int]]:
         "password": "this PDF is protected by a password",
         "pages": f"this PDF has {answer.get('pages')} pages; at most {MAX_PAGES} are read",
         "text": f"this PDF holds more than {MAX_CHARS} characters of text",
-    }.get(answer.get("error"), f"this PDF is damaged or not a PDF ({answer.get('detail')})"))
+    }.get(answer.get("error"), "this PDF is damaged or not a PDF"))

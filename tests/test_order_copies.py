@@ -192,3 +192,44 @@ def test_cards_that_reach_no_collection_are_named_with_the_way_out(shop, api, im
     assert done["warnings"] == [] and done["added"] == 6 and sum(shop.copies().values()) == sum(before.values()) + 6
     shop.operations.undo(done["operation_id"])
     assert api("POST", path, {"received_on": "2026-11-09", "collection": None}).json()["warnings"] == []  # said on purpose
+
+
+BOXES = ARRIVED.replace("Article Value", "Yugioh Boosters:\n3 Test Defenders Booster Box EN TDE sealed 50,00 EUR\n"
+                        "Sleeves:\n1 50 Test Sleeves EN TSLV new 2,00 EUR\nArticle Value")
+
+
+def shelf(imports, product):  # noqa: F811
+    """Sealed copies the owner has, and what they cost together."""
+    lots = [lot for lot in imports.ledger.lots(kind="sealed") if lot.item.key == product]
+    return sum(lot.on_hand for lot in lots), [lot.remaining_cost for lot in lots if lot.on_hand]
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_sealed_products_stay_or_go_with_the_cards(shop, imports, remove):  # noqa: F811
+    product = imports.world.product("Test Defenders Booster Box")
+    before, order = shop.copies(), shop.order(BOXES)
+    after = shop.copies()
+    assert shelf(imports, product) == (3, [15153])
+    assert sorted(line.in_stock for line in MoneyEntries(shop.orders).get(order).lines) == [0, 0, 0, 3]
+    gone = delete_order_with_cards(shop.orders, order, remove_cards=remove, history=shop.prices)
+    assert gone["warnings"] == [] and shop.copies() == (before if remove else after)
+    # Kept without a purchase record: the cost is unknown, never zero.
+    assert shelf(imports, product) == ((0, []) if remove else (3, [None]))
+    shop.operations.undo(gone["operation_id"])
+    assert shop.copies() == after and shelf(imports, product) == (3, [15153])
+
+
+def test_only_the_sealed_products_that_are_still_there_stay(shop, imports):  # noqa: F811
+    product = imports.world.product("Test Defenders Booster Box")
+    order = shop.order(BOXES)
+    item = imports.world.products.get(product).item("EN")
+    imports.ledger.record(tx("sell", {"item": item, "quantity": 1, "amount": "60.00"}))
+    delete_order_with_cards(shop.orders, order, remove_cards=False, history=shop.prices, release_sales=True)
+    assert shelf(imports, product) == (2, [None])
+
+
+def test_sealed_products_on_their_way_do_not_appear_on_the_shelf(shop, imports):  # noqa: F811
+    product = imports.world.product("Test Defenders Booster Box")
+    order = shop.order(BOXES.replace("Arrived 09.11.2026", "Sent 06.11.2026"), arrived=False)
+    delete_order_with_cards(shop.orders, order, remove_cards=False, history=shop.prices)
+    assert shelf(imports, product) == (0, [])

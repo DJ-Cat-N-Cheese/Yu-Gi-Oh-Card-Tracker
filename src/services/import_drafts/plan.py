@@ -509,6 +509,20 @@ class _Planner:
         if left:
             out.similar = sum(self.before[key] for key in self.printed[self.key(row, None)[:2]] if key not in keys)
 
+    def too_few(self, key: StackKey, wanted: int) -> str:
+        """Not enough of them where the row takes from: says where the others lie."""
+        storage, others = key[5], Counter()
+        for other in self.alike[key[:5]]:
+            if other[5] != storage:
+                others[other[5]] += self.stacks.get(other, 0)
+        others = +others  # only places that hold some
+        where = f" in {storage}" if storage else " without a storage" if others else ""
+        said = f"Only {_count(self.stacks.get(key, 0))}{where}, not {wanted}."
+        if not others:
+            return said
+        places = [f"{_count(count)} {f'in {name}' if name else 'without a storage'}" for name, count in sorted(others.items(), key=lambda one: one[0] or "")]
+        return f"{said} {'In storages' if not storage else 'Elsewhere'}: {', '.join(places)}."
+
     def add_rest(self, row: Row, out: RowPlan, key: StackKey) -> RowPlan:
         """The copies that are not there yet, besides those that only get their price."""
         out.added = row.arrived - out.there if self.options.arrived else 0
@@ -649,7 +663,7 @@ class _Planner:
                 return self.add_rest(row, out, key) if row.arrived > there and out.status != "needs_decision" else out
         if mode == "subtract":
             if before < row.arrived:
-                out.status, out.reason = "needs_decision", f"Only {_count(before)}{where}, not {row.arrived}."
+                out.status, out.reason = "needs_decision", self.too_few(key, row.arrived)
                 return out
             self.stacks[key] = out.after = before - row.arrived
             out.status, out.reason = "changes", f"Takes away {_count(row.arrived)}{where}."

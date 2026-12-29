@@ -9,6 +9,7 @@ import { useChange } from "../../data/change";
 import { type CardSet, type Library, rarityName } from "../../data/library";
 import { longDate } from "../../data/money";
 import { dayOfSet } from "../../data/query/sets";
+import { isCardNumber } from "../../data/setCodes";
 import { sayDone } from "../../data/undo";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Combobox } from "../../ui/Combobox";
@@ -148,7 +149,7 @@ function AddPrinting({ library, code }: About) {
   const options = useMemo(() => library.cards.id.map((id, at) => ({ value: `${id}`, label: library.cards.name[at]! })).toSorted((a, b) => a.label.localeCompare(b.label, "en")), [library]);
   const whole = number.trim().toUpperCase();
   const bare = whole.startsWith(`${code.toUpperCase()}-`) ? whole.slice(code.length + 1) : whole; // somebody may type the whole code
-  const wrong = bare === "" ? "Enter the number." : notASetCode(`${code}-${bare}`);
+  const wrong = bare === "" ? "Enter the number." : !isCardNumber(bare) ? "Enter the number as it is printed, for example EN001" : notASetCode(`${code}-${bare}`);
   const add = useChange({
     send: ({ card: id, ...body }: { card: number; set_code: string; set_rarity: string }, once) => take(api.POST("/api/v1/db/cards/{card_id}/variants", { params: { path: { card_id: id } }, body, headers: once })),
     refreshes: ["app"],

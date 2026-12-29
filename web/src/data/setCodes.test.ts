@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import cases from "./setCodes.cases.json"; // the server's own answers, see tests/test_app_data_api.py
-import { anySetCodeIn, asksLanguage, codeOnCard, knownCodes, letteredCode, onCard, printedCode, splitSetCode, withoutRegion } from "./setCodes";
+import { anySetCodeIn, asksLanguage, codeOnCard, isCardNumber, knownCodes, letteredCode, onCard, printedCode, splitSetCode, withoutRegion } from "./setCodes";
 
 test.each(Object.entries(cases.stripped))("%s without its region is %s", (code, stripped) => {
   expect(withoutRegion(code, cases.regions)).toBe(stripped);
@@ -61,4 +61,9 @@ test("a printing that is only English asks for the language of a copy in another
   expect(asksLanguage("SDY-EN006", german, cases.regions)).toBe(false); // a German one is SDY-DE006
   expect(asksLanguage("SDY-006", { code: "LOB-EN001", language: "EN" }, cases.regions)).toBe(false);
   expect(asksLanguage("SDY-006", { code: "LOB-001", language: "DE" }, cases.regions)).toBe(false); // the owner has said so before
+});
+
+test("the number of a card is what stands on cards, and nothing else", () => {
+  for (const number of ["EN001", "001", "E001", "G006", "A001", "SE1", "ENSE1", "ENSP1", "ENTKN", "EN0??", "IN051", "DE002"]) expect(isCardNumber(number), number).toBe(true);
+  for (const number of ["", "../X Y", "日本 🐉", "EN 001", "EN-001", "ABC", "12345", "EN001!"]) expect(isCardNumber(number), number).toBe(false);
 });

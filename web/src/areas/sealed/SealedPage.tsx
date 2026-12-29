@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 
-import { messageOf } from "../../api/errors";
+import { ApiError, messageOf } from "../../api/errors";
 import { longDate, pricesWords } from "../../data/money";
 import { centsOf, isRunning, type Opening, openingAddress, openingsQuery, ownPicture, useAsOpened, useOpeningNews } from "../../data/openings";
 import { Button, ButtonLink } from "../../ui/Button";
@@ -12,6 +12,7 @@ import { Flag } from "../../ui/Flag";
 import { Icon } from "../../ui/Icon";
 import { LoadingRows } from "../../ui/Loading";
 import { MenuButton, type MenuEntry } from "../../ui/Menu";
+import { LedgerNote, ledgerState } from "../../ui/LedgerNote";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
@@ -47,6 +48,7 @@ export function Component() {
   // The scan page leads here with a product whose contents nobody has said yet.
   const [open, setOpen] = useState<{ is: Window; id?: string } | undefined>(() => (params.get("open") ? { is: "open", id: params.get("open")! } : undefined));
   const remove = useRemoveProduct();
+  const [removing, setRemoving] = useState<string>();
   const navigate = useNavigate();
   useOpeningNews();
   const all = products.data ?? [];
@@ -79,7 +81,7 @@ export function Component() {
       ...(stock.sealed > 0 ? [{ label: "Mark as sold", icon: "money", onSelect: () => void navigate(`/money/purchases?sell=${encodeURIComponent(product.id)}`) } as const] : []),
       { label: "Where it is stored", icon: "sealed", onSelect: on("stored") },
       { label: product.picture ? "Change picture" : "Add picture", icon: "camera", onSelect: on("picture") },
-      "line", { label: "Delete", icon: "trash", danger: true, onSelect: () => remove.run({ id: product.id, name: product.name }) },
+      "line", { label: "Delete", icon: "trash", danger: true, onSelect: () => { setRemoving(product.name); remove.run({ id: product.id, name: product.name }); } },
     ];
   };
   const error = products.error ?? openings.error;
@@ -91,9 +93,14 @@ export function Component() {
       title="Sealed products" intro={isReady && all.length > 0 && <SealedFigures products={all} running={running} />}
       actions={<Button look="main" onClick={() => setOpen({ is: "add" })}><Icon name="plus" />Add product</Button>}
     >
-      {error && !isLoaded && <Note kind="bad" action={<Button small onClick={() => void Promise.all([products.refetch(), openings.refetch()])}>Try again</Button>}>{messageOf(error)}</Note>}
+      {error && !isLoaded && (ledgerState(error) ? <LedgerNote state={ledgerState(error)!} /> : <Note kind="bad" action={<Button small onClick={() => void Promise.all([products.refetch(), openings.refetch()])}>Try again</Button>}>{messageOf(error)}</Note>)}
       {!isReady && (isLoaded || !error) && <LoadingRows count={4} label="Loading the sealed products" />}
-      <NotSavedNote change={remove} />
+      {remove.problem?.saved === "no" && removing !== undefined && remove.problem.error instanceof ApiError && remove.problem.error.code === "conflict" ? (
+        // Sending it again cannot help: what still refers to the product has to go first.
+        <div role="alert">
+          <Note kind="bad" action={<><ButtonLink small to={`/money/purchases?${new URLSearchParams({ q: removing })}`}>Show its purchases</ButtonLink><Button small look="quiet" onClick={remove.dismiss}>OK</Button></>}>{remove.problem.text}</Note>
+        </div>
+      ) : <NotSavedNote change={remove} />}
       {isReady && <OldStorages storages={old} onMove={(id) => setOpen({ is: "old", id })} />}
       {isReady && all.length === 0 && <Empty icon="sealed" title="No sealed products">Displays, packs and decks, with what they cost and what is inside.</Empty>}
       {isReady && all.length > 0 && (

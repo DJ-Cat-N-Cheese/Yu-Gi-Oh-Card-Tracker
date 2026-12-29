@@ -15,7 +15,7 @@ import { useAmount, useDay } from "../../ui/useReadField";
 import { signOf } from "../../data/currency";
 import { type EntryDetail, useArrived, useReport } from "./data";
 import { MoneyNotSaved } from "./MoneyNotSaved";
-import { copies, lineWords, number, REASONS, textOf } from "./words";
+import { copies, lineWords, number, REASONS, some, textOf } from "./words";
 
 type Asked = { open: boolean; entry: EntryDetail; onClose: () => void };
 type Removal = Pick<ReturnType<typeof useChange<{ cards: boolean; prices?: boolean }, unknown>>, "run" | "busy" | "problem" | "again" | "settle" | "dismiss">;
@@ -32,13 +32,22 @@ export function Remove({ open, entry, change, onClose: onClosed }: Asked & { cha
   const [cards, setCards] = useState(false);
   const [prices, setPrices] = useState(false);
   const { prices_given: given, prices_changed: changed } = entry;
-  const all = entry.line_list.reduce((sum, { quantity }) => sum + quantity, 0);
-  const added = entry.line_list.reduce((sum, { removable }) => sum + removable, 0);
-  const gone = entry.used_by.filter(({ type }) => type !== "open").reduce((sum, { copies: some }) => sum + some, 0);
+  // Cards are in collections, sealed products on the shelf; sleeves and the like are nowhere, so none of them "stays".
+  const cardLines = entry.line_list.filter(({ item }) => !item || item.kind === "card");
+  const all = cardLines.reduce((sum, { quantity }) => sum + quantity, 0);
+  const added = cardLines.reduce((sum, { removable }) => sum + removable, 0);
+  const sealed = entry.line_list.filter(({ item }) => item?.kind === "sealed");
+  const boxes = sealed.reduce((sum, { in_stock }) => sum + in_stock, 0);
+  const boxesGone = sealed.reduce((sum, { quantity, in_stock, expected }) => sum + quantity - in_stock - expected, 0);
+  const gone = entry.used_by.filter(({ type }) => type !== "open").reduce((sum, { copies: count }) => sum + count, 0) - boxesGone;
   const openings = entry.used_by.filter(({ type }) => type === "open");
   const isNote = entry.state === "undone" || entry.state === "no_date";
   const blocked = openings.length > 0;
   const away = gone > 0 && `${number(gone)} of ${number(all)} are gone already and stay in their entries`;
+  const what = boxes === 0 ? "cards" : added === 0 ? "sealed products" : "cards and sealed products";
+  const both = (inCollections: number) => [added > 0 && some(inCollections, "card"), some(boxes, "sealed product")].filter(Boolean).join(" and ");
+  const [stay, staying] = boxes === 0 ? [copies(all - gone), all - gone] : [both(all - gone), boxes + (added > 0 ? all - gone : 0)];
+  const leave = boxes === 0 ? away || `${copies(added)} leave the collection` : [away, `${both(added)} ${boxes + added === 1 ? "leaves" : "leave"}`].filter(Boolean).join(". ");
   return (
     <Dialog
       open={open} onClose={onClose} title="Delete this order?"
@@ -51,14 +60,14 @@ export function Remove({ open, entry, change, onClose: onClosed }: Asked & { cha
         <Note kind="warn">
           {openings.length === 1 ? "A product" : `${number(openings.length)} products`} of this order {openings.length === 1 ? "was" : "were"} opened: {openings.map(({ label }) => label).join(", ")}. The cards from it take their cost from this order. Undo the opening under <Link to="/sealed">Sealed products</Link> first.
         </Note>
-      ) : isNote ? <p>{entry.state === "undone" ? "Its import was undone, so only the note goes." : "It counts nowhere, so no figure changes."}</p> : added === 0 ? (
+      ) : isNote ? <p>{entry.state === "undone" ? "Its import was undone, so only the note goes." : "It counts nowhere, so no figure changes."}</p> : added === 0 && boxes === 0 ? (
         <p>Only the order goes. Cards of it that are in a collection stay there. {away ? `${away}, with an unknown cost.` : "What you paid is no longer counted."}</p>
       ) : (
         <div className="money-choice"><RadioList
-          label="What happens to the cards" value={cards ? "remove" : "keep"} onChange={(value) => setCards(value === "remove")}
+          label={`What happens to the ${what}`} value={cards ? "remove" : "keep"} onChange={(value) => setCards(value === "remove")}
           options={[
-            { value: "keep", label: <><b>Keep the cards</b><small>{copies(all - gone)} stay, their cost becomes unknown</small></> },
-            { value: "remove", label: <><b>Remove the cards too</b><small>{away || `${copies(added)} leave the collection`}</small></> },
+            { value: "keep", label: <><b>Keep the {what}</b><small>{stay} {boxes > 0 && staying === 1 ? "stays, its" : "stay, their"} cost becomes unknown</small></> },
+            { value: "remove", label: <><b>Remove the {what} too</b><small>{leave}</small></> },
           ]}
         /></div>
       )}

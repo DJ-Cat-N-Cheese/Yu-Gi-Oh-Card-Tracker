@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { animationsDone, change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
+import { animationsDone, change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection, ownPreferences, signIn } from "../app/helpers";
 import { addScan, CARD, printingsOf, type TestPrinting } from "./helpers";
 
 declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
@@ -1130,4 +1130,34 @@ test("a card that is opened right away is under Last opened", async ({ page }) =
   await page.goto(`/cards/${CARD}`);
   await expect(page.getByRole("tab", { name: /^My copies|^Printings/ }).first()).toBeVisible();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("openyugi-recent") ?? "")).toContain(String(CARD));
+});
+
+test("a price entered by hand for a copy the card database lacks is shown on its page, as Money shows it", async ({ page }) => {
+  const id = 1100 + test.info().config.projects.findIndex((one) => one.name === test.info().project.name);
+  const code = `XXX-EN${700 + id % 100}`;
+  const file = await makeCollection(page, "Unlisted", [{ card_id: id, set_code: code, variant_id: `own-${id}`, rarity: "Common" }]);
+  await change(page, "POST", "/prices/points", { subject: { kind: "variant", card_id: `${id}`, variant_id: `own-${id}` }, source: "manual", currency: "EUR", price: 77.77, observed_at: new Date().toISOString().slice(0, 10) });
+  await ownPreferences(page, { collection: file });
+  await openSignedIn(page, `/cards/${id}?code=${code}&rarity=Common`);
+  await expect(page.locator("main")).toContainText("€77.77");
+});
+
+test("a wrong number on the card page does not stop the save of the window for another copy", async ({ page }) => {
+  await signIn(page);
+  const [first] = (await printingsOf(page, CARD)) as [TestPrinting];
+  await ownCollection(page, "Wrong number", [{ card_id: CARD, ...first, language: "EN", condition: "Near Mint", quantity: 2 }], ["Blue"]);
+  await page.goto(at(first));
+  const rows = copies(page).getByRole("listitem");
+  const number = rows.getByRole("textbox").or(rows.getByRole("spinbutton"));
+  await number.fill("1,5");
+  await page.getByRole("button", { name: "Add copy" }).click();
+  const add = page.getByRole("dialog", { name: "Add copy" });
+  await add.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(add).toBeHidden();
+  await number.first().fill("1,5");
+  await rows.first().getByRole("button", { name: /^Edit / }).click();
+  const edit = page.getByRole("dialog", { name: "Edit copy" });
+  await edit.getByLabel("Storage").selectOption("Blue");
+  await edit.getByRole("button", { name: "Save copy" }).click();
+  await expect(edit).toBeHidden();
 });

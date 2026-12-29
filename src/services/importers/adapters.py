@@ -578,6 +578,7 @@ class CardmarketAdapter(ImportAdapter):
                     set_prefix=set_prefix,
                     quantity=qty,
                     condition=normalize_condition(cond_hint) if cond_hint else "Near Mint",
+                    raw_data={"condition": cond_hint} if cond_hint else {},
                 )
             )
 

@@ -102,7 +102,7 @@ function Form({ id, totals: now, collection: opened, onBusy, onDone }: { id: str
         </>
       )}
       <p className="small">Shared by what each copy is worth today, and marked as estimated in Profit and loss. Change or remove it at any time.</p>
-      {missing && !preview && !error && !isGone && <Note>The shares are still being worked out. Press Save again in a moment.</Note>}
+      {missing && wanted !== null && !preview && !error && !isGone && <Note>The shares are still being worked out. Press Save again in a moment.</Note>}
       <NotSavedNote change={change} />
     </form>
   );

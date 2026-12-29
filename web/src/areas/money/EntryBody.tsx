@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { rateText, signOf } from "../../data/currency";
 import { money } from "../../data/money";
 import { collectionName } from "../../data/openCollection";
+import { useOpenLibrary } from "../../data/openLibrary";
+import { codeOnCard } from "../../data/setCodes";
 import { Button } from "../../ui/Button";
 import { Flag } from "../../ui/Flag";
 import { Fold } from "../../ui/Fold";
@@ -119,7 +121,10 @@ async function download(id: string, at: number, name: string): Promise<void> {
 
 function LineRow({ line, entry }: { line: EntryLine; entry: EntryDetail }) {
   const { currency, type } = entry;
-  const { name, code, rarity, language } = lineWords(line);
+  const { name, code: listed, rarity, language } = lineWords(line);
+  const { library } = useOpenLibrary();
+  // The number this card carries: a German copy of an English listing has DE in it.
+  const code = library && listed ? codeOnCard(listed, language, library.vocabulary.regions) : listed;
   const { picture, icon } = useEntryPicture(line.item, line.image_id);
   const extras = line.share_of_extras;
   const places = new Set(entry.line_list.map(({ collection }) => collection)).size > 1;

@@ -4246,7 +4246,8 @@ export interface paths {
         post?: never;
         /**
          * Delete Purchase
-         * @description Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them. Only copies that are
+         * @description Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them,
+         *     and its sealed products stay on the shelf at an unknown cost. Only copies that are
          *     certainly of this order are removed; ``warnings`` names the others. ``POST /undo`` with the ``operation_id`` of the answer
          *     brings back all of it: order, cards and price points.
          */
@@ -14683,6 +14684,11 @@ export interface components {
              * @description Copies that `DELETE /purchases/{id}?remove_cards=true` looks for in the collection: put there by this order, not sold
              */
             removable: number;
+            /**
+             * In Stock
+             * @description Sealed copies of this line that the owner has: `DELETE /purchases/{id}` keeps them unless `remove_cards=true`
+             */
+            in_stock: number;
         };
         /** LineInput */
         LineInput: {
@@ -18462,6 +18468,11 @@ export interface components {
             warnings: string[];
             /** Id */
             id: string;
+            /**
+             * Kept Sealed
+             * @default 0
+             */
+            kept_sealed: number;
         };
         /** RemovedPrinting */
         RemovedPrinting: {
@@ -31265,6 +31276,8 @@ export interface operations {
     remove_transaction_api_v1_ledger_transactions__transaction_id__delete: {
         parameters: {
             query?: {
+                /** @description Of a purchase: its sealed products that are on the shelf stay, at an unknown cost */
+                keep_sealed?: boolean;
                 /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
                 allow_incomplete?: boolean;
             };
@@ -35423,7 +35436,7 @@ export interface operations {
     delete_purchase_api_v1_purchases__order_id__delete: {
         parameters: {
             query: {
-                /** @description Also remove the order's cards from their collections */
+                /** @description Also remove what came with the order: its cards from their collections, its sealed products */
                 remove_cards: boolean;
                 /** @description Also if copies were sold or lost: those sales stay, their cost becomes unknown, and losses reported for this order go. Default: 409 */
                 release_sales?: boolean;

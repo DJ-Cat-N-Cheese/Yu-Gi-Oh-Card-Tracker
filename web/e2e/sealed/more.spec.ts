@@ -50,7 +50,11 @@ test("closed packs are taken out and put back; at the end each one gets its own 
   await expect(left.getByRole("status")).toHaveText("2");
   await left.getByRole("group", { name: "Sold" }).getByRole("button", { name: "One more" }).click();
   await expect(left.getByRole("status")).toHaveText("1");
-  await left.getByRole("textbox", { name: "Given away" }).fill("7"); // not more than there are
+  await left.getByRole("textbox", { name: "Given away" }).fill("7"); // more than there are: said, not changed
+  await left.getByRole("textbox", { name: "Given away" }).press("Enter");
+  await expect(left.getByText("Enter a whole number from 0 to 1")).toBeVisible();
+  await expect(left.getByRole("status")).toHaveText("1");
+  await left.getByRole("textbox", { name: "Given away" }).fill("1");
   await left.getByRole("textbox", { name: "Given away" }).press("Enter");
   await expect(left.getByRole("status")).toHaveText("0");
   await left.getByRole("group", { name: "Given away" }).getByRole("button", { name: "One less" }).click();
@@ -215,4 +219,25 @@ test("a price nobody else has is entered by hand, and one copy is marked as sold
   await dialog(page).getByRole("button", { name: /^Save/ }).click();
   await expect(tile).toContainText(`Renamed ${name}`);
   await expect(tile).toContainText("35.50"); // the price goes with the product
+});
+
+test("a number that comes to fit when another one goes down is what is shown and saved", async ({ page }) => {
+  await emptySession(page, "Limit");
+  await noSealed(page);
+  const id = await opened(page, "Limit Box", { packs_per_box: 4 });
+  await page.goto(`/sealed/openings/${id}`);
+  await page.getByRole("button", { name: "Finish", exact: true }).click();
+  const left = dialog(page).getByRole("group", { name: "The 4 closed packs" });
+  await left.getByRole("textbox", { name: "Sold" }).fill("3");
+  await left.getByRole("textbox", { name: "Sold" }).press("Enter");
+  await left.getByRole("textbox", { name: "Lost" }).fill("2");
+  await left.getByRole("textbox", { name: "Lost" }).press("Tab"); // the field is left with what does not fit
+  await expect(left.getByText("Enter a whole number from 0 to 1")).toBeVisible();
+  const fewer = left.getByRole("group", { name: "Sold" }).getByRole("button", { name: "One less" });
+  for (let at = 0; at < 3; at++) await fewer.click();
+  await expect(left.getByRole("textbox", { name: "Lost" })).toHaveValue("2");
+  await expect(left.locator("output")).toHaveText("2"); // kept closed
+  await dialog(page).getByRole("button", { name: "Finish", exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect.poll(async () => (await productsNow(page)).map(({ stock }) => [stock.sealed, stock.gone]).toSorted()).toEqual([[0, 0], [2, 2]]);
 });
