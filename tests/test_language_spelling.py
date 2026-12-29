@@ -138,3 +138,56 @@ def test_a_scanned_card_goes_onto_it_and_its_picture_links_there():
     saver.operations = lambda: SimpleNamespace(store=store)
     saved = item.model_copy(update={"collection": "m.json"})
     assert saver._place(saved, {}) == stack_key(saved).replace("|EN|", "|en|")
+
+
+def total(app):  # noqa: F811
+    return sum(quantity for _language, quantity, _storage in held(app))
+
+
+def undo(app, answer):  # noqa: F811
+    again = app.client.post("/api/v1/undo", json={"operation_id": answer["undo_id"]})
+    assert again.status_code == 200, again.text
+
+
+def summary(app, method, path, body):  # noqa: F811
+    return post(app, f"{path}?response=summary", body, method=method).json()
+
+
+@pytest.mark.parametrize("numbers", [(2, 2), (3, 1), (1, 3)])
+@pytest.mark.parametrize("language", ["en", "EN"])
+@pytest.mark.parametrize("counted", [True, False])
+def test_two_spellings_in_one_place_lose_and_double_nothing(app, log, numbers, language, counted):  # noqa: F811
+    small, big = numbers
+    before = [("EN", big, ""), ("en", small, "")]
+    write(app, {"quantity": small, "language": "en"}, {"quantity": big, "language": "EN"})
+    mine, other = (small, big) if language == "en" else (big, small)
+    other_spelling = "EN" if language == "en" else "en"
+    ref = {**ENTRY, "language": language, **({"expected_quantity": mine} if counted else {})}
+
+    # Remove the whole stack that was named, and take that back.
+    done = summary(app, "PATCH", "/entries", {"entry": ref, "changes": {"quantity": 0}})
+    assert held(app) == [(other_spelling, other, "")]
+    undo(app, done)
+    assert held(app) == before
+
+    # Add one and take it back.
+    done = summary(app, "POST", "/batch", {"operations": [{"op": "add", "quantity": 1, "language": language, **ENTRY}]})
+    assert total(app) == small + big + 1
+    undo(app, done)
+    assert held(app) == before
+
+    # Move the whole stack, then one copy of it, and take both back.
+    for copies in (mine, 1):
+        done = summary(app, "POST", "/entries/move", {"entry": ref, "to_storage": "Box", "quantity": copies})
+        assert total(app) == small + big
+        undo(app, done)
+        assert held(app) == before
+
+
+def test_moved_onto_the_other_spelling_they_are_one_stack_and_undo_parts_them(app, log):  # noqa: F811
+    before = [("EN", 2, "Box"), ("en", 3, "")]
+    write(app, {"quantity": 3, "language": "en"}, {"quantity": 2, "language": "EN", "storage_location": "Box"})
+    done = summary(app, "POST", "/entries/move", {"entry": {**ENTRY, "language": "en"}, "to_storage": "Box", "quantity": 3})
+    assert held(app) == [("EN", 5, "Box")]
+    undo(app, done)
+    assert held(app) == before
