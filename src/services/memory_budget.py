@@ -153,7 +153,7 @@ async def heavy(what: str, on_wait: Optional[Callable[[str], None]] = None) -> A
     try:  # from here on a cancellation or an error gives the slot back
         if low_memory():  # the system is short of memory right now: wait a little, it may pass
             until = time.monotonic() + PRESSURE_WAIT
-            while under_pressure() and time.monotonic() < until:
+            while low_memory() and under_pressure() and time.monotonic() < until:  # Off ends the wait
                 if on_wait is not None:
                     on_wait("free memory")
                 await asyncio.sleep(5.0)

@@ -271,3 +271,24 @@ def test_a_container_whose_limit_is_set_above_it_counts_what_meminfo_says(monkey
                           "/proc/meminfo": f"MemTotal:       {4 * GB // 1024} kB\nMemFree:        1024 kB"}, machine=64 * GB)
     monkeypatch.setattr(mb, "_mode_setting", lambda: "auto")
     assert mb.limits().memory == 4 * GB and mb.low_memory() is True
+
+
+def test_choosing_off_ends_the_wait_for_memory(monkeypatch):
+    _short_of_memory(monkeypatch)
+    chosen = {"low": True}
+    monkeypatch.setattr(mb, "low_memory", lambda: chosen["low"])
+    slept = []
+
+    async def sleep(seconds):
+        slept.append(seconds)
+        chosen["low"] = False  # somebody chooses Off meanwhile
+        if len(slept) > 3:
+            raise AssertionError("still waiting")
+
+    async def job():
+        monkeypatch.setattr(mb.asyncio, "sleep", sleep)
+        async with mb.heavy("values"):
+            pass
+
+    asyncio.run(job())
+    assert slept == [5.0]
