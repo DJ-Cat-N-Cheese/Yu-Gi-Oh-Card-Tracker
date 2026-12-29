@@ -489,7 +489,10 @@ test("the language of the card texts is sent also when the page is left at once"
   await page.route("**/api/v1/settings/app", (route) => (route.request().method() === "PATCH" ? undefined : route.fallback()));
   await openSignedIn(page, "/settings?tab=general");
   const general = page.locator("summary", { hasText: "General" });
-  if ((page.viewportSize()?.width ?? 0) < 900 && !(await page.getByLabel("Language of card texts").isVisible())) await general.click();
+  await expect(async () => { // below 900 px the part may be closed for a moment, or until it is opened
+    if (!(await page.getByLabel("Language of card texts").isVisible())) await general.click({ timeout: 1000 });
+    await expect(page.getByLabel("Language of card texts")).toBeVisible({ timeout: 2000 });
+  }).toPass();
   await page.getByLabel("Language of card texts").selectOption("de");
   await expect(page.locator("html")).toHaveAttribute("data-kept-alive", "true");
 });

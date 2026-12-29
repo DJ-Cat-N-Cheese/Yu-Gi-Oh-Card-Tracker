@@ -672,7 +672,11 @@ test("a press on Import waits while something else from this tab is being saved"
   });
   await openSignedIn(page, "/settings?tab=general");
   const language = page.getByLabel("Language of card texts");
-  if (!(await language.isVisible())) await page.locator("summary", { hasText: "General" }).click();
+  const general = page.locator("summary", { hasText: "General" }); // below 900 px the part is closed
+  await expect(async () => { // the part opens a moment after the page is there
+    if (!(await language.isVisible())) await general.click({ timeout: 1000 });
+    await expect(language).toBeVisible({ timeout: 2000 });
+  }).toPass();
   await language.selectOption("de");
   await sent.promise;
   await page.evaluate((to) => {
