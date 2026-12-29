@@ -326,6 +326,7 @@ class UndoEntry(BaseModel):
     saved_from: Dict[str, ScanItem] = Field(default_factory=dict)  # a card that was filed by itself, as it was before
     about: List[str] = Field(default_factory=list)  # saved cards that ``operation_id`` changed later
     named: bool = False  # the page said which one it is; one from before an update does not
+    final: str = ""  # why it cannot be taken back; such a step stands there so that no older one is taken instead
 
 
 class NewPrinting(BaseModel):
@@ -658,6 +659,7 @@ class _Draft:
         self.now, self.touched, self.open_collection = now, False, open_collection
         self.step_id: Optional[str] = None
         self.put_aside: List[Capture] = []
+        self.final = ""  # this change is a step that cannot be taken back
         self.cleared: Set[str] = set()  # lines of saved cards that Undo brings back, too
         self.followed: List[ScanItem] = []  # as they were before the scanner changed them
         self.joins: Dict[str, str] = {}  # an entry that is gone, and the one it turned out to belong to
@@ -728,7 +730,7 @@ class _Draft:
         without = [entry.model_copy(update={"before": {i: b for i, b in entry.before.items() if i != item_id},
                                             "after": {i: r for i, r in entry.after.items() if i != item_id}})
                    if item_id in entry.after else entry for entry in self.state.undo]
-        self.state.undo = [entry for entry in without if entry.after or entry.captures or entry.operation_id]
+        self.state.undo = [entry for entry in without if entry.after or entry.captures or entry.operation_id or entry.final]
 
     def drop(self, item_id: str) -> None:
         self.touched = True
@@ -1126,8 +1128,8 @@ class ScanSession:
                 self._refuse_if_being_saved(i for i in ids if i in old.items)
             # A saved card that leaves the list is safe in the collection; undoing the saving brings it back.
             undone = [i for i in ids if i in draft.cleared or not (i in old.items and old.items[i].state == "saved")]
-            if undo and (undone or draft.put_aside):
-                new.undo.append(self._undo_entry(acting_page.get() or undo, summary, undone, old, new, draft.now).model_copy(update={"captures": draft.put_aside}))
+            if undo and (undone or draft.put_aside or draft.final):
+                new.undo.append(self._undo_entry(acting_page.get() or undo, summary, undone, old, new, draft.now).model_copy(update={"captures": draft.put_aside, "final": draft.final}))
                 draft.step_id = new.undo[-1].id
             if any(_is_new(new.items[i]) for i in new.items.keys() - old.items.keys()):
                 self._keep_collection(old, new)
@@ -1533,7 +1535,8 @@ class ScanSession:
         return os.path.join(self.frames, capture.file_name)
 
     def try_again(self, capture_id: str) -> None:
-        with self.change("Read a picture again") as draft:
+        with self.change("Read a picture again", undo="scan") as draft:
+            draft.final = "The picture is being read again, or was."
             draft.put_capture(self._unread(draft, capture_id).model_copy(update={"state": "waiting", "tries": 0, "problem": None}))
         self._ensure_worker()
 
@@ -2412,6 +2415,8 @@ class ScanSession:
 
     def _why_not(self, entry: UndoEntry, state: Optional[SessionState] = None) -> str:
         state = state or self.state
+        if entry.final:
+            return entry.final
         for item_id, revision in entry.after.items():
             if _only_line(entry, item_id):
                 continue
