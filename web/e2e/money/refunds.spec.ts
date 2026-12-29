@@ -156,14 +156,16 @@ test("a press on Create is not lost while the change is looked at again", async 
   await page.route("**/money/orders/change", async (route) => {
     if (route.request().postDataJSON().token) {
       if (++saves === 1) return route.fulfill({ status: 409, json: { detail: "Something else was saved", code: "conflict" } });
-    } else if (saves === 1) { // the look after the refusal; news of other tests can bring looks before it
+    } else if (saves === 1) { // the looks after the refusal
       looks++;
       await held.promise;
     }
     await route.continue().catch(() => undefined);
   });
   await button(window, "Create").click();
-  await expect.poll(() => looks).toBeGreaterThan(0); // refused, and being looked at again
+  await expect.poll(() => saves).toBe(1); // refused
+  await record(page, { type: "expense", counterparty: ownName("Elsewhere"), lines: [{ label: "Sleeves", quantity: 1, amount: "1.00" }] });
+  await expect.poll(() => looks).toBeGreaterThan(0); // something else was saved, so it is looked at again
   await button(window, "Create").click();
   held.resolve();
   await expect(window).toBeHidden();
