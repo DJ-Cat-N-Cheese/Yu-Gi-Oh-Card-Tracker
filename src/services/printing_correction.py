@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Type, TypeVar
 
+from src.core.models import language_key
 from src.services import results_service as results
 from src.services.collection_operations import Correction
 from src.services.ledger.book import Lot
@@ -66,8 +67,9 @@ def _renamed(item: ItemRef, one: Correction) -> ItemRef:
     new = CardInput.model_construct(card_id=one.card_id, variant_id=one.new_id, name=one.name, set_code=one.set_code, rarity=one.rarity,
                                     image_id=one.image_id, language=None, condition=None, first_edition=None).item()
     facets = dict(item.facets)
-    if one.language != one.old_language and facets.get("language") == one.old_language:
-        facets["language"] = one.language
+    was, now = language_key(one.old_language), language_key(one.language)  # the stack can spell it ``en``, the purchase ``EN``
+    if now != was and language_key(facets.get("language")) == was:
+        facets["language"] = now
     return new.model_copy(update={"facets": facets, "info": {**item.info, **new.info}})
 
 
@@ -112,7 +114,7 @@ class _Moving:
         return known if isinstance(known, model) else self.draft.get(kind, record_id, model)
 
     def correct(self, one: Correction) -> None:
-        traits = {"language": one.old_language, "condition": one.condition, "edition": "1st" if one.first_edition else "unlimited"}
+        traits = {"language": language_key(one.old_language), "condition": one.condition, "edition": "1st" if one.first_edition else "unlimited"}
 
         def differs(held: _Held) -> int:
             return sum(1 for name, value in held.item.facets.items() if traits.get(name, value) != value)
