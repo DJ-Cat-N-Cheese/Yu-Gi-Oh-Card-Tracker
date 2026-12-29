@@ -15,6 +15,8 @@ from tests.ledger_helpers import world  # noqa: F401
 from tests.test_import_drafts import imports, read  # noqa: F401 (fixtures)
 from src.services.import_drafts.service import CsvInput, DraftChange
 
+PRICE_NOTE = "Prices not imported: this looks like an OpenYuGi export, where the price is the market price."
+
 # What "Export as JSON" and "Export as CSV" of the Cards page write (web/src/areas/cards/exportList.ts).
 SHOWN = [
     {"name": "Test Dragon", "card_id": 1001, "set_code": "TDE-EN001", "rarity": "Ultra Rare", "language": "DE", "condition": "Good",
@@ -108,7 +110,15 @@ def test_the_columns_of_the_cards_page_are_the_ones_the_importer_knows():
 def test_a_file_of_an_older_version_is_read_as_before(imports, name, write):
     view, back = bring_in(imports, write(OLD), name)
     assert stacks(back) == STACKS
-    assert "not taken as paid" in view.draft.price_note and view.draft.price_note in view.draft.warnings
+    assert view.draft.price_note == PRICE_NOTE and view.draft.price_note in view.draft.warnings
+
+
+@pytest.mark.parametrize("code,found", [("TDE-DE001", "TDE-EN001"), ("TDE-EN091", None)])
+def test_a_column_variant_id_alone_does_not_make_a_table_ours(imports, code, found):
+    view = read(imports, f"name,set_code,rarity,variant_id,storage_layout,price\nTest Dragon,{code},Ultra Rare,12345,box,3.50\n", "a.csv")
+    [plan] = view.plan.rows
+    assert (plan.status, plan.row.printing and plan.row.printing.set_code) == (("new", found) if found else ("needs_decision", None))
+    assert amounts(view) == [350]
 
 
 def amounts(view):
@@ -132,7 +142,7 @@ def test_an_older_list_with_a_column_or_two_less_is_still_known(imports, dropped
     text = as_csv([{key: OLD[0][key] for key in reversed(OLD_COLUMNS) if key not in dropped} | {"Remark": "x"}])
     view = read(imports, text, "Main.csv")
     assert amounts(view) == [None]
-    assert "not taken as paid" in view.draft.price_note and "Columns" in view.draft.price_note
+    assert view.draft.price_note == PRICE_NOTE
     said = imports.change(view.draft.id, DraftChange(csv=CsvInput(column_map={**view.draft.csv.column_map, "purchase_price": "price"})))
     assert amounts(said) == [950] and said.draft.price_note is None
 

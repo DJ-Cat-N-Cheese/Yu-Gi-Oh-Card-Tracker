@@ -28,7 +28,7 @@ from src.services.import_drafts.pdf import UnreadablePdf, pdf_text
 from src.services.import_drafts.shop_order import ShopLine, ShopOrder, record_of, shown
 from src.services.import_drafts.which_printing import ask_again, of_ending
 from src.services.importers.adapters import (
-    CSV_PRESETS, OLDER_COLUMNS, OLDER_PRICE_NOT_IMPORTED, SHOWN_PRICE_NOT_IMPORTED, STORAGE_COLUMNS, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter, storages_of_lines,
+    CSV_PRESETS, OLDER_COLUMNS, SHOWN_PRICE_NOT_IMPORTED, STORAGE_COLUMNS, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter, storages_of_lines,
 )
 from src.services.importers.models import (
     AdapterParseResult, AmbiguousImportItem, FailedImportRow, ImportRecord, ResolvedImportItem, normalize_condition,
@@ -525,7 +525,7 @@ def _read_csv(draft: Draft, text: str, resolver: VariantResolver, column_map: Op
     # "Export as CSV" of the Cards page, also with columns moved, added or removed: known by names only it uses, and one of an
     # older version by nearly all of them. The "price" of that one is never taken as paid without somebody saying so.
     older = "price" in shown and "price_today" not in shown and len(OLDER_COLUMNS & set(shown)) >= len(OLDER_COLUMNS) - 2
-    ours = older or bool({"price_today", "variant_id", "priced_quantity", "storage_type", "storage_layout"} & set(shown))
+    ours = older or bool({"price_today", "priced_quantity"} & set(shown))
     described: List[str] = []
     if ours:
         for field_name, column in (("storage_location", "storage"), ("storage_position", "position"), ("purchase_price", "purchase_price")):
@@ -538,7 +538,7 @@ def _read_csv(draft: Draft, text: str, resolver: VariantResolver, column_map: Op
             if fields.get(name) == shown["price"]:
                 del fields[name]
         if "purchase_price" not in fields:
-            draft.price_note = OLDER_PRICE_NOT_IMPORTED
+            draft.price_note = SHOWN_PRICE_NOT_IMPORTED
             draft.warnings.append(draft.price_note)
     draft.csv = Csv(headers=headers, separator=separator, preset=preset, column_map=fields, total_rows=len(lines),
                     sample_rows=[dict(zip(headers, line)) for line in lines[:5]])

@@ -68,11 +68,7 @@ def _parse_storage_definitions(raw_defs: Any, failed_rows: List[FailedImportRow]
 
 
 # "Export as JSON/CSV" of the Cards page: ``price_today`` (before: ``price``) is what the printing was worth then, not what anybody paid.
-SHOWN_PRICE_NOT_IMPORTED = ("A price in this list was not taken as paid: in a list that OpenYuGi exported it is what a card was "
-                            "worth.")
-# The same for a table, where the column can be chosen. Today's lists call it "price_today", which is never read as paid.
-OLDER_PRICE_NOT_IMPORTED = ("This looks like a list that OpenYuGi exported before, so its column price was not taken as paid. "
-                            "If you paid it, choose it as Price paid under Columns.")
+SHOWN_PRICE_NOT_IMPORTED = "Prices not imported: this looks like an OpenYuGi export, where the price is the market price."
 OLDER_COLUMNS = frozenset(("name", "card_id", "set_code", "rarity", "language", "condition", "first_edition", "quantity", "storage",
                            "position", "price", "currency"))
 

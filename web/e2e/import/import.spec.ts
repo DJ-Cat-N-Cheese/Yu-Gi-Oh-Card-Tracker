@@ -822,7 +822,7 @@ test("an older list of the Cards page: its price is said to be left out, without
     "Emerald Dragon 5,1005,DS1-EN005,Common,EN,Near Mint,false,1,,,9.50,EUR\r\n";
   const id = await makeImport(page, await ownFile(page, "Older", [], []), older);
   await page.goto(`/import/${id}`);
-  await expect(page.getByText("so its column price was not taken as paid")).toBeVisible();
+  await expect(page.getByText("Prices not imported: this looks like an OpenYuGi export, where the price is the market price.")).toBeVisible();
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await page.getByRole("link", { name: "Choose the column", exact: true }).click();
