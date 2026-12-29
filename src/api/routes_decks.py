@@ -383,8 +383,9 @@ async def _deck_to_import(request: DeckImportOptions) -> Tuple[Deck, str]:
         except ValueError as exc:
             raise bad_request(str(exc)) from exc
         except Exception as exc:
+            logger.warning("Deck link %s could not be read: %s", url, exc)
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
-                                detail=f"Could not import from YGOPRODeck: {exc}") from exc
+                                detail="YGOPRODeck did not answer. Try again in a moment.") from exc
         if fetched is None:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="YGOPRODeck returned no deck")
         deck = fetched

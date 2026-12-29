@@ -216,3 +216,12 @@ def test_a_refused_deck_name_is_one_plain_sentence(client, env):
     for path, body in (("/api/v1/decks", {"name": "a/b"}), ("/api/v1/decks/Lantern/rename", {"new_name": "a/b"})):
         answer = client.post(path, json=body)
         assert (answer.status_code, answer.json()["detail"]) == (400, "A deck name cannot have / or \\ or .. in it."), answer.text
+
+
+def test_a_link_that_cannot_be_fetched_says_so_in_plain_words(client, env, monkeypatch):
+    async def fails(url):
+        raise OSError("Cannot connect to host ygoprodeck.com:443 ssl:default [None]")
+
+    monkeypatch.setattr("src.api.routes_decks.fetch_ygoprodeck_deck", fails)
+    answer = client.post("/api/v1/decks/import", json={"url": "https://ygoprodeck.com/deck/x-1"})
+    assert (answer.status_code, answer.json()["detail"]) == (502, "YGOPRODeck did not answer. Try again in a moment.")
