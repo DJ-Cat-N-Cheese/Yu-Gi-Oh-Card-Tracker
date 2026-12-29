@@ -109,7 +109,7 @@ export const resultsQuery = (by: Group, { from, to, collection }: ResultFilter, 
 });
 export const valueHistoryQuery = (file: string) => queryOptions({
   queryKey: ["collections", file, "value-history"],
-  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/collections/{filename}/value-history", { params: { path: { filename: file } }, signal }))).points,
+  queryFn: ({ signal }) => take(api.GET("/api/v1/collections/{filename}/value-history", { params: { path: { filename: file } }, signal })),
 });
 
 export const statusQuery = queryOptions({

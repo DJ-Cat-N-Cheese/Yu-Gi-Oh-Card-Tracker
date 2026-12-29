@@ -659,3 +659,12 @@ def test_the_total_of_a_day_looks_for_a_copy_as_money_does(world):
     world.files.save_collection(collection((3, "MIX-DE003", "Secret Rare", 1)), "Main.json")
     run(world)
     assert world.totals.history("Main.json")[DAY]["value"] == 4400
+
+
+def test_the_copies_whose_version_is_open_are_named_beside_the_values(world):
+    """A range that covers the dearest version says nothing; which cards are open does."""
+    world.files.save_collection(collection((3, "PLN-EN003", "Ultra Rare", 1), (4, "MIX-DE004", "Secret Rare", 2)), "Main.json")
+    run(world)
+    answer = world.api.get("/api/v1/collections/Main.json/value-history").json()
+    assert answer["open_versions"] == [{"card_id": 4, "name": "x", "set_code": "MIX-EN004", "rarity": "Secret Rare", "copies": 2}]
+    assert answer["points"][-1]["high"] == "130.00"  # the range stays for programs

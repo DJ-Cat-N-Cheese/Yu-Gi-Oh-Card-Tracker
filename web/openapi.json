@@ -55014,6 +55014,39 @@
         ],
         "title": "OpenRows"
       },
+      "OpenVersion": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "set_code",
+          "rarity",
+          "copies"
+        ],
+        "title": "OpenVersion"
+      },
       "OpeningAmountInput": {
         "properties": {
           "amount": {
@@ -76015,12 +76048,21 @@
             },
             "type": "array",
             "title": "Points"
+          },
+          "open_versions": {
+            "items": {
+              "$ref": "#/components/schemas/OpenVersion"
+            },
+            "type": "array",
+            "title": "Open Versions",
+            "description": "What is in the collection now and has no proven version at Cardmarket: these count with the cheapest one, and `high` with the dearest"
           }
         },
         "type": "object",
         "required": [
           "collection",
-          "points"
+          "points",
+          "open_versions"
         ],
         "title": "ValueHistory"
       },

@@ -7,6 +7,7 @@ chart points and the bulk file hold numbers (units and whole cents) because ther
 from __future__ import annotations
 
 import gzip
+import logging
 import re
 from datetime import date
 from itertools import zip_longest
@@ -21,13 +22,14 @@ from src.api.common import bad_request, make_router, not_found, safe_collection_
 from src.api.errors import NOTHING_SAVED
 from src.services import market_links, offload, price_rule, updates
 from src.services.art_sources import code_key, same_print
-from src.services.collection_values import with_offers
+from src.services.collection_values import open_versions, with_offers
 from src.services.market_values import ITEM, CardRef, PriceBook, Value, rarity_name
 from src.services.price_import import cardmarket_link
 from src.services.sources import Unreadable
 
 router = make_router("prices")
 
+logger = logging.getLogger(__name__)
 State = Literal["normal", "medium", "low", "none", "offer_only", "converted"]
 Mark = Literal["unconfirmed", "proven_by_price", "other_language", "link_by_hand", "link_by_agent", "price_by_hand",
                "price_by_agent", "converted", "from_contents", "far_from_reference"]
@@ -229,10 +231,20 @@ class CollectionDay(BaseModel):
     rule_version: str
 
 
+class OpenVersion(BaseModel):
+    card_id: int
+    name: str
+    set_code: str
+    rarity: str
+    copies: int
+
+
 class ValueHistory(BaseModel):
     collection: str
     currency: str = "EUR"
     points: List[CollectionDay]
+    open_versions: List[OpenVersion] = Field(description="What is in the collection now and has no proven version at Cardmarket: "
+                                                         "these count with the cheapest one, and `high` with the dearest")
 
 
 async def io_bound(work: Any, *args: Any) -> Any:
@@ -472,7 +484,14 @@ async def value_history(filename: str) -> Any:
     if name not in await io_bound(common.persistence.list_collections):
         raise common.collection_gone(name)
     days: Dict[str, Any] = await io_bound(updates.collection_totals.history, name)
-    return {"collection": name, "points": [
+    await common.ygo_service.load_card_database("en")
+    try:
+        held = await io_bound(common.persistence.load_collection, name)
+        unproven = await io_bound(open_versions, updates.price_book, held, common.ygo_service.get_card)
+    except (OSError, ValueError) as exc:  # the days stay readable while the collection is not
+        logger.warning("Open versions of %s cannot be told: %s", name, exc)
+        unproven = []
+    return {"collection": name, "open_versions": unproven, "points": [
         {**total, "date": day, **{name: _cents(total[name]) for name in ("value", "low", "high", "unpriced_offers", "uncertain_value")},
          **{group: {name: {**part, "value": _cents(part["value"])} for name, part in total[group].items()} for group in ("kinds", "states")}}
         for day, total in ((day, with_offers(stored)) for day, stored in sorted(days.items()))]}

@@ -123,9 +123,9 @@ only if no printing has one.
 | `GET /prices/history?item=&from=&to=&max_points=` | The chart: combined line, averages before the first day, US prices in dollars and converted, recorded prices. Days without a price are left out, never filled in |
 | `GET`, `PUT`, `DELETE /prices/links`, `POST /prices/links/undo` | The products behind an item, and its page at Cardmarket |
 | `GET /prices/current`, `/prices/current/{version}` | Today's values of the whole catalog in one file, in whole cents |
-| `GET /collections/{file}/value-history` | One total per day: copies, value, lowest and highest possible value, copies without a price, and the value by mark (`kinds`) and by state |
+| `GET /collections/{file}/value-history` | One total per day: copies, value, lowest and highest possible value, copies without a price, and the value by mark (`kinds`) and by state. `open_versions`: the copies of today without a proven version |
 
-The total of a day counts each copy as the printing of the card database that it is, as Money and the collection do. A printing that only a collection has is priced by card, code and rarity, in the collection as in Money; `GET /app/prices` names these prices under `unlisted`. Days that are recorded stay as they are; they are never calculated again.
+The total of a day counts each copy as the printing of the card database that it is, as Money and the collection do. A printing that only a collection has is priced by card, code and rarity, in the collection as in Money; `GET /app/prices` names these prices under `unlisted`. Days that are recorded stay as they are; they are never calculated again. A range over a whole collection says little, so Profit and loss names the cards whose version is open instead: each counts with the cheapest one.
 
 An item is `card:<card id>/<variant id>` or `sealed:cm-<Cardmarket product number>`.
 

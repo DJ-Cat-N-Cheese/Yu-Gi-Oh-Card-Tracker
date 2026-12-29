@@ -15525,6 +15525,19 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** OpenVersion */
+        OpenVersion: {
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Copies */
+            copies: number;
+        };
         /** OpeningAmountInput */
         OpeningAmountInput: {
             /**
@@ -23188,6 +23201,11 @@ export interface components {
             currency: string;
             /** Points */
             points: components["schemas"]["CollectionDay"][];
+            /**
+             * Open Versions
+             * @description What is in the collection now and has no proven version at Cardmarket: these count with the cheapest one, and `high` with the dearest
+             */
+            open_versions: components["schemas"]["OpenVersion"][];
         };
         /** ValueSource */
         ValueSource: {

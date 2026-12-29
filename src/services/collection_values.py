@@ -84,6 +84,26 @@ def total(book: PriceBook, collection: Any, day: str, card: Callable[[int], Any]
             "oldest_price_date": min(dates, default=None), "usd_per_eur": rate, "rule_version": price_rule.RULE}
 
 
+def open_versions(book: PriceBook, collection: Any, card: Callable[[int], Any]) -> List[Dict[str, Any]]:
+    """The copies of today whose version at Cardmarket is not proven. They count with the cheapest one, and the upper end
+    of the range of the whole collection is made of them, so it says less than which they are."""
+    found = book.current()
+    if not found:
+        return []
+    columns = found["printings"]
+    unproven = {key for key, value, confirmed in zip(zip(columns["card_id"], columns["set_code"], columns["rarity"]), columns["value"], columns["confirmed"])
+                if value is not None and not confirmed}
+    copies: Dict[Any, Dict[str, Any]] = {}
+    for held in collection.cards:
+        known = card(held.card_id)
+        for variant in held.variants:
+            ref = as_in_catalog(known, CardRef(held.card_id, variant.set_code, variant.rarity, variant.image_id, variant.variant_id))
+            if variant.total_quantity > 0 and ref.printing in unproven:
+                line = copies.setdefault(ref.printing, {"card_id": held.card_id, "name": held.name, "set_code": ref.set_code, "rarity": ref.rarity, "copies": 0})
+                line["copies"] += variant.total_quantity
+    return sorted(copies.values(), key=lambda line: (line["name"], line["set_code"], line["rarity"]))
+
+
 def with_offers(stored: Mapping[str, Any]) -> Dict[str, Any]:
     """A day as it is shown: a copy with only a cheapest offer counts with it, as an uncertain one, like in every list.
 
