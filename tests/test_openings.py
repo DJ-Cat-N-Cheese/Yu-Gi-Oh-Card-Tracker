@@ -1104,6 +1104,7 @@ def test_an_opening_holds_a_pack_or_cards_that_lie_in_every_copy(world):  # noqa
 
 def test_an_opening_that_never_was_leaves_no_single_pack_behind(world):
     opening = tin(world)
+    world.ledger.record(tx("expense", {"label": "Sleeves", "amount": "2.00"}))  # an entry whose line names no item
     before = set(world.ledger.records("product", SealedProduct))
     world.openings.take_packs(opening, 2)
     assert len(world.ledger.records("product", SealedProduct)) == len(before) + 1

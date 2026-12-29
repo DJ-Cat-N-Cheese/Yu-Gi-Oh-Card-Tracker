@@ -50,7 +50,11 @@ test("closed packs are taken out and put back; at the end each one gets its own 
   await expect(left.getByRole("status")).toHaveText("2");
   await left.getByRole("group", { name: "Sold" }).getByRole("button", { name: "One more" }).click();
   await expect(left.getByRole("status")).toHaveText("1");
-  await left.getByRole("textbox", { name: "Given away" }).fill("7"); // not more than there are
+  await left.getByRole("textbox", { name: "Given away" }).fill("7"); // more than there are: said, not changed
+  await left.getByRole("textbox", { name: "Given away" }).press("Enter");
+  await expect(left.getByText("Enter a whole number from 0 to 1")).toBeVisible();
+  await expect(left.getByRole("status")).toHaveText("1");
+  await left.getByRole("textbox", { name: "Given away" }).fill("1");
   await left.getByRole("textbox", { name: "Given away" }).press("Enter");
   await expect(left.getByRole("status")).toHaveText("0");
   await left.getByRole("group", { name: "Given away" }).getByRole("button", { name: "One less" }).click();

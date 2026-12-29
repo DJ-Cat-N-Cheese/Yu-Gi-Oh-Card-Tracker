@@ -1248,7 +1248,7 @@ class OpeningService:
     def _drop_unused_packs(draft: Draft, ids: Iterable[str]) -> None:
         """Remove the single packs that taking packs out had made and that no entry knows any more."""
         products = draft.all("product", SealedProduct)
-        used = {line.item.key for tx in draft.transactions().values() for line in tx.lines}
+        used = {line.item.key for tx in draft.transactions().values() for line in tx.lines if line.item}
         used |= {pull.item.key for pull in draft.pulls().values()}
         for pack_id in ids:
             pack = products.get(pack_id)
