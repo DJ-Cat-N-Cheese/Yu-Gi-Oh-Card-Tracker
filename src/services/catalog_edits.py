@@ -206,6 +206,8 @@ class CatalogEdits:
             names = self._names_of_deleted({cid for cid in entries if cid not in index}, language)
             items = [self._line(cid, entry, index.get(cid), names.get(cid)) for cid, entry in entries.items()]
             ways = self._ways_back(language)
+            # A removal that has ended, the printing being out by now, is no change any more.
+            items = [line for line in items if line["is_own"] or line["deleted"] or line["fields"] or line["added"] + line["edited"] + line["removed"]]
             sets = [{"set": rule.get("old") or rule.get("prefix"), "renamed_to": rule.get("new"), "name": rule.get("name"), "corrected": rule.get("data"), "at": rule.get("at"),
                      "undo_id": next((edit for edit, its in ways if rule in its), None)}
                     for rule in doc.get("set_rules") or []]

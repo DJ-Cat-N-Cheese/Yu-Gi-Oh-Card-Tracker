@@ -540,3 +540,17 @@ def test_a_set_code_that_is_no_code_is_refused(api, hand, code):
 @pytest.mark.parametrize("code", ["LOB-EN001", "MF03-EN0??", "DL17-002", "STP7-ENS02"])
 def test_the_codes_of_real_sets_pass(code):
     assert routes_catalog.VariantCreate(set_code=code, set_rarity="Common").set_code == code
+
+
+def test_a_removal_that_has_ended_leaves_no_line_under_changed(api, hand):
+    first = run(hand.service.load_card_database("en"))[0]
+    from src.services import catalog_overlay
+
+    overlay = hand.service.overlay
+    with overlay.lock():
+        doc = overlay.load()
+        section = doc["languages"].setdefault("en", catalog_overlay.empty_language())
+        catalog_overlay.record_variant_delete(section, first.id, first.card_sets[0])
+        section["cards"][str(first.id)]["variants"][first.card_sets[0].variant_id]["until"] = "2000-01-01"
+        overlay.save(doc)
+    assert _ok(api.get("/api/v1/db/edits"))["cards"] == []
