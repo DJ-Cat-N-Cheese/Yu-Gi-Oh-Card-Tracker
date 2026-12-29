@@ -12,7 +12,8 @@ const PICTURE = { name: "card.png", mimeType: "image/png", buffer: Buffer.from(D
 const HIT = { card_id: 1200, name: "Ashen Guardian 200", score: 0.91 };
 const FOUND = {
   card_found: true, name: HIT.name, card_id: 1200, set_code: "DS18-EN200", sure: false, reason: "set_code_missing", total_ms: 812.4,
-  pictures: [{ title: "Card found", image: `data:image/png;base64,${DOT}` }, { title: "Artwork", image: `data:image/png;base64,${DOT}` }],
+  pictures: [{ title: "Card found", image: `data:image/png;base64,${DOT}` }, { title: "Artwork", image: `data:image/png;base64,${DOT}` },
+    { title: "Set code", image: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='40'%3E%3C/svg%3E" }],
   text: { set_code: "DS18-EN200", name: null, passcode: null, raw: "a very long text without any space ".repeat(8) },
   readings: [{ kind: "set_code", read: "DS1B-EN200", status: "corrected", value: "DS18-EN200", options: ["DS18-EN200"] }],
   methods: [{ method: "Artwork", top: [HIT], confident: true, ms: 40.2, detail: null }, { method: "Name", top: [], confident: false, ms: 3, detail: "no text" }],
@@ -89,6 +90,9 @@ test("a picture, what the scanner makes of it, and keeping it with the right ans
   await expect(page.getByText("It stopped.")).toBeVisible();
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByText("set code missing, 812 ms")).toBeVisible();
+  // One line of print is high enough to be read.
+  const strip = page.locator(".lab-pictures figure").filter({ hasText: "Set code" }).locator("img");
+  await expect.poll(async () => (await strip.boundingBox())?.height).toBeGreaterThanOrEqual(32);
   await page.getByRole("radio", { name: "90°" }).first().click({ force: true });
   await expect.poll(() => asked).toEqual(["?rotation=0", "?rotation=0", "?rotation=90"]);
   await expect(page.getByText("DS1B-EN200 is DS18-EN200, corrected")).toBeVisible();
