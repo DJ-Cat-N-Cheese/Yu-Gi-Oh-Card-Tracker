@@ -25,6 +25,7 @@ Field rules (conservative, see ``docs/Catalog.md``):
 
 from __future__ import annotations
 
+import gzip
 import html
 import json
 import logging
@@ -36,6 +37,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 
 from src.core import rarities
 from src.core.file_locks import lock_for
+from src.services.sources import write_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +81,9 @@ def _read_json(path: str) -> Optional[Any]:
             return json.load(handle)
     except (OSError, ValueError):
         return None
+
+
+KEEP_APPLIED = 50  # applies in ``applied.json``; each older one is in a file of its own
 
 
 # --------------------------------------------------------------------------- Yugipedia records
@@ -978,7 +983,26 @@ class UpdateJob:
     def _save_undo(self, record: Dict[str, Any]) -> None:
         records = _read_json(self._undo_path()) or []
         records.append(record)
-        _write_json(self._undo_path(), records[-50:])
+        for old in records[:-KEEP_APPLIED]:
+            stamp, name = (re.sub(r"[^0-9A-Za-z-]", "", str(old[key])) for key in ("at", "id"))
+            self._save_older(os.path.join(self.cache_dir, "applied", f"{stamp}_{name}.json.gz"), old)
+        _write_json(self._undo_path(), records[-KEEP_APPLIED:])
+
+    @staticmethod
+    def _save_older(path: str, record: Mapping[str, Any]) -> None:
+        write_atomic(path, gzip.compress(json.dumps(record, ensure_ascii=False).encode("utf-8"), 6))
+
+    def _open_older(self, apply_id: Optional[str]) -> Tuple[str, Optional[Dict[str, Any]]]:
+        """The newest of the older applies that is not undone, or the one with this name."""
+        folder = os.path.join(self.cache_dir, "applied")
+        for name in sorted(os.listdir(folder), reverse=True) if os.path.isdir(folder) else []:
+            if not name.endswith(f"_{apply_id}.json.gz" if apply_id else ".json.gz"):
+                continue
+            with gzip.open(os.path.join(folder, name), "rb") as handle:
+                record = json.loads(handle.read())
+            if not record.get("undone"):
+                return os.path.join(folder, name), record
+        return "", None
 
     async def undo(self, apply_id: Optional[str] = None) -> Dict[str, Any]:
         """Undo one apply (default: the last one not undone yet): values back, added cards and printings removed.
@@ -989,6 +1013,9 @@ class UpdateJob:
         open_records = [r for r in records if not r.get("undone")]
         record = next((r for r in open_records if r["id"] == apply_id), None) if apply_id else (
             open_records[-1] if open_records else None)
+        older = ""
+        if record is None:
+            older, record = await io_bound(self._open_older, apply_id)
         if record is None:
             raise LookupError("Nothing to undo" if not apply_id else f"No apply {apply_id} to undo")
         service = self._service()
@@ -998,7 +1025,10 @@ class UpdateJob:
             result["reverted"] += done["reverted"]
             result["kept"].extend(f'{part["language"]}:{cid}' for cid in done["kept"])
         record["undone"] = _now()
-        await io_bound(_write_json, self._undo_path(), records)
+        if older:
+            await io_bound(self._save_older, older, record)
+        else:
+            await io_bound(_write_json, self._undo_path(), records)
         return result
 
 

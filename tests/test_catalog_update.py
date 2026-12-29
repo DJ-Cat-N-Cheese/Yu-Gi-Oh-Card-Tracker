@@ -471,3 +471,22 @@ def test_pharaohs_and_grand_master_rare_are_known():
     assert cu.normalize_rarity("pharaoh's rare") == "Pharaoh's Rare"
     assert cu.normalize_rarity("Grand Master Rare") == "Grand Master Rare"
     assert cu.normalize_rarity("New") is None
+
+
+def test_an_apply_older_than_those_listed_can_still_be_undone(svc, tmp_path, monkeypatch):
+    monkeypatch.setattr(cu, "KEEP_APPLIED", 1, raising=False)
+    cache = str(tmp_path / "update")
+    _seed_cache(cache, FRESH, YP)
+    job = cu.UpdateJob(cache_dir=cache, service=svc)
+    run(job.check(languages=["en"], max_requests=0))
+    before = _dump(svc)
+    first = run(job.apply(categories=["rename"]))["undo_id"]
+    renamed = _dump(svc)
+    run(job.apply(categories=["new_card"]))
+    restarted = cu.UpdateJob(cache_dir=cache, service=svc)
+    assert [one["id"] for one in restarted.applied()] != [first]
+    run(restarted.undo())  # the newest, then on to those before it
+    assert _dump(svc) == renamed
+    assert run(restarted.undo())["id"] == first and _dump(svc) == before
+    with pytest.raises(LookupError):
+        run(restarted.undo(first))
