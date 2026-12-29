@@ -1275,6 +1275,60 @@ def test_a_second_reader_can_name_the_card_of_a_kept_picture(clock, scanner):
     assert (one(scanner).state, scanner.session.has_frame(one(scanner)), scanner.session.state.captures) == ("ready", True, {})
 
 
+HAND = [frame(None, accepted=False, reason="blurry", more=True)]
+MOVES = pytest.mark.parametrize("began, lines", [("moved", 1), ("laid", 2), (None, 2)])
+
+
+@MOVES
+def test_a_hand_over_a_card_that_was_only_moved_makes_no_line_of_its_own(scanner, began, lines):
+    scanner.scan(shows(seen("a")), placement="s.1", card=True)
+    scanner.scan(HAND, placement="s.2", card=True, **({"began": began} if began else {}))
+    scanner.session.settle()
+    assert len(scanner.items()) == lines
+
+
+@MOVES
+@pytest.mark.parametrize("first", [HAND, no_name])
+def test_a_finger_on_the_card_first_leaves_one_line_if_the_card_was_only_moved(scanner, first, began, lines):
+    scanner.scan(first, placement="s.1", card=True)
+    scanner.scan(shows(seen("a")), placement="s.2", card=True, **({"began": began} if began else {}))
+    scanner.session.settle()
+    assert len(scanner.items()) == lines
+    assert [(item.card_id, item.state) for item in scanner.items() if item.card_id] == [(1, "ready")]
+
+
+def test_a_card_moved_twice_under_a_hand_ends_on_one_line(scanner):
+    scanner.scan(HAND, placement="s.1", card=True)
+    scanner.scan(HAND, placement="s.2", card=True, began="moved")
+    scanner.scan(shows(seen("a")), placement="s.3", card=True, began="moved")
+    scanner.session.settle()
+    assert [item.card_id for item in scanner.items()] == [1]
+
+
+def test_a_line_not_read_stays_unless_the_next_placement_is_that_very_card_moved(scanner):
+    scanner.scan(HAND, placement="s.1", card=True)
+    scanner.scan(shows(seen("a")), placement="s.3", card=True, began="moved")  # a placement between them is unknown here
+    scanner.session.settle()
+    assert len(scanner.items()) == 2
+
+
+def test_a_line_that_somebody_answered_stays_when_the_card_is_moved(scanner):
+    scanner.scan(HAND, placement="s.1", card=True)
+    scanner.session.settle()
+    (unread,) = scanner.items()
+    scanner.desk.resolve([unread.id], Answer(card_id=2, set_code="AAA-EN002", rarity="Common", image_id=2, language="EN", first_edition=False))
+    scanner.scan(shows(seen("a")), placement="s.2", card=True, began="moved")
+    scanner.session.settle()
+    assert len(scanner.items()) == 2
+
+
+def test_what_is_read_after_a_move_without_a_line_before_it_gets_its_line(scanner):
+    scanner.scan(NO_CARD, placement="s.1")  # an empty table
+    scanner.scan(HAND, placement="s.2", card=True, began="moved")
+    scanner.session.settle()
+    assert len(scanner.items()) == 1
+
+
 @pytest.mark.parametrize("nothing", [NO_CARD, no_name])
 def test_the_camera_keeps_the_line_of_a_card_while_the_accurate_reader_is_prepared(scanner, nothing):
     reader(scanner, "preparing")
