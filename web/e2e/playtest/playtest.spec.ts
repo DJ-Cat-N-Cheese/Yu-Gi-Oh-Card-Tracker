@@ -359,7 +359,7 @@ test("materials and counters on a card, by its buttons", async ({ page }) => {
   await place(page, "Your monster zone 2").getByRole("button").first().click();
   await choose(page, "Add counter");
   await expect.poll(async () => (await now(page, duel)).p1.monsters[1]!.counters).toEqual({ generic: 1 });
-  if ((await page.getByRole("button", { name: "Detach 1 material" }).filter({ visible: true }).count()) === 0 && isPhone(page)) await place(page, "Your monster zone 2").getByRole("button").first().click();
+  if ((await page.getByRole("button", { name: "Detach 1 material" }).filter({ visible: true }).count()) === 0 && page.viewportSize()!.width < 1100) await place(page, "Your monster zone 2").getByRole("button").first().click();
   await choose(page, "Detach 1 material");
   await expect.poll(async () => (await now(page, duel)).p1.grave.map(({ id }) => id)).toEqual([under[0]!.id]);
 });
