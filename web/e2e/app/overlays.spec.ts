@@ -58,6 +58,25 @@ test("a window that just opened leaves the focus where somebody already put it",
   await expect(page.getByRole("dialog", { name: "Add entry" }).getByLabel("Seller")).toBeFocused();
 });
 
+test("a window that already has the focus itself still gives it to its first field", async ({ page }) => {
+  await openSignedIn(page, "/money/purchases");
+  // As after a save that was followed by opening it again: the window has the focus before it looks for a field.
+  await page.getByRole("button", { name: "Add entry" }).first().evaluate(async (opener) => {
+    await new Promise<void>((done) => {
+      const observer = new MutationObserver(() => {
+        const popup = document.querySelector<HTMLElement>("[role=dialog]");
+        if (!popup?.querySelector("input")) return;
+        observer.disconnect();
+        popup.focus();
+        done();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      (opener as HTMLElement).click();
+    });
+  });
+  await expect(page.getByRole("dialog", { name: "Add entry" }).getByRole("radio", { name: "Bought" })).toBeFocused();
+});
+
 test("a window closes with its button and with a press outside", async ({ page }) => {
   await open(page);
   const dialog = page.getByRole("dialog");
