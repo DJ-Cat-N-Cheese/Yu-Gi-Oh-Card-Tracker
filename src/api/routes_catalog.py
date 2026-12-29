@@ -602,7 +602,9 @@ async def refresh_database(request: RefreshRequest = Body(RefreshRequest())) -> 
     except CatalogGuardError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {reason(exc)}") from exc
+        why = reason(exc)
+        detail = "YGOPRODeck did not answer, so nothing was downloaded." if why == "No answer" else f"Refresh failed: {why}"
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail) from exc
     cards, variants = await ygo_service.get_database_counts(request.language)
     return RefreshResponse(language=request.language, cards=cards, variants=variants,
                            unreleased_skipped=ygo_service.skipped_unreleased.get(request.language, 0))

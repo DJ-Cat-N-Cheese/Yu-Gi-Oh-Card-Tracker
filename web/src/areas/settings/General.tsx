@@ -13,6 +13,7 @@ import { Icon } from "../../ui/Icon";
 import { Loading } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { withoutNotSaved } from "../../data/tries";
 import { say } from "../../ui/say";
 import { settingsQuery } from "./data";
 
@@ -76,7 +77,8 @@ function CardLanguage() {
           {languageName.of(language)} texts are not here yet.
         </Note>
       )}
-      <NotSavedNote change={download} />
+      {/* A download saves nothing of yours. */}
+      <NotSavedNote change={{ ...download, problem: download.problem && { ...download.problem, text: withoutNotSaved(download.problem.text) } }} />
     </>
   );
 }
