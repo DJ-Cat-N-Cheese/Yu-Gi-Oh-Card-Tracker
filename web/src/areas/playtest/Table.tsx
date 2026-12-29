@@ -141,7 +141,8 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
       return cancel();
     }
     const focus = document.activeElement;
-    if (focus?.matches("input:not([type=radio]):not([type=checkbox]), textarea, select, [contenteditable]") || document.querySelector("[role=dialog]:not(.toast) :focus, [role=menu]")) return;
+    // A window counts from the moment it is there: its first field gets the focus a little later.
+    if (focus?.matches("input:not([type=radio]):not([type=checkbox]), textarea, select, [contenteditable]") || document.querySelector(".dialog, .waiting, [role=dialog]:not(.toast) :focus, [role=menu]")) return;
     const key = event.key.toLowerCase();
     if (key === " ") {
       // Whoever goes from button to button with the keyboard presses them with Space.
