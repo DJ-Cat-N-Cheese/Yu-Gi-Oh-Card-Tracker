@@ -71,6 +71,10 @@ SHOWN_PRICE_NOT_IMPORTED = ("The column price is what a card was worth when the 
                             "it is not imported.")
 
 
+SHOWN_COLUMNS = ("name", "card_id", "set_code", "rarity", "language", "condition", "first_edition", "quantity", "storage", "position", "price",
+                 "currency")
+
+
 def _is_session(payload: Any) -> bool:
     """What ``GET /scan/session/export`` writes."""
     return isinstance(payload, dict) and isinstance(payload.get("items"), list) and "exported_at" in payload
@@ -743,6 +747,7 @@ CSV_PRESETS: Dict[str, Dict[str, List[str]]] = {
         "language": ["language", "lang"],
         "first_edition": ["first_edition", "first edition", "1st edition", "edition", "printing"],
         "storage_location": ["storage_location", "storage location", "storage", "binder", "folder", "folder name"],
+        "storage_position": ["storage_position", "storage position", "slot"],
         "purchase_price": ["purchase_price", "purchase price", "price", "price bought"],
         "priced_quantity": ["priced_quantity", "priced quantity"],
         "market_value": ["market_value", "market value", "market price"],

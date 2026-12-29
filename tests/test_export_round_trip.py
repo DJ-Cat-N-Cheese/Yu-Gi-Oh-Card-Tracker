@@ -57,3 +57,27 @@ def test_a_scan_session_with_only_open_questions_is_listed_not_refused(imports):
     session = {"exported_at": "2026-12-29T10:00:00Z", "items": [scanned(state="needs_review", open=["card"], card_id=None, name=None)]}
     view = read(imports, json.dumps(session), "scans-2026-12-29.json")
     assert [row.kind for row in view.draft.rows] == ["unread"]
+
+
+def as_csv(lines):
+    """As ``asCsv`` of the Cards page: a text that begins like a formula gets an apostrophe."""
+    def cell(value):
+        if not isinstance(value, str):
+            return "" if value is None else str(value).lower() if isinstance(value, bool) else str(value)
+        text = "'" + value if value[:1] in "=+-@\t\r" else value
+        return '"' + text.replace('"', '""') + '"' if any(c in text for c in ',"\r\n') else text
+
+    return "\ufeff" + "\r\n".join([",".join(lines[0]), *(",".join(cell(line[name]) for name in lines[0]) for line in lines)]) + "\r\n"
+
+
+def test_the_csv_of_the_cards_page_keeps_storage_and_slot_and_pays_nothing(imports):
+    view, back = bring_in(imports, as_csv(SHOWN), "Main.csv")
+    assert stacks(back) == STACKS
+    said = " ".join(view.draft.warnings)
+    assert "currency" in said and "not what you paid" in said and "position" not in said
+
+
+def test_the_apostrophe_of_the_csv_is_taken_off_again(imports):
+    lines = [{**SHOWN[0], "storage": "-Box, the first", "position": "=1"}]
+    _view, back = bring_in(imports, as_csv(lines), "Main.csv")
+    assert stacks(back) == [("Good", "DE", True, 2, "-Box, the first", "=1", None, None)]
