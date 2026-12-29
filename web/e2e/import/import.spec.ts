@@ -688,6 +688,32 @@ test("a press on Import waits while something else from this tab is being saved"
   await expect(message(page).getByText(/4 copies added/)).toBeVisible();
 });
 
+test("a press while a correction of this import is on its way is not kept", async ({ page }) => {
+  const file = await ownFile(page, "Refused", [], ["Blue Binder"]);
+  const id = await makeImport(page, file, TABLE);
+  const [sent, held] = [later(), later()];
+  await page.route(`**/api/v1/imports/${id}?*`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    sent.resolve();
+    await held.promise;
+    await route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ code: "invalid", detail: "Not this way." }) });
+  });
+  let commits = 0;
+  page.on("request", (request) => { if (request.url().includes(`/imports/${id}/commit`)) commits++; });
+  await page.goto(`/import/${id}`);
+  await page.getByLabel("What to do").selectOption("replace");
+  await sent.promise;
+  const button = saveButton(page, "Import 4 copies");
+  await expect(button).toHaveAttribute("aria-busy", "true");
+  await button.click({ force: true });
+  held.resolve();
+  await expect(page.getByText("Not this way.")).toBeVisible();
+  await expect(button).not.toHaveAttribute("aria-busy", "true");
+  await page.waitForTimeout(500); // a kept press would be sent now
+  expect(commits).toBe(0);
+  expect(await copiesIn(page, file)).toBe(0);
+});
+
 test("a file that is chosen before the open collection is known goes into it", async ({ page }) => {
   await ownFile(page, "Early", [], []);
   const held = later();

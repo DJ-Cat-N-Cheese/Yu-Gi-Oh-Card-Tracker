@@ -1,4 +1,4 @@
-import { type QueryClient, infiniteQueryOptions, keepPreviousData, queryOptions, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, infiniteQueryOptions, keepPreviousData, queryOptions, useQueryClient, useIsMutating } from "@tanstack/react-query";
 
 import { api, take } from "../../api/client";
 import { ApiError, ConnectionError } from "../../api/errors";
@@ -157,6 +157,10 @@ async function changeDraft(client: QueryClient, id: string, step: Step, once: On
   return draft;
 }
 
+const draftChangeKey = (id: string) => ["import-draft-change", id] as const;
+/** Whether a change of this draft is on its way, from anywhere on the page. */
+export const useDraftChanging = (id: string) => useIsMutating({ mutationKey: draftChangeKey(id) }) > 0;
+
 export function useDraftChange(id: string, onDone?: (draft: Draft | undefined) => void, onNotSaved?: () => void) {
   const client = useQueryClient();
   return useChange({
@@ -165,6 +169,7 @@ export function useDraftChange(id: string, onDone?: (draft: Draft | undefined) =
       queues.set(id, turn.catch(() => undefined));
       return turn;
     },
+    key: draftChangeKey(id),
     refreshes: ["imports"],
     onSaved: (draft) => onDone?.(draft),
     onNotSaved: () => onNotSaved?.(),

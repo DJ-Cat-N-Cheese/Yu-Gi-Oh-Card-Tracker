@@ -1,10 +1,10 @@
 import { useIsMutating } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button, ButtonLink } from "../../ui/Button";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
-import type { Draft, useSaveImport } from "./data";
+import { type Draft, type Shown, useDraftChanging, type useSaveImport } from "./data";
 import { MoneyQuestions } from "./Options";
 import { RatesUsed } from "./RatesUsed";
 import { Removals } from "./Removals";
@@ -13,22 +13,22 @@ import { askedElsewhere, saveLabel, some } from "./words";
 type Save = ReturnType<typeof useSaveImport>;
 const REMOVES = ["replace", "subtract"];
 
-/** Saves exactly what is shown. As long as a correction is on its way, the button waits for it. */
+/** Saves exactly what is shown. As long as a correction of this import is on its way, the button waits for it and keeps no press. */
 export function SaveButton({ draft, save, wide = false }: { draft: Draft; save: Save; wide?: boolean }) {
   const waiting = useIsMutating() > 0;
-  // A press while something else is being saved is kept and carried out then, unless the import is another one by then.
-  const [pressed, setPressed] = useState<{ revision: number }>();
-  const done = useRef(pressed);
+  const changing = useDraftChanging(draft.id);
+  // A press while something else is being saved is kept and carried out then, with what was shown at the press.
+  const [pressed, setPressed] = useState<{ shown: Shown; due: boolean }>();
+  if (pressed && changing) setPressed(undefined); // what was pressed is not what comes out of the change
+  else if (pressed && !pressed.due && !waiting) setPressed({ ...pressed, due: true });
   const { revision, base } = draft;
   const { run } = save;
   useEffect(() => {
-    if (waiting || done.current === pressed) return;
-    done.current = pressed;
-    if (pressed?.revision === revision) run({ revision, base });
-  }, [pressed, waiting, revision, base, run]);
+    if (pressed?.due) run(pressed.shown);
+  }, [pressed, run]);
   if (draft.block_reason || draft.state !== "ready") return null;
   return (
-    <Button look={REMOVES.includes(draft.options.mode) ? "confirm" : "main"} wide={wide} busy={save.busy || (waiting && pressed !== undefined)} onClick={() => (waiting ? setPressed({ revision }) : run({ revision, base }))}>
+    <Button look={REMOVES.includes(draft.options.mode) ? "confirm" : "main"} wide={wide} busy={save.busy || changing || pressed?.due === false} onClick={() => (waiting ? setPressed({ shown: { revision, base }, due: false }) : run({ revision, base }))}>
       {saveLabel(draft)}
     </Button>
   );
