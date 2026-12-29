@@ -157,6 +157,13 @@ export function printedCode(typed: string): string | undefined {
   return PRINTED.test(code) ? code : undefined;
 }
 
+// What stands after the hyphen on a card: LOB-EN001, LOB-001, LOB-E001, IOC-SE1, ABPF-ENSE1; and the tokens and the one
+// unknown number that the catalog has (SR03-ENTKN, MF03-EN0??).
+const NUMBER = /^(?:[A-Z]{0,4}\d{1,4}[A-Z]?|[A-Z]{0,2}TKN|[A-Z]{0,2}\d\?{2})$/;
+
+/** Whether `number` can be the part after the hyphen of a set code. */
+export const isCardNumber = (number: string): boolean => NUMBER.test(number);
+
 /** The code with its zeros, if somebody wrote the letter O for one. No printed number has an O before a digit. As `meant` on the server. */
 function meant(code: string, { all, alike }: KnownCodes): readonly string[] {
   if (all.has(code)) return [];

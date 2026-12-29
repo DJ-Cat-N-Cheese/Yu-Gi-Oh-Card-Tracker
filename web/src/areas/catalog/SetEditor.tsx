@@ -8,6 +8,7 @@ import { useChange } from "../../data/change";
 import { type CardSet, type Library, rarityName } from "../../data/library";
 import { longDate } from "../../data/money";
 import { dayOfSet } from "../../data/query/sets";
+import { isCardNumber } from "../../data/setCodes";
 import { sayDone } from "../../data/undo";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Combobox } from "../../ui/Combobox";
@@ -154,7 +155,7 @@ function AddPrinting({ library, code }: About) {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setChecked(true);
-    if (card !== null && bare !== "" && rarity !== "") add.run({ card: Number(card), set_code: `${code}-${bare}`, set_rarity: rarity });
+    if (card !== null && isCardNumber(bare) && rarity !== "") add.run({ card: Number(card), set_code: `${code}-${bare}`, set_rarity: rarity });
   };
   return (
     <form className="catalog-form" onSubmit={submit}>
@@ -163,7 +164,7 @@ function AddPrinting({ library, code }: About) {
           <Combobox label="Card" options={options} value={card} onChange={setCard} placeholder="Type a name" />
           {checked && card === null && <p className="catalog-missing" role="alert">Choose a card.</p>}
         </div>
-        <TextField label="Number" placeholder="EN001" autoCapitalize="characters" autoComplete="off" spellCheck={false} value={number} hint={bare ? `${code}-${bare}` : undefined} error={checked && !bare ? "Enter the number." : undefined} onChange={({ target }) => setNumber(target.value)} />
+        <TextField label="Number" placeholder="EN001" autoCapitalize="characters" autoComplete="off" spellCheck={false} value={number} hint={bare ? `${code}-${bare}` : undefined} error={checked && !isCardNumber(bare) ? (bare ? "Enter the number as it is printed, for example EN001" : "Enter the number.") : undefined} onChange={({ target }) => setNumber(target.value)} />
         <RarityChoice library={library} value={rarity} onChange={setRarity} error={checked && !rarity ? "Choose a rarity." : undefined} />
       </div>
       <NotSavedNote change={add} />
