@@ -182,7 +182,10 @@ class PriceBook:
             if link is None:
                 return self._store_link(document, key, None, summary)
             at = now().astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")  # tells two choices in one second apart
-            has_come = not is_chosen and any(one.get("moved") and one.get("cardmarket") == link.get("cardmarket") for one in self._known(document, key))
+            # A page that only sends the product again says nothing new about it: it is what it was the last time.
+            earlier = [*(document.get("before") or {}).get(key, ()), (document.get("links") or {}).get(key)]
+            last = next((one for one in reversed(earlier) if one and one.get("cardmarket") == link.get("cardmarket")), None)
+            has_come = not is_chosen and bool(last and last.get("moved"))
             return self._store_link(document, key, {**link, "recorded_at": at, **({"moved": True} if has_come else {})}, summary)
 
     @staticmethod
@@ -215,7 +218,10 @@ class PriceBook:
         if link is not None:
             links[key] = link
         if before is not None:
-            earlier[key] = [*(one for one in earlier.get(key, ()) if one != before), before][-UNDO_LINKS:]
+            known = [*(one for one in earlier.get(key, ()) if one != before), before]
+            last = {one.get("cardmarket"): one for one in known}
+            # Older ones can go, but not the one that says of its product that it came with a correction.
+            earlier[key] = [one for one in known[:-UNDO_LINKS] if one.get("moved") and last[one.get("cardmarket")] is one] + known[-UNDO_LINKS:]
         write_json(self.recorded_path, {**document, "schema_version": 1, "links": links, "before": earlier})
         audit.record("price_link", key, "update" if before and link else "create" if link else "delete",
                      before=before, after=link, summary=summary)

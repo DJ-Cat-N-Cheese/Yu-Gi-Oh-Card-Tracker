@@ -707,3 +707,23 @@ def test_undo_takes_back_only_its_own_choice(world):
     assert undo(None, theirs).status_code == 200 and now() is None
     assert undo(None, theirs).status_code == 200  # sent again after a lost answer
     assert undo(theirs, "").status_code == 200 and now() == 3004  # taking back the forgetting
+
+
+def test_the_mark_of_a_product_that_came_with_a_correction_stays_as_it_was_last(world):
+    """A page from before the update only sends the product: the mark went after five other choices, and came back after
+    a fresh "Keep"."""
+    run(world)
+    item = "card:3/secret3"
+    key = world.book.link_key(CardRef(3, "MIX-EN003", "Secret Rare"))
+
+    def old_page(product):
+        world.book.record_link(key, {"item": item, "cardmarket": product, "source": "manual"}, "Stated", is_chosen=False)
+        return world.book.recorded()[key].get("moved", False)
+
+    world.book.record_link(key, {"item": item, "cardmarket": 3003, "moved": True}, "Followed a correction")
+    for product in range(3010, 3017):
+        world.book.record_link(key, {"item": item, "cardmarket": product, "source": "manual"}, "Stated")
+    assert old_page(3003)
+    world.book.record_link(key, {"item": item, "cardmarket": 3003, "source": "manual"}, "Kept")  # for this very printing
+    world.book.record_link(key, {"item": item, "cardmarket": 3010, "source": "manual"}, "Stated")
+    assert not old_page(3003)
