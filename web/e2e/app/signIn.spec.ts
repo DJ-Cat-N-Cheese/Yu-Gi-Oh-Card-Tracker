@@ -318,11 +318,13 @@ test("an open page quietly renews its session and rechecks on return", async ({ 
     return route.continue();
   });
   const hour = 60 * 60 * 1000;
-  const renewal = page.waitForResponse("**/api/v1/session");
+  // The page also asks at this address whether the server is there. That answer says nothing about the renewal.
+  const renewal = page.waitForResponse((answer) => answer.url().endsWith("/api/v1/session") && answer.request().headers()["x-openyugi-client"] === "web");
   await page.clock.fastForward(hour + 100);
   await expect.poll(() => checks).toEqual(["GET"]);
   // The answer has to be there before the next hour passes: one that comes after it counts as new, and nothing is asked.
   await (await renewal).finished();
+  await page.clock.runFor(1_000); // and the page has taken it
   const visible = (shown: boolean) => page.evaluate((show) => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: show ? "visible" : "hidden" });
     document.dispatchEvent(new Event("visibilitychange"));
@@ -340,6 +342,8 @@ test("resuming after sleep recovers from an unavailable server without signing i
   await openSignedIn(page, "/dev/components?part=fields");
   const notes = page.getByLabel("Notes");
   await notes.fill("Unsaved work");
+  // An answer that is still on its way would come after the sleep and count as new, and nothing is asked.
+  await page.waitForLoadState("networkidle");
   const checks: string[] = [];
   let away = true;
   await page.route("**/api/v1/session", (route) => {
