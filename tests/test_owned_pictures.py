@@ -1,5 +1,6 @@
 """The small pictures of owned cards are fetched once in the background."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -77,3 +78,21 @@ async def test_nothing_starts_where_updates_are_switched_off(monkeypatch):
     await owned_pictures.start()
     assert owned_pictures._task is None
     await owned_pictures.stop()
+
+
+@pytest.mark.asyncio
+async def test_stopping_waits_for_the_picture_that_is_on_its_way(owned, monkeypatch):
+    asked, written = asyncio.Event(), []
+
+    async def fetch(image_id):
+        asked.set()
+        await asyncio.sleep(0.05)
+        written.append(image_id)
+        return "there"
+
+    monkeypatch.setattr(media, "small_picture", fetch)
+    task = asyncio.ensure_future(owned_pictures.fetch_missing())
+    await asked.wait()
+    task.cancel()
+    await asyncio.wait({task})
+    assert task.cancelled() and written == [7]
