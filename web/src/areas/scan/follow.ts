@@ -358,6 +358,12 @@ const tileOf = (soft: Float64Array, left: number, top: number): Float64Array =>
 export const CARD_FROM = 0.3;
 
 const NEAR = { match: 0.97, shift: 1.5 }; // as alike and as near: nobody touched it
+// After something that looked like laying a card down, the card from before may still lie there untouched: something was
+// only carried over it. Then it is found on the very same spot and turn (cameras' noise: .1 cells), and looks the same
+// (.83 and more, also when the light changed). A card laid down by hand lies at least 2 cells off, a different one there
+// or elsewhere looks alike with .65 at most. Between these it may be either, and nothing is said.
+const SAME_SPOT = { match: 0.8, shift: 0.5 };
+const LIKE_IT = 0.75;
 const SEEN = 0.72; // this card, wherever it is
 const CLEAR = 0.9; // at least this alike: nothing lies over it
 const A_HAND = 0.1; // strange print: with less, nobody laid a card down
@@ -377,6 +383,7 @@ const LONGEST = 45; // pictures
  * move, and is itself still tilted, blurred and far away then: for some pictures neither is seen, but print that lies in
  * no picture at rest. If a hand covered everything for a moment, nobody knows what it did there. A card that was lifted
  * or pushed away before it was out of sight may be the one that lies there now, and so may one that lies exactly where it lay.
+ * One that lies on the very same spot and looks the same is the same: something was only carried over it.
  */
 class Movement {
   readonly card: Patch;
@@ -433,7 +440,8 @@ class Movement {
     const found = this.card.find(last, START, 24);
     const shift = this.shift(found);
     if (strange >= (unseen > 0 ? A_CARD.one : A_CARD.none) || (unseen > 1 && over >= A_CARD.more)) {
-      const isInPlace = found.match >= CLEAR && shift <= NEAR.shift;
+      if (found.match >= SAME_SPOT.match && shift <= SAME_SPOT.shift) return "moved";
+      const isInPlace = found.match >= LIKE_IT && shift <= NEAR.shift;
       return this.lost || this.moved || smooth || isInPlace ? undefined : "laid";
     }
     if (!this.gone) return "moved"; // followed all the way

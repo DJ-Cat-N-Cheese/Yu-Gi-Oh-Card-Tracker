@@ -204,7 +204,8 @@ class _Movement:
     does not move, and is itself still tilted, blurred and far away then: for some pictures neither is seen, but print
     that lies in no picture at rest. If a hand covered everything for a moment, nobody knows what it did there. A card
     that was lifted or pushed away before it was out of sight may be the one that lies there now, and so may one that
-    lies exactly where it lay.
+    lies exactly where it lay. One that lies on the very same spot and looks the same is the same: something was only
+    carried over it.
     """
     SEEN = .72                          # correlation: this card, wherever it is
     CLEAR = .9                          # at least this alike: nothing lies over it
@@ -213,6 +214,11 @@ class _Movement:
     #                                     The band of a lamp lies on every card alike, so with one few pictures show neither.
     #                                     Fitted on five recordings; a sixth, not used for it, was the only independent check
     THERE = .97, 1.5                    # as alike and as near: nobody touched it
+    # After what looked like laying a card down, the card from before may lie there untouched, with something only carried
+    # over it: on the very same spot and turn (cameras' noise .1 cells), looking the same (.83 and more, also when the
+    # light changed). One laid down by hand lies 2 cells off or more; a different one looks alike with .65 at most.
+    SAME_SPOT = .8, .5                  # alike and near: it is that card
+    LIKE_IT = .75                       # in between, within THERE: it may be either, nothing is said
     STAYED = 2.                         # cells: not moved before it was out of sight
     SMOOTH = .15                        # printed share of the guide: with less, a hand covers everything
     LONGEST = 45
@@ -254,7 +260,9 @@ class _Movement:
         shift = self._shift(found)
         none, one, more = self.CARD
         if strange >= (one if unseen else none) or unseen > 1 and over >= more:
-            in_place = found.match >= self.CLEAR and shift <= self.THERE[1]
+            if found.match >= self.SAME_SPOT[0] and shift <= self.SAME_SPOT[1]:
+                return "moved"
+            in_place = found.match >= self.LIKE_IT and shift <= self.THERE[1]
             return None if self._lost or self._moved or smooth or in_place else "laid"
         if not self._gone:
             return "moved"              # followed all the way
