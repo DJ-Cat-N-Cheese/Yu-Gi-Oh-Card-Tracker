@@ -335,6 +335,8 @@ class OpeningService:
             missing = product.missing_values()
             if missing and not data.allow_unknown:
                 raise MissingValues(missing)
+            if product.packs_per_box == 0 and product.fixed_total == 0:
+                raise ValueError("there must be at least one pack, or cards that lie in every copy")
             lot = self._sealed_lot(draft, product, data.lot_id, data.language, day)
             language = lot.item.facets.get("language") or data.language
             plan = {"product_id": product.id, "product_name": product.name, "product_type": product.type,

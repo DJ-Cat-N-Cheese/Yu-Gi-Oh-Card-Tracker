@@ -8,7 +8,7 @@ from src.services.ledger.service import ConflictError, LedgerService, NotFoundEr
 from src.services.price_history import PriceHistoryStore
 from src.services.sealed import matching, scan_target
 from src.services.sealed.openings import (
-    Assignment, FinishOpening, IncompleteOpening, MissingValues, OpeningChange, OpeningService,
+    Assignment, FinishOpening, IncompleteOpening, MissingValues, OpeningChange, OpeningService, StartOpening,
 )
 from src.services.sealed.prices import HistoryPrices
 from src.services.sealed.products import FixedCard, ProductInput, ProductService
@@ -1088,3 +1088,14 @@ def test_the_place_of_a_product_stays_with_an_old_client_and_a_patch_empties_it(
     else:
         world.products.update(made, ProductInput(**whole, stored_in=""))
         assert not world.products.get(made).stored_in
+
+
+def test_an_opening_holds_a_pack_or_cards_that_lie_in_every_copy(world):  # noqa: F811
+    box = world.product("Test Defenders Box", packs=24, fixed_count=0)
+    world.stock(box)
+    with pytest.raises(ValueError, match="at least one pack"):
+        world.openings.start(StartOpening(product_id=box, date="2026-12-05", packs=0))
+    assert next(one for one in world.products.stock(with_prices=False) if one.product.id == box).sealed == 1
+    deck = world.product("Test Defenders Deck", packs=0, fixed_count=40, type="structure_deck")
+    world.stock(deck)
+    world.openings.start(StartOpening(product_id=deck, date="2026-12-05"))
