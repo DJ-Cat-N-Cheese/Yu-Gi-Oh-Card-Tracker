@@ -25,7 +25,7 @@ class ConfigManager:
             return self._default_config()
 
         try:
-            with open(self.config_file, 'r', encoding='utf-8') as f:
+            with open(self.config_file, 'r', encoding='utf-8-sig') as f:  # an old Notepad puts a mark in front
                 config = json.load(f)
             if not isinstance(config, dict) or any(key in config and not isinstance(config[key], str)
                                                    for key in ("auth_username", "auth_password_hash")):

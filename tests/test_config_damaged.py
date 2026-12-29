@@ -52,3 +52,12 @@ def test_the_program_says_so_in_one_line(tmp_path, command):
         written = (tmp_path / "logs" / "app.log").read_text(encoding="utf-8")
         assert written.count("\n") == 1 and said[0] in written and "owner" not in written, written
     assert (tmp_path / "config.json").read_bytes() == DAMAGED[0]
+
+
+def test_a_file_saved_with_a_byte_order_mark_is_read_and_written_without(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"language": "de"}).encode())
+    config = ConfigManager(str(path))
+    assert config.get_language() == "de"
+    config.save_config()
+    assert path.read_bytes().startswith(b"{")
