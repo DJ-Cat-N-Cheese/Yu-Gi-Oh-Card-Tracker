@@ -42,7 +42,7 @@ type Asked = { line: EntryLine; entry: EntryDetail; onClose: () => void };
 function useOneChange(entry: EntryDetail, onClose: () => void) {
   const [wanted, setWanted] = useState<OrderChange>();
   const changes = wanted ? [wanted] : [];
-  const { data: preview, error, isFetching } = useQuery(orderPreviewQuery(entry.id, { changes, answers: {} }));
+  const { data: preview, error, isFetching, isPending } = useQuery(orderPreviewQuery(entry.id, { changes, answers: {} }));
   const save = useChangeOrder(entry, onClose);
   const token = wanted && !isFetching ? preview?.token : undefined;
   const sent = useRef<OrderChange>(undefined);
@@ -54,7 +54,8 @@ function useOneChange(entry: EntryDetail, onClose: () => void) {
   }, [run, token, wanted]);
   const problem = wanted && !isFetching && (error ? reasonOf(error) : preview?.questions[0]?.words);
   return {
-    busy: save.busy || (wanted !== undefined && isFetching),
+    // Only while nothing is known yet: a press while it is looked at again is kept, and saved with the new look.
+    busy: save.busy || (wanted !== undefined && isPending),
     /** Nobody knows whether it was saved. Only "Try again" is left: a new preview would put it on top of itself. */
     isOpen: save.problem?.saved === "unknown",
     run: setWanted,
