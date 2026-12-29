@@ -431,6 +431,13 @@ class LedgerService:
             self._refresh()
             return self._earlier(request_id, fingerprint([name, payload]))
 
+    def has_answered(self, request_id: Optional[str]) -> bool:
+        """Whether :meth:`run` will answer this request id as before instead of doing something."""
+        with self.journal.lock:
+            self._refresh()
+            earlier = self.journal.by_request.get(request_id) if request_id else None
+            return earlier is not None and earlier.id not in self.journal.undone
+
     def _earlier(self, request_id: Optional[str], mark: Optional[str]) -> Optional[Outcome]:
         earlier = self.journal.by_request.get(request_id) if request_id else None
         if earlier is None or earlier.id in self.journal.undone:

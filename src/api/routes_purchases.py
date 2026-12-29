@@ -52,7 +52,8 @@ def _duplicate(error: DuplicateOrderError) -> HTTPException:
 
 
 # What an answer adds to an order: sent back with it, it says nothing.
-_ANSWERED = ("id", "source", "status", "attachments", "import_fingerprint", "created_at", "updated_at", "items_total", "item_count")
+_ANSWERED = ("id", "source", "status", "attachments", "import_fingerprint", "created_at", "updated_at", "items_total", "item_count",
+             "operation_id", "undo_id", "replayed", "warnings")  # these four of what a POST or PUT answers
 
 
 class PurchaseItemRequest(PurchaseItem):

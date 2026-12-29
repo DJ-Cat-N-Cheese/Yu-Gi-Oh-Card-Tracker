@@ -25,6 +25,7 @@ from src.services import deck_summary
 from src.services import purchases_service as purchases
 from src.services import sales
 from src.services.import_drafts import service as drafts
+from src.services.ledger import service as ledger
 from src.services.ledger.model import ItemRef
 from src.services.ledger.service import Outcome, TransactionInput
 from src.services.money_entries import EntryChanged, EntryType, MoneyEntries, Only, only_booked
@@ -89,7 +90,7 @@ async def correct_entry(entry_id: str, data: EntryInput, revision: Optional[int]
     """Replace an entry, as one operation with one undo. Send each kept line with its ``id``. An order that was only a note
     then counts. 409 if it was changed since ``revision``, if the order number is already recorded, or if copies would not add up.
     422 if it has ``extras`` and they are left out; ``[]`` empties them."""
-    if "extras" not in data.model_fields_set:
+    if "extras" not in data.model_fields_set and not await call(ledger.ledger_service.has_answered, key):  # a repeat is answered as before
         now = await call(_detail, entry_id)
         if revision in (None, now.revision):  # else it is answered as changed meanwhile
             keep_extras(data, now.extras)

@@ -26,9 +26,13 @@ def test_an_order_that_says_something_is_recorded(api, body):
     w = auth(api.keys["write"])
     made = api.client.post("/api/v1/purchases", json=body, headers=w)
     assert made.status_code == 201, made.text
-    again = {key: value for key, value in made.json().items() if key not in ("warnings", "operation_id", "undo_id", "replayed")}
-    r = api.client.put(f"/api/v1/purchases/{again['id']}", json=again, headers=w)  # what was answered goes back
-    assert r.status_code == 200, r.text
+    path = f"/api/v1/purchases/{made.json()['id']}"
+    changed = api.client.put(path, json=made.json(), headers=w)  # what was answered goes back, of the POST and of the PUT
+    assert changed.status_code == 200, changed.text
+    for answer in (changed.json(), api.client.get(path, headers=w).json()):
+        r = api.client.put(path, json=answer, headers=w)
+        assert r.status_code == 200, r.text
+    assert api.client.put(path, json={**made.json(), "warned": []}, headers=w).status_code == 422
 
 
 def test_replacing_an_order_without_its_items_does_not_take_them_off(api):

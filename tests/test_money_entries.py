@@ -592,3 +592,16 @@ def test_the_postage_of_an_old_order_is_not_dropped_with_left_out_extras(service
     body = sent(seen)
     left_out(api, "/money/entries/plain", body)
     assert entry(api, "plain") == seen
+
+
+@pytest.mark.parametrize("route", ["/ledger/transactions", "/money/entries"])
+def test_a_repeated_correction_gets_its_answer_although_extras_were_added_since(world, service, api, route):  # noqa: F811
+    made = record(api, "buy", line(1, 1, "2.00"))
+    path = f"{route}/{made['id']}"
+    body = {"type": "buy", "date": made["date"], "note": "a word", "lines": [{**line(1, 1, "2.00"), "id": "1"}]}
+    first = ok(api("PUT", path, body, key="repeated-correction"))
+    ok(api("PUT", path, {**body, "extras": [FEE]}))
+    again = ok(api("PUT", path, body, key="repeated-correction"))
+    assert again["operation_id"] == first["operation_id"] and entry(api, made["id"])["extras"]
+    assert api("PUT", path, body, key="another-correction").status_code == 422
+    assert api("PUT", path, {**body, "note": "other"}, key="repeated-correction").status_code == 409

@@ -82,7 +82,7 @@ async def correct_transaction(transaction_id: str, data: TransactionInput, revis
                               allow_duplicate: bool = False, key: Optional[str] = IdempotencyKey) -> TransactionChange:
     """Replace a transaction. Send each kept line with its ``id``, and ``revision`` to notice changes made elsewhere.
     422 if it has ``extras`` and they are left out; ``[]`` empties them."""
-    if "extras" not in data.model_fields_set:
+    if "extras" not in data.model_fields_set and not await call(ledger.ledger_service.has_answered, key):  # a repeat is answered as before
         now = await call(ledger.ledger_service.get, transaction_id)
         if revision in (None, now.revision):  # else it is answered as changed meanwhile
             keep_extras(data, now.extras)
