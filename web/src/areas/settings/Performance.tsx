@@ -32,7 +32,7 @@ export function Performance() {
   const mode = asked ?? data.mode;
   return (
     <>
-      <p className="settings-text">
+      <p>
         In Low Memory mode an automatic update that finds the container short of memory waits up to two minutes before it
         starts. Normal work is never held up.
       </p>
