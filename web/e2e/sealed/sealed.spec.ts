@@ -421,3 +421,18 @@ test("copies typed wrong are said beside the number, and nothing is saved with a
   await expect(dialog(page)).toHaveCount(0);
   expect((await productsNow(page))[0]?.stock.sealed).toBe(4);
 });
+
+test("a product that was bought is not deleted: the note names the way out", async ({ page }) => {
+  await emptySession(page, "Kept");
+  await noSealed(page);
+  await product(page, "Kept Box");
+  await page.goto("/sealed");
+  await page.getByRole("button", { name: "More about Kept Box" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  const note = page.getByRole("alert").filter({ hasText: "Not saved" });
+  await expect(note).toContainText("remove those first");
+  await expect(note.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await note.getByRole("link", { name: "Show its purchases" }).click();
+  await expect(page).toHaveURL(/\/money\/purchases\?q=Kept\+Box$/);
+  await expect(page.getByRole("main").getByText(/Kept Box/).first()).toBeVisible();
+});
