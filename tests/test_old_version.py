@@ -149,7 +149,7 @@ print(json.dumps({"before": before, "after": seen(), "files": sorted(name for na
 
 
 def test_the_version_before_reads_prices_and_links_of_this_one(tmp_path):
-    """``version_before.txt``: the last one without a file of its own for the links by rarity."""
+    """``version_before.txt``: the last release, to which somebody may go back."""
     commit = (REPO / "tests" / "version_before.txt").read_text().strip()
     archive = subprocess.run(["git", "archive", commit, "src"], cwd=REPO, capture_output=True, check=False)
     if archive.returncode:
@@ -179,9 +179,8 @@ def test_the_version_before_reads_prices_and_links_of_this_one(tmp_path):
 
     new = _run(READ_PRICES, home, CODE=str(REPO), BUILD="yes")
     assert new["after"] == [[[1003], "exact"], [[3003], "recorded"]] and new["files"] == ["product_links.json.gz", "recorded_links.json"]
-    # It does not even see the new file, so nothing fails until it has built its own.
     back = _run(READ_PRICES, home, CODE=str(old), BUILD="")
-    assert back["before"] == [None, [[3003], "recorded"]]
+    assert back["before"] == new["after"] and back["files"] == new["files"]
     back = _run(READ_PRICES, home, CODE=str(old), BUILD="yes")
-    assert back["after"] == new["after"] and back["files"] == ["links.json.gz", *new["files"]]
+    assert back["after"] == new["after"] and back["files"] == new["files"]
     assert _run(READ_PRICES, home, CODE=str(REPO), BUILD="")["before"] == new["after"]
