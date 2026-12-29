@@ -48,6 +48,10 @@ export function RateField({ currency, amount, was, known, onUse, error, hint, ..
     typed.current = undefined;
     if (control.current === document.activeElement) control.current?.select();
   }, [input.value]);
+  function finishEntering(field: HTMLInputElement): void {
+    if (entering.current && field.selectionStart === field.selectionEnd) field.select();
+    entering.current = false;
+  }
   useInSight(place, reading?.doubt, { only: ".dialog" }); // not under the bar of the window while somebody types
   return (
     <div className="rate" ref={place}>
@@ -62,14 +66,21 @@ export function RateField({ currency, amount, was, known, onUse, error, hint, ..
               input.onMouseDown?.(event);
               const field = event.currentTarget;
               entering.current = event.button === 0 && field !== document.activeElement && field.value !== typed.current;
+              if (!entering.current) return;
+              // Let go beside the field, there is no click.
+              window.addEventListener("mouseup", ({ target }) => {
+                if (target !== field) finishEntering(field);
+              }, { once: true });
+            }}
+            onBlur={(event) => {
+              input.onBlur?.(event);
+              entering.current = false;
             }}
             // Only after the press: by then every browser has set the cursor. A first press selects the whole
             // rate, unless somebody dragged over a part of it.
             onClick={(event) => {
               input.onClick?.(event);
-              const field = event.currentTarget;
-              if (entering.current && field.selectionStart === field.selectionEnd) field.select();
-              entering.current = false;
+              finishEntering(event.currentTarget);
             }}
             onFocus={(event) => {
               input.onFocus?.(event);
