@@ -349,6 +349,35 @@ for (const count of [0, 1, 2, 8]) {
   });
 }
 
+// The open collection is loaded before the page offers to add. Another one is not.
+for (const how of ["is still on its way", "cannot be loaded"] as const) {
+  test(`Add pressed while the other collection chosen ${how} is not lost`, async ({ page }) => {
+    const { first } = await start(page);
+    const other = await makeCollection(page, "Held");
+    let arrive!: () => void;
+    const answered = new Promise<void>((resolve) => { arrive = resolve; });
+    await page.route(`**/api/v1/collections/${encodeURIComponent(other)}/compact`, async (route) => {
+      await answered;
+      if (how === "cannot be loaded") await route.fulfill({ status: 500, json: { detail: "The file is damaged" } });
+      else await route.fallback();
+    });
+    await page.goto(at(first));
+    await page.getByRole("button", { name: "Add copy" }).click();
+    const form = page.getByRole("dialog", { name: "Add copy" });
+    await form.getByLabel("Collection").selectOption(other);
+    await form.getByLabel("Printing").selectOption({ index: 1 });
+    const add = form.getByRole("button", { name: "Add", exact: true });
+    await expect(add).toBeDisabled();
+    const pressed = add.click();
+    await page.waitForTimeout(500);
+    arrive();
+    await pressed;
+    if (how === "cannot be loaded") await expect(form.getByText(/The storages could not be loaded/)).toBeVisible();
+    else await expect(form).toHaveCount(0);
+    await done(page, "1 copy added");
+  });
+}
+
 test("a window that takes long to load says so, and opens then", async ({ page }) => {
   await start(page);
   let release!: () => void;
