@@ -102,6 +102,8 @@ test("before saving: German, another card, one missing, a gift and a tip", async
   const [entry] = (await entriesOf(page, reference)).entries;
   await page.goto(`/money/purchases/${entry!.id}`);
   await expect(items(page).filter({ hasText: "Crimson Dragon 3" })).toContainText("German instead of English");
+  // The number the German card carries, as the window of the change reads it.
+  await expect(items(page).filter({ hasText: "Crimson Dragon 3" })).toContainText("DS13-DE003");
   await expect(items(page).filter({ hasText: "Silent Dragon 2" })).toContainText("Instead of Emerald Dragon 5");
   await expect(items(page).filter({ hasText: "Frozen Dragon 6" })).toContainText(/Missing.*€1.10 back/);
   await expect(page.locator(".money-facts")).toContainText("€11.65");
