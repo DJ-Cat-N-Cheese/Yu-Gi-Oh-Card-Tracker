@@ -25,7 +25,7 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date, timedelta, timezone
 from types import MappingProxyType
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Container, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from src.core import rarities
 from src.core.audit import audit
@@ -296,8 +296,9 @@ class PriceBook:
         europe = {i: g["avg30"] or g["trend"] or 0.0 for i, g in guide.items()}
         typed = [getattr(p, "cardmarket_url", None) for card in cards for p in card.card_sets or []]
         stated = self._stated_by_people(cards)
-        links = market_links.cardmarket_links(sets, singles, expansions, europe, us_price, stated,
-                                              market_links.typed_versions(typed), american, self._proven_before(stated), check)
+        versions = market_links.typed_versions(typed)
+        links = market_links.cardmarket_links(sets, singles, expansions, europe, us_price, stated, versions, american,
+                                              self._proven_before(stated, versions), check)
         pages = market_links.page_paths(sets, singles, sealed, expansions, links, typed)
         del singles, sealed, europe, sets, american, typed
         check()
@@ -306,16 +307,18 @@ class PriceBook:
                  *([found.settles, int(found.disputed)] if any(found.settles) or found.disputed else ())] for p in sorted({*links, *only})
                 for found in (links.get(p, nothing),)]
         document = {"schema_version": LINKS_VERSION, "made_at": iso(now()), "printings": rows, "sealed": sealed_rows, "pages": pages,
-                    "stated": [[*printing, product] for printing, product in sorted(stated.items())]}
+                    "stated": [[*printing, product] for printing, product in sorted(stated.items())], "typed": sorted(versions)}
         write_atomic(self.links_path, gzip.compress(json.dumps(document, separators=(",", ":")).encode(), 6, mtime=0))
 
-    def _proven_before(self, stated: Mapping[Printing, int]) -> Dict[Printing, int]:
+    def _proven_before(self, stated: Mapping[Printing, int], typed: Container[Tuple[str, str, int, str]] = ()) -> Dict[Printing, int]:
         """The products that the order of their set proved last time, by the same rules. Nothing of a card set in which
-        a statement was taken back since: the proof may have rested on it."""
+        a statement was taken back since: the proof may have rested on it. Nothing at all after a typed-in page address was
+        removed, or from links that do not say what was stated when they were made."""
         document = self._load(self.links_path) or {}
-        if document.get("schema_version") != LINKS_VERSION:
+        if document.get("schema_version") != LINKS_VERSION or "stated" not in document or any(
+                tuple(version) not in typed for version in document.get("typed", ())):
             return {}
-        gone = {set_of(code) for card, code, rarity, product in document.get("stated", ()) if stated.get((card, code, rarity)) != product}
+        gone = {set_of(code) for card, code, rarity, product in document["stated"] if stated.get((card, code, rarity)) != product}
         return {(row[0], row[1], row[2]): row[3][0] for row in document["printings"]
                 if row[4] == market_links.ORDERED and set_of(row[1]) not in gone}
 

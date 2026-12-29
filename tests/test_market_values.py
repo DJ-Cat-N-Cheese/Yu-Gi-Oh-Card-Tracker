@@ -748,3 +748,25 @@ def test_a_price_stated_for_exactly_that_copy_comes_before_a_guess(world):
     # The collection page takes it from the row of the copy's own code, beside the catalog's printings.
     columns = world.book.current()["printings"]
     assert columns["value"][list(zip(columns["card_id"], columns["set_code"])).index((3, "MIX-DE003"))] == 4400
+
+
+def test_a_links_file_from_before_the_update_gives_no_proofs(world, monkeypatch):
+    """It does not say which statements it was made with: one that was taken back since would go unnoticed."""
+    every_kind(world, monkeypatch)
+    with gzip.open(world.book.links_path, "rb") as handle:
+        document = json.loads(handle.read())
+    assert world.book._proven_before({})
+    del document["stated"]
+    market_values.write_atomic(world.book.links_path, gzip.compress(json.dumps(document).encode()))
+    assert world.book._proven_before({}) == {}
+
+
+def test_a_proof_is_given_up_when_a_typed_address_of_its_set_is_removed(world, monkeypatch):
+    every_kind(world, monkeypatch)
+    with gzip.open(world.book.links_path, "rb") as handle:
+        document = json.loads(handle.read())
+    proven = world.book._proven_before({})
+    document["typed"] = [["plain-set", "card4", 1, "Ultra Rare"]]
+    market_values.write_atomic(world.book.links_path, gzip.compress(json.dumps(document).encode()))
+    assert world.book._proven_before({}, {("plain-set", "card4", 1, "Ultra Rare")}) == proven
+    assert proven and world.book._proven_before({}) == {}  # any proof may have rested on it
