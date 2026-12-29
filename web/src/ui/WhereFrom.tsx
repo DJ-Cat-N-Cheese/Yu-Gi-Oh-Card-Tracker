@@ -54,7 +54,7 @@ const titleOf = ({ order, opening, name }: Choice) => (order ? "The ordered copy
  * From which opened product scanned cards are: one press says it. `asked`: the server could not tell, so the answer can
  * also count for the next cards.
  */
-export function WhereFrom({ cards, asked = false, inWindow = false, onDone }: { cards: readonly Card[]; asked?: boolean; /** Its keys are those of the window. */ inWindow?: boolean; onDone: (ids: string[]) => void }) {
+export function WhereFrom({ cards, asked = false, inWindow = false, onDone }: { cards: readonly Card[]; asked?: boolean; /** Its keys are those of the window. */ inWindow?: boolean; onDone: (ids: string[], step?: string | null) => void }) {
   const only = cards.length === 1 ? cards[0]! : undefined;
   const openings = useQuery(openingsQuery);
   const found = useQuery({ ...choicesQuery(only ?? { id: "", revision: 0, name: null, product: null, state: "ready" }), enabled: only !== undefined });

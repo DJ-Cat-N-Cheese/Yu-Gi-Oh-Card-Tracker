@@ -45,7 +45,7 @@ export interface Given {
  * Answers one card, or several equal ones with the same words: then all or none. `inWindow`: that says it once nothing more is open.
  * `onAsked`: the answer made it the same as the card beside it, so now it is asked whether it is one more copy.
  */
-export function useAnswer(onDone: (ids: string[], given: Given) => void, onAsked: () => void, onNotSaved?: (error: unknown) => void, inWindow = false) {
+export function useAnswer(onDone: (ids: string[], given: Given, step?: string | null) => void, onAsked: () => void, onNotSaved?: (error: unknown) => void, inWindow = false) {
   const client = useQueryClient();
   return useStep({
     send: async ({ items, answer: { quantity, ...answer }, forAll = false }: Given, once) => {
@@ -66,13 +66,13 @@ export function useAnswer(onDone: (ids: string[], given: Given) => void, onAsked
       const open = new Set(saved?.items.filter(({ state }) => state === "needs_review").map(({ id }) => id));
       const done = items.map(({ id }) => id).filter((id) => !open.has(id));
       if (open.size > 0) onAsked();
-      if (done.length > 0) onDone(done, given);
+      if (done.length > 0) onDone(done, given, answered?.undo_id);
     },
   });
 }
 
 /** "Yes, one more copy", while more about it is open: says only that. The card then asks the rest. */
-export function useOneMoreCopy(onReady: (ids: string[]) => void, inWindow: boolean) {
+export function useOneMoreCopy(onReady: (ids: string[], step?: string | null) => void, inWindow: boolean) {
   const client = useQueryClient();
   return useStep({
     send: (items: readonly Pick<Item, "id" | "revision" | "name">[], once) =>
@@ -81,7 +81,7 @@ export function useOneMoreCopy(onReady: (ids: string[]) => void, inWindow: boole
     onSaved: (saved, items) => {
       sayStep(client, items.length > 1 ? `${cardsOf(items.length)} counted` : `${nameOf(items[0]!)} counted`, saved?.undo_id, inWindow && saved?.items[0]?.state === "ready");
       const ready = saved?.items.filter(({ state }) => state === "ready").map(({ id }) => id) ?? [];
-      if (ready.length > 0) onReady(ready);
+      if (ready.length > 0) onReady(ready, saved?.undo_id);
     },
   });
 }

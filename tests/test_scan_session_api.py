@@ -202,6 +202,19 @@ def test_a_page_is_offered_only_its_own_steps_and_its_save_is_one_of_them(app):
     assert app.client.post(f"{API}/review/items/b/resolve", json={"revision": 1, "edition_for_all": True}).status_code == 422
 
 
+@pytest.mark.parametrize("page", ["scan", "review"])
+def test_an_answer_is_a_step_of_the_page_where_it_was_given(app, page):
+    app.scanner.engine.answers = [shows(seen("a", reason="rarity", rarity=value(None, options=("Common",)))), shows(seen("b"))]
+    for number in (1, 2):
+        send(app.client, name=f"p{number}", device_id="desk")
+    app.scanner.work()
+    own = {"X-Device-Id": "desk", "X-Scan-Page": page}
+    body = {"revision": app.scanner.session.item("a").revision, "rarity": "Common"}
+    assert app.client.post(f"{API}/review/items/a/resolve", json=body, headers=own).status_code == 200
+    first = app.client.get(f"{API}/scan/session?device_id=desk").json()["undo"][0]
+    assert (first["scope"], first["summary"].split()[0]) == (page, "Answered")
+
+
 def test_a_saved_card_corrected_to_another_card_keeps_its_scan(app, monkeypatch):
     scans = CardScans(app.collections)
     monkeypatch.setattr(scanning.scan_saver, "_card_scans", scans)

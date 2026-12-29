@@ -755,6 +755,22 @@ test("Undo takes back the save if that was the last thing, and never what anothe
   await expect(recent(page)).toHaveCount(0);
 });
 
+test("Undo after Yes takes back the answer, then the card laid down before it", async ({ page }) => {
+  await emptySession(page, "Undo yes");
+  await startScanning(page);
+  await lay(page, 65, "rarityUnclear");
+  await expect(recent(page)).toHaveCount(1);
+  await lay(page, 66);
+  await expect(recent(page)).toHaveCount(2);
+  await page.getByRole("button", { name: /^Yes,/ }).click();
+  await expect.poll(async () => (await items(page)).map(({ state }) => state)).toEqual(["ready", "ready"]);
+  await undoButton(page).click();
+  await expect.poll(async () => (await items(page)).map(({ state }) => state)).toEqual(["needs_review", "ready"]);
+  await expect(recent(page)).toHaveCount(2);
+  await undoButton(page).click();
+  await expect(recent(page)).toHaveCount(1);
+});
+
 test("an earlier answer about the edition: the cards it completed are not left behind in silence", async ({ page }) => {
   await emptySession(page, "Earlier answer");
   await scanned(page, { number: 31, shows: "editionUnclear" }, { number: 32, shows: "editionUnclear" });

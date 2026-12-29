@@ -38,7 +38,7 @@ function changedText({ code, current, message, field }: ApiError): string {
 }
 
 const FINAL = new Set(["name_taken", "code_taken", "validation_failed", "already_undone", "source_waiting"]);
-const CONFLICTS = new Set(["stack_changed", "revision_changed", "session_changed", "item_changed", "state_changed"]);
+const CONFLICTS = new Set(["stack_changed", "revision_changed", "session_changed", "item_changed", "state_changed", "storage_missing"]);
 
 const blobs = new WeakMap<Blob, number>();
 let blobCount = 0;

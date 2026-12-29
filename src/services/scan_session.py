@@ -75,6 +75,8 @@ State = Literal["reading", "needs_review", "ready", "saved", "removed"]
 Scope = Literal["scan", "review"]
 # The page that sends the request. "Undo" on a page never takes back what another device did.
 acting_device: ContextVar[Optional[str]] = ContextVar("openyugi_scan_device", default=None)
+# The page a person acts on: its "Undo" offers the step, wherever the change itself belongs.
+acting_page: ContextVar[Optional[Scope]] = ContextVar("openyugi_scan_page", default=None)
 
 
 # file: the session that holds its cards in memory, for ``printing_moves.py``
@@ -323,6 +325,8 @@ class UndoEntry(BaseModel):
     operation_id: Optional[str] = None  # a save: undone in the collection, and this step goes with it
     saved_from: Dict[str, ScanItem] = Field(default_factory=dict)  # a card that was filed by itself, as it was before
     about: List[str] = Field(default_factory=list)  # saved cards that ``operation_id`` changed later
+    named: bool = False  # the page said which one it is; one from before an update does not
+    final: str = ""  # why it cannot be taken back; such a step stands there so that no older one is taken instead
 
 
 class NewPrinting(BaseModel):
@@ -655,6 +659,7 @@ class _Draft:
         self.now, self.touched, self.open_collection = now, False, open_collection
         self.step_id: Optional[str] = None
         self.put_aside: List[Capture] = []
+        self.final = ""  # this change is a step that cannot be taken back
         self.cleared: Set[str] = set()  # lines of saved cards that Undo brings back, too
         self.followed: List[ScanItem] = []  # as they were before the scanner changed them
         self.joins: Dict[str, str] = {}  # an entry that is gone, and the one it turned out to belong to
@@ -725,7 +730,7 @@ class _Draft:
         without = [entry.model_copy(update={"before": {i: b for i, b in entry.before.items() if i != item_id},
                                             "after": {i: r for i, r in entry.after.items() if i != item_id}})
                    if item_id in entry.after else entry for entry in self.state.undo]
-        self.state.undo = [entry for entry in without if entry.after or entry.captures or entry.operation_id]
+        self.state.undo = [entry for entry in without if entry.after or entry.captures or entry.operation_id or entry.final]
 
     def drop(self, item_id: str) -> None:
         self.touched = True
@@ -1123,8 +1128,8 @@ class ScanSession:
                 self._refuse_if_being_saved(i for i in ids if i in old.items)
             # A saved card that leaves the list is safe in the collection; undoing the saving brings it back.
             undone = [i for i in ids if i in draft.cleared or not (i in old.items and old.items[i].state == "saved")]
-            if undo and (undone or draft.put_aside):
-                new.undo.append(self._undo_entry(undo, summary, undone, old, new, draft.now).model_copy(update={"captures": draft.put_aside}))
+            if undo and (undone or draft.put_aside or draft.final):
+                new.undo.append(self._undo_entry(acting_page.get() or undo, summary, undone, old, new, draft.now).model_copy(update={"captures": draft.put_aside, "final": draft.final}))
                 draft.step_id = new.undo[-1].id
             if any(_is_new(new.items[i]) for i in new.items.keys() - old.items.keys()):
                 self._keep_collection(old, new)
@@ -1292,7 +1297,7 @@ class ScanSession:
 
     @staticmethod
     def _undo_entry(scope: Scope, summary: str, ids: Sequence[str], old: SessionState, new: SessionState, now: str) -> UndoEntry:
-        return UndoEntry(id=f"scan-{uuid.uuid4().hex[:12]}", at=now, scope=scope, summary=summary, device=acting_device.get(), before={i: old.items.get(i) for i in ids},
+        return UndoEntry(id=f"scan-{uuid.uuid4().hex[:12]}", at=now, scope=scope, summary=summary, device=acting_device.get(), named=acting_page.get() is not None, before={i: old.items.get(i) for i in ids},
                          after={i: new.items[i].revision if i in new.items else None for i in ids},
                          slot=(old.settings.auto_slot, new.settings.auto_slot), same=(old.settings.same_for_all, new.settings.same_for_all))
 
@@ -1530,7 +1535,8 @@ class ScanSession:
         return os.path.join(self.frames, capture.file_name)
 
     def try_again(self, capture_id: str) -> None:
-        with self.change("Read a picture again") as draft:
+        with self.change("Read a picture again", undo="scan") as draft:
+            draft.final = "The picture is being read again, or was."
             draft.put_capture(self._unread(draft, capture_id).model_copy(update={"state": "waiting", "tries": 0, "problem": None}))
         self._ensure_worker()
 
@@ -2409,6 +2415,8 @@ class ScanSession:
 
     def _why_not(self, entry: UndoEntry, state: Optional[SessionState] = None) -> str:
         state = state or self.state
+        if entry.final:
+            return entry.final
         for item_id, revision in entry.after.items():
             if _only_line(entry, item_id):
                 continue
@@ -2528,8 +2536,14 @@ class ScanSession:
                 if scan and not saved[0].asked and not saved[0].product:  # laid down and saved by itself: one step, and one undo
                     draft.state.undo = [entry for entry in draft.state.undo if entry is not scan]
                 step = self._undo_entry("scan", summary_of("Scanned" if filed else "Saved", saved), (), self.state, draft.state, draft.now)
-                draft.state.undo.append(step.model_copy(update={"device": device, "operation_id": operation_id,
-                                                                "saved_from": {item.id: item for item in waiting} if filed else {}}))
+                step = step.model_copy(update={"device": device, "operation_id": operation_id, "saved_from": {item.id: item for item in waiting} if filed else {}})
+                # What an answer sent into a product is no step of its own to the person: "Undo" means the answer.
+                answer = next((entry for entry in reversed(draft.state.undo) if not entry.by_scanner and saved[0].id in entry.after), None) if filed else None
+                # A page from before the update looks for the saving itself: its answers are steps of Review to it.
+                if answer and answer.named:
+                    draft.state.undo.insert(draft.state.undo.index(answer), step.model_copy(update={"scope": answer.scope, "device": answer.device}))
+                else:
+                    draft.state.undo.append(step)
         self.done_with(item.id for item in saved)
         self._ensure_worker()
         return saved
@@ -2564,7 +2578,7 @@ class ScanSession:
         with self.change(by_person=False) as draft:
             if not any(entry.operation_id == operation_id for entry in draft.state.undo):
                 draft.touched = True
-                draft.state.undo.append(self._undo_entry("scan", summary, (), self.state, draft.state, draft.now).model_copy(update={"operation_id": operation_id, "about": list(item_ids)}))
+                draft.state.undo.append(self._undo_entry(acting_page.get() or "scan", summary, (), self.state, draft.state, draft.now).model_copy(update={"operation_id": operation_id, "about": list(item_ids)}))
 
     def follow_operation(self, item_ids: Sequence[str], fields: Dict[str, Any], undoes: Optional[str], stay: Sequence[Sequence[Any]] = ()) -> None:
         """A saved card was corrected or taken out, or that was undone. Can be called again. ``stay``: the printings that the

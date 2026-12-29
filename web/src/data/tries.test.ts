@@ -138,6 +138,11 @@ test("in a message too, a lost answer is not called a refusal", () => {
 
 test("a refusal that sending the same again cannot change is final", () => {
   for (const code of ["name_taken", "validation_failed"]) expect(failOnce(new ApiError(409, { code, detail: "No." }, RESULT)).problem.final).toBe(true);
-    expect(failOnce(new ApiError(409, { code: "conflict", field: "undo_id", detail: "No." }, RESULT)).problem.final).toBe(true); // a refused Undo
+  expect(failOnce(new ApiError(409, { code: "conflict", field: "undo_id", detail: "No." }, RESULT)).problem.final).toBe(true); // a refused Undo
   expect(failOnce(new ApiError(409, { code: "conflict", detail: "No." }, RESULT)).problem.final).toBe(false);
+});
+
+test("a storage that is gone: the same request can never succeed, so nothing offers to repeat it", () => {
+  const error = new ApiError(409, { detail: "This collection has no storage called Box A.", code: "storage_missing" }, RESULT);
+  expect(failOnce(error).problem).toMatchObject({ saved: "no", conflict: true, text: "Not saved. This collection has no storage called Box A." });
 });

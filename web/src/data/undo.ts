@@ -159,6 +159,20 @@ export function sayWithUndo(client: QueryClient, text: string, refreshes: readon
   return message;
 }
 
+/** As `say` with an "Undo" of its own that "Undo last" and Ctrl+Z know too: without that they take back an older change. */
+export function sayUndoable(text: string, run: () => void): void {
+  let isDone = false;
+  const undo = () => {
+    if (isDone) return;
+    isDone = true;
+    forgetUndo(undo);
+    closeMessage(message);
+    run();
+  };
+  const message = say(text, { undo });
+  addUndo(undo);
+}
+
 /**
  * What was changed outside the collections, decks and money is taken back at its own address; the name of the change
  * says where. `kept`: how many cards stayed as they are, because they were

@@ -96,6 +96,25 @@ test("a scan can be compared, moved to another copy, deleted and brought back", 
   await done(page, "Scan is back");
 });
 
+test("Undo last takes back the deleted scan, not the change before it", async ({ page }) => {
+  const { first } = await start(page);
+  const scan = await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  await page.goto(`/cards/${CARD}`);
+  await copies(page).getByRole("listitem").filter({ hasText: first.set_code }).first().getByRole("button", { name: /^Edit / }).click();
+  const form = page.getByRole("dialog", { name: "Edit copy" });
+  await form.getByLabel("Storage").selectOption("Red Binder");
+  await form.getByRole("button", { name: "Save copy" }).click();
+  await done(page, "Moved 2 copies to Red Binder");
+  await page.locator(`main .card-gallery-strip button:has(img[src*="${scan}"])`).click();
+  await page.getByRole("button", { name: "Enlarge" }).last().click();
+  await page.getByRole("dialog").filter({ has: page.locator(".card-viewer") }).getByRole("button", { name: "Delete" }).click();
+  await done(page, /^Scan deleted/);
+  await page.keyboard.press("Escape");
+  await more(page, "Undo last");
+  await expect(page.locator(`main .card-gallery-strip img[src*="${scan}"]`)).toHaveCount(1);
+  await expect(copies(page)).toContainText("Red Binder");
+});
+
 test("copies are edited in place, with one Undo", async ({ page }) => {
   const { first } = await start(page);
   await page.goto(`/cards/${CARD}`);

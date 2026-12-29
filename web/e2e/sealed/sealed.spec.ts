@@ -54,7 +54,7 @@ test("from a new product to the result: added, opened, scanned, finished", async
   await expect.poll(() => recorded(page)).toEqual([3]);
   expect(await copiesIn(page, file)).toBe(3); // each once, in the collection already
   await page.goto("/scan");
-  await expect(into(page)).toContainText("Pack 2");
+  await expect(into(page)).toContainText("Pack 2, 0 packs left");
   await expect(into(page)).toContainText("1 of 2");
   await expect(page.getByRole("list", { name: "Cards of this session" }).getByRole("heading", { name: `Pack 2 ${name}` })).toBeVisible();
   await expectNoSidewaysScroll(page);

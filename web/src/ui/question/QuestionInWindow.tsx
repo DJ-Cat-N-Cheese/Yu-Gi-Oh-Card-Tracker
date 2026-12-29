@@ -22,7 +22,8 @@ interface QuestionInWindowProps {
   library: Library | undefined;
   /** Whether this card still waits, for "The same answer for all". */
   isOpen: (id: string) => boolean;
-  onAnswered: (given: Given | undefined) => void;
+  /** `step`: what Undo takes back for this answer. */
+  onAnswered: (given: Given | undefined, step: string | null | undefined) => void;
   /** To the next open card; this one stays open. Undefined: it is the only one. */
   onNext: (() => void) | undefined;
   /** `again`: to be scanned once more. */
@@ -38,14 +39,14 @@ export function QuestionInWindow({ item, library, isOpen, onAnswered, onNext, on
   const { details, shown, isOld } = useQuestion(item.id, item.revision, true);
   const [answered, setAnswered] = useState<number>();
   const loading = useIsFetching({ queryKey: itemsQuery.queryKey }) > 0;
-  const { undo } = useUndoHere(session, "review");
+  const { undo } = useUndoHere(session, "scan"); // the window is part of the scan page
   useKeys({ z: undo }, true);
   // Answered: the list with the next question or with the finished card is on its way.
   const isWaiting = isOld || (answered === item.revision && loading);
   const props = {
-    onDone: (_: string[], given?: Given) => {
+    onDone: (_: string[], given?: Given, step?: string | null) => {
       setAnswered(item.revision);
-      onAnswered(given);
+      onAnswered(given, step);
     },
     onNext,
     onDiscard: (_: unknown, scanAgain?: boolean) => {

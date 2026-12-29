@@ -32,6 +32,8 @@ const ROTATIONS = ["0", "90", "180", "270"] as const;
 type Rotation = (typeof ROTATIONS)[number];
 const NO_FILES: string[] = [];
 const PICTURE_KINDS = ".jpg,.jpeg,.png,.webp";
+/** The crops of one line of print: as wide as a column they would be a few pixels high. */
+const STRIPS = new Set(["Set code", "Edition"]);
 const TEXTS: Record<string, string> = { set_code: "Set code", name: "Name", passcode: "Passcode", raw: "Everything" };
 
 function formOf(file: File): never {
@@ -113,7 +115,7 @@ function Analysis({ found }: { found: Schemas["LabAnalysis"] }) {
           {!found.card_found && ", no card edges found"}
         </Note>
         <div className="lab-pictures">
-          {found.pictures.map(({ title, image }) => <figure key={title}><img src={image} alt="" /><figcaption className="small">{title}</figcaption></figure>)}
+          {found.pictures.map(({ title, image }) => <figure key={title} className={STRIPS.has(title) ? "lab-strip" : undefined}><img src={image} alt="" /><figcaption className="small">{title}</figcaption></figure>)}
         </div>
       </section>
       <section aria-labelledby="lab-text">

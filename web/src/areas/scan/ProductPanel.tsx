@@ -73,7 +73,7 @@ function Into({ opening, choices }: { opening: OpeningDetail; choices: MenuEntry
       <ProductPicture own={ownPicture(opening)} codes={opening.set_codes} name={name} />
       <div>
         <h2>{name}</h2>
-        <p>{isDone ? "All packs are recorded" : [`Pack ${packs.current}`, typeof packs.unopened === "number" && `${packsOf(packs.unopened)} closed`].filter(Boolean).join(", ")}</p>
+        <p>{isDone ? "All packs are recorded" : [`Pack ${packs.current}`, typeof packs.unopened === "number" && `${packsOf(packs.unopened)} left`].filter(Boolean).join(", ")}</p>
         {opening.cards.undecided > 0 && <p><Link to="/review">{cardsOf(opening.cards.undecided)} in Review</Link></p>}
       </div>
       {packs.current !== null && <PackPlaces opening={opening} pack={{ pack: packs.current, size }} />}
