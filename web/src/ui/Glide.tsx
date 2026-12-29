@@ -212,6 +212,8 @@ class Guard {
     }
     const { press } = this;
     const isEnd = type === "pointerup" || type === "pointercancel";
+    // A swipe began here and scrolls the page: what is pressed afterwards is what is under it then.
+    if (type === "pointercancel") this.series = undefined;
     if (isEnd && !press && this.series) {
       this.series.at = performance.now();
       this.stopAfter(Math.max(REST_MS, AIM_MS - this.passed));
