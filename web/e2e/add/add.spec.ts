@@ -824,6 +824,7 @@ test("Ctrl+Z and One more at nearly the same moment bring the copy back once", a
   await expect.poll(() => answered).toBe(2);
   await page.waitForTimeout(1000);
   expect(await places(page, file)).toEqual([expect.stringMatching(/x1$/)]);
+  await expect(page.getByText(/Not saved|Cannot be undone|Not undone/)).toHaveCount(0);
 });
 
 test("with a finger no hint lies over the cards, and the list opens without a keyboard", async ({ page }) => {
