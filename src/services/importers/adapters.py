@@ -66,6 +66,11 @@ def _parse_storage_definitions(raw_defs: Any, failed_rows: List[FailedImportRow]
     return defs
 
 
+# "Export as JSON/CSV" of the Cards page: ``price`` is what the printing was worth then, not what anybody paid.
+SHOWN_PRICE_NOT_IMPORTED = ("The column price is what a card was worth when the list was exported, not what you paid for it; "
+                            "it is not imported.")
+
+
 def _collection_of(payload: Any) -> Any:
     """The collection in ``payload``: the export route puts it under ``collection``."""
     if isinstance(payload, dict) and "cards" not in payload and isinstance(payload.get("collection"), dict):
@@ -436,9 +441,11 @@ class ScanExportAdapter(ImportAdapter):
                 )
                 continue
 
-            storage_loc = item.get("storage_location")
+            # The list of the Cards page says storage and position.
+            storage_loc = item.get("storage_location") or item.get("storage")
             if isinstance(storage_loc, str):
                 storage_loc = storage_loc.strip() or None
+            position = item.get("storage_position") or item.get("position")
 
             records.append(
                 ImportRecord(
@@ -460,14 +467,16 @@ class ScanExportAdapter(ImportAdapter):
                     market_value=parse_price(item.get("market_value")),
                     purchase_date=item.get("purchase_date") or None,
                     allow_unlisted_variant=True,
-                    raw_data=item,
+                    raw_data={**item, "storage_position": position},
                 )
             )
 
+        shown = any(isinstance(item, dict) and item.get("price") is not None for item in data)
         return AdapterParseResult(
             records=records,
             failed_rows=failed_rows,
             source_format=self.format_name,
+            warnings=[SHOWN_PRICE_NOT_IMPORTED] if shown else [],
         )
 
 

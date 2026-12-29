@@ -1,0 +1,36 @@
+"""Every export of this app is read by Import again, with what the file holds (tester T2, round 2)."""
+
+import json
+
+from src.core.models import Collection
+from tests.ledger_helpers import world  # noqa: F401
+from tests.test_import_drafts import imports, read  # noqa: F401 (fixtures)
+
+# What "Export as JSON" and "Export as CSV" of the Cards page write (web/src/areas/cards/exportList.ts).
+SHOWN = [
+    {"name": "Test Dragon", "card_id": 1001, "set_code": "TDE-EN001", "rarity": "Ultra Rare", "language": "DE", "condition": "Good",
+     "first_edition": True, "quantity": 2, "storage": "Box", "position": "P3-S5", "price": 9.5, "currency": "EUR"},
+    {"name": "Test Dragon", "card_id": 1001, "set_code": "TDE-EN001", "rarity": "Ultra Rare", "language": "EN", "condition": "Near Mint",
+     "first_edition": False, "quantity": 1, "storage": None, "position": None, "price": None, "currency": None},
+]
+HELD = ("condition", "language", "first_edition", "quantity", "storage_location", "storage_position", "purchase_price", "market_value")
+STACKS = sorted([("Good", "DE", True, 2, "Box", "P3-S5", None, None), ("Near Mint", "EN", False, 1, None, None, None, None)], key=str)
+
+
+def bring_in(imports, text, filename):
+    imports.world.store.save_collection(Collection(name="Back"), "back.json")
+    view = read(imports, text, filename, collection="back.json")
+    assert view.plan.block_reason is None, view.plan.block_reason
+    imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)
+    return view, imports.world.store.load_collection("back.json")
+
+
+def stacks(collection):
+    found = [e.model_dump() for card in collection.cards for variant in card.variants for e in variant.entries]
+    return sorted((tuple(e[name] or None if name == "market_value" else e[name] for name in HELD) for e in found), key=str)
+
+
+def test_the_json_of_the_cards_page_keeps_storage_and_slot(imports):
+    view, back = bring_in(imports, json.dumps(SHOWN), "Main.json")
+    assert stacks(back) == STACKS
+    assert any("price" in warning and "not" in warning for warning in view.draft.warnings), view.draft.warnings
