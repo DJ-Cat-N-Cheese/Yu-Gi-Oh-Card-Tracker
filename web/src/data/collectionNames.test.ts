@@ -85,3 +85,21 @@ test("a list that was asked before a rename does not bring the old name back", a
   expect(client.getQueryData(queryKey)).toEqual(["Demo.json", "New.json", "Old.json"]);
   stop();
 });
+
+test("a list that is loaded for the first time during a rename is asked for again, once", async () => {
+  const client = new QueryClient();
+  const { queryKey } = collectionsQuery;
+  const answers: ((files: string[]) => void)[] = [];
+  // Like the real one it can be given up: it reads `signal`.
+  const shown = new QueryObserver(client, { queryKey, queryFn: ({ signal }) => new Promise<string[]>((answer) => void (signal && answers.push(answer))) });
+  const stop = shown.subscribe(() => undefined);
+  collectionRenamed(client, "Old.json", "New.json");
+  await new Promise((done) => setTimeout(done));
+  answers[0]!(["Demo.json", "Old.json"]);
+  answers[1]?.(["Demo.json", "New.json"]);
+  await new Promise((done) => setTimeout(done));
+  expect(client.getQueryData(queryKey)).toEqual(["Demo.json", "New.json"]);
+  expect(answers).toHaveLength(2);
+  expect(client.isFetching({ queryKey })).toBe(0);
+  stop();
+});

@@ -207,6 +207,34 @@ test("a list that was asked before a rename and comes after its news does not br
   expect(await seen(page)).toEqual([now]);
 });
 
+test("a rename heard while the list is loaded for the first time does not bring the old name back", async ({ page }) => {
+  const old = await makeCollection(page, "Old", [CARD]);
+  await choose(page, old);
+  await openSignedIn(page, "/cards");
+  await expect(open(page)).toHaveText(nameOf(old));
+  // Loaded anew: the list is answered at once and takes its time on the way. There is none on the page yet.
+  let [asked, arrive] = [false, () => undefined as void];
+  const later = new Promise<void>((done) => (arrive = done));
+  await page.route("**/api/v1/collections", async (route) => {
+    const response = await route.fetch();
+    asked = true;
+    await later;
+    await route.fulfill({ response }).catch(() => undefined); // the page may have given it up
+  }, { times: 1 });
+  let heard = false;
+  page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => (heard ||= String(payload).includes('"renamed"'))));
+  await page.reload();
+  await expect.poll(() => asked).toBe(true);
+  await page.waitForTimeout(800); // the live channel
+  const now = nameOf(old).replace("Old", "New");
+  await change(page, "POST", `${pathOf(old)}/rename`, { new_name: now });
+  await expect.poll(() => heard).toBe(true);
+  arrive();
+  await expect(open(page)).toHaveText(now);
+  await page.waitForTimeout(1000);
+  await expect(open(page)).toHaveText(now);
+});
+
 /** The open collection is renamed elsewhere, and the page has the new list before the news of it and before the last choice
  * is right, which is old for so many answers. `news` sends it, and the choice is right. */
 async function renamedElsewhere(page: Page, times: number, address = "/cards") {

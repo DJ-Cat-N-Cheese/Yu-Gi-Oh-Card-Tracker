@@ -42,7 +42,8 @@ export function freeName(name: string, files: readonly string[]): string {
 export function setCollections(client: QueryClient, change: (files: string[]) => string[]): void {
   const { queryKey } = collectionsQuery;
   client.setQueryData(queryKey, (files) => files && change(files).toSorted(byName));
-  if (client.isFetching({ queryKey, exact: true })) void client.invalidateQueries({ queryKey, exact: true });
+  // Cancelled first: of the very first load `invalidateQueries` would only wait for the answer that is on its way.
+  if (client.isFetching({ queryKey, exact: true })) void client.cancelQueries({ queryKey, exact: true }).then(() => client.invalidateQueries({ queryKey, exact: true }));
 }
 
 /** The last message about a new name of the collection that one is in. */
