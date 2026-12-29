@@ -91,3 +91,26 @@ test("late parts of Money and Settings move no button", async ({ page }) => {
     expect.soft(found, address).toEqual([]);
   }
 });
+
+test("the value chart of Money takes the place that was kept for it", async ({ page }) => {
+  await silent(page);
+  await openSignedIn(page, "/");
+  await makeCollection(page, "Chart", [{ card_id: 1051, set_code: "DS11-EN051", rarity: "Common", quantity: 1 }]);
+  for (const date of ["2026-09-01", "2026-11-01"]) { // two months, or there is no line yet
+    const bought = await page.request.post("/api/v1/ledger/transactions", { data: { type: "expense", date, platform: "Cardmarket", lines: [{ label: "Sleeves", quantity: 1, amount: "3.00" }] }, headers: { "X-OpenYuGi-Client": "web" } });
+    expect(bought.status(), await bought.text()).toBeLessThan(300);
+  }
+  let arrive!: () => void;
+  const later = new Promise<void>((done) => { arrive = done; });
+  await page.route("**/value-history*", async (route) => {
+    await later;
+    await route.fallback();
+  });
+  await page.goto("/money");
+  const below = page.getByRole("button", { name: "Group: By kind" });
+  await expect(page.locator(".money-chart-place")).toBeVisible({ timeout: 15_000 }); // the page waits a few seconds for all of it
+  const before = (await below.boundingBox())!.y;
+  arrive();
+  await expect(page.locator(".money-chart .chart-svg")).toBeVisible();
+  expect(Math.abs((await below.boundingBox())!.y - before)).toBeLessThanOrEqual(2);
+});
