@@ -419,8 +419,9 @@ class OpeningResultOut(BaseModel):
     @classmethod
     def of(cls, view: OpeningView) -> "OpeningResultOut":
         result, progress = view.result, view.result.progress
-        priced = [p.valuation.amount for p in view.pulls if p.valuation and p.valuation.amount is not None]
-        pulled = sum(priced) if priced or not view.pulls else None
+        cards = [p for p in view.pulls if not p.whole_unit]  # a pack taken out unopened is not something pulled
+        priced = [p.valuation.amount for p in cards if p.valuation and p.valuation.amount is not None]
+        pulled = sum(priced) if priced or not cards else None
         opened = to_cover = None
         if result.cost is not None:
             whole = result.cost - (result.taken_cost or 0)
