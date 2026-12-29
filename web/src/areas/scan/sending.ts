@@ -35,6 +35,7 @@ export const outbox = new Outbox({
     if (card && !laying.now().some((one) => one.key === key)) laying.add(key, Promise.resolve(picture));
   },
   onTooOld: (count) => say(`${counted(count, "picture")} from more than a day ago not sent. Scan those cards again.`, { bad: true }),
+  onKeptRefused: () => say("A picture from before was not accepted. Scan that card again.", { bad: true }),
 });
 if (typeof window !== "undefined") {
   window.addEventListener("beforeunload", (event) => {

@@ -18,6 +18,8 @@ interface Tools {
   onKept?: (picture: Blob, meta: CaptureMeta) => void;
   /** So many kept pictures were too old to be sent. */
   onTooOld?: (count: number) => void;
+  /** A kept picture was refused for good. Nothing else may show it: its page was left. */
+  onKeptRefused?: () => void;
 }
 export interface Kept {
   id: string;
@@ -30,6 +32,8 @@ export interface Keep {
   all: () => Promise<Kept[]>;
   put: (one: Kept) => Promise<void>;
   delete: (id: string) => Promise<void>;
+  /** Whether something is kept, without reading the pictures. */
+  any?: () => Promise<boolean>;
 }
 /** After a day nobody remembers the card, and it may have been scanned again elsewhere. */
 export const KEPT_FOR = 24 * 60 * 60 * 1000;
@@ -38,6 +42,8 @@ interface Waiting {
   place: Promise<CaptureMeta["place"]>;
   meta: CaptureMeta;
   pause: number;
+  /** From an earlier visit. */
+  kept?: boolean;
 }
 export interface Listener {
   onChange: () => void;
@@ -140,6 +146,7 @@ export class Outbox {
         this.gone(meta.capture_id);
         this.tools.onAnswer?.(meta, undefined);
         this.listener?.onRefused(meta.capture_id);
+        if (first.kept) this.tools.onKeptRefused?.();
       }
     } finally {
       this.sending = false;
@@ -188,7 +195,7 @@ export class Outbox {
     const fresh = kept
       .filter((one) => !old.includes(one) && !this.has(one.id))
       .toSorted((a, b) => a.taken - b.taken || a.meta.sequence - b.meta.sequence);
-    this.waiting.unshift(...fresh.map(({ picture, meta }) => ({ picture: Promise.resolve(picture), place: Promise.resolve(meta.place), meta, pause: 1 })));
+    this.waiting.unshift(...fresh.map(({ picture, meta }) => ({ picture: Promise.resolve(picture), place: Promise.resolve(meta.place), meta, pause: 1, kept: true })));
     for (const { picture, meta } of fresh) this.tools.onKept?.(picture, meta);
     if (fresh.length) this.changed();
   }

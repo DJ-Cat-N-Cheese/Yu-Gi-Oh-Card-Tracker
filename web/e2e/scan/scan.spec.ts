@@ -545,6 +545,25 @@ test("a card whose picture was not sent yet is still there after the page is loa
   await expect.poll(() => copiesIn(page, file)).toBe(1);
 });
 
+for (const [what, refused] of [["sent", false], ["told if the server will not have it", true]] as const) {
+  test(`a picture that was not sent is ${what} also when the app is next opened on another page`, async ({ page }) => {
+    await emptySession(page, "Elsewhere");
+    await startScanning(page);
+    let cut = true;
+    await page.route("**/api/v1/scan/captures", (route) => {
+      if (cut) return route.abort("connectionreset");
+      return refused ? route.fulfill({ status: 413, json: { detail: "Too large", code: "too_large" } }) : route.fallback();
+    });
+    await lay(page, 60);
+    await expect(recent(page).first()).toContainText("Sending picture");
+    page.on("dialog", (dialog) => void dialog.accept()); // the browser asks before the page is left
+    cut = false;
+    await page.goto("/");
+    if (refused) await expect(page.getByRole("region", { name: "Messages" })).toContainText("Scan that card again");
+    else await expect.poll(async () => (await items(page)).map(({ set_code: code }) => code), { timeout: 40_000 }).toEqual([expect.stringMatching(/EN060$/)]);
+  });
+}
+
 test("a card every 1.2 seconds on a slow line: none is lost, none is twice, also when the page is left", async ({ page }) => {
   await emptySession(page, "Slow line");
   await startScanning(page);

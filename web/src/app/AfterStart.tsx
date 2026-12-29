@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useLocation } from "react-router";
 
+import { sendKeptPictures } from "../areas/scan";
 import { rememberCard } from "../data/recent";
 import { useGuestAtLogo } from "../ui/guest/useGuest";
 import { HistoryWarning } from "./HistoryWarning";
@@ -13,5 +14,6 @@ export function AfterStart() {
     if (card) rememberCard(Number(card[1]));
   }, [pathname]);
   useGuestAtLogo();
+  useEffect(sendKeptPictures, []);
   return <HistoryWarning />;
 }

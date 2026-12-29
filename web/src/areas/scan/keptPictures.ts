@@ -34,7 +34,7 @@ const soon = <Result>(work: Promise<Result>): Promise<Result> =>
   Promise.race([work, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("The browser's storage does not answer")), LONGEST_MS))]);
 
 /** The pictures that are not at the server yet, kept by the browser. Without a storage nothing is kept. */
-export const keptPictures: Keep | undefined = typeof indexedDB === "undefined" ? undefined : {
+export const keptPictures: Required<Keep> | undefined = typeof indexedDB === "undefined" ? undefined : {
   all: () => soon((async () => {
     const stored = (await done((await store("readonly")).getAll())) as Stored[];
     return stored.map(({ id, bytes, meta, taken }): Kept => ({ id, meta, taken, picture: new Blob([bytes], { type: "image/jpeg" }) }));
@@ -43,5 +43,6 @@ export const keptPictures: Keep | undefined = typeof indexedDB === "undefined" ?
     const bytes = await picture.arrayBuffer();
     await soon((async () => void (await done((await store("readwrite")).put({ id, bytes, meta, taken } satisfies Stored))))());
   },
+  any: () => soon((async () => (await done((await store("readonly")).count())) > 0)()),
   delete: (id) => soon((async () => void (await done((await store("readwrite")).delete(id))))()),
 };
