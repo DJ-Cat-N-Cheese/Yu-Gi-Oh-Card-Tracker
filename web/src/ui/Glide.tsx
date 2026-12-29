@@ -11,6 +11,14 @@ const LATE_MS = 3000;
 /** If more has gone at once, it is another list and nothing glides. */
 const MOST_GONE = 12;
 
+/** So long after the person pressed or typed, a row that comes in is what they asked for, e.g. a line that opens. */
+const OWN_MS = 500;
+let actedAt = -Infinity;
+const acted = (event: Event): void => {
+  if (event.isTrusted) actedAt = performance.now();
+};
+if (typeof window !== "undefined") for (const name of ["click", "keydown"]) window.addEventListener(name, acted, true);
+
 type Drawn = Map<unknown, { element: Element; box: DOMRect }>;
 
 interface GlideProps {
@@ -28,6 +36,8 @@ interface Before {
   drawn: Drawn;
   gaps: number;
   list: DOMRect;
+  /** A part that a row has opened below itself, marked `data-opened`: the person asked for it. */
+  opened: Element | null;
 }
 
 const GAP = "kept-place";
@@ -48,7 +58,7 @@ function look({ root: { current: root }, keyAt }: GlideProps): Before | null {
       for (let at = 0; at < Math.min(columns, child.children.length); at++) add(keyAt(Number(part) * columns + at), child.children[at]!);
     }
   }
-  return { drawn, gaps, list: root.getBoundingClientRect() };
+  return { drawn, gaps, list: root.getBoundingClientRect(), opened: root.querySelector(":scope > [data-opened]") };
 }
 
 /** Around a list: when an empty place closes, the others glide to their new places instead of jumping. */
@@ -61,7 +71,8 @@ export class Glide extends Component<GlideProps> {
 
   override componentDidUpdate(_props: GlideProps, _state: unknown, before: Before | null): void {
     const now = before && !this.props.isStill?.() && look(this.props);
-    if (!now || now.list.width !== before.list.width) return;
+    // Opening or closing a part of a row moves the others at once, as the person expects.
+    if (!now || now.list.width !== before.list.width || now.opened !== before.opened) return;
     const gone = [...before.drawn.keys()].filter((key) => !now.drawn.has(key)).length;
     const stayed = [...now.drawn.keys()].filter((key) => before.drawn.has(key));
     if (gone > MOST_GONE || stayed.length === 0 || (gone === 0 && stayed.length === now.drawn.size && now.gaps === before.gaps)) return;
@@ -70,6 +81,7 @@ export class Glide extends Component<GlideProps> {
     let last = -1;
     const order = new Map([...before.drawn.keys()].map((key, at) => [key, at]));
     if (stayed.some((key) => last > (last = order.get(key)!))) return; // sorted anew
+    if (cameIn && performance.now() - actedAt < OWN_MS) return;
     const moved = stayed.flatMap((key) => {
       const { element, box } = now.drawn.get(key)!;
       const old = before.drawn.get(key)!.box;
