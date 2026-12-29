@@ -1,6 +1,10 @@
-import { expect, test } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { expect, test, vi } from "vitest";
 
-import { freeName, nameProblem } from "./collectionNames";
+import { messageStore } from "../ui/say";
+import { page } from "./whichOpen";
+
+import { collectionRenamed, freeName, nameProblem } from "./collectionNames";
 
 const FILES = ["Main.json", "Älter.yaml", "カード.json"];
 
@@ -35,4 +39,14 @@ test("what Windows refuses is refused everywhere", () => {
 
 test("a free name like a taken one", () => {
   expect(freeName("Straße", ["Straße.json", "STRASSE 2.json"])).toBe("Straße 3");
+});
+
+test("after two quick renames elsewhere the message names the collection as it is called now", () => {
+  const client = new QueryClient();
+  vi.stubGlobal("document", { querySelectorAll: () => [] }); // no window is open
+  page.shown = "Other.json";
+  page.left = { gone: "First.json", next: "Other.json" };
+  collectionRenamed(client, "First.json", "Second.json");
+  collectionRenamed(client, "Second.json", "Third.json");
+  expect(messageStore.get().map(({ text }) => text)).toEqual(["'First' was not deleted, it has a new name. You are in 'Third' again."]);
 });
