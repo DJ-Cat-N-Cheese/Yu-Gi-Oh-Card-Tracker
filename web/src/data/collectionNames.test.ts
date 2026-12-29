@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { expect, test, vi } from "vitest";
 
 import { closeMessage, messageStore } from "../ui/say";
@@ -67,4 +67,39 @@ test("renamed again after another one was opened, nothing says that one is in it
   page.shown = "Else.json"; // somebody switched while the message stands
   collectionRenamed(client, "Newer.json", "Newest.json");
   expect(messageStore.get().map(({ text }) => text)).toEqual(["'Old' was not deleted, it has a new name. You are in 'Newer' again."]);
+});
+
+test("a list that was asked before a rename does not bring the old name back", async () => {
+  const client = new QueryClient();
+  const { queryKey } = collectionsQuery;
+  client.setQueryData(queryKey, ["Demo.json", "Old.json"]);
+  const answers: ((files: string[]) => void)[] = [];
+  const shown = new QueryObserver(client, { queryKey, queryFn: () => new Promise<string[]>((answer) => void answers.push(answer)) });
+  const stop = shown.subscribe(() => undefined); // on the page, and asked at once
+  collectionRenamed(client, "Old.json", "New.json");
+  answers[0]!(["Demo.json", "Old.json"]);
+  await new Promise((done) => setTimeout(done));
+  expect(client.getQueryData(queryKey)).toEqual(["Demo.json", "New.json"]);
+  answers[1]!(["Demo.json", "New.json", "Old.json"]); // it is asked again, and another one has the old name by now
+  await new Promise((done) => setTimeout(done));
+  expect(client.getQueryData(queryKey)).toEqual(["Demo.json", "New.json", "Old.json"]);
+  stop();
+});
+
+test("a list that is loaded for the first time during a rename is asked for again, once", async () => {
+  const client = new QueryClient();
+  const { queryKey } = collectionsQuery;
+  const answers: ((files: string[]) => void)[] = [];
+  // Like the real one it can be given up: it reads `signal`.
+  const shown = new QueryObserver(client, { queryKey, queryFn: ({ signal }) => new Promise<string[]>((answer) => void (signal && answers.push(answer))) });
+  const stop = shown.subscribe(() => undefined);
+  collectionRenamed(client, "Old.json", "New.json");
+  await new Promise((done) => setTimeout(done));
+  answers[0]!(["Demo.json", "Old.json"]);
+  answers[1]?.(["Demo.json", "New.json"]);
+  await new Promise((done) => setTimeout(done));
+  expect(client.getQueryData(queryKey)).toEqual(["Demo.json", "New.json"]);
+  expect(answers).toHaveLength(2);
+  expect(client.isFetching({ queryKey })).toBe(0);
+  stop();
 });

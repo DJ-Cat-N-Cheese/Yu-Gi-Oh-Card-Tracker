@@ -37,9 +37,13 @@ export function freeName(name: string, files: readonly string[]): string {
   return `${name} ${number}`;
 }
 
-/** Puts a new list of collections in place at once, so that no page opens another one until it is loaded. */
+/** Puts a new list of collections in place at once, so that no page opens another one until it is loaded. A list on
+ * its way may be from before and would take this back: it is asked for again. */
 export function setCollections(client: QueryClient, change: (files: string[]) => string[]): void {
-  client.setQueryData(collectionsQuery.queryKey, (files) => files && change(files).toSorted(byName));
+  const { queryKey } = collectionsQuery;
+  client.setQueryData(queryKey, (files) => files && change(files).toSorted(byName));
+  // Cancelled first: of the very first load `invalidateQueries` would only wait for the answer that is on its way.
+  if (client.isFetching({ queryKey, exact: true })) void client.cancelQueries({ queryKey, exact: true }).then(() => client.invalidateQueries({ queryKey, exact: true }));
 }
 
 /** The last message about a new name of the collection that one is in. */
