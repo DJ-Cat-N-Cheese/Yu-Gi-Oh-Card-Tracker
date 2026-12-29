@@ -772,10 +772,18 @@ test("a typed slot that a card has moves on to the next free one, and the next c
   await expect(recent(page).first()).toContainText("page 1, slot 3");
 });
 
-test("a page typed first goes together with its slot, also when the slot still shown is taken on that page", async ({ page }) => {
+for (const [how, close] of [
+  ["its button", (page: Page) => page.getByRole("dialog", { name: "New cards" }).getByRole("button", { name: "Done" }).click()],
+  ["Escape", (page: Page) => page.keyboard.press("Escape")],
+  ["the back button", (page: Page) => page.goBack()],
+] as const) test(`a page typed first goes together with its slot, also when the slot still shown is taken on that page and the window is closed with ${how}`, async ({ page }) => {
   await emptySession(page, "Page first", ["Blue"]);
   await change(page, "PATCH", "/scan/session", { defaults: { storage: "Blue" }, auto_slot: { enabled: true, page: 2, slot: 2, slots_per_page: 2 } });
-  await startScanning(page);
+  // Not by its address: from the first page of a visit, the back button leaves the app.
+  await page.goto("/");
+  await page.getByRole("link", { name: isPhone(page) ? "Scan" : "Add", exact: true }).first().click(); // the menu names the area or its first page
+  await page.getByRole("button", { name: "Start scanning" }).click();
+  await expect(line(page)).toHaveText("Ready, place a card");
   await lay(page, 60);
   await expect(recent(page).first()).toContainText("page 2, slot 2");
   await change(page, "PATCH", "/scan/session", { auto_slot: { page: 1, slot: 2 } });
@@ -786,7 +794,8 @@ test("a page typed first goes together with its slot, also when the slot still s
   await dialog.getByLabel("Slot", { exact: true }).focus();
   await page.waitForTimeout(500); // whatever the page would send now has been answered
   await dialog.getByLabel("Slot", { exact: true }).fill("1");
-  await dialog.getByRole("button", { name: "Done" }).click();
+  await close(page);
+  await expect(dialog).toHaveCount(0);
   await expect(page.locator(".scan-new")).toContainText("Blue page 2, slot 1");
 });
 
