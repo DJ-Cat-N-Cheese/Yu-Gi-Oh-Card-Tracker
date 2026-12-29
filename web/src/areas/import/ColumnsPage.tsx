@@ -14,7 +14,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { countQuery, type Draft, useDraftChange } from "./data";
 import { WithDraft } from "./useDraft";
-import { FIELDS, number, PRESETS, SEPARATORS, titleOf } from "./words";
+import { FIELDS, number, PRESETS, SEPARATORS, some, titleOf } from "./words";
 
 /** Which column of a table holds what. The first lines show at once what a choice means. */
 export function Component() {
@@ -58,7 +58,7 @@ function Columns({ draft, csv }: { draft: Draft; csv: NonNullable<Draft["csv"]> 
   const used = FIELDS.filter(({ id }) => chosen[id]);
   const separator = csv.separator ?? ",";
   return (
-    <Page title="Columns" intro={`${titleOf(draft)}, ${number(total)} rows`}>
+    <Page title="Columns" intro={`${titleOf(draft)}, ${some(total, "row")}`}>
       <div className="import-main">
         <div className="import-pair import-how">
           <Select label="Program the file comes from" value={csv.preset ?? "custom"} onChange={({ target }) => again.run({ draft: { csv: { preset: target.value, separator, column_map: {}, discard_corrections: false, ...discard } } })}>
@@ -89,7 +89,7 @@ function Columns({ draft, csv }: { draft: Draft; csv: NonNullable<Draft["csv"]> 
           {enough && <Button look="main" busy={read.busy} onClick={() => {
             if (read.problem?.saved === "unknown") read.again(); // first it has to be known
             else if (form.isClear()) read.run({ draft: { csv: { preset: csv.preset ?? "custom", separator, column_map: chosen, discard_corrections: false, ...discard } }, revision: draft.revision });
-          }}>Read all {number(total)} rows</Button>}
+          }}>{total === 1 ? "Read the row" : `Read all ${number(total)} rows`}</Button>}
           <ButtonLink to={`/import/${draft.id}`}>Back</ButtonLink>
         </div>
       </div>

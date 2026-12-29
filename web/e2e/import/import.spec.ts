@@ -748,3 +748,10 @@ test("a file that is chosen before the open collection is known goes into it", a
   held.resolve();
   expect((await sent).postDataJSON().options?.collection).toContain("Early");
 });
+
+test("a table with one line has one row", async ({ page }) => {
+  const file = await ownFile(page, "One");
+  const id = await makeImport(page, file, "Aaa;Bbb\nCrimson Dragon 3;DS13-EN003\n", {}, "one.csv");
+  await page.goto(`/import/${id}/columns`);
+  await expect(page.getByText("one.csv, 1 row", { exact: true })).toBeVisible();
+});
