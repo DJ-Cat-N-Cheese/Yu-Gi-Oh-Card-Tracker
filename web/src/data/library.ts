@@ -354,13 +354,20 @@ export function buildLibrary(sources: Sources): Library {
   // A printing that the catalog does not list has the price of its card, code and rarity, as in Money: of a listed one
   // with another artwork, or one that the server names beside them.
   const unlisted = prices?.unlisted;
+  // Its rows by code, so that each price is found without a search through all of them.
+  const unlistedOf = new Map<string, number[]>();
+  unlisted?.code.forEach((code, row) => {
+    const rows = unlistedOf.get(code);
+    if (rows) rows.push(row);
+    else unlistedOf.set(code, [row]);
+  });
   const priceOfExtra = extra.card.map((card, at) => {
     const is = (code: string, rarity: number) => code === extra.code[at] && rarity === extra.rarity[at];
     const listed = part.printingOf.get(printingKey(card, extra.code[at]!, extra.rarity[at]!, vocabulary.regions))
       ?.find((printing) => is(printings.code[printing]!, part.rarityOf[printing]!) && (prices?.cents[printing] ?? null) !== null);
     if (listed !== undefined) return { cents: prices!.cents[listed]!, state: prices!.state[listed]!, date: prices!.date[listed] ?? null };
     const id = card < cards.id.length ? cards.id[card] : extraCards[card - cards.id.length]!.id;
-    const found = unlisted?.card_id.findIndex((one, row) => cardOf.get(one) === cardOf.get(id!) && is(unlisted.code[row]!, rarities.number(unlisted.rarity[row]!))) ?? -1;
+    const found = unlistedOf.get(extra.code[at]!)?.find((row) => cardOf.get(unlisted!.card_id[row]!) === cardOf.get(id!) && rarities.number(unlisted!.rarity[row]!) === extra.rarity[at]) ?? -1;
     return found < 0 ? undefined : { cents: unlisted!.cents[found]!, state: unlisted!.state[found]!, date: unlisted!.date[found] ?? null };
   });
   const ofPrinting = <T,>(listed: (printing: number) => T, ofExtra: (price: NonNullable<(typeof priceOfExtra)[number]>) => T, none: T) =>
@@ -378,7 +385,7 @@ export function buildLibrary(sources: Sources): Library {
     const code = entries.set_code[stack]!;
     const rarity = rarities.number(collection!.rarities[entries.rarity[stack]!]!);
     const row = code === printings.code[printing] || printing >= printings.card.length ? -1
-      : unlisted?.card_id.findIndex((one, at) => one === id && unlisted.code[at] === code && rarities.number(unlisted.rarity[at]!) === rarity) ?? -1;
+      : unlistedOf.get(code)?.find((at) => unlisted!.card_id[at] === id && rarities.number(unlisted!.rarity[at]!) === rarity) ?? -1;
     const found = row < 0 || unlisted!.cents[row] === prices!.cents[printing] ? null : row;
     const before = ownPrice.get(printing);
     ownPrice.set(printing, before === undefined || (before !== null && found !== null && unlisted!.cents[before] === unlisted!.cents[found]) ? found : null);
