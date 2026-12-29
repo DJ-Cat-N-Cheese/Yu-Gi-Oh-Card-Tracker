@@ -658,9 +658,8 @@ test("the kind of a file can be said when it is not recognized", async ({ page }
   await expect(page.getByText("4 rows read: 1 to decide.")).toBeVisible();
 });
 
-test("a press on Import waits while something else from this tab is being saved", async ({ page }) => {
-  const file = await ownFile(page, "Waits", [], ["Blue Binder"]);
-  const id = await makeImport(page, file, TABLE);
+/** Stays on the import while something else from this tab is still being saved; `held` lets that finish. */
+async function savingElsewhere(page: Page, id: string) {
   const [sent, held] = [later(), later()];
   // Something that leaves this import and its collection alone; the server itself hears nothing of it.
   await page.route("**/api/v1/settings/app", async (route) => {
@@ -683,9 +682,30 @@ test("a press on Import waits while something else from this tab is being saved"
     history.pushState({}, "", to);
     dispatchEvent(new PopStateEvent("popstate"));
   }, `/import/${id}`);
+  return held;
+}
+
+test("a press on Import waits while something else from this tab is being saved", async ({ page }) => {
+  const file = await ownFile(page, "Waits", [], ["Blue Binder"]);
+  const held = await savingElsewhere(page, await makeImport(page, file, TABLE));
   await saveButton(page, "Import 4 copies").click();
   held.resolve();
   await expect(message(page).getByText(/4 copies added/)).toBeVisible();
+});
+
+test("a press that waited saves only into what was shown when it was made", async ({ page }) => {
+  const file = await ownFile(page, "Shown", [], ["Blue Binder"]);
+  const id = await makeImport(page, file, TABLE);
+  const held = await savingElsewhere(page, id);
+  await saveButton(page, "Import 4 copies").click();
+  await change(page, "POST", `/collections/${file}/batch`, { operations: [{ op: "add", quantity: 1, card_id: 1024, set_code: "DS18-EN024", rarity: "Common" }] });
+  const loaded = page.waitForResponse((answer) => new URL(answer.url()).pathname === `/api/v1/imports/${id}`);
+  await makeImport(page, file, TABLE); // news about imports: the page loads this one anew, with the collection as it is now
+  await loaded;
+  await page.waitForTimeout(200);
+  held.resolve();
+  await expect(page.getByRole("alert").filter({ hasText: /changed/ })).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(1);
 });
 
 test("a press while a correction of this import is on its way is not kept", async ({ page }) => {
