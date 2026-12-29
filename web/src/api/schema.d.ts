@@ -1688,7 +1688,8 @@ export interface paths {
         get: operations["get_deck_api_v1_decks__filename__get"];
         /**
          * Save Deck
-         * @description Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids).
+         * @description Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids). Replacing needs all three
+         *     lists; a new deck needs at least one.
          */
         put: operations["save_deck_api_v1_decks__filename__put"];
         post?: never;
@@ -4234,7 +4235,10 @@ export interface paths {
         };
         /** Get Purchase */
         get: operations["get_purchase_api_v1_purchases__order_id__get"];
-        /** Update Purchase */
+        /**
+         * Update Purchase
+         * @description Replace an order. One that has items needs ``items`` again; ``[]`` takes them all off.
+         */
         put: operations["update_purchase_api_v1_purchases__order_id__put"];
         post?: never;
         /**
@@ -11171,6 +11175,18 @@ export interface components {
             undo: string[];
         };
         /**
+         * DeckSaveRequest
+         * @description Cards sent to be saved: what is not understood is refused, so that a misspelled list empties nothing.
+         */
+        DeckSaveRequest: {
+            /** Main */
+            main?: number[];
+            /** Extra */
+            extra?: number[];
+            /** Side */
+            side?: number[];
+        };
+        /**
          * DeckSuggestion
          * @description `asked`, `reason` and `by` are words of an assistant or a person: show them as plain text only.
          */
@@ -17866,8 +17882,8 @@ export interface components {
              */
             prices_kept: number;
         };
-        /** PurchaseItem */
-        PurchaseItem: {
+        /** PurchaseItemRequest */
+        PurchaseItemRequest: {
             /**
              * Kind
              * @default card
@@ -17920,10 +17936,10 @@ export interface components {
             source_line?: string | null;
         };
         /**
-         * PurchaseOrderInput
-         * @description Fields a caller may set on an order (create and full update).
+         * PurchaseOrderRequest
+         * @description An order as a caller sends it: what is not understood is refused, not left out.
          */
-        PurchaseOrderInput: {
+        PurchaseOrderRequest: {
             /**
              * Platform
              * @default other
@@ -17944,7 +17960,7 @@ export interface components {
              */
             currency: string;
             /** Items */
-            items?: components["schemas"]["PurchaseItem"][];
+            items?: components["schemas"]["PurchaseItemRequest"][];
             /**
              * Shipping
              * @default 0
@@ -28364,7 +28380,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DeckContent"];
+                "application/json": components["schemas"]["DeckSaveRequest"];
             };
         };
         responses: {
@@ -35185,7 +35201,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PurchaseOrderInput"];
+                "application/json": components["schemas"]["PurchaseOrderRequest"];
             };
         };
         responses: {
@@ -35361,7 +35377,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PurchaseOrderInput"];
+                "application/json": components["schemas"]["PurchaseOrderRequest"];
             };
         };
         responses: {

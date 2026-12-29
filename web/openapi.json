@@ -7799,7 +7799,7 @@
           "decks"
         ],
         "summary": "Save Deck",
-        "description": "Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids).",
+        "description": "Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids). Replacing needs all three\nlists; a new deck needs at least one.",
         "operationId": "save_deck_api_v1_decks__filename__put",
         "security": [
           {
@@ -7852,7 +7852,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DeckContent"
+                "$ref": "#/components/schemas/DeckSaveRequest"
               }
             }
           }
@@ -20734,7 +20734,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "format": "date"
                 },
                 {
                   "type": "null"
@@ -20750,7 +20751,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "format": "date"
                 },
                 {
                   "type": "null"
@@ -20875,7 +20877,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PurchaseOrderInput"
+                "$ref": "#/components/schemas/PurchaseOrderRequest"
               }
             }
           }
@@ -20936,7 +20938,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "format": "date"
                 },
                 {
                   "type": "null"
@@ -20952,7 +20955,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "format": "date"
                 },
                 {
                   "type": "null"
@@ -21169,6 +21173,7 @@
           "purchases"
         ],
         "summary": "Update Purchase",
+        "description": "Replace an order. One that has items needs ``items`` again; ``[]`` takes them all off.",
         "operationId": "update_purchase_api_v1_purchases__order_id__put",
         "security": [
           {
@@ -21191,7 +21196,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PurchaseOrderInput"
+                "$ref": "#/components/schemas/PurchaseOrderRequest"
               }
             }
           }
@@ -42251,6 +42256,7 @@
             "default": "main"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "name"
@@ -44008,6 +44014,44 @@
           "undo"
         ],
         "title": "DeckRestoreRequest"
+      },
+      "DeckSaveRequest": {
+        "properties": {
+          "main": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Main"
+          },
+          "extra": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Extra"
+          },
+          "side": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Side"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DeckSaveRequest",
+        "description": "Cards sent to be saved: what is not understood is refused, so that a misspelled list empties nothing."
       },
       "DeckSuggestion": {
         "properties": {
@@ -61734,7 +61778,7 @@
         ],
         "title": "PurchaseDeleted"
       },
-      "PurchaseItem": {
+      "PurchaseItemRequest": {
         "properties": {
           "kind": {
             "type": "string",
@@ -61902,10 +61946,11 @@
             "title": "Source Line"
           }
         },
+        "additionalProperties": false,
         "type": "object",
-        "title": "PurchaseItem"
+        "title": "PurchaseItemRequest"
       },
-      "PurchaseOrderInput": {
+      "PurchaseOrderRequest": {
         "properties": {
           "platform": {
             "type": "string",
@@ -61972,7 +62017,7 @@
           },
           "items": {
             "items": {
-              "$ref": "#/components/schemas/PurchaseItem"
+              "$ref": "#/components/schemas/PurchaseItemRequest"
             },
             "type": "array",
             "maxItems": 5000,
@@ -62012,9 +62057,10 @@
             "default": ""
           }
         },
+        "additionalProperties": false,
         "type": "object",
-        "title": "PurchaseOrderInput",
-        "description": "Fields a caller may set on an order (create and full update)."
+        "title": "PurchaseOrderRequest",
+        "description": "An order as a caller sends it: what is not understood is refused, not left out."
       },
       "PutBackInput": {
         "properties": {
