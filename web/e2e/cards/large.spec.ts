@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { openSignedIn, ownPreferences, signIn } from "../app/helpers";
+import { change, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 
 declare const process: { env: Record<string, string | undefined>; platform: string; pid: number }; // no Node types are installed
 
@@ -15,12 +15,20 @@ const factor = (browser: string) => (browser === "webkit" && process.platform ==
 
 const tiles = (page: Page) => page.locator(".wall:not(.wall--measure) .tile");
 
+// The server is shared: a collection of this size would slow down, and change, what other tests see.
+let made: string | undefined;
+test.afterEach(async ({ page }) => {
+  if (made) await change(page, "DELETE", `/collections/${encodeURIComponent(made)}`, undefined);
+  made = undefined;
+});
+
 test("the pages stay fast with 10,800 copies in five storages", async ({ page, browserName }) => {
   test.setTimeout(120_000);
   const name = `Large ${test.info().project.name} ${process.pid}`;
   await signIn(page);
-  const made = await page.request.post(`/e2e/large?name=${encodeURIComponent(name)}`, { timeout: 60_000 });
-  expect(await made.json()).toBe(10_800);
+  const answer = await page.request.post(`/e2e/large?name=${encodeURIComponent(name)}`, { timeout: 60_000 });
+  made = `${name}.json`;
+  expect(await answer.json()).toBe(10_800);
   await ownPreferences(page, { collection: `${name}.json` });
   const took: string[] = [];
   const measure = async (what: keyof typeof LIMITS_MS, act: () => Promise<unknown>) => {
