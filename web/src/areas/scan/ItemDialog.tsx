@@ -8,6 +8,7 @@ import type { components } from "../../api/schema";
 import { useChoice } from "../../data/choice";
 import type { Library } from "../../data/library";
 import { cardsOf, type Item, itemsQuery, mine, sayStep, sessionQuery, useStep, takeBack } from "../../data/scan";
+import { newKey } from "../../data/tries";
 import { codeOnCard, knownCodes, onCard } from "../../data/setCodes";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Artworks } from "../../ui/Artworks";
@@ -47,6 +48,8 @@ interface Shown {
   asked: boolean;
   /** And answered here. */
   answered: boolean;
+  /** The step of that answer. */
+  step?: string | null | undefined;
   /** That answer was taken back here. The card can be clear all the same, from a later reading. */
   undone?: boolean | undefined;
   /** For whom the answer counted, if not only for this card. */
@@ -117,11 +120,11 @@ export function ChangeDialog({ items, library, onClose, onDone }: { items: reado
         <PictureHost><div className={now?.asked ? "scan-one scan-one--asked dialog-question" : "scan-one"}>
           <FromTheTop key={`${now?.id} ${asks} ${now?.turn}`} />
           {!only ? <form id={form} onSubmit={(event) => { event.preventDefault(); done(); }}><p>This card is not in the list any more.</p></form> : !asks || questions.failed ? (
-            <OneForm key={`${only.id} ${now?.turn}`} {...props} item={only}>{now?.asked && !asks && !now.undone && <Answered id={`${form}-said`} item={only} here={now.answered} forWhom={now.forWhom} onUndone={() => setLast({ ...now, answered: false, undone: true })} />}</OneForm>
+            <OneForm key={`${only.id} ${now?.turn}`} {...props} item={only}>{now?.asked && !asks && !now.undone && <Answered id={`${form}-said`} item={only} here={now.answered} step={now.step} forWhom={now.forWhom} onUndone={() => setLast({ ...now, answered: false, undone: true })} />}</OneForm>
           ) : questions.module ? (
             <questions.module.QuestionInWindow
               key={`${only.id} ${now?.turn}`} item={only} library={library} isOpen={(id) => id === only.id || waiting.some((one) => one.id === id)}
-              onAnswered={(given) => setLast({ ...now!, answered: true, undone: false, forWhom: given?.forAll ? "for all cards of this session" : given && given.items.length > 1 ? `for ${cardsOf(given.items.length)}` : undefined })} onNext={next && goToNext}
+              onAnswered={(given, step) => setLast({ ...now!, answered: true, step, undone: false, forWhom: given?.forAll ? "for all cards of this session" : given && given.items.length > 1 ? `for ${cardsOf(given.items.length)}` : undefined })} onNext={next && goToNext}
               onDiscarded={(again) => {
                 if (!again) return goToNext();
                 close();
@@ -148,19 +151,19 @@ function FromTheTop() {
 }
 
 /** What the card is now that its question is answered, and the way back to the question. */
-function Answered({ id, item, here, forWhom, onUndone }: { id: string; item: Item; here: boolean; forWhom: string | undefined; onUndone: () => void }) {
+function Answered({ id, item, here, step, forWhom, onUndone }: { id: string; item: Item; here: boolean; step: string | null | undefined; forWhom: string | undefined; onUndone: () => void }) {
   const client = useQueryClient();
-  // This card's step, not the last one of the page: the camera may have read another card since.
-  const undo = item.undo_id ? () => {
-    onUndone();
-    void takeBack(client, item.undo_id!);
+  const [key] = useState(newKey); // the same for every press, so that it is done once
+  // The step of the answer given here, not the last one: the camera or another device may have done something since.
+  const undo = step ? async () => {
+    if (await takeBack(client, step, "Undone", key)) onUndone();
   } : undefined;
   useKeys({ z: here ? undo : undefined }, true);
   const what = [item.set_code, item.rarity, item.first_edition !== null && (item.first_edition ? "1st Edition" : "Unlimited"), item.product?.name].filter(Boolean).join(", ");
   return (
     <p className="scan-answered" id={id}>
       <Icon name="check" /><span>{here ? "Answered" : isByScanner(item) ? "Read once more" : "Answered meanwhile"}{here && forWhom && ` ${forWhom}`}{what && `: ${what}`}</span>
-      {here && undo && <Button look="quiet" small onClick={undo} ><Icon name="undo" />Undo <kbd>Z</kbd></Button>}
+      {here && undo && <Button look="quiet" small onClick={() => void undo()}><Icon name="undo" />Undo <kbd>Z</kbd></Button>}
     </p>
   );
 }

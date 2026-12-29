@@ -57,7 +57,8 @@ export interface OneQuestionProps {
   /** Answered on this page; the groups of the server follow a moment later. */
   isAnswered: (item: Pick<Question, "id" | "revision">) => boolean;
   edition: EditionForAll;
-  onDone: (ids: string[], given?: Given) => void;
+  /** `step`: what Undo takes back for this answer. */
+  onDone: (ids: string[], given?: Given, step?: string | null) => void;
   /** Without it `onDone` is called. */
   /** To the next open card; this one stays open. */
   onNext?: (() => void) | undefined;
@@ -90,7 +91,7 @@ export function OneQuestion({ details: latest, members, isAnswered, edition, onD
     setTogether(false);
   };
   const answer = useAnswer(onDone, startAnew, (error) => setFollow((now) => neededBy(error) ?? now), inWindow !== undefined);
-  const oneMore = useOneMoreCopy(onDone, inWindow !== undefined);
+  const oneMore = useOneMoreCopy((ids, step) => onDone(ids, undefined, step), inWindow !== undefined);
   // Live news can bring the next question before the reply to "one more copy".
   // Keep the busy question in place until the first press on the new one can count.
   const [previous, setPrevious] = useState(latest);

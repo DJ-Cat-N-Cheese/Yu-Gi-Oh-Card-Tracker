@@ -99,6 +99,22 @@ test("Undo in the window takes back this answer, not a card read since", async (
   expect((await items(page)).map(({ state }) => state)).toEqual(["needs_review", "ready"]);
 });
 
+test("Undo in the window leaves what another device did since", async ({ page }) => {
+  await emptySession(page, "Decide undo elsewhere");
+  await scanned(page, { number: 4, shows: "rarityUnclear" });
+  await page.goto("/scan");
+  await look(page, 0);
+  await choices(page).first().getByRole("button").click();
+  await expect(dialog(page).getByText(/^Answered(?! meanwhile).*: /)).toBeVisible();
+  const [card] = await items(page);
+  await change(page, "POST", "/scan/items/batch", { action: "change", items: [{ id: card!.id, revision: card!.revision }], condition: "Played" });
+  await expect.poll(async () => (await items(page))[0]!["condition"]).toBe("Played");
+  if (isPhone(page)) await dialog(page).getByRole("button", { name: "Undo" }).click();
+  else await page.keyboard.press("z");
+  await expect(page.getByRole("region", { name: "Messages" }).getByText(/^Cannot be undone/)).toBeVisible();
+  expect(await items(page)).toMatchObject([{ state: "ready", condition: "Played" }]);
+});
+
 test("a second press while the answer is on its way does nothing", async ({ page }) => {
   test.skip(isPhone(page), "keys");
   await emptySession(page, "Decide twice");
