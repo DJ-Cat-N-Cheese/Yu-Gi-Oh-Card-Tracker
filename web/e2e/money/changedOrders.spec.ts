@@ -347,3 +347,59 @@ test("deleting an order says what stays, sealed products too", async ({ page }) 
   await expect(window).toHaveCount(0);
   await expect.poll(stock).toBe(3);
 });
+
+/** The window "Change order" with a change whose sums are still on their way. */
+async function sumsHeld(page: Page) {
+  const id = await record(page, { type: "buy", counterparty: ownName("Held"), lines: [line(5, 1, "2.00"), line(6, 1, "1.00")] });
+  await openSignedIn(page, `/money/purchases/${id}`);
+  await button(page, "Change order").click();
+  const window = dialog(page, "Change order");
+  await button(items(window), /^Frozen Dragon 6/).click();
+  const frozen = dialog(page, "Frozen Dragon 6");
+  await frozen.getByRole("radio", { name: "Missing", exact: true }).check();
+  let release!: () => void;
+  const held = new Promise<void>((done) => { release = done; });
+  await page.route("**/api/v1/money/orders/change", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await button(frozen, "Done").click();
+  const tip = button(window, "Tip or refund");
+  await tip.click({ trial: true }); // the window is at rest
+  const answer = async () => {
+    const come = page.waitForResponse("**/api/v1/money/orders/change");
+    release();
+    await (await come).finished();
+    await page.waitForTimeout(150); // so that the page could have shown it
+  };
+  return { window, tip, answer, sums: window.locator(".money-outcome") };
+}
+
+test("sums that come during a press leave the button under it, and are shown afterwards", async ({ page }) => {
+  const { window, tip, answer, sums } = await sumsHeld(page);
+  await tip.hover();
+  await page.mouse.down();
+  await page.waitForTimeout(200); // a pressed button is a little smaller
+  const before = await tip.boundingBox();
+  await answer();
+  expect(await tip.boundingBox()).toEqual(before);
+  await expect(sums).toHaveCount(0);
+  await page.mouse.up();
+  const money = dialog(page, "Tip or refund");
+  await expect(money).toBeVisible();
+  await button(money, "Back").click();
+  await expect(sums).toContainText("1 copy not sent");
+  await expect(button(window, "Save 1 change")).toBeEnabled();
+});
+
+test("sums that come during a press that ends elsewhere are shown once it is over", async ({ page }) => {
+  const { window, answer, sums } = await sumsHeld(page);
+  const heading = (await window.getByRole("heading", { name: "Change order" }).boundingBox())!;
+  await page.mouse.move(heading.x + 5, heading.y + 5);
+  await page.mouse.down();
+  await answer();
+  await page.mouse.move(heading.x + 60, heading.y + 8);
+  await page.mouse.up();
+  await expect(sums).toContainText("1 copy not sent");
+  await expect(button(window, "Save 1 change")).toBeEnabled();
+});
