@@ -1,10 +1,15 @@
-from typing import Dict, FrozenSet, List, Optional, Literal
+from typing import Any, Dict, FrozenSet, List, Optional, Literal
 from pydantic import BaseModel, Field, PrivateAttr
 import uuid
 
 from src.core import stack_origin
 
 # --- Collection Models ---
+
+def language_key(code: Any) -> str:
+    """What two spellings of a language are compared by. Older files write ``en``; it is the language ``EN``."""
+    return str(code or "").strip().upper()
+
 
 class CollectionEntry(BaseModel):
     condition: Literal["Mint", "Near Mint", "Excellent", "Good", "Light Played", "Played", "Poor", "Damaged"] = "Near Mint"

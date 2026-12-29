@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, ContextManager, Dict, List, Literal, Optional, Sequence, Set, Tuple
 
-from src.core.models import ApiCard, Collection, CollectionEntry, CollectionVariant
+from src.core.models import ApiCard, Collection, CollectionEntry, CollectionVariant, language_key
 from src.core.stack_cost import take_copies
 from src.core.stack_origin import stack_key
 from src.services.collection_editor import CollectionEditor, remove_entry
@@ -432,7 +432,8 @@ def _add(collection: Collection, card: CardInput, language: str, place: Place) -
 def _stacks(collection: Collection, copy: Dict[str, Any]) -> List[Tuple[CollectionVariant, CollectionEntry]]:
     """The stacks of this very card, wherever they are."""
     return [(v, e) for c in collection.cards if c.card_id == copy["card_id"] for v in c.variants if v.variant_id == copy["variant_id"]
-            for e in v.entries if (e.condition, e.language, e.first_edition) == (copy["condition"], copy["language"], copy["first_edition"])]
+            for e in v.entries if (e.condition, language_key(e.language), e.first_edition)
+            == (copy["condition"], language_key(copy["language"]), copy["first_edition"])]
 
 
 def _take(collection: Collection, copy: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], Optional[str]]]:

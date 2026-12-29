@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Literal, Mappi
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from src.core.models import Collection, CollectionEntry, CollectionVariant, Deck, StorageDefinition
+from src.core.models import Collection, CollectionEntry, CollectionVariant, Deck, StorageDefinition, language_key
 from src.core.stack_cost import Cost, add_copies, take_copies
 from src.core.vocabulary import LANGUAGES
 from src.services import operations as combined
@@ -324,7 +324,7 @@ def _place_words(place: Place) -> str:
 
 
 def _stack_of(entry: CollectionEntry) -> Stack:
-    return entry.condition, entry.language, entry.first_edition, entry.storage_location or None, entry.storage_position or None
+    return entry.condition, language_key(entry.language), entry.first_edition, entry.storage_location or None, entry.storage_position or None
 
 
 class _Work:
@@ -729,7 +729,7 @@ class _Work:
             if not found and line.added and line.collection and entry.order is not None:
                 item = next((i for i, l in zip(entry.order.items, shown_lines(tx)) if l.id == line.id), None)
                 if item is not None:
-                    found = [(line.collection, (item.condition, item.language, bool(item.first_edition), item.storage_location or None, None), item.quantity,
+                    found = [(line.collection, (item.condition, language_key(item.language), bool(item.first_edition), item.storage_location or None, None), item.quantity,
                               entry.order.created_at, None)]
             found = [one for one in found if one[0] in files]  # of a collection that was deleted nothing is left to change
             if found:
@@ -794,10 +794,12 @@ class _Work:
         there: Counter = Counter()
         for file, variants in held.items():
             for variant in variants:
-                there.update({(file, _stack_of(entry)): entry.quantity for entry in variant.entries})
+                for entry in variant.entries:
+                    there[file, _stack_of(entry)] += entry.quantity
         sure: Counter = Counter()
         rows = self.service.operations.list(limit=1_000_000)
         for file, stack, count, at, variant_id in places:
+            stack = (stack[0], language_key(stack[1]), *stack[2:])
             if variant_id is None:  # an old order names its own id only
                 ids = [variant.variant_id for variant in held[file]]
                 if not ids or (len(ids) > 1 and at != self.draft.now):  # what this list itself put there needs no history

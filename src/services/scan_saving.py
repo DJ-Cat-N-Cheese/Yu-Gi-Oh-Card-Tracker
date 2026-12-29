@@ -17,7 +17,7 @@ import uuid
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.core.audit_snapshots import _entry_key, entry_rows
-from src.core.models import ApiCard, Collection
+from src.core.models import ApiCard, Collection, language_key
 from src.core.utils import generate_variant_id
 from src.services.collection_editor import CollectionEditor
 from src.services.scan_session import STORE, PictureKept, ScanItem, ScanSession, SessionError, acting_device, write_private
@@ -262,11 +262,18 @@ class ScanSaver:
         there = stacks[name]
         if stack_key(item) in there:
             return stack_key(item)
-        parts = ("card_id", "variant_id", "condition", "language", "first_edition")
-        own = dict(zip(parts, (item.card_id, _variant_of(item), item.condition, item.language, bool(item.first_edition))))
+        place = ("card_id", "variant_id", "condition", "first_edition", "storage_location", "storage_position")
+        mine = (item.card_id, _variant_of(item), item.condition, bool(item.first_edition), item.storage, item.position)
+        spelled = [key for key, row in there.items() if tuple(row.get(part) for part in place) == mine
+                   and language_key(row.get("language")) == language_key(item.language)]
+        if len(spelled) == 1:  # it went onto a stack that spells the language the other way
+            return spelled[0]
+        parts = ("card_id", "variant_id", "condition", "first_edition")
+        own = dict(zip(parts, (item.card_id, _variant_of(item), item.condition, bool(item.first_edition))))
         others = {stack_key(other) for other in list(self.session.state.items.values())
                   if other.state == "saved" and other.id != item.id and other.collection == item.collection}
         found = [key for key, row in there.items() if (row.get("scanned_at") or "") >= item.created_at
+                 and language_key(row.get("language")) == language_key(item.language)
                  and all(row.get(part) == value for part, value in own.items())]
         return found[0] if len(found) == 1 and found[0] not in others else None
 
@@ -313,8 +320,9 @@ def stack_key(item: ScanItem) -> str:
 
 
 def _entry(collection: Collection, item: ScanItem) -> Any:
+    """The stack that ``apply_change`` put the card on."""
     variant_id = _variant_of(item)
-    return next((entry for card in collection.cards if card.card_id == item.card_id for variant in card.variants
-                 if variant.variant_id == variant_id for entry in variant.entries
-                 if (entry.condition, entry.language, entry.first_edition, entry.storage_location, entry.storage_position)
-                 == (item.condition, item.language, bool(item.first_edition), item.storage, item.position)), None)
+    variant = next((variant for card in collection.cards if card.card_id == item.card_id for variant in card.variants
+                    if variant.variant_id == variant_id), None)
+    return None if variant is None else CollectionEditor._find_entry(
+        variant, item.condition, item.language, bool(item.first_edition), item.storage, item.position)

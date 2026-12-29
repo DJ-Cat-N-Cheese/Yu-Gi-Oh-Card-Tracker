@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple, get_args
 
 from src.core.audit_snapshots import entry_rows
-from src.core.models import ApiCard, Collection, CollectionCard, CollectionEntry, CollectionVariant
+from src.core.models import ApiCard, Collection, CollectionCard, CollectionEntry, CollectionVariant, language_key
 from src.core.stack_cost import add_copies, merge_stack, set_price, take_copies
 from src.core.utils import generate_variant_id
 from src.services import printing_names
@@ -183,13 +183,18 @@ def stack_row(card: CollectionCard, variant: CollectionVariant, entry: Collectio
 def _find_entry(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard, CollectionVariant, CollectionEntry]:
     card, variant = find_variant(collection, ref)
     position = _normalize_storage_position(ref.storage_position)
-    for entry in variant.entries:
-        if (entry.condition == ref.condition and entry.language == ref.language
-                and entry.first_edition == ref.first_edition
-                and (entry.storage_location or None) == (ref.storage_location or None)
-                and _normalize_storage_position(entry.storage_position) == position):
-            return card, variant, entry
-    raise OperationError("Matching card entry not found", status=404)
+    found = [entry for entry in variant.entries
+             if entry.condition == ref.condition and language_key(entry.language) == language_key(ref.language)
+             and entry.first_edition == ref.first_edition
+             and (entry.storage_location or None) == (ref.storage_location or None)
+             and _normalize_storage_position(entry.storage_position) == position]
+    if not found:
+        raise OperationError("Matching card entry not found", status=404)
+    # An older file can have one stack spelled ``en`` and one ``EN`` here. Both are shown as EN, so the number that was
+    # seen says which is meant; else the one spelled as asked.
+    found.sort(key=lambda entry: entry.language != ref.language)
+    seen = next((entry for entry in found if entry.quantity == ref.expected_quantity), found[0])
+    return card, variant, seen
 
 
 def expect(collection: Collection, ref: EntryRef) -> None:
@@ -301,6 +306,8 @@ def _edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any], 
                 raise OperationError(f"Invalid condition {value!r}")
             if name in ("condition", "language") and not value:
                 raise OperationError(f"{name} must not be empty")
+            if name == "language" and language_key(value) == language_key(entry.language):
+                continue  # the same language: no stack is spelled anew for that
             if getattr(entry, name) != value:
                 setattr(entry, name, value)
                 identity_changed = True
@@ -309,7 +316,10 @@ def _edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any], 
             entry.storage_position = None  # a position belongs to the old storage
 
     if identity_changed or part or printing:
-        twin = next((e for e in variant.entries if e is not entry and _same_identity(e, entry)), None)
+        others = [e for e in variant.entries if e is not entry]
+        twin = next((e for e in others if _same_identity(e, entry)), None)
+        if twin is None and identity_changed:  # it comes to a stack that spells the language the other way
+            twin = next((e for e in others if _same_identity(e, entry, any_spelling=True)), None)
         if twin is not None:
             remove_entry(variant, entry)
             merge_stack(twin, entry)
@@ -351,8 +361,9 @@ def _variant_of(card: CollectionCard, printing: Printing, source: CollectionVari
     return variant
 
 
-def _same_identity(a: CollectionEntry, b: CollectionEntry) -> bool:
-    return (a.condition == b.condition and a.language == b.language and a.first_edition == b.first_edition
+def _same_identity(a: CollectionEntry, b: CollectionEntry, any_spelling: bool = False) -> bool:
+    language = language_key if any_spelling else str
+    return (a.condition == b.condition and language(a.language) == language(b.language) and a.first_edition == b.first_edition
             and a.storage_location == b.storage_location
             and _normalize_storage_position(a.storage_position) == _normalize_storage_position(b.storage_position))
 

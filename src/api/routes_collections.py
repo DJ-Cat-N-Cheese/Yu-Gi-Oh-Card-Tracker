@@ -51,7 +51,7 @@ from src.api.models_merge import CollectionDeleted, KeptCollection, KeptCollecti
 from src.core import rarities
 from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
-from src.core.models import ApiCard, Collection, CollectionCard
+from src.core.models import ApiCard, Collection, CollectionCard, language_key
 from src.core.persistence import RevisionError, check_new_collection_name, moving_files
 from src.core.utils import code_contradiction, generate_variant_id
 from src.services import printing_names
@@ -168,8 +168,8 @@ class _TypedCodes:
         else:
             held = [variant for variant in variants if code_of(variant.set_code) == code and _same_rarity(variant.rarity) == rarity]
         if isinstance(request, CardSetQuantityRequest) and len({variant.image_id or first for variant in held}) > 1:
-            place = (request.language, request.condition, request.first_edition, request.storage_location or None, None)
-            there = [variant for variant in held if any((entry.language, entry.condition, entry.first_edition, entry.storage_location or None,
+            place = (language_key(request.language), request.condition, request.first_edition, request.storage_location or None, None)
+            there = [variant for variant in held if any((language_key(entry.language), entry.condition, entry.first_edition, entry.storage_location or None,
                                                          entry.storage_position) == place for entry in variant.entries)]
             if len(there) == 1:  # only one of them lies where it was asked for
                 return request.model_copy(update={"variant_id": there[0].variant_id})
@@ -527,7 +527,8 @@ async def delete_collection_card(
             if variant_id:  # the id decides; a code sent with it may be the stored or the shown one
                 named = variant.variant_id == variant_id and (named or bool(set_code) and printing_names.is_named(card_id, variant, set_code, rarity))
             return (named
-                    and _matches(entry.language, language) and _matches(entry.condition, condition)
+                    and (language is None or language_key(entry.language) == language_key(language))
+                    and _matches(entry.condition, condition)
                     and (first_edition is None or entry.first_edition == first_edition)
                     and _matches(entry.storage_location, storage_location))
 

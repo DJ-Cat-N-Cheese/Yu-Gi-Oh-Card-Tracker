@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import AbstractSet, Any, Dict, List, Optional, Sequence, Tuple
 
-from src.core.models import Collection, CollectionEntry
+from src.core.models import Collection, CollectionEntry, language_key
 from src.core.stack_cost import set_price, take_copies
 from src.services import operations
 from src.services.cardmarket_parser import CardmarketParser, OrderMeta, parse_order_meta
@@ -60,7 +60,7 @@ def is_cardmarket_order(content: Optional[bytes], filename: str) -> bool:
 
 
 def _entry_matches(entry: CollectionEntry, item: ResolvedImportItem) -> bool:
-    return (entry.condition == item.condition and entry.language == item.language
+    return (entry.condition == item.condition and language_key(entry.language) == language_key(item.language)
             and entry.first_edition == item.first_edition)
 
 
@@ -236,11 +236,11 @@ def remove_order_cards(collection: Collection, order: PurchaseOrder, collection_
 
 
 def _put_at(item: PurchaseItem) -> Stack:
-    return item.condition, item.language, item.first_edition, item.storage_location or None, None
+    return item.condition, language_key(item.language), item.first_edition, item.storage_location or None, None
 
 
 def _entry_stack(entry: CollectionEntry) -> Stack:
-    return entry.condition, entry.language, entry.first_edition, entry.storage_location or None, entry.storage_position or None
+    return entry.condition, language_key(entry.language), entry.first_edition, entry.storage_location or None, entry.storage_position or None
 
 
 def delete_order_with_cards(service: PurchasesService, order_id: str, *, remove_cards: bool, history: Any,

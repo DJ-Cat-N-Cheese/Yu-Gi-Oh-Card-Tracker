@@ -1,0 +1,140 @@
+"""Older files write a language in small letters (``en``). It is the same language wherever a stack is looked for or
+made (#725); nothing is rewritten by reading. Invented cards."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from src.core.models import CollectionEntry, CollectionVariant
+from src.services.collection_editor import CollectionEditor
+from src.services.collection_operations import EntryRef, find_entry
+from src.services.purchase_import import _entry_stack
+from src.services.scan_saving import ScanSaver, stack_key
+from src.services.scan_session import ScanItem
+from src.services.stack_history import row_stack
+from tests.collection_env import make, owned
+from tests.test_collection_changes import ENTRY, app, log, server  # noqa: F401
+
+BASE = "/api/v1/collections/Main.json"
+
+
+def held(app):  # noqa: F811
+    with open(app.pm.data_dir + "/Main.json") as file:
+        data = json.load(file)
+    return sorted((e["language"], e["quantity"], e["storage_location"] or "") for c in data["cards"] for v in c["variants"] for e in v["entries"])
+
+
+def write(app, *entries):  # noqa: F811
+    path = app.pm.data_dir + "/Main.json"
+    with open(path) as file:
+        data = json.load(file)
+    data["cards"][0]["variants"][0]["entries"] = [{"condition": "Near Mint", **entry} for entry in entries]
+    with open(path, "w") as file:
+        json.dump(data, file)
+
+
+@pytest.fixture
+def old(app):  # noqa: F811
+    write(app, {"quantity": 3, "language": "en"})
+    return app
+
+
+def post(app, path, body, status=200, method="POST"):  # noqa: F811
+    answer = app.client.request(method, BASE + path, json=body)
+    assert answer.status_code == status, answer.text
+    return answer
+
+
+def batch(app, *steps):  # noqa: F811
+    return post(app, "/batch", {"operations": list(steps)})
+
+
+def test_reading_rewrites_nothing(old):
+    before = open(old.pm.data_dir + "/Main.json", "rb").read()
+    assert old.client.get(BASE).status_code == 200
+    assert open(old.pm.data_dir + "/Main.json", "rb").read() == before
+
+
+@pytest.mark.parametrize("language", ["en", "EN", " En "])
+def test_one_more_goes_on_the_stack_that_is_there(old, language):
+    batch(old, {"op": "add", "quantity": 1, "language": language, **ENTRY})
+    assert held(old) == [("en", 4, "")]
+
+
+def test_a_new_number_replaces_the_old_one_and_adds_no_second_stack(old):
+    batch(old, {"op": "set", "quantity": 2, "language": "EN", "expected_quantity": 3, **ENTRY})
+    assert held(old) == [("en", 2, "")]
+
+
+@pytest.mark.parametrize("language", ["en", "EN"])
+def test_the_stack_is_found_to_change_move_and_remove(old, language):
+    seen = {**ENTRY, "language": language, "expected_quantity": 3}
+    post(old, "/entries", {"entry": seen, "changes": {"language": "EN", "purchase_price": 1}}, method="PATCH")
+    assert held(old) == [("en", 3, "")]  # the same language: not spelled anew
+    post(old, "/entries/move", {"entry": {**seen}, "to_storage": "Box", "quantity": 1})
+    assert held(old) == [("en", 1, "Box"), ("en", 2, "")]
+    batch(old, {"op": "remove", "entry": {**ENTRY, "language": language}})
+    assert held(old) == [("en", 1, "Box")]
+
+
+def test_removing_by_language_finds_it(old):
+    assert old.client.delete(f"{BASE}/cards/1", params={"language": "EN"}).status_code == 200
+    assert held(old) == []
+
+
+def test_both_spellings_nothing_is_joined_and_each_is_found_by_its_number(app):  # noqa: F811
+    write(app, {"quantity": 3, "language": "en"}, {"quantity": 1, "language": "EN"})
+    batch(app, {"op": "add", "quantity": 1, "language": "EN", **ENTRY})
+    assert held(app) == [("EN", 2, ""), ("en", 3, "")]
+    post(app, "/entries", {"entry": {**ENTRY, "expected_quantity": 3}, "changes": {"quantity": 1}}, method="PATCH")
+    assert held(app) == [("EN", 2, ""), ("en", 1, "")]
+    post(app, "/entries", {"entry": {**ENTRY, "language": "en", "expected_quantity": 1}, "changes": {"quantity": 5}}, method="PATCH")
+    assert held(app) == [("EN", 2, ""), ("en", 5, "")]
+
+
+def test_undo_gives_the_old_stack_back(old, log):  # noqa: F811
+    done = post(old, "/batch?response=summary", {"operations": [{"op": "add", "quantity": 1, "language": "EN", **ENTRY}]}).json()
+    assert old.client.post("/api/v1/undo", json={"operation_id": done["undo_id"]}).status_code == 200
+    assert held(old) == [("en", 3, "")]
+
+
+def test_a_stack_that_is_made_has_capitals():
+    collection = make("m", owned(1, {"quantity": 1, "language": "en", "condition": "Good"}))
+    variant = collection.cards[0].variants[0]
+    CollectionEditor.apply_change(collection, SimpleNamespace(id=1, name="Card 1"), variant.set_code, variant.rarity, "de", 1,
+                                  "Near Mint", False, variant_id=variant.variant_id, mode="ADD")
+    assert sorted(e.language for e in variant.entries) == ["DE", "en"]
+
+
+def test_counting_and_taking_from_storage_know_both_spellings():
+    variant = CollectionVariant(variant_id="v", set_code="TST-EN001", rarity="Common",
+                                entries=[CollectionEntry(quantity=2, language="en"), CollectionEntry(quantity=1, language="EN")])
+    collection = make("m", owned(1))
+    collection.cards[0].variants = [variant]
+    assert CollectionEditor.get_total_quantity(collection, 1, "v", language="EN") == 3
+    assert CollectionEditor.remove_from_storage(collection, 1, "v", language="EN", condition="Near Mint", first_edition=False, storage_location=None) == 3
+
+
+def test_the_copies_of_an_order_are_told_in_either_spelling():
+    row = {"condition": "Near Mint", "language": "en", "first_edition": False}
+    assert row_stack(row) == row_stack({**row, "language": "EN"})
+    assert _entry_stack(CollectionEntry(language="en")) == _entry_stack(CollectionEntry(language="EN"))
+
+
+def test_a_scanned_card_goes_onto_it_and_its_picture_links_there():
+    collection = make("m", owned(1, {"quantity": 1, "language": "en", "condition": "Near Mint"}))
+    variant = collection.cards[0].variants[0]
+    item = ScanItem(id="i", order=1, created_at="2026-01-01T00:00:00", changed_at="2026-01-01T00:00:00", state="ready", card_id=1,
+                    name="Card 1", set_code=variant.set_code, rarity=variant.rarity, image_id=1, variant_id=variant.variant_id,
+                    language="EN", first_edition=False)
+    ScanSaver._add(collection, [item])
+    [entry] = variant.entries
+    assert (entry.language, entry.quantity, entry.scanned_at) == ("en", 2, item.created_at)
+
+    saver = ScanSaver.__new__(ScanSaver)
+    saver.session = SimpleNamespace(state=SimpleNamespace(items={}))
+    store = SimpleNamespace(load_collection=lambda name: collection)
+    saver.operations = lambda: SimpleNamespace(store=store)
+    saved = item.model_copy(update={"collection": "m.json"})
+    assert saver._place(saved, {}) == stack_key(saved).replace("|EN|", "|en|")

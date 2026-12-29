@@ -11,7 +11,7 @@ from datetime import date as date_type
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
+from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition, language_key
 from src.core.stack_cost import take_copies
 from src.services.changed_orders import Changed, OrderChanges, later_entry, money_back, money_back_for_all, tip_note
 from src.services.collection_editor import CollectionEditor, remove_entry
@@ -108,7 +108,7 @@ def _variant(collection: Collection, row: Row) -> CollectionVariant:
 
 def _key(plan_row: RowPlan) -> StackKey:
     p, row = plan_row.row.printing, plan_row.row
-    return p.card_id, p.variant_id, row.condition or "Near Mint", row.language or "EN", row.first_edition, plan_row.storage
+    return p.card_id, p.variant_id, row.condition or "Near Mint", language_key(row.language or "EN"), row.first_edition, plan_row.storage
 
 
 def _entries(collection: Collection) -> Dict[StackKey, List[Tuple[Any, Any, CollectionEntry]]]:
@@ -116,7 +116,7 @@ def _entries(collection: Collection) -> Dict[StackKey, List[Tuple[Any, Any, Coll
     for card in collection.cards:
         for variant in card.variants:
             for entry in variant.entries:
-                key = (card.card_id, variant.variant_id, entry.condition, entry.language, entry.first_edition,
+                key = (card.card_id, variant.variant_id, entry.condition, language_key(entry.language), entry.first_edition,
                        entry.storage_location or None)
                 out.setdefault(key, []).append((card, variant, entry))
     return out
