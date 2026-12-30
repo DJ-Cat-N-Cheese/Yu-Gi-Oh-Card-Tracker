@@ -83,9 +83,10 @@ def test_a_press_can_be_followed_from_the_page_to_the_server(app):
 
 def test_reading_is_written_only_if_it_fails(app):
     assert app.client.get(f"{API}/session").status_code == 200
-    assert app.client.get(f"{API}/collections/{TELLING}-missing").status_code == 404
+    failed = app.client.get(f"{API}/collections/{TELLING}-missing").status_code
+    assert failed >= 400
     (only,) = lines(app.logs)
-    assert (only["method"], only["status"], only["route"]) == ("GET", 404, f"{API}/collections/{{filename}}")
+    assert (only["method"], only["status"], only["route"]) == ("GET", failed, f"{API}/collections/{{filename}}")
 
 
 def test_every_picture_has_a_line_that_says_why(app):

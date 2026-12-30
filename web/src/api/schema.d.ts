@@ -210,6 +210,26 @@ export interface paths {
         patch: operations["change_preferences_api_v1_preferences_patch"];
         trace?: never;
     };
+    "/api/v1/app/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Report
+         * @description What the page saw, for the logs on this server (``src/core/field_log.py``). Nothing is done with it besides.
+         */
+        post: operations["post_report_api_v1_app_reports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/db/overlay": {
         parameters: {
             query?: never;
@@ -18839,6 +18859,115 @@ export interface components {
              */
             kept: components["schemas"]["RepairKept"][];
         };
+        /** ReportBatch */
+        ReportBatch: {
+            /**
+             * Page Id
+             * @description Made anew with every load of the page
+             */
+            page_id: string;
+            /**
+             * Build
+             * @description The build of the web app that runs in this page
+             */
+            build: string;
+            /**
+             * Browser
+             * @enum {string}
+             */
+            browser: "chromium" | "webkit" | "firefox" | "other";
+            /**
+             * System
+             * @enum {string}
+             */
+            system: "ios" | "android" | "mac" | "windows" | "linux" | "other";
+            /**
+             * Dropped
+             * @description Events this page had to leave out
+             * @default 0
+             */
+            dropped: number;
+            /** Events */
+            events: components["schemas"]["ReportEvent"][];
+        };
+        /** ReportEvent */
+        ReportEvent: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "change-refused" | "change-lost" | "change-not-sent" | "page-error" | "move" | "card-open" | "card-copies" | "scan-card" | "scan-picture" | "scan-gate" | "scan-full" | "scan-missed" | "scan-pressed";
+            /**
+             * At
+             * @description `Date.now()` of the device when it happened
+             */
+            at: number;
+            /**
+             * Page
+             * @description Pattern of the page's address
+             */
+            page?: string | null;
+            /**
+             * Request
+             * @description `X-OpenYuGi-Request` it is about
+             */
+            request?: string | null;
+            /** Route */
+            route?: string | null;
+            /** Method */
+            method?: ("GET" | "POST" | "PUT" | "PATCH" | "DELETE") | null;
+            /** Status */
+            status?: number | null;
+            /** Code */
+            code?: string | null;
+            /** Ms */
+            ms?: number | null;
+            /** Skipped */
+            skipped?: boolean | null;
+            /**
+             * Error
+             * @description The kind of a browser's error
+             */
+            error?: string | null;
+            /**
+             * File
+             * @description A file of the web app
+             */
+            file?: string | null;
+            /** Line */
+            line?: number | null;
+            /** Column */
+            column?: number | null;
+            /** Tab */
+            tab?: ("copies" | "printings" | "text") | null;
+            /** Copies */
+            copies?: ("none" | "some") | null;
+            /**
+             * Age
+             * @description Seconds since the collection data was loaded
+             */
+            age?: number | null;
+            /** All */
+            all?: boolean | null;
+            /** Capture */
+            capture?: string | null;
+            /** Placement */
+            placement?: string | null;
+            /** Began */
+            began?: ("moved" | "laid" | "unsure") | null;
+            /** Shift */
+            shift?: number | null;
+            /** Match */
+            match?: number | null;
+            /** Covered */
+            covered?: number | null;
+            /** Gap */
+            gap?: boolean | null;
+            /** Reason */
+            reason?: string | null;
+            /** Waiting */
+            waiting?: number | null;
+        };
         /** ReportPrinting */
         ReportPrinting: {
             /** Set Code */
@@ -24372,6 +24501,46 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Preferences"];
                 };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    post_report_api_v1_app_reports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportBatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused */
             "4XX": {

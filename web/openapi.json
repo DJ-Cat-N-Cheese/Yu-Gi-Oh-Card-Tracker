@@ -699,6 +699,56 @@
         ]
       }
     },
+    "/api/v1/app/reports": {
+      "post": {
+        "tags": [
+          "app"
+        ],
+        "summary": "Post Report",
+        "description": "What the page saw, for the logs on this server (``src/core/field_log.py``). Nothing is done with it besides.",
+        "operationId": "post_report_api_v1_app_reports_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/db/overlay": {
       "get": {
         "tags": [
@@ -64940,6 +64990,435 @@
           "kept"
         ],
         "title": "RepairUndo"
+      },
+      "ReportBatch": {
+        "properties": {
+          "page_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9]{8,24}$",
+            "title": "Page Id",
+            "description": "Made anew with every load of the page"
+          },
+          "build": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._~-]{1,48}$",
+            "title": "Build",
+            "description": "The build of the web app that runs in this page"
+          },
+          "browser": {
+            "type": "string",
+            "enum": [
+              "chromium",
+              "webkit",
+              "firefox",
+              "other"
+            ],
+            "title": "Browser"
+          },
+          "system": {
+            "type": "string",
+            "enum": [
+              "ios",
+              "android",
+              "mac",
+              "windows",
+              "linux",
+              "other"
+            ],
+            "title": "System"
+          },
+          "dropped": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Dropped",
+            "description": "Events this page had to leave out",
+            "default": 0
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ReportEvent"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Events"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "page_id",
+          "build",
+          "browser",
+          "system",
+          "events"
+        ],
+        "title": "ReportBatch"
+      },
+      "ReportEvent": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "change-refused",
+              "change-lost",
+              "change-not-sent",
+              "page-error",
+              "move",
+              "card-open",
+              "card-copies",
+              "scan-card",
+              "scan-picture",
+              "scan-gate",
+              "scan-full",
+              "scan-missed",
+              "scan-pressed"
+            ],
+            "title": "Kind"
+          },
+          "at": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "At",
+            "description": "`Date.now()` of the device when it happened"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^/[a-z*/-]{0,60}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page",
+            "description": "Pattern of the page's address"
+          },
+          "request": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9]{8,24}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request",
+            "description": "`X-OpenYuGi-Request` it is about"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^/api/v1/[A-Za-z0-9_{}/.-]{0,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "GET",
+                  "POST",
+                  "PUT",
+                  "PATCH",
+                  "DELETE"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 999.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9_]{1,48}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ms"
+          },
+          "skipped": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z]{1,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "The kind of a browser's error"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,60}\\.js$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File",
+            "description": "A file of the web app"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "column": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
+          },
+          "tab": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "copies",
+                  "printings",
+                  "text"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tab"
+          },
+          "copies": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "some"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copies"
+          },
+          "age": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age",
+            "description": "Seconds since the collection data was loaded"
+          },
+          "all": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "All"
+          },
+          "capture": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._~-]{1,48}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture"
+          },
+          "placement": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._~-]{1,48}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placement"
+          },
+          "began": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "moved",
+                  "laid",
+                  "unsure"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Began"
+          },
+          "shift": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shift"
+          },
+          "match": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": -1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match"
+          },
+          "covered": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Covered"
+          },
+          "gap": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z_]{1,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waiting"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "at"
+        ],
+        "title": "ReportEvent"
       },
       "ReportPrinting": {
         "properties": {
