@@ -17,7 +17,7 @@ from src.core.models import ApiCard
 from src.services.scanner.core import readers
 from src.services.scanner.core import second as second_module
 from src.services.scanner.core.align import CARD_H, CARD_W, Picture, outline_shift, place_by_name, place_by_text
-from src.services.scanner.core.catalog import CoreCatalog, code_language, fold
+from src.services.scanner.core.catalog import CoreCatalog, code_language, fold, spanish_form
 from src.services.scanner.core.light import measure
 from src.services.scanner.core.portrait import from_frame
 from src.services.scanner.core.rarity import by_likelihood
@@ -3044,3 +3044,58 @@ def test_a_card_brought_back_after_it_was_removed_is_known_again_when_it_is_move
         events = session.add_frame(photo(cards[10000001], (40, 30)), FrameMeta(name, placement="2", covered=.8, began="moved"))
         assert not items(events)
     assert list(session._known) == [first.id]
+
+
+def spanish(table, lower, code=None, whole=(), names=("a", "b")):
+    """The lantern card with these lines on its straightened lower part, twice the same picture."""
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN, code, edition=False)
+    reader.lower += [line(text, 200, 500) for text in lower]
+    reader.whole += [line(text, 200, 1500) for text in whole]
+    return look(session, cards[10000001], *names)
+
+
+@pytest.mark.parametrize("words", ["1ª Edición", "[DEMONIO/EFECTO]", "Carta de Trampa", "1a EDICION"])
+def test_printed_spanish_words_suggest_spanish_where_no_code_says_the_language(table, words):
+    item = spanish(table, [words])
+    assert (item.language.value, item.language.state) == ("SP", "suggested")
+    assert item.state == "needs_review"
+
+
+@pytest.mark.parametrize("words", [
+    "1ª Edição", "[DEMÔNIO/EFEITO]", "Card de Armadilha", "você pode ativar 1 Carta Mágica",       # Portuguese
+    "1ª Edizione", "[DEMONE/EFFETTO]", "CARTA TRAPPOLA",                                           # Italian
+    "1re Édition", "[DÉMON/EFFET]", "CARTE PIÈGE", "1st Edition", "[FIEND/EFFECT]"])
+def test_the_words_of_other_languages_are_not_spanish(table, words):
+    assert spanish(table, [words]).language.value != "SP"
+
+
+def test_spanish_words_beside_the_card_say_nothing_about_it(table):
+    assert spanish(table, [], whole=["1ª Edición"]).language.value != "SP"
+
+
+@pytest.mark.parametrize("code, language", [("TSTA-EN001", "EN"), ("TSTA-DE001", "DE")])
+def test_a_certain_code_counts_more_than_spanish_words(table, code, language):
+    without = spanish(table, [], code)
+    table[0].clear()
+    item = spanish(table, ["[DEMONIO/EFECTO]"], code, names=("c", "d"))
+    assert (item.set_code.value, item.language, item.state, item.reason) == (
+        without.set_code.value, without.language, without.state, without.reason)
+    assert item.language.value == language
+
+
+def test_a_card_that_was_ready_stays_ready_beside_spanish_words(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    reader.lower.append(line("[DEMONIO/EFECTO]", 200, 500))
+    item = look(session, cards[10000001], "a", "b")
+    assert (item.state, item.set_code.value, item.language.value) == ("ready", "TSTA-EN001", "EN")
+
+
+@pytest.mark.parametrize("code, spanish", [
+    ("TSTA-PT001", "TSTA-SP001"), ("TSTA-EN001", "TSTA-SP001"), ("TST-P103", "TST-S103"), ("TST-103", "TST-103"),
+    ("ZZZZ-EN001", "ZZZZ-EN001")])
+def test_the_spanish_spelling_of_a_printing(code, spanish):
+    spellings = {one: "TSTA-EN001" for one in ("TSTA-EN001", "TSTA-PT001", "TSTA-SP001")}
+    spellings.update({one: "TST-103" for one in ("TST-103", "TST-P103", "TST-S103")})
+    assert spanish_form(code, spellings) == spanish
