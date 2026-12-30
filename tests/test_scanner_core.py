@@ -3099,3 +3099,59 @@ def test_the_spanish_spelling_of_a_printing(code, spanish):
     spellings = {one: "TSTA-EN001" for one in ("TSTA-EN001", "TSTA-PT001", "TSTA-SP001")}
     spellings.update({one: "TST-103" for one in ("TST-103", "TST-P103", "TST-S103")})
     assert spanish_form(code, spellings) == spanish
+
+
+def read_once(tmp_path, code, words, sets=("TSTA-EN001", "TSTA-EN007"), scores=None):
+    """One picture of the lantern card with this code and perhaps these words on its lower part. The listed codes are
+    one digit apart, so that one reading does not make a code certain."""
+    reader = ScriptedReader()
+    net = edition_net(["other"] * 9)
+    if scores:
+        class Net(type(net)):
+            def explain(self, views, texts, worst=-20.):
+                if any("-" in one for one in texts):
+                    return {one: scores.get(one, -40.) for one in texts}
+                return super().explain(views, texts, worst)
+        net = Net({})
+    session = ScanSession(CoreCatalog({"en": [record(10000001, A[0], LANTERN, [(one, "Common") for one in sets])]}),
+                          reader, str(tmp_path), net)
+    reader.show(A[0], LANTERN, code, edition=False)
+    reader.lower += [line(text, 200, 500) for text in words]
+    session.add_frame(photo(picture_of(10000001, tmp_path)), FrameMeta("s"))
+    return session._item(session._table)
+
+
+@pytest.mark.parametrize("code", ["TSTA-DE001", "TSTA-EN001"])
+def test_a_code_of_another_region_read_once_counts_more_than_spanish_words(tmp_path, code):
+    without = read_once(tmp_path, code, [])
+    item = read_once(tmp_path, code, ["[DEMONIO/EFECTO]"])
+    assert without.set_code.state != "certain"
+    assert (item.set_code, item.language, item.proposal, item.likely) == (
+        without.set_code, without.language, without.proposal, without.likely)
+
+
+@pytest.mark.parametrize("code, sets", [
+    (None, ("TSTA-EN001", "TSTA-EN007")), ("TSTA-SP001", ("TSTA-EN001", "TSTA-EN007")), ("TST-103", ("TST-103", "TST-108"))])
+def test_without_another_region_read_the_spanish_words_count(tmp_path, code, sets):
+    item = read_once(tmp_path, code, ["[DEMONIO/EFECTO]"], sets)
+    assert item.set_code.state != "certain"
+    assert (item.language.value, item.language.state) == ("SP", "suggested")
+
+
+def test_the_proposal_of_a_spanish_card_says_spanish(tmp_path, monkeypatch):
+    words = ["[DEMONIO/EFECTO]"]
+    assert read_once(tmp_path, "TSTA-SP001", words).proposal.language == "SP"       # the text read is the English one
+    # A code the network prefers, of which nothing was read: its region follows the words. When the evidence would let
+    # one tap confirm it is not the matter here.
+    monkeypatch.setattr(PrintEvidence, "may_propose", lambda self, code: True)
+    scores = {"TSTA-EN001": -2., "TSTA-EN007": -6.}
+    proposal = read_once(tmp_path, None, [], scores=scores).proposal
+    assert (proposal.set_code, proposal.language) == ("TSTA-EN001", "EN")
+    proposal = read_once(tmp_path, None, words, scores=scores).proposal
+    assert (proposal.set_code, proposal.language) == ("TSTA-SP001", "SP")
+
+
+def test_the_choices_of_a_spanish_card_begin_with_its_spanish_printing(tmp_path):
+    sets = ("TSTA-EN001", "TSTB-SP044")
+    assert read_once(tmp_path, None, [], sets).likely[0].set_code == "TSTA-EN001"
+    assert read_once(tmp_path, None, ["[DEMONIO/EFECTO]"], sets).likely[0].set_code == "TSTB-SP044"

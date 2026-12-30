@@ -1284,10 +1284,9 @@ class ScanSession:
         # With a likely code it is as likely as that: shown beside it, not left empty.
         rarity = Value(rarities[0], "certain" if code else "suggested") if one_rarity else Value(None, "unknown", rarities)
         spoken = code_language(code) if code else None
-        # Spanish print says what no catalogue text can. It only changes what is proposed: a certain code counts more,
-        # and nothing here decides what is asked.
-        spanish = placed.spanish and not code
-        if spanish and set_code.state != "certain":
+        # Spanish print says what no catalogue text can. It only changes what is proposed, never what is asked.
+        spanish = self._as_spanish(placed)
+        if spanish:
             set_code = self._in_spanish(placed, set_code)
         language = Value(spoken or ("SP" if spanish else placed.language), "suggested")
         edition = self._edition_of(evidence, printings)
@@ -1345,7 +1344,7 @@ class ScanSession:
     @staticmethod
     def _suggest(placed, item, limit, owned=(), artworks=()) -> Tuple[Suggestion, ...]:
         evidence = placed.evidence
-        spanish = placed.spanish and item.set_code.state != "certain"
+        spanish = ScanSession._as_spanish(placed)
         return suggest(placed.card, item, limit, owned, artworks, evidence.codes_read() if evidence is not None else (),
                        "SP" if spanish else placed.language, spanish or placed.language_read)
 
@@ -1358,22 +1357,23 @@ class ScanSession:
         return Value(first, "unknown" if first is None else "certain", () if hint is None else (hint,))
 
     @staticmethod
-    def _spanish_code(placed, code) -> str:
-        """A region that was not read itself follows the printed words."""
-        if code in placed.evidence.codes_read():
-            return code
-        return spanish_form(code, placed.card.spellings())
+    def _as_spanish(placed) -> bool:
+        """Spanish print, and no code of another region was read, not even once. A code without a region says nothing."""
+        return placed.spanish and placed.evidence.code() is None and all(
+            code_language(code) in (None, "SP") for code in placed.evidence.codes_read())
 
     def _in_spanish(self, placed, value: Value) -> Value:
-        options = tuple(dict.fromkeys(self._spanish_code(placed, option) for option in value.options))
-        return Value(value.value and self._spanish_code(placed, value.value), value.state, options)
+        spellings = placed.card.spellings()
+        options = tuple(dict.fromkeys(spanish_form(option, spellings) for option in value.options))
+        return Value(value.value and spanish_form(value.value, spellings), value.state, options)
 
     def _propose(self, placed, code, suggestions, item) -> Optional[Proposal]:
         """Only what the pictures say something about. The rest stays ``None`` and is asked, however likely an answer is."""
         card, evidence, image = placed.card, placed.evidence, item.image_id
         likely = code or next((first for first in suggestions[:1] if evidence.may_propose(first)), None)
-        if likely and not code and placed.spanish:
-            likely = self._spanish_code(placed, likely)
+        spanish = self._as_spanish(placed)
+        if likely and spanish:
+            likely = spanish_form(likely, card.spellings())
         rarities, clear = card.rarities(likely) if likely else (set(), False)
         rarity = next(iter(rarities)) if clear and len(rarities) == 1 else None
         found = [p for p in (self._printings(placed, likely) if likely else ()) if rarity is None or p.rarity == rarity]
@@ -1384,7 +1384,7 @@ class ScanSession:
         other = edition.options == (False,) and not evidence.edition_seen()
         first = edition.value if edition.value is not None else False if other else None
         spoken, read = code_language(likely) if likely else None, placed.language if placed.language_read else None
-        if placed.spanish and not code:
+        if spanish:
             read = "SP"
         # A code without region is English on paper. Where code and text disagree, or neither says it, it is asked.
         if spoken:
