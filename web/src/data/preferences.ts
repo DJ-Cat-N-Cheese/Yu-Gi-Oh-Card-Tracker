@@ -85,7 +85,7 @@ async function sendAll(client: QueryClient): Promise<void> {
 
 /** A choice made while the one before it is on its way waits for that answer, and the page may be gone before it comes. */
 export function sendBeforeLeaving(): void {
-  if (!unsaved || unsaved === onItsWay) return;
+  if (!unsaved || !onItsWay || unsaved === onItsWay) return; // one that failed is only kept: another device may have chosen since
   void api.PATCH("/api/v1/preferences", { body: unsaved, keepalive: true }).catch(() => {});
 }
 if (typeof window !== "undefined") window.addEventListener("pagehide", sendBeforeLeaving);
