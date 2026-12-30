@@ -59,6 +59,8 @@ test("what is brought into sight does not end under a note at the lower edge", a
   await openSignedIn(page, "/settings?tab=general");
   const note = page.locator(".shell-note", { hasText: "3 history entries" });
   await expect(note).toBeVisible();
+  // The place for the note is kept from the frame after it came; nobody is faster than that.
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.scrollPaddingBottom)).not.toBe("");
   // A button far down is brought into sight, as the keyboard and a screen reader do.
   await page.evaluate(() => {
     const button = document.createElement("button");

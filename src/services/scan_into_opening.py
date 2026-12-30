@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, ContextManager, Dict, List, Literal, Optional, Sequence, Set, Tuple
 
-from src.core.models import ApiCard, Collection, CollectionEntry, CollectionVariant
+from src.core.models import ApiCard, Collection, CollectionEntry, CollectionVariant, language_key, meant_first
 from src.core.stack_cost import take_copies
 from src.core.stack_origin import stack_key
 from src.services.collection_editor import CollectionEditor, remove_entry
@@ -424,15 +424,17 @@ def _add(collection: Collection, card: CardInput, language: str, place: Place) -
         card.rarity, language, 1, copy.condition, copy.first_edition, image_id=card.image_id, variant_id=card.variant_id,
         mode="ADD", storage_location=copy.storage, storage_position=copy.position)
     entry = next(e for _v, e in _stacks(collection, vars(copy)) if (e.storage_location, e.storage_position) == (copy.storage, copy.position))
+    copy = replace(copy, language=entry.language)  # it can have gone onto a stack that spells the language the other way
     if place.scanned_at:
         entry.scanned_at = max(entry.scanned_at or "", place.scanned_at)
     return copy
 
 
 def _stacks(collection: Collection, copy: Dict[str, Any]) -> List[Tuple[CollectionVariant, CollectionEntry]]:
-    """The stacks of this very card, wherever they are."""
-    return [(v, e) for c in collection.cards if c.card_id == copy["card_id"] for v in c.variants if v.variant_id == copy["variant_id"]
-            for e in v.entries if (e.condition, e.language, e.first_edition) == (copy["condition"], copy["language"], copy["first_edition"])]
+    """The stacks of this very card, wherever they are; the one spelled like the copy first."""
+    return meant_first([(v, e) for c in collection.cards if c.card_id == copy["card_id"] for v in c.variants if v.variant_id == copy["variant_id"]
+                        for e in v.entries if (e.condition, language_key(e.language), e.first_edition)
+                        == (copy["condition"], language_key(copy["language"]), copy["first_edition"])], copy["language"], lambda place: place[1].language)
 
 
 def _take(collection: Collection, copy: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], Optional[str]]]:

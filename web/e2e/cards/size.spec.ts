@@ -8,6 +8,8 @@ const WIZARD: TestCopy = { card_id: 1024, set_code: "DS18-EN024", rarity: "Commo
 const art = (page: Page) => page.locator(".wall:not(.wall--measure) .tile .art").first();
 const widthOf = async (page: Page) => (await art(page).boundingBox())!.width;
 
+const storedSize = (page: Page) => page.evaluate(async () => ((await (await fetch("/api/v1/preferences")).json()) as { choices?: Record<string, unknown> }).choices?.["wall.pictures"]);
+
 test("the pictures are large, and the small ones are a choice that stays", async ({ page }) => {
   await ownCollection(page, "Size", [WIZARD]);
   await openSignedIn(page, "/cards");
@@ -19,9 +21,30 @@ test("the pictures are large, and the small ones are a choice that stays", async
   if (isPhone(page)) return expect(page.getByRole("menu").getByText("Small pictures")).toHaveCount(0); // three in a row either way
   await page.getByRole("menu").getByText("Small pictures").click();
   await expect.poll(() => widthOf(page)).toBeLessThan(large - 20);
+  // The stand-in for the choices does not get what a page sends while it is left, so this waits; the next test is about that.
+  await expect.poll(() => storedSize(page)).toBe("small");
   await page.reload();
   await expect(art(page)).toBeVisible();
   expect(await widthOf(page)).toBeLessThan(large - 20);
+});
+
+test("a choice that waits for the one before it is sent when the page is left", async ({ page }) => {
+  test.skip(isPhone(page), "there is one size of pictures there");
+  await ownCollection(page, "Left", [WIZARD]);
+  const sent: string[] = [];
+  await page.route("**/api/v1/preferences", (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    sent.push(route.request().postData()!);
+    if (sent.length > 1) return route.fallback();
+    return undefined; // the first one gets no answer: a slow line
+  });
+  await openSignedIn(page, "/cards");
+  await page.locator("main").getByRole("button", { name: "What is shown", exact: true }).click();
+  await page.getByRole("menu").getByText("Small pictures").click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).not.toContain("wall.pictures");
+  await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pagehide")));
+  await expect.poll(() => sent.at(-1)).toContain('"wall.pictures":"small"');
 });
 
 test.describe("on a screen with twice the points", () => {

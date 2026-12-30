@@ -1,7 +1,7 @@
-from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard
+from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard, language_key, meant_first
 from src.core import stack_origin
 from src.core.stack_cost import UNKNOWN, EditError, check_stack, add_copies, cost_from, merge_stack, set_cost, set_price, take_copies
-from src.core.utils import generate_variant_id, printing_variant_id
+from src.core.utils import LANGUAGE_COUNTRY_MAP, generate_variant_id, printing_variant_id
 from src.services import printing_names
 import re
 from typing import Any, Dict, List, Optional
@@ -29,6 +29,11 @@ def _variant_id(collection: Collection, api_card: ApiCard, set_code: str, rarity
     if card and any(v.variant_id == plain for v in card.variants):
         return plain
     return printing_variant_id(api_card, set_code, rarity, image_id)
+
+
+def _spelled(language: str) -> str:
+    """How a new stack writes it: codes in capitals; anything else, such as ``Unknown``, stays."""
+    return language_key(language) if language_key(language) in LANGUAGE_COUNTRY_MAP else language
 
 
 class CollectionEditor:
@@ -94,13 +99,8 @@ class CollectionEditor:
         if not target_variant:
             return 0
 
-        norm_pos = _normalize_storage_position(storage_position)
-        target_entry = next((e for e in target_variant.entries
-                             if e.language == language and
-                                e.condition == condition and
-                                e.first_edition == first_edition and
-                                e.storage_location == storage_location and
-                                _normalize_storage_position(e.storage_position) == norm_pos), None)
+        target_entry = CollectionEditor._find_entry(target_variant, condition, language, first_edition,
+                                                    storage_location, storage_position)
 
         return target_entry.quantity if target_entry else 0
 
@@ -136,7 +136,7 @@ class CollectionEditor:
 
         total = 0
         for e in target_variant.entries:
-            if (e.language == language and
+            if (language_key(e.language) == language_key(language) and
                 e.condition == condition and
                 e.first_edition == first_edition):
                 total += e.quantity
@@ -223,15 +223,8 @@ class CollectionEditor:
 
         if target_variant:
             # 4. Find or Create CollectionEntry
-            target_entry = None
-            for e in target_variant.entries:
-                if (e.condition == condition and
-                    e.language == language and
-                    e.first_edition == first_edition and
-                    e.storage_location == storage_location and
-                    _normalize_storage_position(e.storage_position) == norm_pos):
-                    target_entry = e
-                    break
+            target_entry = CollectionEditor._find_entry(target_variant, condition, language, first_edition,
+                                                        storage_location, norm_pos)
 
             # 5. Calculate New Quantity
             final_quantity = 0
@@ -272,7 +265,7 @@ class CollectionEditor:
                 else:
                     target_entry = CollectionEntry(
                         condition=condition,
-                        language=language,
+                        language=_spelled(language),
                         first_edition=first_edition,
                         quantity=final_quantity,
                         storage_location=storage_location,
@@ -357,11 +350,14 @@ class CollectionEditor:
     @staticmethod
     def _find_entry(variant: CollectionVariant, condition: str, language: str, first_edition: bool,
                     storage_location: Optional[str], storage_position: Optional[str]) -> Optional[CollectionEntry]:
+        """The stack of exactly this place. The language may be spelled either way; if an older file has one stack of
+        each spelling there, the one spelled as asked."""
         position = _normalize_storage_position(storage_position)
-        return next((e for e in variant.entries
-                     if e.condition == condition and e.language == language and e.first_edition == first_edition
-                     and e.storage_location == storage_location
-                     and _normalize_storage_position(e.storage_position) == position), None)
+        found = [e for e in variant.entries
+                 if e.condition == condition and language_key(e.language) == language_key(language)
+                 and e.first_edition == first_edition and e.storage_location == storage_location
+                 and _normalize_storage_position(e.storage_position) == position]
+        return next(iter(meant_first(found, language)), None)
 
     @staticmethod
     def split_entry(entry: CollectionEntry, quantity: int) -> CollectionEntry:
@@ -533,7 +529,8 @@ class CollectionEditor:
         return [e for c in collection.cards if c.card_id == card_id
                 for v in c.variants if v.variant_id == variant_id
                 for e in v.entries
-                if e.language == language and e.condition == condition and e.first_edition == first_edition]
+                if language_key(e.language) == language_key(language) and e.condition == condition
+                and e.first_edition == first_edition]
 
     @staticmethod
     def remove_from_storage(
@@ -555,6 +552,7 @@ class CollectionEditor:
         stacks = [e for e in CollectionEditor.stacks_in(collection, card_id, variant_id, language, condition,
                                                         first_edition) if e.storage_location == storage_location]
         stacks.sort(key=lambda e: _normalize_storage_position(e.storage_position) or '')
+        stacks = meant_first(stacks, language)
         left = sum(e.quantity for e in stacks) if quantity is None else quantity
         removed = 0
         for entry in stacks:

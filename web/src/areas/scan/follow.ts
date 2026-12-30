@@ -358,6 +358,10 @@ const tileOf = (soft: Float64Array, left: number, top: number): Float64Array =>
 export const CARD_FROM = 0.3;
 
 const NEAR = { match: 0.97, shift: 1.5 }; // as alike and as near: nobody touched it
+// After what looked like laying a card down, the card from before may lie there untouched, something only carried over it,
+// or a second copy may lie exactly on it: the pictures cannot tell those apart. So within NEAR.shift and at least this
+// alike (another card reaches .65) nothing is said.
+const LIKE_IT = 0.75;
 const SEEN = 0.72; // this card, wherever it is
 const CLEAR = 0.9; // at least this alike: nothing lies over it
 const A_HAND = 0.1; // strange print: with less, nobody laid a card down
@@ -377,6 +381,7 @@ const LONGEST = 45; // pictures
  * move, and is itself still tilted, blurred and far away then: for some pictures neither is seen, but print that lies in
  * no picture at rest. If a hand covered everything for a moment, nobody knows what it did there. A card that was lifted
  * or pushed away before it was out of sight may be the one that lies there now, and so may one that lies exactly where it lay.
+ * One that lies nearly there and looks alike may be it, or a second copy laid on it: then nothing is said.
  */
 class Movement {
   readonly card: Patch;
@@ -433,7 +438,7 @@ class Movement {
     const found = this.card.find(last, START, 24);
     const shift = this.shift(found);
     if (strange >= (unseen > 0 ? A_CARD.one : A_CARD.none) || (unseen > 1 && over >= A_CARD.more)) {
-      const isInPlace = found.match >= CLEAR && shift <= NEAR.shift;
+      const isInPlace = found.match >= LIKE_IT && shift <= NEAR.shift;
       return this.lost || this.moved || smooth || isInPlace ? undefined : "laid";
     }
     if (!this.gone) return "moved"; // followed all the way

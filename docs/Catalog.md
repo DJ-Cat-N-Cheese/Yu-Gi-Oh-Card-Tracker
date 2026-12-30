@@ -117,7 +117,8 @@ card). They do not count as undone, and the undo can be repeated once the reason
 the card database was really written, also after a crash. If the list itself cannot be read, nothing is updated. Before the first
 automatic update the untouched files are copied to `data/catalog/backup/`.
 
-An answer is noted before its first write. If the app stops in the middle, half an answer is taken back and its questions
+Every answer can be taken back by its name however old it is (older ones are in `data/catalog/answers/`), and the
+copies of a correction that an answer made are kept. An answer is noted before its first write. If the app stops in the middle, half an answer is taken back and its questions
 are open again. Undo takes back only what that answer changed; other corrections that were waiting are made separately.
 
 `data/catalog/` holds the questions with your answers, the undo records, the announced printings, and in `printings/` what
@@ -219,7 +220,8 @@ A question remains if two different codes share one inner id that such a record 
 several collections have the printing they share its purchases, so all of them go back or none.
 
 **Safety.** Every file is copied to `data/catalog/repairs/<id>/` and checked before it changes, the history has one entry
-for the whole repair, and undo puts the files back byte for byte (after a crash in the undo, with the same content). **The undo works until one of the corrected cards is changed**, in a collection or in a
+for the whole repair, and undo puts the files back byte for byte (after a crash in the undo, with the same content). Kept for this are only the
+cards it changed, as they were, a copy of the own changes and, of each collection, the lines it changed. **The undo works until one of the corrected cards is changed**, in a collection or in a
 purchase, sale or opening: then all collections stay as they are, and the answer (`kept`) names the cards. So a price or a date that
 you entered after the repair is never reset. A purchase or sale of a corrected card that was entered after the repair keeps the repair too: undo that entry first. In the card database what you changed since, and cards with a printing that a collection
 uses since, stay and are listed; the undo can be repeated. If another collection has the right printing under the inner id of the wrong one, it gets the right inner id too, so that all its purchases still find it. A purchase, sale or order that was removed before the repair and is brought back later gets the corrected names, and loses them again if the repair is undone after that; if its cards come back too, both keep the old name until the next repair. Nothing is guessed: an entry that was made after the repair, or whose cards were changed since, or that names several printings which the repair had joined, is not brought back after the repair was undone (409); enter it again. The list of repairs says only what really happened, also after a failed
@@ -303,7 +305,8 @@ correlation id).
 restores the values and overlay entries the apply changed and removes the cards and printings it
 added: the catalog is as before (tested byte for byte; card files keep exactly the keys they had, e.g.
 no `cardmarket_url` in de/pt files). A card changed again after the apply is left
-alone and listed under `kept`. The last 50 applies are kept in `data/catalog_update/applied.json`. Pick `ids`, `categories` (`rename`,
+alone and listed under `kept`. The last 50 applies are in `data/catalog_update/applied.json`, each older one in a file
+under `data/catalog_update/applied/`; all can be undone. Pick `ids`, `categories` (`rename`,
 `field:def`, `new_card`, ...) or nothing for every preselected item; flagged items only by id or with
 `include_flagged`. The API's default is `dry_run: true`.
 
@@ -332,6 +335,23 @@ identical, the one whose variant id your collections already use is kept.
 
 Prices (`set_price`, `card_prices`) and `cardmarket_url` values written by the price tools
 are not local edits; they come from their sources.
+
+**Taking a change back.** `POST /api/v1/db/edits/{id}/undo`. The last 50 changes are in `data/catalog/edits.json`.
+A change of a set (rename, delete, correction) stays listed on **Card catalog → Changed** and can be taken back however
+long ago it was: it is kept in `data/catalog/set_edits.json`, which is never shortened. It is refused, and named, only if
+something newer stands on it: a later change of the same set (also under its new code), of the same value or printing,
+or, for a change of its name or code, an own printing of the set that was added or changed since: the message names it,
+and it is removed or given up on the page of the card (**My changes**). A change that a later one covers is not taken back
+before that one, so it never comes back with it. What else was changed later stays, and so does an own printing that was
+removed since; its removal can then not be undone any more. For a change that an older version forgot, the way back is read from the
+history; if the history does not have it, or it cannot be written down, the line says that it cannot be taken back. A
+deleted own card is listed there too and comes back the same way. Own changes of single cards and printings are given up
+on the page of the card at any age. A change whose way back cannot be written down (full disk, read-only folder) is not
+made, and the app says so.
+
+A backup has all these files, also those of the reviewed update, from the same moment as the own changes. A damaged one
+is kept beside as `<name>.damaged-<checksum>`, the log says so, and a new one begins. A history file that cannot be read
+costs only what stands in it. While a damaged file of answers is there, no copies of corrections are removed.
 
 ## Base file and view
 

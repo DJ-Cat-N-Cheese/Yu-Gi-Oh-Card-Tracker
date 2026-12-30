@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { collectionIsSaved, type Preferences, preferencesQuery, rememberChoice } from "./preferences";
+import { collectionIsSaved, type Preferences, preferencesQuery, rememberChoice, sendBeforeLeaving } from "./preferences";
 
 /** A server that keeps choices. `answer` holds back or breaks its answers. */
 let stored: Preferences;
@@ -78,4 +78,29 @@ test("a scan waits until the collection chosen here is saved", async () => {
   answer = () => Promise.resolve();
   await collectionIsSaved();
   expect(stored.collection).toBe("B.json");
+});
+
+test("a choice that failed earlier is not sent when the page is left: another device may have chosen since", async () => {
+  answer = (method) => (method === "PATCH" ? Promise.reject(new TypeError("lost")) : Promise.resolve());
+  rememberChoice(client, { collection: "B.json" });
+  await new Promise((done) => setTimeout(done, 20));
+  answer = () => Promise.resolve();
+  sendBeforeLeaving();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(sent).toEqual([]);
+  await load(); // the next answer of the server takes it along, as before
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+});
+
+test("a choice that still waits for the one before it goes along when the page is left", async () => {
+  let free!: () => void;
+  answer = (method) => (method === "PATCH" ? new Promise((done) => { free = done; }) : Promise.resolve()); // no answer for now
+  rememberChoice(client, { cards: { look: "tiles" } });
+  rememberChoice(client, { choices: { "wall.pictures": "small" } });
+  await new Promise((done) => setTimeout(done, 10));
+  answer = () => Promise.resolve();
+  sendBeforeLeaving();
+  await vi.waitFor(() => expect(sent).toEqual([{ cards: { look: "tiles" }, decks: {}, sets: {}, new_copies: {}, choices: { "wall.pictures": "small" } }]));
+  free(); // for the tests after this one
+  await vi.waitFor(() => expect(sent).toHaveLength(3));
 });

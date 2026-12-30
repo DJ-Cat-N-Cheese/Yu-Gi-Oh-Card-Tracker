@@ -155,6 +155,35 @@ def test_another_language_or_only_another_picture(shop):
     assert sorted(lot.item.facets.get("language") for lot in shop.ledger.book().lots.values()) == ["DE", "EN"]
 
 
+@pytest.mark.parametrize("stored", ["en", "EN"])
+def test_the_purchase_follows_another_language_however_the_stack_spells_it(shop, stored):
+    shop.collection("a.json", ("Box", 2, "Near Mint"))
+    held = shop.store.load_collection("a.json")
+    held.cards[0].variants[0].entries[0].language = stored
+    shop.store.save_collection(held, "a.json")
+    shop.order("a.json", 2, 4.0)
+    said = lambda: [lot.item.facets.get("language") for lot in shop.ledger.book().lots.values()]  # noqa: E731
+    before = said()
+    done = shop.correct("a.json", printing={"set_code": "TDE-DE001", "rarity": WRONG, "image_id": 1001}, language="DE")
+    assert said() == ["DE"] and before == ["EN"] and shop.money() == ("8.00", 0)
+    shop.undo(done)
+    assert said() == ["EN"]
+    assert [e.language for e in shop.store.load_collection("a.json").cards[0].variants[0].entries] == [stored]
+
+
+def test_the_purchase_in_the_stacks_language_goes_first_however_it_is_spelled(shop):
+    shop.collection("a.json", ("Box", 1, "Near Mint"))
+    held = shop.store.load_collection("a.json")
+    held.cards[0].variants[0].entries[0].language = "en"
+    shop.store.save_collection(held, "a.json")
+    routes_purchases.purchases_service.create_order(PurchaseOrderInput(order_date="2026-09-01", currency="EUR", items=[PurchaseItem(
+        card_id=1001, variant_id=OLD, card_name="Test Card 1", set_code=CODE, rarity=WRONG, image_id=1001, quantity=1, unit_price=1.0, language="DE",
+        collection="a.json")]))
+    shop.order("a.json", 1, 4.0)
+    shop.correct("a.json", printing={"set_code": "TDE-FR001", "rarity": WRONG, "image_id": 1001}, language="FR")
+    assert sorted((lot.item.facets.get("language"), lot.item.info.get("set_code")) for lot in shop.ledger.book().lots.values()) == [("DE", CODE), ("FR", "TDE-FR001")]
+
+
 def test_a_card_from_an_opened_product_keeps_its_place(shop):
     pulled = CardInput(card_id=1001, variant_id=OLD, name="Test Card 1", set_code=CODE, rarity=WRONG, image_id=1001)
     opening = shop.running_box()

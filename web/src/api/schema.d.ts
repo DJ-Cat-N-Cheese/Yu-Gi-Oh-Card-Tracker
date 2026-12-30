@@ -13440,6 +13440,8 @@ export interface components {
             warnings: string[];
             /** Ignored Lines */
             ignored_lines: string[];
+            /** Price Note */
+            price_note: string | null;
             earlier: components["schemas"]["EarlierOut"] | null;
             /** Block Reason */
             block_reason: string | null;
@@ -16509,6 +16511,11 @@ export interface components {
             edited: number;
             /** Removed */
             removed: number;
+            /**
+             * Undo Id
+             * @description Of a deleted own card: brings it back with ``POST /db/edits/{edit_id}/undo``
+             */
+            undo_id?: string | null;
         };
         /** OwnChanges */
         OwnChanges: {

@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.core.models import Collection, CollectionEntry, CollectionVariant
+from src.core.models import Collection, CollectionEntry, CollectionVariant, language_key, meant_first
 from src.core.persistence import CollectionFile
 from src.core.stack_cost import take_copies
 from src.services import operations as combined
@@ -133,9 +133,10 @@ def _only_choice(collection: Collection, number: int, line: LineInput) -> List[S
 
 
 def _take(collection: Collection, line: LineInput, choice: StackChoice, name: str) -> None:
-    wanted = (choice.condition, choice.language, choice.first_edition, choice.storage or None, choice.position or None)
+    wanted = (choice.condition, language_key(choice.language), choice.first_edition, choice.storage or None, choice.position or None)
     alike = [p for p in _stacks(collection, line.item) if (
-        p[2].condition, p[2].language, p[2].first_edition, p[2].storage_location or None, p[2].storage_position or None) == wanted]
+        p[2].condition, language_key(p[2].language), p[2].first_edition, p[2].storage_location or None, p[2].storage_position or None) == wanted]
+    alike = meant_first(alike, choice.language, lambda place: place[2].language, only=True)
     there, left = sum(entry.quantity for *_, entry in alike), choice.quantity
     if there < left:
         raise ConflictError(f"{_name(line)}: only {there} of {choice.quantity} copies are in '{name}', {choice.storage or 'no storage'}, now; "

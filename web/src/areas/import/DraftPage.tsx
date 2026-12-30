@@ -64,6 +64,7 @@ function FilePage({ draft, library, save }: WithSave) {
       <div className="import-page">
         <div className="import-main">
           <Earlier draft={draft} />
+          {draft.price_note && <Note kind="warn" action={csv && draft.state === "ready" && saved === 0 && <ButtonLink small to={`/import/${draft.id}/columns`}>Choose the column</ButtonLink>}>{draft.price_note}</Note>}
           {draft.state === "needs_columns" ? (
             <Note kind="warn" action={<ButtonLink small to={`/import/${draft.id}/columns`}>Choose the columns</ButtonLink>}>The columns of this file are not known.</Note>
           ) : <>
@@ -260,8 +261,8 @@ function Duplicate({ draft }: { draft: Draft }) {
 }
 
 /** What was noticed while reading, and lines that are no articles. Nothing of a document is left out without a word. */
-function Remarks({ draft: { warnings: all, order, ignored_lines: lines } }: { draft: Draft }) {
-  const warnings = all.filter((text) => text !== order.known_again); // said at the top
+function Remarks({ draft: { warnings: all, order, price_note: priceNote, ignored_lines: lines } }: { draft: Draft }) {
+  const warnings = all.filter((text) => text !== order.known_again && text !== priceNote); // said at the top
   if (warnings.length === 0 && lines.length === 0) return null;
   return (
     <div>

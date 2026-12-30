@@ -1346,3 +1346,31 @@ def test_an_equal_copy_in_the_place_of_a_kept_one_that_was_moved_is_asked_about(
     run(world.repair.answer([{"topic": kind, "decision": "keep"}]))
     world.go()
     assert not world.topics()
+
+
+@pytest.mark.parametrize("whole", [False, True])
+def test_what_is_kept_for_an_undo_is_small_and_gives_the_same(world, monkeypatch, whole):
+    """``whole``: the copy of the collection as older versions kept it."""
+    _faulty(world)
+    collection = world.persistence.load_collection("Main.json")
+    collection.cards += [collection.cards[0].model_copy(deep=True, update={"card_id": 90000 + n, "name": f"Invented {n}"}) for n in range(300)]
+    for number, card in enumerate(collection.cards[-300:]):
+        for variant in card.variants:
+            variant.set_code = f"INV-EN{number:03d}"
+            variant.variant_id = generate_variant_id(card.card_id, variant.set_code, variant.rarity, variant.image_id)
+    world.persistence.save_collection(collection, "Main.json")
+    _update_only(world, monkeypatch)
+    if whole:
+        monkeypatch.setattr(catalog_repair.CatalogRepair, "_shrink", lambda *_: None)
+    before = world.files()
+    assert run(world.repair.run(["en"]))["corrected"]
+    last = world.repair.repairs()[0]
+    folder = os.path.dirname(world.repair._record_path(last["id"]))
+    assert not [name for name in os.listdir(folder) if name.startswith("before-card")]
+    if not whole:
+        with open(os.path.join(world.persistence.data_dir, "Main.json"), "rb") as handle:
+            full = len(gzip.compress(handle.read()))
+        assert os.path.getsize(os.path.join(folder, "before-Main.json.delta.gz")) < full / 3
+        assert not os.path.exists(os.path.join(folder, "before-Main.json.gz"))
+    assert run(world.repair.undo(last["id"])) == {"id": last["id"], "kept": []}
+    assert world.files() == before

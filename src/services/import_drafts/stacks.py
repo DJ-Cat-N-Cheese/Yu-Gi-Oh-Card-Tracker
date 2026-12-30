@@ -81,7 +81,8 @@ def said_by(draft: Draft) -> FrozenSet[str]:
     """What the source knows about a stack. Anything else stays as it is, also when everything is replaced."""
     if draft.csv is not None:
         columns = draft.csv.column_map
-        return frozenset(name for name, field in (("price", "purchase_price"), ("market", "market_value"), ("date", "purchase_date")) if field in columns)
+        return frozenset(name for name, field in (("price", "purchase_price"), ("market", "market_value"), ("date", "purchase_date"),
+                                                  ("position", "storage_position"), ("scanned", "scanned_at")) if field in columns)
     return EVERYTHING if draft.kind in ("collection_backup", "scan_export") else frozenset()
 
 
@@ -183,6 +184,14 @@ def _adjusted(draft: Draft, present: Sequence[CollectionEntry], rows: Sequence[R
         day = min((e.purchase_date for e in wanted if e.purchase_date), default=None)
         for entry in out:
             entry.purchase_date = day
+    # Where they lie and when they were scanned: only what is said, and a slot only if the table names one for all of them.
+    if "position" in said and len(wanted) == 1 and slot(wanted[0]):
+        for entry in out:
+            entry.storage_position = wanted[0].storage_position
+    scanned = max((e.scanned_at for e in wanted if e.scanned_at), default=None)
+    if "scanned" in said and scanned:
+        for entry in out:
+            entry.scanned_at = scanned
     return out
 
 

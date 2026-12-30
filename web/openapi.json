@@ -50472,6 +50472,17 @@
             "type": "array",
             "title": "Ignored Lines"
           },
+          "price_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Note"
+          },
           "earlier": {
             "anyOf": [
               {
@@ -50562,6 +50573,7 @@
           "new_storages",
           "warnings",
           "ignored_lines",
+          "price_note",
           "earlier",
           "block_reason",
           "block_code",
@@ -58755,6 +58767,18 @@
           "removed": {
             "type": "integer",
             "title": "Removed"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "Of a deleted own card: brings it back with ``POST /db/edits/{edit_id}/undo``"
           }
         },
         "type": "object",

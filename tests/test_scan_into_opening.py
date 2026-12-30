@@ -904,3 +904,29 @@ def test_a_german_card_that_is_only_in_the_books_stays_german(world, scan, api):
     assert now.item.info["set_code"] == "TDE-DE002" and now.item.facets == pull.item.facets
     refused = api("PATCH", f"/openings/cards/{pull.id}", {"card": {"card_id": 1002, "variant_id": "x", "set_code": "TDE-002", "rarity": "Common"}})
     assert refused.status_code == 422 and "say the language" in refused.text
+
+
+@pytest.mark.parametrize("later", [True, False], ids=["a second spelling came later", "alone"])
+def test_a_scanned_copy_is_taken_out_of_the_stack_it_went_onto(world, scan, later):  # noqa: F811
+    opening = world.running_box()
+    collection = world.store.load_collection("main.json")
+    old = CollectionEntry(quantity=2, language="en", purchase_price=1.0, purchase_date="2025-01-01")
+    collection.cards = [CollectionCard(card_id=card(1).card_id, name=card(1).name, variants=[CollectionVariant(
+        variant_id=card(1).variant_id, set_code=card(1).set_code, rarity=card(1).rarity, entries=[old])])]
+    world.store.save_collection(collection, "main.json")
+
+    def stacks():
+        return sorted((e.language, e.quantity, e.purchase_date) for c in world.store.load_collection("main.json").cards for v in c.variants for e in v.entries)
+
+    scan(card(1), "a")
+    assert [one[:2] for one in stacks()] == [("en", 3)]  # no second stack
+    if later:
+        collection = world.store.load_collection("main.json")
+        entries = collection.cards[0].variants[0].entries
+        entries.insert(0, CollectionEntry(quantity=1, language="EN", purchase_price=5.0, purchase_date="2026-01-01"))
+        world.store.save_collection(collection, "main.json")
+    before = stacks()
+    _, operation, _ = world.scanner.take_out("a")
+    assert [one[:2] for one in stacks()] == ([("EN", 1), ("en", 2)] if later else [("en", 2)]) and world.view(opening)
+    world.operations.undo(operation)
+    assert stacks() == before

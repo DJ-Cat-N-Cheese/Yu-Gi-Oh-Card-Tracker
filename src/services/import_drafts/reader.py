@@ -28,13 +28,15 @@ from src.services.import_drafts.pdf import UnreadablePdf, pdf_text
 from src.services.import_drafts.shop_order import ShopLine, ShopOrder, record_of, shown
 from src.services.import_drafts.which_printing import ask_again, of_ending
 from src.services.importers.adapters import (
-    CSV_PRESETS, SHOWN_COLUMNS, SHOWN_PRICE_NOT_IMPORTED, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter,
+    CSV_PRESETS, OLDER_COLUMNS, SHOWN_PRICE_NOT_IMPORTED, STORAGE_COLUMNS, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter, storages_of_lines,
 )
 from src.services.importers.models import (
     AdapterParseResult, AmbiguousImportItem, FailedImportRow, ImportRecord, ResolvedImportItem, normalize_condition,
     matching_rarities, normalize_language,
 )
 from src.services.importers.resolver import VariantResolver
+from src.services.importers.traits import LIMITED, read_traits
+from src.core.limited_editions import is_limited_edition_code
 from src.services.ledger.money import MAX_MINOR, exponent, format_amount, parse_amount
 from src.services.order_times import Moments
 from src.services.sealed.products import type_from_text
@@ -163,6 +165,7 @@ def read_source(draft: Draft, content: bytes, resolver: VariantResolver, column_
     """Fill ``draft`` from its source and return what of the source is kept: an order without the addresses in it. Called again when the owner maps the columns of a CSV file.
     ``kind``: said by a person; otherwise the file name and the content decide."""
     draft.rows, draft.ignored_lines, draft.warnings, draft.csv, draft.state = [], [], [], None, "ready"
+    draft.price_note = None
     draft.order.unclear = []
     try:
         kept = _read(draft, content, resolver, column_map, preset, separator, kind)
@@ -218,6 +221,8 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
         _not_too_many(len(lines) - len(draft.ignored_lines))
         parsed = CardmarketAdapter()._parse_wants_list(text)
         for record in parsed.records:  # brackets may hold a set's name instead of its code
+            _codes_in_round_brackets(record, resolver)
+            _set_in_brackets(record, resolver)
             prefix = resolver.prefix_of_set_name(record.set_prefix or record.set_code)
             if prefix:
                 record.set_prefix, record.set_code = prefix, None
@@ -228,7 +233,7 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
 def _kind_of(lower: str, text: str) -> Kind:
     if lower.endswith((".json", ".yaml", ".yml")) or (not lower and text.lstrip()[:1] in "{["):
         return "collection_backup"  # or a scan session: its content says which
-    if lower.endswith((".csv", ".tsv")) or (not lower and _looks_like_csv(text)):
+    if lower.endswith((".csv", ".tsv")) or (not lower and not re.match(r"\s*\d+\s*x?\s", text) and _looks_like_csv(text)):
         return "csv"
     if any(line.strip().endswith(":") and section_kind(line) for line in text.splitlines()):
         return "cardmarket_order"
@@ -412,10 +417,63 @@ def _language(row: Row, said: Optional[str]) -> str:
     return language or "EN"
 
 
+def _codes_in_round_brackets(record: ImportRecord, resolver: VariantResolver) -> None:
+    """"(NM, DE)" was taken for a set. If no set and no card is called so, it says what each part says anyway."""
+    content = record.brackets_codes
+    if not content or record.set_prefix != content:
+        return
+    parts = [part.strip() for part in re.split(r"[,;|/]", content) if part.strip()]
+    if resolver.prefix_of_set_name(content) or resolver._lookup_by_normalized_name(content) or any(map(resolver.has_set_prefix, parts)):
+        return
+    said, record.set_prefix = read_traits([content]), None
+    record.notes += said.twice
+    raw = record.raw_data = dict(record.raw_data or {})
+    for what in ("condition", "language"):
+        value = getattr(said, what)
+        if value and raw.get(what, value) != value:
+            record.notes.append(f"The file says both {raw[what]} and {value}; neither is taken.")
+            raw.pop(what)
+            setattr(record, what, "Near Mint" if what == "condition" else "EN")
+        elif value:
+            raw[what] = value
+            setattr(record, what, value)
+    record.rarity = record.rarity or said.rarity
+
+
+def _set_in_brackets(record: ImportRecord, resolver: VariantResolver) -> None:
+    """A square bracket of a card list that is no condition, language, edition or rarity: the set, or unknown."""
+    for content in record.brackets_unknown:
+        if record.set_prefix or record.set_code:
+            pass
+        elif resolver.prefix_of_set_name(content) or resolver.has_set_prefix(content):
+            record.set_prefix = content
+            continue
+        elif "-" in content and resolver._lookup_by_format_safe_set_code(content):
+            record.set_code = content
+            continue
+        if record.raw_data and record.raw_data.get("condition"):
+            record.notes.append(f"{content[:40]!r} in brackets is not known; nothing is taken from it.")
+        else:
+            record.notes.append(f"The condition {content[:40]!r} is not known; Near Mint is assumed.")
+
+
 def _condition(row: Row, said: Optional[str]) -> str:
-    if said and said.strip() and not normalize_condition(said, default=""):
+    condition = read_traits([said or ""]).condition or normalize_condition(said, default="")
+    if said and said.strip() and not condition:
         row.notes.append(f"The condition {said.strip()[:40]!r} is not known; Near Mint is assumed.")
-    return normalize_condition(said)
+    return condition or "Near Mint"
+
+
+def _check_edition(row: Row, said: Optional[str]) -> None:
+    """A list or table can name an edition that the chosen printing was never printed in."""
+    code = row.printing.set_code if row.printing else None
+    if code and is_limited_edition_code(code):
+        if row.first_edition:
+            row.first_edition = False
+            row.notes.append(f"{code} exists as a Limited Edition only, so it is not taken as 1st Edition.")
+    elif said == LIMITED:
+        row.notes.append(f"The file says Limited Edition, but {code} is not one; check the printing." if code
+                         else "The file says Limited Edition; check that the printing is one.")
 
 
 def _line_prices(draft: Draft) -> None:
@@ -464,16 +522,27 @@ def _read_csv(draft: Draft, text: str, resolver: VariantResolver, column_map: Op
     if "purchase_price" not in given and "market" in fields.get("purchase_price", "").lower():
         fields["market_value"] = fields.pop("purchase_price")  # a shop's market price is not what the owner paid
     shown = {name.strip().lower(): name for name in headers}
-    if set(shown) == set(SHOWN_COLUMNS):  # "Export as CSV" of the Cards page
-        if "storage_position" not in (column_map or {}):
-            fields["storage_position"] = shown["position"]
-        if "purchase_price" not in given and fields.get("purchase_price") == shown["price"]:
-            del fields["purchase_price"]
-            draft.warnings.append(SHOWN_PRICE_NOT_IMPORTED)
+    # "Export as CSV" of the Cards page, also with columns moved, added or removed: known by names only it uses, and one of an
+    # older version by nearly all of them. The "price" of that one is never taken as paid without somebody saying so.
+    older = "price" in shown and "price_today" not in shown and len(OLDER_COLUMNS & set(shown)) >= len(OLDER_COLUMNS) - 2
+    ours = older or bool({"price_today", "priced_quantity"} & set(shown))
+    described: List[str] = []
+    if ours:
+        for field_name, column in (("storage_location", "storage"), ("storage_position", "position"), ("purchase_price", "purchase_price")):
+            if column in shown and field_name not in (column_map or {}):
+                fields[field_name] = shown[column]
         lines = [[value[1:] if value[:1] == "'" and value[1:2] in tuple("=+-@\t\r") else value for value in line] for line in lines]
+        described = [shown[column] for column in STORAGE_COLUMNS if column in shown]
+    if older and "purchase_price" not in given:
+        for name in ("purchase_price", "market_value"):
+            if fields.get(name) == shown["price"]:
+                del fields[name]
+        if "purchase_price" not in fields:
+            draft.price_note = SHOWN_PRICE_NOT_IMPORTED
+            draft.warnings.append(draft.price_note)
     draft.csv = Csv(headers=headers, separator=separator, preset=preset, column_map=fields, total_rows=len(lines),
                     sample_rows=[dict(zip(headers, line)) for line in lines[:5]])
-    unused = [name for name in headers if name not in fields.values()]
+    unused = [name for name in headers if name not in fields.values() and name not in described]
     if unused:
         draft.warnings.append(f"These columns are not used: {', '.join(unused)[:500]}.")
     if "quantity" not in fields:
@@ -499,7 +568,13 @@ def _read_csv(draft: Draft, text: str, resolver: VariantResolver, column_map: Op
     for entry in [*parsed.records, *parsed.failed_rows]:
         entry.source_line = _csv_line(lines[entry.row_index - 2], separator)
     parsed.failed_rows += failed
-    _add_records(draft, parsed, resolver, own_currency)
+    if ours:
+        for record in parsed.records:
+            record.allow_unlisted_variant = True  # it was in a collection
+        storages, broken = storages_of_lines([{name.strip().lower(): value for name, value in zip(headers, line)} for line in lines])
+        parsed.failed_rows += [entry.model_copy(update={"row_index": len(lines) + 2}) for entry in broken]
+        _add_storages(draft, storages)
+    _add_records(draft, parsed, resolver, own_currency, exact=ours and separator == ",")  # we write no other separator
 
 
 def _csv_line(values: List[str], separator: str) -> str:
@@ -556,13 +631,21 @@ def _read_backup(draft: Draft, text: str, resolver: VariantResolver, kind: Optio
     parsed = adapter.parse(content, name)
     if not parsed.records and not parsed.storage_definitions and not (scans and parsed.failed_rows):  # open scans are listed
         raise UnreadableSource(parsed.failed_rows[0].reason if parsed.failed_rows else "there is nothing to import")
-    for storage in parsed.storage_definitions:
-        draft.rows.append(Row(id=len(draft.rows) + 1, kind="storage", name=storage.name, storage=storage.name, quantity=0,
-                              source_text=json.dumps(storage.model_dump(exclude_none=True), ensure_ascii=False)))
+    _add_storages(draft, parsed.storage_definitions)
+    if SHOWN_PRICE_NOT_IMPORTED in parsed.warnings:
+        draft.price_note = SHOWN_PRICE_NOT_IMPORTED
     _add_records(draft, parsed, resolver)
 
 
-def _add_records(draft: Draft, parsed: AdapterParseResult, resolver: VariantResolver, own_currency: bool = False) -> None:
+def _add_storages(draft: Draft, storages: List[Any]) -> None:
+    for storage in storages:
+        draft.rows.append(Row(id=len(draft.rows) + 1, kind="storage", name=storage.name, storage=storage.name, quantity=0,
+                              source_text=json.dumps(storage.model_dump(exclude_none=True), ensure_ascii=False)))
+
+
+def _add_records(draft: Draft, parsed: AdapterParseResult, resolver: VariantResolver, own_currency: bool = False,
+                 exact: bool = False) -> None:
+    """``exact``: a table of ours, which writes amounts as they are kept."""
     draft.warnings += parsed.warnings
     _not_too_many(len(parsed.records) + len(parsed.failed_rows))
     currency = draft.order.currency
@@ -576,6 +659,7 @@ def _add_records(draft: Draft, parsed: AdapterParseResult, resolver: VariantReso
         row = Row(id=number, kind="card", source_text=entry.source_line, name=entry.name or "", quantity=entry.quantity,
                   first_edition=entry.first_edition, storage=entry.storage_location, comment=entry.comment,
                   code=entry.set_prefix, priced_quantity=entry.priced_quantity if (entry.priced_quantity or 0) >= 0 else None)
+        row.notes += entry.notes
         row.language = entry.language = _language(row, _text(said.get("language", entry.language)))
         row.condition = _condition(row, _text(said.get("condition", entry.condition)))
         row.purchase_date = _noted(row, read_date(_text(entry.purchase_date)))
@@ -584,13 +668,20 @@ def _add_records(draft: Draft, parsed: AdapterParseResult, resolver: VariantReso
             for name, field in (("unit", "purchase_price"), ("market", "market_value")):
                 text = said.get(field) or ""
                 named = currency_of(text) if own_currency else None
-                value, note = read_price(text, named or currency)
+                number = float(text) if exact and re.fullmatch(r"\s*\d+(\.\d+)?\s*", text) else None
+                if number is not None:
+                    value, note = read_number(number or None, currency)  # 0 is "not known"
+                    if value is not None:
+                        setattr(row, f"{name}_exact", number)
+                else:
+                    value, note = read_price(text, named or currency)
                 setattr(row, f"{name}_amount", value)
                 setattr(row, f"{name}_currency", named)
                 if note:
                     row.notes.append(note if name == "unit" else note.replace("The price", "The market price", 1))
             if "quantity" in said and not (said["quantity"] or "").strip():
                 row.notes.append("The number of copies is empty; 1 is assumed.")
+            row.scanned_at = _text(said.get("scanned_at")) or None
         else:  # these files write 0 for "not known"
             for name, number in (("unit", entry.purchase_price or None), ("market", entry.market_value or None)):
                 value, note = read_number(number, currency)
@@ -602,6 +693,8 @@ def _add_records(draft: Draft, parsed: AdapterParseResult, resolver: VariantReso
             row.scanned_at = _text(said.get("scanned_at")) or None
         row.storage_position = _text(said.get("storage_position")) or None
         _match(row, entry, resolver)
+        if draft.kind in ("csv", "card_list"):  # a backup and a scan session say what is there
+            _check_edition(row, entry.edition_said)
         draft.rows.append(row)
 
 

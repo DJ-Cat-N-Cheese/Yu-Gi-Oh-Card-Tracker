@@ -956,3 +956,24 @@ def test_a_broken_pdf_is_said_without_the_name_of_an_error(imports):
     with pytest.raises(ValueError) as refused:
         read(imports, b"%PDF-1.4 broken", "a.pdf")
     assert str(refused.value).endswith("this PDF is damaged or not a PDF")
+
+
+def dragons(imports):
+    return sorted((e.language, e.quantity, e.purchase_price)
+                  for c in imports.store.load_collection("main.json").cards for v in c.variants for e in v.entries)
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["small first", "small last"])
+@pytest.mark.parametrize("n, left", [(3, [("EN", 1, 5.0), ("en", 2, 1.0)]), (5, [("en", 1, 1.0)])], ids=["enough", "not enough"])
+def test_subtract_takes_the_spelling_of_the_row_first(imports, first, n, left):
+    collection = imports.store.load_collection("main.json")
+    entries = collection.cards[0].variants[0].entries
+    entries[0].purchase_price = 5.0
+    entries.insert(0 if first else 1, entries[0].model_copy(update={"language": "en", "quantity": 2, "purchase_price": 1.0}))
+    imports.store.save_collection(collection, "main.json")
+    before = dragons(imports)
+    view = mode_view(imports, "subtract", n=n)
+    done = imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)[1]
+    assert dragons(imports) == left
+    imports.operations.undo(done.operation_id)
+    assert dragons(imports) == before

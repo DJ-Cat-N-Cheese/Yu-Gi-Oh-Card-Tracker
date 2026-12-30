@@ -401,9 +401,9 @@ function ManyArtworks({ library, id, language, card }: About & { card: Card }) {
 function OwnChanges({ entry, id, language }: About) {
   const client = useQueryClient();
   const forget = useChange({
-    send: (one: { part: "fields" | "variants" | "all"; variant_id?: string }, once) => take(api.DELETE("/api/v1/db/cards/{card_id}/edits", { params: { path: { card_id: id }, query: { language, ...one } }, headers: once })),
+    send: ({ part, variant_id }: { part: "fields" | "variants" | "all"; variant_id?: string; what?: "add" | "edit" | "delete" }, once) => take(api.DELETE("/api/v1/db/cards/{card_id}/edits", { params: { path: { card_id: id }, query: { language, part, variant_id } }, headers: once })),
     refreshes: ["app"],
-    onSaved: (saved, { variant_id }) => sayDone(client, variant_id ? "Printing is back" : entry.card ? "The source's values are back" : "Card is back", { undo_id: saved?.undo_id ?? null }),
+    onSaved: (saved, { what }) => sayDone(client, what ? { add: "Printing removed", edit: "The source's values are back", delete: "Printing is back" }[what] : entry.card ? "The source's values are back" : "Card is back", { undo_id: saved?.undo_id ?? null }),
   });
   const changed = Object.values(entry.printings).some((what) => what !== "delete");
   if (entry.is_own || (entry.card && entry.fields.length === 0 && !changed && entry.removed.length === 0)) return null;
@@ -433,7 +433,7 @@ function OwnChanges({ entry, id, language }: About) {
                   key={variant}
                   title={one?.set_code ?? "Printing"}
                   detail={`${one?.set_rarity ?? ""}, ${{ add: "added", edit: "changed", delete: "deleted" }[what]}`}
-                  actions={<Button small disabled={forget.busy} onClick={() => forget.run({ part: "variants", variant_id: variant })}>{{ add: "Remove", edit: "Use the source's", delete: "Bring back" }[what]}</Button>}
+                  actions={<Button small disabled={forget.busy} onClick={() => forget.run({ part: "variants", variant_id: variant, what })}>{{ add: "Remove", edit: "Use the source's", delete: "Bring back" }[what]}</Button>}
                 />
               );
             })}

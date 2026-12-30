@@ -29,6 +29,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from src.core.stack_cost import EditError
 from src.core.persistence import CollectionBusyError
 from src.core.seen import ChangedMeanwhile
+from src.services.catalog_edits import NotNoted
 from src.services.catalog_overlay import OverlayDamaged, OverlayLost
 from src.services.sources import SourceError
 
@@ -209,12 +210,17 @@ def own_changes_damaged(exc: Exception) -> str:
     return f"The file with your own catalog changes is damaged. Go to Updates to repair it. (data/db/overlay.json: {exc})"
 
 
+async def _not_noted(_request: Request, exc: NotNoted) -> Response:
+    return JSONResponse(error_body(409, str(exc)), status_code=409)
+
+
 async def _edit_refused(_request: Request, exc: EditError) -> Response:
     return JSONResponse(error_body(422, str(exc), "validation_failed"), status_code=422)
 
 
 def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(EditError, _edit_refused)
+    app.add_exception_handler(NotNoted, _not_noted)
     app.add_exception_handler(ChangedMeanwhile, _changed_meanwhile)
     app.add_exception_handler(OverlayDamaged, _own_changes_damaged)
     app.add_exception_handler(CollectionBusyError, _collection_busy)

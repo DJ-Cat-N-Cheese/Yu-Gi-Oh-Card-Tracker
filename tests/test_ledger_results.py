@@ -896,3 +896,13 @@ def test_a_recorded_copy_belongs_to_its_file_also_if_another_has_the_same_stack(
     assert _split(results, "b.json")[0][0] == 9000 and not _notes(results, "b.json")
     [alone] = results.results(collections=["a.json"]).totals.money["held_cost"],
     assert not alone and not _notes(results, "a.json"), "the copy in a.json has no known purchase"
+
+
+def test_many_copies_of_a_collection_give_a_few_notes_not_one_for_every_pair(world, results):  # noqa: F811
+    for number in range(5):
+        collection_with(world, {card(1): 2 if number < 2 else 1}, f"{number}.json")
+    state = results.state()
+    assert len(state.overlaps) == 10  # whoever asks for all of them still gets all
+    assert len(state.notes) == 4
+    assert state.notes[0].startswith("0.json and 1.json have 1 of the same stacks (2 copies).")  # the most copies first
+    assert state.notes[-1] == "7 more pairs of collections have some of the same stacks too."
