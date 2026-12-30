@@ -13,7 +13,9 @@ const WORDS = new Set(("add card cards catalog collections components decks dev 
 export const pagePattern = (path: string): string => `/${path.split("/").filter(Boolean).map((part) => (WORDS.has(part) ? part : "*")).join("/")}`.slice(0, 60);
 
 const pageId = `${Math.random().toString(36).slice(2)}00000000`.slice(0, 12);
-const build = /index-([\w-]+)\.js/.exec(document.querySelector<HTMLScriptElement>("script[type=module]")?.src ?? "")?.[1] ?? "dev";
+/** The name of the built main file (the build of the browser tests puts "index-" before it), as `web_build()` on the server says it. */
+export const buildOf = (src: string): string => /\/assets\/(?:index-)?([\w-]+)\.js/.exec(src)?.[1] ?? "dev";
+const build = buildOf(document.querySelector<HTMLScriptElement>("script[type=module]")?.src ?? "");
 
 export function deviceOf(agent: string, touches = 0) {
   const browser = /Firefox|FxiOS/.test(agent) ? "firefox" : /Chrome|Chromium|CriOS|Edg/.test(agent) ? "chromium" : /AppleWebKit/.test(agent) ? "webkit" : "other";

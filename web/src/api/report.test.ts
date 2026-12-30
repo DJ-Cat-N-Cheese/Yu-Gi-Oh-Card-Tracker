@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import committed from "../../../src/web/dist/index.html?raw";
 import { errorFacts, left, note, notes, reached } from "./report";
 
 const sent: { url: string; body: { events: { page?: string; kind: string }[]; dropped: number; sent: number } }[] = [];
@@ -66,5 +67,23 @@ describe("reports of the page", () => {
     await settle(59_000);
     expect(sent.length).toBeLessThanOrEqual(4);
     expect(sent[0]!.body.dropped).toBe(800);
+  });
+});
+
+// Loaded in the test: the part reads the page's script as it loads.
+const buildOf = async (src: string) => (await import("./reportSender")).buildOf(src);
+
+describe("the build a page says it is", () => {
+  it("is the name of its main file, in the release build and in the one of the browser tests", async () => {
+    expect(await buildOf("http://x/assets/Be4904r0.js")).toBe("Be4904r0");
+    expect(await buildOf("http://x/assets/index-Ab3-_.js")).toBe("Ab3-_");
+    expect(await buildOf("http://x/src/main.tsx")).toBe("dev");
+    expect(await buildOf("")).toBe("dev");
+  });
+
+  it("is for the committed pages what the server says of them", async () => {
+    // The server reads the same file by the same words: tests/test_field_log.py.
+    const file = /<script type="module"[^>]* src="\/assets\/([^"]+)\.js"/.exec(committed)![1]!;
+    expect(await buildOf(`http://x/assets/${file}.js`)).toBe(file.replace(/^index-/, ""));
   });
 });

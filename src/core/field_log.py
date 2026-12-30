@@ -178,11 +178,12 @@ def _commit(root: str) -> Optional[str]:
 
 
 def web_build() -> str:
-    """The build of the web app that is served, as the page says it of itself: the hash of its main file."""
+    """The build of the web app that is served, as the page says it of itself (``buildOf`` in web/src/api/reportSender.ts):
+    the name of its main file, without the "index-" that the build of the browser tests puts before it."""
     try:
         index = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "dist", "index.html")
         with open(index, encoding="utf-8") as file:
-            found = re.search(r'src="/assets/index-([A-Za-z0-9_-]+)\.js"', file.read())
+            found = re.search(r'<script type="module"[^>]* src="/assets/(?:index-)?([A-Za-z0-9_-]+)\.js"', file.read())
         return found[1] if found else "?"
     except OSError:
         return "?"

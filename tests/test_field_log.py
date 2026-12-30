@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -208,6 +209,13 @@ def test_why_a_product_is_under_a_set_is_counted(logs, monkeypatch):
     set_products.products_of_sets([], [], {}, {}, [])
     set_products.products_of_sets([], [], {}, {}, [])
     assert [(one["k"], one["by_name"]) for one in lines(logs)] == [("set-products", 0)]
+
+
+def test_the_web_build_of_the_committed_pages_is_the_name_of_their_main_file():
+    # The page says the same of itself: web/src/api/report.test.ts reads the same file by the same words.
+    with open(os.path.join(os.path.dirname(__file__), "..", "src", "web", "dist", "index.html"), encoding="utf-8") as file:
+        main_file = re.search(r'<script type="module"[^>]* src="/assets/([^"]+)\.js"', file.read())[1]
+    assert field_log.web_build() == main_file.removeprefix("index-") != "?"
 
 
 def test_the_version_is_the_commit():
