@@ -17,6 +17,19 @@ an external drive or cloud storage folder). Before an update changes your data, 
 
 ## Troubleshooting
 
+### Logs for rare problems
+The folder `logs` beside `data` holds what is needed to see afterwards what happened. Nothing is sent anywhere.
+
+- `app.log`: messages and errors of the server; since this version also the running version at each start.
+- `events.log`: one line for each request that changes something, and for a reading one that failed or took over a second (method, address pattern such as `/api/v1/collections/{filename}`, status, error code, milliseconds, version); and what the web app reports: a change that was refused or got lost, an error of a page (kind, file and line, no text), a page movement that took over 2 seconds, what a card page showed first, how many products were put under a set and why.
+- `scan.log`: one line for each picture (when taken, received, how long it waited and was read, what became of it and why) and what the page saw (a card laid or moved, not read, queue full, why the server took none).
+
+A request has an id that the page chose, so one press can be followed from the page (`of` or `id`) to the server. Each line has the time (UTC) and the version (`v`); lines of a page also its browser and system.
+
+Not written: names of cards, sets, collections, storage places or decks, set codes, quantities, prices, network addresses, tokens or accounts. Ids of scanned cards and pictures mean nothing outside your installation. `app.log` is older and can name files and addresses that failed, so look through it before you share it.
+
+`events.log` and `scan.log` take at most 10 MB each (five files of 2 MB; the oldest goes first), `app.log` 60 MB. A card scanned writes about 1.5 KB, so `scan.log` reaches back over some 7000 cards, and `events.log` over weeks of normal use. If the disk is full, lines are lost and nothing else happens. To get the logs, copy the folder; the app has no page for it.
+
 ### Scanner Issues
 
 #### "Scanner dependencies not found"

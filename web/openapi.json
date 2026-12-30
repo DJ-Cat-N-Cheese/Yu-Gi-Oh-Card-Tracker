@@ -65069,11 +65069,9 @@
               "card-open",
               "card-copies",
               "scan-card",
-              "scan-picture",
               "scan-gate",
               "scan-full",
-              "scan-missed",
-              "scan-pressed"
+              "scan-missed"
             ],
             "title": "Kind"
           },

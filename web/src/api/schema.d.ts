@@ -18896,7 +18896,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "change-refused" | "change-lost" | "change-not-sent" | "page-error" | "move" | "card-open" | "card-copies" | "scan-card" | "scan-picture" | "scan-gate" | "scan-full" | "scan-missed" | "scan-pressed";
+            kind: "change-refused" | "change-lost" | "change-not-sent" | "page-error" | "move" | "card-open" | "card-copies" | "scan-card" | "scan-gate" | "scan-full" | "scan-missed";
             /**
              * At
              * @description `Date.now()` of the device when it happened
