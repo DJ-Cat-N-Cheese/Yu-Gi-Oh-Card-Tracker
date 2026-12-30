@@ -368,6 +368,8 @@ test("the list: find, filter, change, remove and bring back", async ({ page }) =
   await page.getByRole("dialog", { name: "Filters" }).getByLabel("Rarity").selectOption({ index: 1 });
   await page.getByRole("button", { name: /^Show \d+ card/ }).click();
   await expect(rows).not.toHaveCount(4);
+  // As on a slow device: the lines that come back are drawn long after the press, and the next press is still the person's own.
+  await page.evaluate(() => window.addEventListener("click", () => { const end = performance.now() + 700; while (performance.now() < end); }, { capture: true, once: true }));
   await page.getByRole("button", { name: "Clear rarity" }).click();
   await expect(rows).toHaveCount(4);
 

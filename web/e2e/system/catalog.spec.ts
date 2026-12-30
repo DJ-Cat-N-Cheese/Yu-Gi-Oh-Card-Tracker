@@ -259,6 +259,7 @@ test("a set that was renamed or deleted by hand is taken back under Changed", as
 
   await change(page, "DELETE", `/db/sets/${code}`, undefined);
   await page.reload();
+  await expect(row(code).filter({ hasText: "Deleted" })).toBeVisible(); // the page is there, with its heading
   await expectAccessible(page);
   await expectNoSidewaysScroll(page);
   await row(code).filter({ hasText: "Deleted" }).getByRole("button", { name: /^Undo/ }).click();

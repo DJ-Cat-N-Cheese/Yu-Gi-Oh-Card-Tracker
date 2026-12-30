@@ -184,8 +184,8 @@ export async function animationsDone(page: Page): Promise<void> {
 }
 
 /**
- * Taps at this point just after another row has come into the list: when it is on the screen and nobody has had time to
- * aim anew. Call it before the row is made, and await it afterwards. `rows`: selects the rows of the list.
+ * Taps at this point just after another row has come into the list: when it is there and nobody has had time to aim
+ * anew. Call it before the row is made, and await it afterwards. `rows`: selects the rows of the list.
  */
 export function tapAsRowComes(page: Page, rows: string, point: { x: number; y: number }): Promise<void> {
   return page.evaluate(({ rows: selector, x, y }) => new Promise<void>((tapped) => {
@@ -193,14 +193,13 @@ export function tapAsRowComes(page: Page, rows: string, point: { x: number; y: n
     const observer = new MutationObserver(() => {
       if (document.querySelectorAll(selector).length <= before) return;
       observer.disconnect();
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        const target = document.elementFromPoint(x, y)!;
-        const where = { clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true, pointerType: "touch" };
-        target.dispatchEvent(new PointerEvent("pointerdown", where));
-        target.dispatchEvent(new PointerEvent("pointerup", where));
-        target.dispatchEvent(new MouseEvent("click", { ...where, detail: 1 }));
-        tapped();
-      }));
+      // At once: waiting for drawn frames can take longer on a slow machine than the page holds a press for the old line.
+      const target = document.elementFromPoint(x, y)!;
+      const where = { clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true, pointerType: "touch" };
+      target.dispatchEvent(new PointerEvent("pointerdown", where));
+      target.dispatchEvent(new PointerEvent("pointerup", where));
+      target.dispatchEvent(new MouseEvent("click", { ...where, detail: 1 }));
+      tapped();
     });
     observer.observe(document.body, { childList: true, subtree: true });
   }), { rows, ...point });
