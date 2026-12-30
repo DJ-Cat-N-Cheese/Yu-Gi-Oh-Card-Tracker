@@ -1166,6 +1166,11 @@ def open_notes(row: Row) -> List[str]:
     return [note for note in row.notes if not (answered and note.startswith(answered))]
 
 
+def price_unclear(row: Row) -> bool:
+    """Whether the price of this row is open because it could not be read for certain."""
+    return row.unit_amount is None and any(note.startswith("The price ") for note in open_notes(row))
+
+
 def _own(draft: Draft, index: int) -> Row:
     """A copy of the row that belongs to this draft alone and may be changed."""
     draft.rows[index] = draft.rows[index].model_copy(deep=True)

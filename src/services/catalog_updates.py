@@ -516,22 +516,7 @@ class CatalogUpdates:
                 raise UpdateRefused(f"the update would change existing printings of card {card['id']}")
 
     def _set_dates(self) -> Callable[[str, str], Optional[str]]:
-        registry = self.service._set_registry
-        prefixes: Dict[str, List[str]] = {}
-        dates: Dict[Tuple[str, str], str] = {}
-        for entry in registry.values():
-            code, day = str(entry.get("code") or "").upper(), entry.get("date")
-            if day:
-                prefixes.setdefault(code, []).append(day)
-                for name in [entry.get("name"), *(entry.get("names") or [])]:
-                    dates[(code, catalog_sets.name_key(name))] = day
-
-        def find(set_code: str, set_name: str) -> Optional[str]:
-            prefix = catalog_sets.prefix_of(set_code).upper()
-            # Without the set's own name, only a date that holds for every set with this prefix counts.
-            return dates.get((prefix, catalog_sets.name_key(set_name))) or max(prefixes.get(prefix) or [""]) or None
-
-        return find
+        return catalog_sets.date_finder(self.service._set_registry)
 
     def _write(self, language: str, prepared: Prepared, current: Current) -> Optional[str]:
         service, path, plan = self.service, self.service._get_db_file(language), prepared.plan

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, type RefObject, Suspense, useEffect, useRef, useState } from "react";
 import { type BlockerFunction, Outlet, ScrollRestoration, useBlocker, useLocation, useNavigationType } from "react-router";
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -40,6 +40,7 @@ export function Shell() {
   const { module: rest } = afterStart.useLater(false);
   const { module: parts } = useOverlays(false);
   const back = useWayBack(here);
+  const notes = useClearOfNotes();
   return (
     <div className="shell">
       {/* The browser would make a step in its history of it, and the way back goes by those. */}
@@ -62,7 +63,7 @@ export function Shell() {
           <Outlet />
         </main>
         {/* They come later than the page. Below it they push nothing, and they stay in view at the lower edge. */}
-        <div className="shell-notes">
+        <div className="shell-notes" ref={notes}>
           {rest && <rest.AfterStart />}
           {asksForPassword && (
             <Suspense>
@@ -81,6 +82,31 @@ export function Shell() {
       {parts && <parts.Tips />}
     </div>
   );
+}
+
+/** The notes lie over the page at its lower edge: what is scrolled into sight stays above them. */
+function useClearOfNotes(): RefObject<HTMLDivElement | null> {
+  const notes = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = notes.current!;
+    const root = document.documentElement;
+    let frame = 0;
+    // Written in the next frame: a style of the whole page changed while sizes are told out makes Safari report a loop.
+    const watch = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const height = element.offsetHeight;
+        root.style.scrollPaddingBottom = height ? `${height + (parseFloat(getComputedStyle(element).bottom) || 0)}px` : "";
+      });
+    });
+    watch.observe(element);
+    return () => {
+      watch.disconnect();
+      cancelAnimationFrame(frame);
+      root.style.scrollPaddingBottom = "";
+    };
+  }, []);
+  return notes;
 }
 
 const FIND_LINK_MS = 500;

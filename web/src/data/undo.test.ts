@@ -6,7 +6,7 @@ import { closeMessage, messageStore } from "../ui/say";
 import type { CollectionChange } from "./collectionChange";
 import { forgetUndo, savingEnded, savingStarted, setLastUndo, undoLast } from "./lastUndo";
 import { fileRenamed } from "./renames";
-import { rememberDone, type SameKind, sayDone, sayWithUndo } from "./undo";
+import { rememberDone, type SameKind, sayDone, sayWithUndo, takeBackNow } from "./undo";
 
 /** What the server was asked to undo, and what it refuses. */
 let undone: string[] = [];
@@ -162,4 +162,14 @@ test("a lost answer to an Undo is not called a refusal, and trying again sends t
   messageStore.get().findLast(({ action }) => action?.label === "Try again")!.action!.run();
   await vi.waitFor(() => expect(texts().at(-1)).toBe("Undone: Deleted Beta"));
   expect(keys[1]).toBe(keys[0]);
+});
+
+test("what was taken back another way is not named by the shared message again", async () => {
+  const removed: SameKind = { kind: "removed", count: 1, all: (all) => `${all} removed` };
+  sayDone(client, "Dragon removed", change("a.json#1"), removed);
+  sayDone(client, "Dragon removed", change("a.json#2"), removed);
+  await takeBackNow(client, ["a.json#2"]); // a tap brought that copy back
+  expect(texts()).toEqual(["1 removed"]);
+  await press("Undo");
+  expect(undone).toEqual(["a.json#2", "a.json#1"]);
 });

@@ -50,6 +50,7 @@ from urllib.parse import urlsplit
 
 from src.core import rarities
 from src.core.file_locks import lock_for
+from src.services.art_sources import CODE_RE
 from src.services.sources import reason as plain_reason
 
 logger = logging.getLogger(__name__)
@@ -88,7 +89,6 @@ SOURCES = ("ygoprodeck", "ygoresources", "yugipedia")
 EDITION_RANK = {"1E": 0, "UE": 1, "LE": 2}
 
 FILENAME_RE = re.compile(r"^(?P<id>[0-9]{1,12})(?P<high>_high)?\.(?P<ext>jpg|png)$")
-SET_CODE_RE = re.compile(r"^(?P<prefix>[A-Za-z0-9]+)-(?P<region>[A-Za-z]{0,2})(?P<num>[A-Za-z]?[0-9]+[A-Za-z]?)$")
 
 
 # --------------------------------------------------------------------------- HTTP
@@ -436,7 +436,7 @@ def yugipedia_name(card_name: str) -> str:
 
 def split_set_code(set_code: str) -> Optional[Tuple[str, str]]:
     """``RA03-EN019`` -> (``RA03``, ``EN``); a code without region (``LOB-001``) -> (``LOB``, ``EN``)."""
-    match = SET_CODE_RE.match((set_code or "").strip())
+    match = CODE_RE.match((set_code or "").strip())
     if not match:
         return None
     region = (match.group("region") or "EN").upper()
@@ -717,6 +717,8 @@ def _index_data(path: str) -> Dict[str, Any]:
         if entry.get("status") == "art_mismatch" and entry.get("art_id") and entry.get("konami_id"):
             arts[(entry["card_id"], entry["set_code"], entry["rarity"], entry["image_id"])] = \
                 art_image_id(entry["konami_id"], entry["art_id"])
+        elif entry.get("status") == "yugipedia" and entry.get("shown_image_id"):
+            arts[(entry["card_id"], entry["set_code"], entry["rarity"], entry["image_id"])] = entry["shown_image_id"]
     data["_display"] = arts
     _INDEX_CACHE[path] = (mtime, data)
     return data
@@ -727,6 +729,12 @@ def _index_images(path: str) -> Dict[str, Any]:
 
 
 ART_IMAGE_BASE = 1_000_000_000  # 10-digit ids: never a passcode (8 digits) nor an app-made id (9 digits)
+YUGIPEDIA_IMAGE_BASE = 2_000_000_000  # pictures of printings that Konami's database does not list (#628)
+
+
+def yugipedia_image_id(file_name: str) -> int:
+    """Stable image id for one Yugipedia file."""
+    return YUGIPEDIA_IMAGE_BASE + int(hashlib.sha256(file_name.encode("utf-8")).hexdigest(), 16) % 100_000_000
 
 
 def art_image_id(konami_id: int, art_id: int) -> int:
@@ -1118,6 +1126,31 @@ class ImageSync:
                     plan.targets.setdefault(art_id_img, Target(image_id=art_id_img))
                     report["images"]["art_files"] += 1
 
+        # 1d. a printing that Konami does not list shows the card's default art: Yugipedia's picture of it is better
+        for position, checked in art_status.items():
+            if checked["status"] != "unmatched" or not options.yugipedia or self.cancelled:
+                continue
+            printing, image_id, card_id, name = plan.printing_image[position]
+            if image_id != card_id or len(printing.group_ids) > 1 or not name:
+                continue
+            try:
+                found = await self.lookup_printing(name, printing)
+            except Exception as exc:  # noqa: BLE001 - a better picture is not worth the run
+                found = {"status": "error", "reason": str(exc)}
+            if found.get("status") == "error":
+                logger.warning("Yugipedia is not asked for further printings in this run: %s", found.get("reason"))
+                break
+            if found.get("status") != "found":
+                continue
+            shown = yugipedia_image_id(found["file"])
+            if shown not in resolved:
+                resolved[shown] = ("yugipedia", {"large": found["url"], "small": None, "page": found.get("page")})
+                plan.targets.setdefault(shown, Target(image_id=shown))
+                report["images"]["art_files"] += 1
+            checked.update(status="yugipedia", shown_image_id=shown)
+            key = printing.variant_id or f"{card_id}|{printing.language}|{printing.set_code}|{printing.rarity}|{image_id}"
+            self.index.data["printings"][key].update(status="yugipedia", art_source="yugipedia", shown_image_id=shown)
+
         # 2. local state
         known = set(plan.targets)
         present = to_fetch = 0
@@ -1195,6 +1228,12 @@ class ImageSync:
                                                                "image_id": image_id, "shown_image_id": art_file,
                                                                "applied": True, **checked["detail"]})
                     continue
+            if checked and checked["status"] == "yugipedia":
+                report["printings"]["by_source"]["yugipedia"] += 1
+                report["printings"]["yugipedia_fallback"] += 1
+                _append(report["printings_yugipedia"], {"card_id": card_id, "name": name, **printing.brief(), "image_id": image_id,
+                                                        "shown_image_id": checked["shown_image_id"], **checked["detail"]})
+                continue
             if checked and checked["status"] != "confirmed":
                 # Multi-art card: the printing counts as resolved only once its art is confirmed.
                 kind = checked["status"]
@@ -1298,11 +1337,12 @@ def _new_report(plan: Plan, options: SyncOptions) -> Dict[str, Any]:
         "images": {"by_source": zero(), "missing": 0, "ambiguous": 0, "pending": 0, "local_only": 0, "replace": 0, "art_files": 0,
                    "local_only_unreferenced": 0, "present_files": 0, "files_to_fetch": 0, "repair": 0},
         "printings": {"by_source": zero(), "missing": 0, "ambiguous": 0, "pending": 0, "local_only": 0,
-                      "art_mismatch": 0, "unverified": 0, "unmatched": 0, "art_applied": 0, "missing_reasons": {}},
+                      "art_mismatch": 0, "unverified": 0, "unmatched": 0, "art_applied": 0, "yugipedia_fallback": 0,
+                      "missing_reasons": {}},
         "art_check": {"cards": 0, "checked": 0, "pending": 0, "confirmed": 0, "unmatched_rarities": {}},
         "download": {"downloaded": 0, "by_source": zero(), "failed": 0, "skipped_existing": 0, "stopped_early": False},
         "missing": [], "ambiguous": [], "pending": [], "local_only": [], "printings_missing": [], "failed": [],
-        "printings_art_mismatch": [], "printings_ambiguous": [], "printings_unmatched": [],
+        "printings_art_mismatch": [], "printings_ambiguous": [], "printings_unmatched": [], "printings_yugipedia": [],
         "would_replace": [], "replaced": [],
         "attribution": ATTRIBUTION,
         "notes": [

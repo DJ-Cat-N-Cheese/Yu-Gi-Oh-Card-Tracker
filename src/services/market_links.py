@@ -32,7 +32,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from itertools import combinations, islice
 from types import MappingProxyType
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 from urllib.parse import urlencode
 
 from src.core import rarities
@@ -492,10 +492,12 @@ def cardmarket_links(sets: Mapping[Tuple[str, str], Mapping[str, Mapping[str, Li
                      products: Sequence[Mapping[str, Any]], expansions: Mapping[Tuple[str, str], Sequence[int]],
                      europe: Prices, us: Mapping[Printing, float], recorded: Mapping[Printing, int] = MappingProxyType({}),
                      versions: Iterable[Tuple[str, str, int, str]] = (),
-                     american: Mapping[str, Set[str]] = MappingProxyType({})) -> Dict[Printing, Link]:
+                     american: Mapping[str, Set[str]] = MappingProxyType({}),
+                     before: Mapping[Printing, int] = MappingProxyType({}), check: Callable[[], None] = lambda: None) -> Dict[Printing, Link]:
     """``europe``: price by Cardmarket product, ``us``: price by printing, both only used to check an order.
     ``recorded``: products people stated, ``versions``: see :func:`typed_versions`, ``american``: the rarities TCGplayer
-    has for a number."""
+    has for a number. ``before``: the products that were proven last time; a proof stays until something contradicts
+    it, so that a set near the limit does not change from week to week."""
     listed: Dict[int, Dict[str, List[int]]] = defaultdict(lambda: defaultdict(list))
     for product in products:
         listed[product["idExpansion"]][name_key(product["name"])].append(product["idProduct"])
@@ -504,6 +506,7 @@ def cardmarket_links(sets: Mapping[Tuple[str, str], Mapping[str, Mapping[str, Li
         typed[set_slug, card].append((number, rarity))
     links: Dict[Printing, Link] = {}
     for key, cards in sets.items():
+        check()  # a stop does not wait for all sets
         possible, groups = expansions.get(key) or [], []
         for card, by_rarity in cards.items():
             found = sorted(p for e in possible for p in listed[e].get(card, ()))
@@ -517,14 +520,14 @@ def cardmarket_links(sets: Mapping[Tuple[str, str], Mapping[str, Mapping[str, Li
             if len(possible) == 1 and len(found) == len(by_rarity) == len(_plain(by_rarity)) and not any(rarities.is_junk(r) for r in by_rarity):
                 groups.append((card, by_rarity, found))
         if groups:
-            links.update(_ordered(groups, cards, listed[possible[0]], typed, slug(key[0]).lower(), europe, us, recorded, american))
+            links.update(_ordered(groups, cards, listed[possible[0]], typed, slug(key[0]).lower(), europe, us, recorded, american, before))
     return links
 
 
 def _ordered(groups: Sequence[Tuple[str, Mapping[str, List[Printing]], List[int]]], cards: Mapping[str, Mapping[str, Any]],
              listed: Mapping[str, Sequence[int]], typed: Mapping[Tuple[str, str], Sequence[Tuple[int, str]]], set_slug: str,
              europe: Prices, us: Mapping[Printing, float], recorded: Mapping[Printing, int],
-             american: Mapping[str, Set[str]]) -> Dict[Printing, Link]:
+             american: Mapping[str, Set[str]], before: Mapping[Printing, int]) -> Dict[Printing, Link]:
     """The links of one set's cards that have as many products as rarities."""
     def read(card: str, by_rarity: Mapping[str, List[Printing]], found: List[int], regular: bool) -> _Card:
         prices = {r: next((us[p] for p in group if us.get(p)), 0.0) for r, group in by_rarity.items()}
@@ -543,6 +546,12 @@ def _ordered(groups: Sequence[Tuple[str, Mapping[str, List[Printing]], List[int]
     ready = [read(*group, _regular(group[2], listing, at, owner, rarity_at)) for group in groups]
     now = _settled(ready, europe)
     ready = now.cards
+    backed = _backed(now.votes, now.sure)
+    kept = [i for i, (card, line) in enumerate(zip(ready, now.lines)) if now.open[i] and now.numbered
+            and _trusted(card, line, now.sure, backed, europe)
+            and not any(_told_apart(card, line, a, b, europe) is False for a, b in combinations(range(len(line)), 2))
+            and all(before.get(p) == product for rarity, product in zip(line, card.products) for p in card.printings[rarity])]
+    now = replace(now, open=[[] if i in kept else pairs for i, pairs in enumerate(now.open)])
     extra: Dict[Any, List[int]] = {}
     contrary = Counter(pair for card in ready for pair in _shown(card, now.sure) if now.order.index(pair[0]) > now.order.index(pair[1]))
     contrary.update({(b, a): against for (a, b), (_, against) in now.votes.items() if against})

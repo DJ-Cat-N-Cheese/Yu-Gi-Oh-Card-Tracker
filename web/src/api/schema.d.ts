@@ -614,6 +614,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/db/unreleased": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Unreleased
+         * @description Printings in the card database that are not released yet.
+         */
+        get: operations["list_unreleased_api_v1_db_unreleased_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/db/unreleased/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Unreleased
+         * @description Take unreleased printings out of the card database. Those in use stay. Each comes back on its release day.
+         */
+        post: operations["remove_unreleased_api_v1_db_unreleased_remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/db/cards": {
         parameters: {
             query?: never;
@@ -8812,6 +8852,7 @@ export interface components {
             high: (number | null)[];
             /** Date */
             date: (number | null)[];
+            unlisted: components["schemas"]["UnlistedPrices"];
         };
         /** CatalogPrintings */
         CatalogPrintings: {
@@ -9842,6 +9883,13 @@ export interface components {
                 [key: string]: string;
             };
             entries: components["schemas"]["CompactEntries"];
+            /**
+             * Former Codes
+             * @description By `variant_id`: the stored code, where `set_code` shows one that was corrected in the card catalog
+             */
+            former_codes?: {
+                [key: string]: string;
+            } | null;
         };
         /** CompactEntries */
         CompactEntries: {
@@ -13375,6 +13423,11 @@ export interface components {
             earlier: components["schemas"]["EarlierOut"] | null;
             /** Block Reason */
             block_reason: string | null;
+            /**
+             * Block Code
+             * @description Set where `block_reason` is something to answer about the order or its money as a whole
+             */
+            block_code: ("recorded" | "again" | "known_again" | "currency" | "rate") | null;
             /** Operation Id */
             operation_id: string | null;
             /** Dated */
@@ -13790,6 +13843,16 @@ export interface components {
             state: "not_saved" | "maybe_saved" | "busy" | "not_opened" | "damaged";
             /** Kept At */
             kept_at?: string | null;
+            /**
+             * Why
+             * @description Of `not_opened`: the reason the disk gives
+             */
+            why?: string | null;
+            /**
+             * File
+             * @description Of `not_opened`: where the file lies
+             */
+            file?: string | null;
             /**
              * Stacks
              * @description At most 200
@@ -15594,6 +15657,19 @@ export interface components {
             filename: string;
             /** Text */
             text: string;
+        };
+        /** OpenVersion */
+        OpenVersion: {
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Copies */
+            copies: number;
         };
         /** OpeningAmountInput */
         OpeningAmountInput: {
@@ -17523,6 +17599,11 @@ export interface components {
              * @description That of the link to take again; null if there was none
              */
             recorded_at?: string | null;
+            /**
+             * Made
+             * @description `recorded.recorded_at` of the answer to the change that is taken back, empty if it forgot the choice. Given, nothing is undone if something else was chosen since (409)
+             */
+            made?: string | null;
         };
         /** ProductLinkIn */
         ProductLinkIn: {
@@ -17570,6 +17651,11 @@ export interface components {
             price: components["schemas"]["PriceOut"] | null;
             /** @description The cheapest offer of one copy, only where no price is known. To show, not to count: it is in no sum */
             offer?: components["schemas"]["OfferOut"] | null;
+            /**
+             * Price State
+             * @description How sure `price` is, as the page of its set says it; null: as `price.confidence` says
+             */
+            price_state?: ("normal" | "medium" | "low" | "converted" | "card") | null;
         };
         /** ProductPatch */
         ProductPatch: {
@@ -18269,6 +18355,12 @@ export interface components {
             cards: number;
             /** Variants */
             variants: number;
+            /**
+             * Unreleased Skipped
+             * @description Printings that are not released yet and were not taken over
+             * @default 0
+             */
+            unreleased_skipped: number;
         };
         /** RejectionOut */
         RejectionOut: {
@@ -19883,8 +19975,15 @@ export interface components {
             status: "new" | "adds_to_existing" | "changes" | "skipped" | "needs_decision" | "unread" | "saved";
             /** Reason */
             reason: string;
+            /**
+             * Reason Code
+             * @description What a page has to know about `reason` without reading it: left out with nothing else to say, or with copies that are then removed; copies on their way or not all arrived; several printings fit and `alternatives` name them
+             */
+            reason_code: ("left_out" | "left_out_removes" | "arrival" | "printings_fit") | null;
             /** Notes */
             notes: string[];
+            /** Price Unclear */
+            price_unclear: boolean;
             /** Edited */
             edited: string[];
             /** Name */
@@ -22587,6 +22686,11 @@ export interface components {
              */
             unmatched: number;
             /**
+             * Yugipedia Fallback
+             * @default 0
+             */
+            yugipedia_fallback: number;
+            /**
              * Missing Reasons
              * @default {}
              */
@@ -22634,6 +22738,11 @@ export interface components {
              * @default []
              */
             printings_unmatched: components["schemas"]["SyncEntry"][];
+            /**
+             * Printings Yugipedia
+             * @default []
+             */
+            printings_yugipedia: components["schemas"]["SyncEntry"][];
             /**
              * Failed
              * @default []
@@ -22983,6 +23092,24 @@ export interface components {
             /** Value Held */
             value_held: number;
         };
+        /**
+         * UnlistedPrices
+         * @description Printings that collections have and the catalog does not, as far as they have a price.
+         */
+        UnlistedPrices: {
+            /** Card Id */
+            card_id: number[];
+            /** Code */
+            code: string[];
+            /** Rarity */
+            rarity: string[];
+            /** Cents */
+            cents: number[];
+            /** State */
+            state: number[];
+            /** Date */
+            date: (number | null)[];
+        };
         /** UnpackInput */
         UnpackInput: {
             /** Lot Id */
@@ -22991,6 +23118,56 @@ export interface components {
             language?: string | null;
             /** Date */
             date?: string | null;
+        };
+        /** UnreleasedList */
+        UnreleasedList: {
+            /** Items */
+            items: components["schemas"]["UnreleasedPrinting"][];
+        };
+        /** UnreleasedPrinting */
+        UnreleasedPrinting: {
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string;
+            /** Variant Id */
+            variant_id: string;
+            /** Set Code */
+            set_code: string;
+            /** Set Name */
+            set_name: string;
+            /** Set Rarity */
+            set_rarity: string;
+            /** Image Id */
+            image_id: number | null;
+            /**
+             * Released
+             * @description The day it comes out
+             */
+            released: string;
+            /**
+             * In Use
+             * @description Somebody owns it or has it waiting, or a deck needs the card: it is not removed
+             */
+            in_use: boolean;
+        };
+        /** UnreleasedRemove */
+        UnreleasedRemove: {
+            /**
+             * Variant Ids
+             * @description Printings from the list
+             */
+            variant_ids: string[];
+        };
+        /** UnreleasedRemoved */
+        UnreleasedRemoved: {
+            /** Removed */
+            removed: number;
+            /**
+             * Undo Id
+             * @description For ``POST /db/edits/{edit_id}/undo``; missing if nothing was removed
+             */
+            undo_id?: string | null;
         };
         /** UpdateApplyRequest */
         UpdateApplyRequest: {
@@ -23240,6 +23417,11 @@ export interface components {
             currency: string;
             /** Points */
             points: components["schemas"]["CollectionDay"][];
+            /**
+             * Open Versions
+             * @description What is in the collection now and has no proven version at Cardmarket: these count with the cheapest one, and `high` with the dearest
+             */
+            open_versions: components["schemas"]["OpenVersion"][];
         };
         /** ValueSource */
         ValueSource: {
@@ -25078,6 +25260,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RefreshResponse"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_unreleased_api_v1_db_unreleased_get: {
+        parameters: {
+            query?: {
+                /** @description Card database language */
+                language?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreleasedList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    remove_unreleased_api_v1_db_unreleased_remove_post: {
+        parameters: {
+            query?: {
+                /** @description Card database language */
+                language?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnreleasedRemove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreleasedRemoved"];
                 };
             };
             /** @description The request was refused */

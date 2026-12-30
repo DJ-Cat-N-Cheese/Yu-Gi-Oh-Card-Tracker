@@ -30,6 +30,7 @@ from src.services.auth_middleware import AuthenticationMiddleware
 from src.services.deleted_collections import DeletedCollections
 from src.services.deck_proposals import finish_interrupted
 from src.services.history_events import history_events
+from src.services.printing_names import ShownNames
 from src.services.scan_timestamp_migration import migrate_all
 from src.services.updates import catalog_updates, update_scheduler
 from src.services.ygo_api import ygo_service
@@ -116,6 +117,7 @@ def create_app() -> FastAPI:
         app.include_router(media.debug_router)
     app.include_router(pages.router)  # last: it answers every other address
     install_error_handlers(app)
+    app.add_middleware(ShownNames)  # innermost: what is kept for a repeated request has the names as they were then
     app.add_middleware(IdempotencyMiddleware)
     app.add_middleware(AuthenticationMiddleware)
     app.add_middleware(DataGuardMiddleware)

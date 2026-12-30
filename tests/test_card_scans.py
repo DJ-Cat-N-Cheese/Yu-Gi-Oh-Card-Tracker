@@ -4,7 +4,9 @@ import io
 import json
 import os
 import threading
+import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -667,3 +669,18 @@ def test_what_is_written_while_another_request_reads_is_there_afterwards(store, 
         assert {record["scan_id"] for record in store.all()} == {first, second}
     else:
         assert store.get(first)["deleted_at"]
+
+
+def test_a_record_changed_by_another_program_within_one_tick_of_the_clock_is_seen(store):
+    scan_id = store.add(picture(), 1)["scan_id"]
+    path = Path(store._path(scan_id))
+    folder = path.parent
+    young = time.time_ns() + 10 ** 10  # as young as a stamp can be, however slow this machine is
+    os.utime(folder, ns=(young, young))
+    assert store.get(scan_id)["deleted_at"] is None
+    record = {**json.loads(path.read_text(encoding="utf-8")), "deleted_at": "2026-01-01T00:00:00Z"}
+    changed = path.with_suffix(".new")
+    changed.write_text(json.dumps(record), encoding="utf-8")
+    os.replace(changed, path)
+    os.utime(folder, ns=(young, young))  # the clock did not move between the two
+    assert store.get(scan_id)["deleted_at"] == record["deleted_at"]

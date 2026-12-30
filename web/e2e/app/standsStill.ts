@@ -29,6 +29,7 @@ function watch(): void {
     if (document.getAnimations().some((one) => one.playState === "running" && one.effect?.getComputedTiming().endTime !== Infinity)) return;
     for (const element of document.querySelectorAll("#content :is(button, input, select, textarea, [role=button]), [role=dialog] :is(button, input, select, textarea)")) {
       if ((element as HTMLButtonElement).disabled || element.closest("[role=region] [role=dialog], [inert], [aria-hidden=true]")) continue;
+      if (!element.checkVisibility()) continue; // WebKit gives what is in a closed part a place all the same
       const box = element.getBoundingClientRect();
       if (box.width === 0 || box.height === 0) continue;
       const inWindow = element.closest("[role=dialog]") !== null;

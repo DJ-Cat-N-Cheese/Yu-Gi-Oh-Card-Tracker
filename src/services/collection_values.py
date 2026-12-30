@@ -22,8 +22,9 @@ from src.core.audit import audit
 from src.core.file_locks import lock_across_processes
 from src.core.persistence import PersistenceManager
 from src.services import price_rule
-from src.services.market_values import CardRef, PriceBook
+from src.services.market_values import OTHER_LANGUAGE, CardRef, PriceBook
 from src.services.offload import Check, never
+from src.services.shown_price import as_in_catalog
 from src.services.sources import Unreadable, iso, now, read_original, write_json
 
 logger = logging.getLogger(__name__)
@@ -31,14 +32,23 @@ logger = logging.getLogger(__name__)
 EXACT = "exact"  # in ``kinds``: the value has no mark
 
 
-def total(book: PriceBook, collection: Any, day: str) -> Dict[str, Any]:
+def total(book: PriceBook, collection: Any, day: str, card: Callable[[int], Any] = lambda card_id: None) -> Dict[str, Any]:
     """Copies, value, range, and how the value came about. A copy without a price counts as unpriced, never as 0 euro.
     One with only a cheapest offer does too, and its offer stands apart; :func:`with_offers` puts them together.
+    ``card``: the card in the catalog. Each copy counts as the printing of the catalog that it is, as in Money.
 
     ``kinds``: copies and value by mark (``market_values.MARKS``, or exact); a copy with two marks is in both.
     ``states``: copies and value by state (normal, medium, low, converted, offer_only, none); each copy once."""
-    rows = [(CardRef(card.card_id, variant.set_code, variant.rarity, variant.image_id, variant.variant_id), variant.total_quantity)
-            for card in collection.cards for variant in card.variants if variant.total_quantity > 0]
+    rows, borrowed, own = [], [], []  # ``borrowed``: the copy has another code than the printing that answers for it
+    for held in collection.cards:
+        known = card(held.card_id)
+        for variant in held.variants:
+            if variant.total_quantity > 0:
+                written = CardRef(held.card_id, variant.set_code, variant.rarity, variant.image_id, variant.variant_id)
+                ref = as_in_catalog(known, written)
+                own.append(book.own_price(written, ref, day))
+                rows.append((ref, variant.total_quantity))
+                borrowed.append(ref.set_code.strip().upper() != variant.set_code.strip().upper())
     found: Dict[str, Any] = {name: 0 for name in ("copies", "value", "low", "high", "unpriced_copies", "unpriced_offers",
                                                   "uncertain_copies", "uncertain_value")}
     kinds: Dict[str, Dict[str, int]] = defaultdict(lambda: {"copies": 0, "value": 0})
@@ -49,7 +59,8 @@ def total(book: PriceBook, collection: Any, day: str) -> Dict[str, Any]:
     def cents(price: float) -> int:
         return max(1, round(price * 100))
 
-    for (_, copies), value in zip(rows, book.values([ref for ref, _ in rows], day)):
+    for (_, copies), other_code, stated, value in zip(rows, borrowed, own, book.values([ref for ref, _ in rows], day)):
+        value = stated or value
         price = value.price
         found["copies"] += copies
         states[price.state]["copies"] += copies
@@ -62,7 +73,8 @@ def total(book: PriceBook, collection: Any, day: str) -> Dict[str, Any]:
         found["low"] += cents(price.low or price.value) * copies
         found["high"] += cents(price.high or price.value) * copies
         states[price.state]["value"] += amount
-        for kind in value.marks or (EXACT,):
+        marks = dict.fromkeys((*value.marks, OTHER_LANGUAGE) if other_code else value.marks)
+        for kind in marks or (EXACT,):
             kinds[kind]["copies"] += copies
             kinds[kind]["value"] += amount
         if price.confidence == price_rule.LOW:
@@ -73,6 +85,27 @@ def total(book: PriceBook, collection: Any, day: str) -> Dict[str, Any]:
             dates.append(value.price_date)
     return {**found, "printings": len(rows), "kinds": dict(kinds), "states": dict(states), "price_date": max(dates, default=None),
             "oldest_price_date": min(dates, default=None), "usd_per_eur": rate, "rule_version": price_rule.RULE}
+
+
+def open_versions(book: PriceBook, collection: Any, card: Callable[[int], Any]) -> List[Dict[str, Any]]:
+    """The copies of today whose version at Cardmarket is not proven. They count with the cheapest one, and the upper end
+    of the range of the whole collection is made of them, so it says less than which they are."""
+    found = book.current()
+    if not found:
+        return []
+    columns = found["printings"]
+    unproven = {key for key, value, confirmed in zip(zip(columns["card_id"], columns["set_code"], columns["rarity"]), columns["value"], columns["confirmed"])
+                if value is not None and not confirmed}
+    copies: Dict[Any, Dict[str, Any]] = {}
+    for held in collection.cards:
+        known = card(held.card_id)
+        for variant in held.variants:
+            written = CardRef(held.card_id, variant.set_code, variant.rarity, variant.image_id, variant.variant_id)
+            ref = as_in_catalog(known, written)
+            if variant.total_quantity > 0 and ref.printing in unproven and not book.own_price(written, ref):
+                line = copies.setdefault(ref.printing, {"card_id": held.card_id, "name": held.name, "set_code": ref.set_code, "rarity": ref.rarity, "copies": 0})
+                line["copies"] += variant.total_quantity
+    return sorted(copies.values(), key=lambda line: (line["name"], line["set_code"], line["rarity"]))
 
 
 def with_offers(stored: Mapping[str, Any]) -> Dict[str, Any]:
@@ -143,14 +176,14 @@ class CollectionTotals:
         manager = self.persistence()
         return {name: str(self.book.changed_at(os.path.join(manager.data_dir, name))) for name in manager.list_collections()}
 
-    def record(self, check: Check = never) -> Dict[str, Any]:
+    def record(self, check: Check = never, card: Callable[[int], Any] = lambda card_id: None) -> Dict[str, Any]:
         """Write today's totals (again, if they are there: the last run of a day counts)."""
         day, manager, totals, failed = self.today().isoformat(), self.persistence(), {}, []
         self._all()  # raises before the work if the file cannot be read
         for name in manager.list_collections():
             check()
             try:
-                totals[name] = total(self.book, manager.load_collection(name), day)
+                totals[name] = total(self.book, manager.load_collection(name), day, card)
             except Unreadable:  # the stated links: without them every total would be wrong
                 raise
             except Exception as exc:  # one unreadable collection must not cost the others their day

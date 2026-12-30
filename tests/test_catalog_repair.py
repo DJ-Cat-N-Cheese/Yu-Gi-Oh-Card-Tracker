@@ -1307,3 +1307,42 @@ def test_repair_now_needs_no_source(world, monkeypatch):
     with world.repair._busy:
         refused = api.post("/api/v1/updates/catalog/repair")
     assert refused.status_code == 409 and refused.json()["detail"] == "The catalog is being checked at the moment. Try again in a few minutes"
+
+
+def test_copies_that_look_exactly_like_kept_ones_are_named_as_such(world):
+    _lists(world, *_regions((50, 51)))
+    world.own(_stack("GAM-DE050", "Super Rare", 1, language="EN"))
+    world.go()
+    (kind,) = world.topics()
+    assert run(world.repair.answer([{"topic": kind, "decision": "keep"}]))["answered"] == 1
+    collection = world.persistence.load_collection("Main.json")
+    entries = collection.cards[0].variants[0].entries
+    entries.append(entries[0].model_copy(update={"purchase_price": 9.0}))  # equal in all but the price
+    world.persistence.save_collection(collection, "Main.json")
+    world.go()
+    (topic,) = world.topics()
+    done = run(world.repair.answer([{"topic": topic, "decision": "fix", "choice": 0}]))
+    assert done["answered"] == 0 and "exactly like" in done["skipped"][0]["reason"]
+
+
+def test_an_equal_copy_in_the_place_of_a_kept_one_that_was_moved_is_asked_about(world):
+    _lists(world, *_regions((50, 51)))
+    world.own(_stack("GAM-DE050", "Super Rare", 1, language="EN"))
+    world.go()
+    (kind,) = world.topics()
+    run(world.repair.answer([{"topic": kind, "decision": "keep"}]))
+    collection = world.persistence.load_collection("Main.json")
+    entries = collection.cards[0].variants[0].entries
+    old = entries[0].model_copy()
+    entries[0].storage_position = "7"
+    world.persistence.save_collection(collection, "Main.json")
+    world.go()  # the kept one is known at its new place
+    assert not world.topics()
+    collection = world.persistence.load_collection("Main.json")
+    collection.cards[0].variants[0].entries.append(old)
+    world.persistence.save_collection(collection, "Main.json")
+    world.go()
+    assert list(world.topics()) == [kind]
+    run(world.repair.answer([{"topic": kind, "decision": "keep"}]))
+    world.go()
+    assert not world.topics()

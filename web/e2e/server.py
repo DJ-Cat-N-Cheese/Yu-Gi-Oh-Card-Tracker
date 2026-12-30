@@ -97,6 +97,23 @@ def _old_storage(file: str, name: str) -> None:
     persistence.save_collection(collection, file)
 
 
+def _large(name: str) -> int:
+    """A collection of 10,800 invented copies in five storages, for the speed test."""
+    import json
+
+    from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
+    from src.core.persistence import persistence
+
+    storages = [f"Box {number}" for number in range(1, 6)]
+    cards = [CollectionCard(card_id=card["id"], name=card["name"], variants=[CollectionVariant(
+        variant_id=printing["variant_id"], set_code=printing["set_code"], rarity=printing["set_rarity"], image_id=card["id"],
+        entries=[CollectionEntry(condition="Near Mint", language=language, quantity=3, storage_location=storages[(card["id"] + at) % 5])
+                 for at, language in enumerate(("EN", "DE", "FR", "IT"))]) for printing in card["card_sets"]])
+        for card in json.loads(Path("data/db/card_db.json").read_text(encoding="utf-8"))[:300]]
+    persistence.save_collection(Collection(name=name, cards=cards, storage_definitions=[StorageDefinition(name=one) for one in storages]), f"{name}.json")
+    return sum(entry.quantity for card in cards for variant in card.variants for entry in variant.entries)
+
+
 def _ask(name: str, kinds: str, card: int = 1200) -> int:
     """Open questions about the card database, one for each of ``kinds``; ``name`` makes them the test's own."""
     from src.services.updates import catalog_updates as catalog
@@ -162,6 +179,7 @@ def main() -> None:
         app = create_app()
         app.router.routes.insert(0, APIRoute("/e2e/keep-edits", _keep_edits, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/e2e/hold", _hold, methods=["POST"]))
+        app.router.routes.insert(0, APIRoute("/e2e/large", _large, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/e2e/ask", _ask, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/e2e/old-storage", _old_storage, methods=["POST"]))
         install_money_scenes(app)

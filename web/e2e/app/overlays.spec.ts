@@ -37,6 +37,46 @@ test("a window takes the focus, keeps it, and gives it back", async ({ page }) =
   await expect(opener).toBeFocused();
 });
 
+test("a window that just opened leaves the focus where somebody already put it", async ({ page }) => {
+  await openSignedIn(page, "/money/purchases");
+  const button = page.getByRole("button", { name: "Add entry" }).first();
+  // Faster than the window, which takes the focus a moment after it is there.
+  await button.evaluate(async (opener) => {
+    await new Promise<void>((done) => {
+      const observer = new MutationObserver(() => {
+        const field = [...document.querySelectorAll<HTMLInputElement>("[role=dialog] input")].find((one) => one.labels?.[0]?.textContent === "Seller");
+        if (!field) return;
+        observer.disconnect();
+        field.focus();
+        done();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      (opener as HTMLElement).click();
+    });
+    for (let frame = 0; frame < 5; frame += 1) await new Promise(requestAnimationFrame);
+  });
+  await expect(page.getByRole("dialog", { name: "Add entry" }).getByLabel("Seller")).toBeFocused();
+});
+
+test("a window that already has the focus itself still gives it to its first field", async ({ page }) => {
+  await openSignedIn(page, "/money/purchases");
+  // As after a save that was followed by opening it again: the window has the focus before it looks for a field.
+  await page.getByRole("button", { name: "Add entry" }).first().evaluate(async (opener) => {
+    await new Promise<void>((done) => {
+      const observer = new MutationObserver(() => {
+        const popup = document.querySelector<HTMLElement>("[role=dialog]");
+        if (!popup?.querySelector("input")) return;
+        observer.disconnect();
+        popup.focus();
+        done();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      (opener as HTMLElement).click();
+    });
+  });
+  await expect(page.getByRole("dialog", { name: "Add entry" }).getByRole("radio", { name: "Bought" })).toBeFocused();
+});
+
 test("a window closes with its button and with a press outside", async ({ page }) => {
   await open(page);
   const dialog = page.getByRole("dialog");
@@ -343,4 +383,22 @@ for (const end of ["comes", "is lost"]) test(`a window never shows without its s
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => [...(window as unknown as { seenPlaces: Set<string> }).seenPlaces])).toEqual([expect.stringMatching(isPhone(page) ? /^relative, 0 / : /^fixed, /)]);
   await expect.poll(() => page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0); // the copy is gone
+});
+
+test("a message that comes while a window closes stands where it will stay", async ({ page }) => {
+  await openSignedIn(page, "/cards");
+  const top = async (state: string) => page.evaluate((ending) => {
+    const window = document.body.appendChild(document.createElement("div"));
+    window.className = "dialog";
+    if (ending) window.setAttribute("data-ending-style", "");
+    const messages = document.body.appendChild(document.createElement("div"));
+    messages.className = "msgs";
+    messages.textContent = "A message";
+    const at = messages.getBoundingClientRect().top;
+    messages.remove();
+    window.remove();
+    return at > innerHeight / 2 ? "below" : "above";
+  }, state === "closing");
+  await expect.poll(() => top("open")).toBe("above"); // the styles of windows come a moment after the page
+  expect(await top("closing")).toBe("below");
 });

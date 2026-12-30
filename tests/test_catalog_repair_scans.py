@@ -10,6 +10,7 @@ from src.core import persistence
 from src.core.utils import generate_variant_id
 from src.services import printing_moves
 from src.services.ledger.service import ConflictError
+from src.services.operations import Parts
 from src.services.review_desk import Answer
 from src.services.scan_saving import ScanSaver
 from src.services.scan_session import LikelyPrinting, NewPrinting, PictureKept, Proposal, ScanItem, SessionState, StorageReturn, UndoEntry
@@ -18,7 +19,7 @@ from tests.test_catalog_auto import env  # noqa: F401 (fixtures)
 from tests.test_catalog_base import run
 from tests.test_catalog_by_hand import swapped  # noqa: F401
 from tests.test_catalog_repair import _lists, _regions, _stack, _update_only, world  # noqa: F401
-from tests.test_catalog_repair_ledger import OLD, REAL, RIGHT, WRONG, fix, shop, start, undo  # noqa: F401
+from tests.test_catalog_repair_ledger import OLD, REAL, RIGHT, WRONG, fix, owned, shop, start, undo  # noqa: F401
 
 CERTAIN = ("printing", "rarity", "language", "edition", "artwork")
 WAS = dict(state="ready", card_id=1, name="First Dragon", set_code=WRONG[0], rarity=WRONG[1], variant_id=OLD, image_id=1, language="DE", certain=CERTAIN, source="camera")
@@ -557,3 +558,34 @@ def test_any_order_of_scans_corrections_and_undos(tmp_path, corrections, seed):
             both("undo", 0)
     if corrections is FOUR:
         assert one.printings(since) == plain.printings(since), log
+
+
+@pytest.mark.parametrize("how", ["open", "only its file"])
+def test_a_line_names_what_the_collection_gets_back_when_a_taking_out_is_undone(shop, scanner, how):  # noqa: F811
+    """The copy comes back under the name it had when it was taken out. Its line follows, and the next repair corrects both."""
+    saver = ScanSaver(scanner.session, shop.operations, lambda: None)
+    saver.operations()
+    shop.own(_stack(*WRONG, 3, vid=OLD), _stack(*WRONG, 1, vid=OLD, condition="Good"))  # the card of the line is the Good one
+    scanned(scanner, one={**WAS, "state": "saved", "filed": True, "operation_id": "x", "collection": "Main.json"})
+
+    def take_out(collection):
+        variant, = (v for card in collection.cards for v in card.variants)
+        variant.entries = [entry for entry in variant.entries if entry.condition != "Good"]
+        step = {"store": "scan_session", "data": {"item_ids": ["one"]}}
+        return Parts(summary="Taken out", follow=[{**step, "data": {**step["data"], "fields": {"state": "removed"}}}],
+                     undo_follow=[{**step, "data": {**step["data"], "fields": {"state": "saved"}}}])
+
+    gone = shop.operations.run("take out", take_out, collection="Main.json", uses_ledger=False, locks=[lambda: scanner.session.lock]).operation_id
+    restart(scanner, how)
+    saver.session = scanner.session
+    fix(shop)
+    assert [line[3:6] for line in named(scanner)] == [(*REAL, RIGHT)]
+    shop.operations.undo(gone)
+    line, = named(scanner)
+    assert (line[1], *line[3:6]) == ("saved", *WRONG, OLD) and OLD in owned(shop)
+    fix(shop)  # the next run of the repair takes both along
+    assert [line[3:6] for line in named(scanner)] == [(*REAL, RIGHT)] and OLD not in owned(shop)
+
+
+def named(scanner):
+    return [(i.id, i.state, i.question, i.set_code, i.rarity, i.variant_id) for i in scanner.items()]

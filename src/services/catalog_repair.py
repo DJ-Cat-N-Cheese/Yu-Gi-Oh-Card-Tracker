@@ -78,6 +78,7 @@ _ID = re.compile(rb"\b(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 NOT_COUNTED = {"id", "missing", "confirmed"}  # inner ids and additions: nothing that people see as a correction
 BUSY = "The catalog is being checked at the moment. Try again in a few minutes"
 CHANGED = "its copies were changed since, so look at it again"
+ALIKE = "these copies look exactly like ones you kept, so they cannot be told apart; give them another storage position, then answer again"
 UNTIL = "The undo works until one of the corrected cards is changed"
 
 
@@ -1174,8 +1175,12 @@ class CatalogRepair:
                     key, language, mismatch, options, (key[0], key[1].upper(), language) in found.by_hand.languages)
                 seen = [list(stack) for stack in sorted(rest.elements())]
                 # The id names what the person sees, so an answer never counts for something else.
+                number = entry_id("copies", *key, language, topic, json.dumps([seen, options], sort_keys=True))
+                while number in kept[key, language]:  # equal copies beside the kept ones are another question
+                    number = entry_id("copies", number)
+                alike = any(count < stacks[key, language][stack] for stack, count in rest.items())
                 questions.append({
-                    "id": entry_id("copies", *key, language, topic, json.dumps([seen, options], sort_keys=True)), "topic": topic,
+                    **({"alike": True} if alike else {}), "id": number, "topic": topic,
                     "suggested": topic != "language" and not is_version, "card_id": key[0], "name": names[key[0]], "language": None, "field": None,
                     "current": {"set_code": key[1], "rarity": key[2], "language": language}, "proposed": None, "copies": _copies(rest), "options": options,
                     "reason": reason, "about": [*key, language], "stacks": seen})
@@ -1790,6 +1795,8 @@ class CatalogRepair:
                 options, choice = question["options"], answer.get("choice")
                 if answer["decision"] == "keep":
                     decisions[question["id"]] = {"decision": "dismissed"}
+                elif question.get("alike"):
+                    skipped.append({"id": question["id"], "reason": ALIKE})
                 elif question["field"] or question["topic"] == "many":
                     decisions[question["id"]] = {"decision": "applied"}
                 elif choice is None and (len(options) == 1 or question.get("suggested")) or choice is not None and 0 <= choice < len(options):

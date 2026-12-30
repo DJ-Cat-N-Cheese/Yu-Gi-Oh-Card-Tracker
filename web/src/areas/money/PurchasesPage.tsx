@@ -16,9 +16,10 @@ import { Empty, Page } from "../../ui/Page";
 import { List } from "../../ui/Row";
 import { useAddress } from "../../ui/useAddress";
 import { useAddressText } from "../../ui/useAddressText";
+import { useArrived } from "../../ui/useArrived";
 import { fieldsReady } from "../../ui/useField";
 import { useDay } from "../../ui/useReadField";
-import { Banners } from "./Banners";
+import { Banners, useBannersComing } from "./Banners";
 import { entriesQuery, type Entry, type Filter, isTold, reasonOf, type Schemas, sellersQuery, type Show, SHOWS } from "./data";
 import { EntryForm } from "./EntryForm";
 import { EntryItem } from "./EntryItem";
@@ -52,7 +53,10 @@ export function Component() {
     setParams({}, { replace: true, preventScrollReset: true });
   };
 
-  const first = data?.pages.at(-1); // the newest figures
+  // The figures and notes stand above the filters and rows: they are shown once all of that is known.
+  const bannersComing = useBannersComing();
+  const arrived = useArrived(data === undefined && !error, bannersComing);
+  const first = arrived ? data?.pages.at(-1) : undefined; // the newest figures
   const entries = data ? [...new Map(data.pages.flatMap((page) => page.entries).map((entry) => [entry.id, entry])).values()] : [];
   // With a form open in it, an entry stays until that is closed, also if another device deleted it.
   const isAway = open !== null && hasForm && data !== undefined && !entries.some(({ id }) => id === open.entry.id);
@@ -69,11 +73,11 @@ export function Component() {
     <Page
       title="Purchases and sales" isOld={isPlaceholderData}
       intro={first && <Figures totals={first.totals} />}
-      actions={<div className="money-actions"><ButtonLink to="/import"><Icon name="file" />Import order</ButtonLink>{add}</div>}
+      actions={arrived && <div className="money-actions"><ButtonLink to="/import"><Icon name="file" />Import order</ButtonLink>{add}</div>}
     >
-      <Banners />
+      {arrived && <Banners />}
       <OldOrdersNote count={counts?.not_moved ?? 0} />
-      {(isFiltered || !isEmpty) && (
+      {arrived && (isFiltered || !isEmpty) && (
         <>
           <Chips label="Show">
             <Chip on={show === null} onChange={() => set({ show: null })}>Everything</Chip>
@@ -101,7 +105,7 @@ export function Component() {
       {(first?.without_date ?? 0) > 0 && <p className="small">{some(first!.without_date, "entry", "entries")} without a date {first!.without_date === 1 ? "is" : "are"} not in this list.</p>}
       {error && !data ? !isTold(error) && (
         <Empty icon="warning" title="Purchases and sales could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>Nothing is lost. {reasonOf(error)}</Empty>
-      ) : !data ? <LoadingRows label="Loading purchases and sales" /> : isEmpty ? (
+      ) : !arrived || !data ? <LoadingRows label="Loading purchases and sales" /> : isEmpty ? (
         isFiltered ? <Empty icon="search" title="Nothing matches" action={<Button look="main" onClick={clear}>Clear filters</Button>} /> : (
           <Empty icon="money" title="No purchases yet" action={<div className="money-buttons"><ButtonLink to="/import">Import order</ButtonLink>{add}</div>}>An order from Cardmarket brings its cards along.</Empty>
         )

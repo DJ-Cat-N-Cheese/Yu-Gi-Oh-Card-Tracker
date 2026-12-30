@@ -876,3 +876,41 @@ def test_the_letters_of_a_font_are_read_once_for_all_pages():
         assert first == again == ({"a": "b"}, [1]) and first[0] is not again[0] and len(calls) == 2
     finally:
         pypdf._cmap._parse_to_unicode = read
+
+
+def test_an_import_adds_no_remark_about_the_language_of_a_code(imports):
+    """Sellers name one code for every language."""
+    view = fix(imports, read(imports, ORDER), 1, language="FR")
+    plan = view.plan.rows[0]
+    code = plan.row.printing.set_code
+    assert "-EN" in code and "code of another language" not in (plan.reason or "")
+
+
+def test_codes_say_what_the_page_must_know_without_reading_the_sentences(imports, api):  # noqa: F811
+    """The page compared English words; a better sentence would have put a question twice or a row in the wrong list."""
+    body = {"filename": "order.txt", "content_base64": base64.b64encode(ORDER.encode()).decode()}
+    draft = api("POST", "/imports", body, key="codes-1").json()
+    path = f"/imports/{draft['id']}"
+    assert draft["block_code"] is None
+
+    def rows():
+        return api("GET", f"{path}/rows", scope="read").json()["rows"]
+
+    several = read(imports, "name,set code,rarity\nTest Mage,TDE-EN002,Common\n", "s.csv").draft.id
+    [row] = api("GET", f"/imports/{several}/rows", scope="read").json()["rows"]
+    assert row["reason_code"] == "printings_fit", row["reason"]
+    first = next(row for row in rows() if row["status"] == "new")
+    changed = api("PATCH", f"{path}/rows/{first['id']}", {"exclude": True}).json()
+    assert (changed["row"]["reason_code"], changed["row"]["price_unclear"]) == ("left_out", False)
+    unclear = ORDER.replace("EUR", "GBP").encode()
+    other = api("POST", "/imports", {"filename": "other.txt", "content_base64": base64.b64encode(unclear).decode()}, key="codes-2").json()
+    assert other["block_code"] == "rate", other["block_reason"]
+    imports.store.save_collection(Collection(name="Main", cards=[CollectionCard(card_id=1002, name="Test Mage", variants=[CollectionVariant(
+        variant_id="1002-0", set_code="TDE-EN002", rarity="Common", entries=[CollectionEntry(quantity=2)])])]), "codes.json")
+    gone = read(imports, "name,set code,rarity\nTest Mage,TDE-EN002,Common\n", "r.csv", collection="codes.json", mode="replace").draft.id
+    api("PATCH", f"/imports/{gone}/rows/1", {"exclude": True})
+    [row] = api("GET", f"/imports/{gone}/rows", scope="read").json()["rows"]
+    assert "will be removed" in row["reason"] and row["reason_code"] == "left_out_removes", row
+    doubtful = read(imports, "name,set code,rarity,quantity,price\nTest Dragon,TDE-EN001,Ultra Rare,1,1.500\n", "p.csv").draft.id
+    [row] = api("GET", f"/imports/{doubtful}/rows", scope="read").json()["rows"]
+    assert row["price_unclear"], row

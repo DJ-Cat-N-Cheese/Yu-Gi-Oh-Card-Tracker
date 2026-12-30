@@ -54,7 +54,17 @@ def says_first(text: str) -> bool:
 def says_other(text: str) -> bool:
     """Any sign of another line, such as "Limited Edition" or "Duel Terminal". It only stops a first edition."""
     plain = _plain(text)
-    return bool(_OTHER.search(plain)) or any(_is(word, _LIMITED) for word in _WORD.findall(plain))
+    words = _WORD.findall(plain)
+    return (bool(_OTHER.search(plain)) or any(_is(word, _LIMITED) for word in words)
+            or any(_is(one, _EDITION) and _begins(after, _LIMITED) for one, after in zip(words, words[1:])))
+
+
+def _begins(word: str, wanted: Iterable[str]) -> bool:
+    """The first two letters or more of one of these words. A first edition has nothing after its word."""
+    if len(word) < 2 or word[0] not in "lu":   # "Edition 11" is followed by a number
+        return False
+    word = word.translate(_LOOK_ALIKE)
+    return any(other.translate(_LOOK_ALIKE).startswith(word) for other in wanted)
 
 
 def says_limited(text: str) -> bool:

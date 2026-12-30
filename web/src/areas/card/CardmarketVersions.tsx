@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 
 import { api, take } from "../../api/client";
+import { ApiError } from "../../api/errors";
 import { useChange } from "../../data/change";
 import type { Library } from "../../data/library";
 import { money } from "../../data/money";
@@ -41,21 +42,21 @@ interface Change {
 /** Keeps the version that somebody chose, or forgets it. */
 function useKeepVersion(onDone: () => void) {
   const client = useQueryClient();
-  const takeBack = async (item: string, before: Stated) => {
+  const takeBack = async (item: string, before: Stated, made: string) => {
     try {
-      // The server knows what was there; the page only says which one.
-      await take(api.POST("/api/v1/prices/links/undo", { body: { item, recorded_at: before?.recorded_at ?? null } }));
+      // The server knows what was there; the page only says which one, and what it takes back.
+      await take(api.POST("/api/v1/prices/links/undo", { body: { item, recorded_at: before?.recorded_at ?? null, made } }));
       say("Undone");
-    } catch {
-      say("Not undone. Try it again on the page of the card.", { bad: true });
+    } catch (error) {
+      say(error instanceof ApiError && error.status === 409 ? "Not undone: the version was chosen again since." : "Not undone. Try it again on the page of the card.", { bad: true });
     }
     void client.invalidateQueries({ queryKey: ["app"] });
   };
   return useChange({
     send: ({ item, stated }: Change, once) => state(item, stated, once),
     refreshes: ["app"],
-    onSaved: (_, { item, before, said }) => {
-      say(said, { undo: () => void takeBack(item, before) });
+    onSaved: (saved, { item, before, said }) => {
+      say(said, { undo: () => void takeBack(item, before, saved?.recorded?.recorded_at ?? "") });
       onDone();
     },
   });

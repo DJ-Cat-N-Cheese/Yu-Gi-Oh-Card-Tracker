@@ -37,3 +37,8 @@ test("what is still open is named, never only Review", () => {
   expect(says({ taken: true }, { ...latest, name: null, question: "card", open: ["card"] })).toBe("Got it, but not recognized. Next card");
   expect(says({ taken: true }, { ...latest, question: "possible_copy", open: [] })).toBe("Same card again, or one more?");
 });
+
+test("a card that only got the mark \"seen again\" is said on the picture, with one press for one more", () => {
+  const line = cameraLine({ camera: "on", session, problem: undefined, capture: { ...NOTHING_YET, placement: 2, taken: true }, latest: { ...card("a"), state: "ready", name: "Test card" }, seenAgain: true });
+  expect(line).toEqual({ tone: "warn", text: "Seen again: Test card. Next card", action: { label: "One more", does: "oneMore" } });
+});

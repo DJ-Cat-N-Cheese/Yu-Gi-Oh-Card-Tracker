@@ -210,6 +210,26 @@ def test_setting_without_a_picture_number_never_guesses_between_artworks(picture
     assert [copies for _, image, copies in _pictures(pictured) if image != 5] == [3]
 
 
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("apart", [{"storage_location": "Box"}, {"condition": "Good"}, {"language": "DE"}, {"first_edition": True}])
+def test_setting_a_number_where_only_one_artwork_lies_means_that_one(pictured, log, apart, batch):
+    _hold(pictured, (1, 3), (5, 2))
+    collection = pictured.pm.load_collection(FILE)
+    collection.storage_definitions.append(StorageDefinition(name="Box"))
+    entry = collection.cards[0].variants[1].entries[0]
+    for name, value in apart.items():
+        setattr(entry, name, value)
+    pictured.pm.save_collection(collection, FILE)
+    one = {"card_id": 1, "set_code": "AAA-EN001", "rarity": "Common", "quantity": 7, **apart}
+    _change(pictured, "POST", "/batch", {"operations": [{"op": "set", **one}]}) if batch else _change(pictured, "PATCH", "/cards/1", one)
+    assert _pictures(pictured) == [("AAA-EN001", 1, 3), ("AAA-EN001", 5, 7)]
+    # A place where none lies yet: nothing says which artwork.
+    before = _state(pictured)
+    empty = {**one, "condition": "Poor"}
+    refused = _send(pictured, "POST" if batch else "PATCH", "/batch" if batch else "/cards/1", {"operations": [{"op": "set", **empty}]} if batch else empty, 409)
+    assert "variant_id or image_id" in refused.json()["detail"] and _state(pictured) == before
+
+
 def test_an_assistant_that_sets_a_number_names_the_artwork(app_env):  # noqa: F811
     from mcp import Client
 

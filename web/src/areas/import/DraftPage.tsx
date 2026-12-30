@@ -110,6 +110,8 @@ function OrderPage({ draft, library, save }: WithSave) {
   const lost = Number(money.not_received) > 0;
   const isChanged = money.ordered_total !== null ? money.paid !== money.ordered_total : order.amounts.length > 0 || Number(money.refunded) > 0;
   const hasNews = order.duplicate_of !== null && Object.keys(order.new_dates).length > 0 && draft.options.record_purchase; // only its dates are added
+  // An order that is recorded already adds nothing, so nothing is asked about its rows, its place or its money.
+  const isKnown = draft.state === "ready" && order.duplicate_of !== null && draft.options.record_purchase;
   const aside = useRef<HTMLElement>(null);
   const where = useRef<HTMLDivElement>(null);
   const goToReason = () => {
@@ -122,10 +124,10 @@ function OrderPage({ draft, library, save }: WithSave) {
       <div className="import-page">
         <div className="import-main">
           <Earlier draft={draft} />
-          <KnownAgain draft={draft} />
+          {!isKnown && <KnownAgain draft={draft} />}
           <OrderNumber draft={draft} />
-          {draft.state === "ready" && !hasNews && <><OrderKind draft={draft} /><OrderExtras draft={draft} library={library} /></>}
-          <Rows draft={draft} library={library} />
+          {draft.state === "ready" && !isKnown && !hasNews && <><OrderKind draft={draft} /><OrderExtras draft={draft} library={library} /></>}
+          {isKnown ? <div><ButtonLink to={`/import/${draft.id}/rows`}>{viewRows(draft.rows)}</ButtonLink></div> : <Rows draft={draft} library={library} />}
         </div>
         <section className="import-aside" aria-label="Order" ref={aside} tabIndex={-1}>
           <h2>Order</h2>
@@ -141,20 +143,22 @@ function OrderPage({ draft, library, save }: WithSave) {
             money.rows_without_price > 0 && ["Without a price", some(money.rows_without_price, "row")],
           ]} />
           {order.adds_up === false && <Sums draft={draft} />}
-          {draft.block_reason && (order.duplicate_of && draft.options.record_purchase ? <Duplicate draft={draft} /> : draft.block_reason.startsWith(AGAIN) && <Again draft={draft} />)}
+          {draft.block_reason && (order.duplicate_of && draft.options.record_purchase ? <Duplicate draft={draft} /> : draft.block_code === "again" && <Again draft={draft} />)}
           {draft.options.again && draft.options.mode === "add" && <Note kind="warn">The cards of this order are added, also if they are there already.</Note>}
           {lost && <Note kind="warn">Not received: {sum(money.not_received)} to claim back.</Note>}
-          {!hasNews && <OrderArrival draft={draft} />}
-          <SaveNotes draft={draft} save={save} />
+          {!isKnown && !hasNews && <OrderArrival draft={draft} />}
+          {isKnown ? <NotSavedNote change={save} /> : <SaveNotes draft={draft} save={save} />}
           <div className="import-buttons import-buttons--order"><SaveButton draft={draft} save={save} wide /><Discard draft={draft} /></div>
-          <Fold title={<>Where the cards go<small>{into ? collectionName(into) : "Choose a collection"}</small></>} open={!into}>
-            <div className="import-form" ref={where}><Target draft={draft} library={library} /><SaveTo draft={draft} library={library} /></div>
-          </Fold>
-          <Fold title={<>Order details<small>Seller, date, postage</small></>} open={order.unclear.length > 0 || order.date === null}>
+          {!isKnown && (
+            <Fold title={<>Where the cards go<small>{into ? collectionName(into) : "Choose a collection"}</small></>} open={!into}>
+              <div className="import-form" ref={where}><Target draft={draft} library={library} /><SaveTo draft={draft} library={library} /></div>
+            </Fold>
+          )}
+          <Fold title={<>Order details<small>Seller, date, postage</small></>} open={!isKnown && (order.unclear.length > 0 || order.date === null)}>
             <OrderDetails draft={draft} />
           </Fold>
           <Remarks draft={draft} />
-          <OpenLines draft={draft} />
+          {!isKnown && <OpenLines draft={draft} />}
         </section>
         {draft.block_reason && <div className="import-bar import-bar--phone">
           <span>{draft.block_reason}</span>
@@ -246,9 +250,10 @@ function Duplicate({ draft }: { draft: Draft }) {
       </>
     );
   }
+  const anyway = <Button small look="quiet" busy={change.busy} onClick={() => change.run({ draft: { options: { mode: "add", record_purchase: false, again: true, arrived: true } } })}>Add the cards anyway</Button>;
   return (
     <>
-      <Note kind="warn" action={<Button small busy={change.busy} onClick={() => change.run({ draft: { options: { mode: "prices_only", record_purchase: false } } })}>Only fill in prices</Button>}>This order is recorded already. It is not added again.</Note>{other}
+      <Note kind="warn" action={<><Button small busy={change.busy} onClick={() => change.run({ draft: { options: { mode: "prices_only", record_purchase: false, arrived: true } } })}>Only fill in prices</Button>{anyway}</>}>This order is recorded already. It is not added again.</Note>{other}
       <NotSavedNote change={change} />
     </>
   );

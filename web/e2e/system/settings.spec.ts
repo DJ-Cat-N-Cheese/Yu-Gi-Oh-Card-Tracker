@@ -502,3 +502,22 @@ test("Low Memory mode shows what was found, holds a choice, and a refused choice
   await page.unroute("**/api/v1/settings/memory");
   await page.request.patch("/api/v1/settings/memory", { headers: WEB, data: { mode: "auto" } });
 });
+
+test("the language of the card texts is sent also when the page is left at once", async ({ page }) => {
+  await page.addInitScript(() => {
+    const send = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (input instanceof Request && input.method === "PATCH" && input.url.endsWith("/settings/app")) document.documentElement.dataset.keptAlive = String(input.keepalive);
+      return send(input, init);
+    };
+  });
+  await page.route("**/api/v1/settings/app", (route) => (route.request().method() === "PATCH" ? undefined : route.fallback()));
+  await openSignedIn(page, "/settings?tab=general");
+  const general = page.locator("summary", { hasText: "General" });
+  await expect(async () => { // below 900 px the part may be closed for a moment, or until it is opened
+    if (!(await page.getByLabel("Language of card texts").isVisible())) await general.click({ timeout: 1000 });
+    await expect(page.getByLabel("Language of card texts")).toBeVisible({ timeout: 2000 });
+  }).toPass();
+  await page.getByLabel("Language of card texts").selectOption("de");
+  await expect(page.locator("html")).toHaveAttribute("data-kept-alive", "true");
+});

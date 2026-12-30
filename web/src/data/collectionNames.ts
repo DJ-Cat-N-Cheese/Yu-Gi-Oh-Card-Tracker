@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { collectionName, collectionsQuery, goBackTo, goneText, lastShown, openNow, told } from "./openCollection";
 import { preferencesQuery } from "./preferences";
-import { closeMessage, say } from "../ui/say";
+import { closeMessage, isOpen, say } from "../ui/say";
 import { fileRenamed } from "./renames";
 import { byName, without } from "./whichOpen";
 
@@ -37,10 +37,17 @@ export function freeName(name: string, files: readonly string[]): string {
   return `${name} ${number}`;
 }
 
-/** Puts a new list of collections in place at once, so that no page opens another one until it is loaded. */
+/** Puts a new list of collections in place at once, so that no page opens another one until it is loaded. A list on
+ * its way may be from before and would take this back: it is asked for again. */
 export function setCollections(client: QueryClient, change: (files: string[]) => string[]): void {
-  client.setQueryData(collectionsQuery.queryKey, (files) => files && change(files).toSorted(byName));
+  const { queryKey } = collectionsQuery;
+  client.setQueryData(queryKey, (files) => files && change(files).toSorted(byName));
+  // Cancelled first: of the very first load `invalidateQueries` would only wait for the answer that is on its way.
+  if (client.isFetching({ queryKey, exact: true })) void client.cancelQueries({ queryKey, exact: true }).then(() => client.invalidateQueries({ queryKey, exact: true }));
 }
+
+/** The last message about a new name of the collection that one is in. */
+let renamed: { from: string; to: string; message: number } | undefined;
 
 /** After a rename, from here or elsewhere. Whoever has it open goes on under the new name. The list and the choice change
  * together: with only one of them new, another collection would be open for a moment. */
@@ -51,10 +58,14 @@ export function collectionRenamed(client: QueryClient, from: string, to: string)
     ...old, ...(old.collection && { collection: now(old.collection) }), ...(old.former_collections && { former_collections: old.former_collections.map(now) }),
   });
   setCollections(client, (files) => [...files.filter((file) => file !== from && file !== to), to]);
+  // Renamed again while the message is still there and that one is open: it goes on from the name that was said to be gone.
+  const earlier = renamed && renamed.to === from && isOpen(renamed.message) && openNow(client) === to ? renamed : undefined;
   const left = goBackTo(from, to);
-  if (!left) return;
-  if (left.message !== undefined) closeMessage(left.message);
-  say(`'${collectionName(from)}' was not deleted, it has a new name. You are in '${collectionName(to)}' again.`);
+  if (!left && !earlier) return;
+  if (left?.message !== undefined) closeMessage(left.message);
+  if (earlier) closeMessage(earlier.message);
+  const first = earlier?.from ?? from;
+  renamed = { from: first, to, message: say(`'${collectionName(first)}' was not deleted, it has a new name. You are in '${collectionName(to)}' again.`) };
 }
 
 /** Before a deletion is sent from this page: whether that one is open. What becomes of it is then said with the deletion. */

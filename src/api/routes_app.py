@@ -23,6 +23,7 @@ from src.api.models_app import (CardSearchResult, CatalogCards, CatalogPrices, C
 from src.core import vocabulary
 from src.core.persistence import revision_of
 from src.core.utils import REGION_TO_LANGUAGE_MAP
+from src.services import printing_names
 from src.services import app_data, preferences, scanner
 from src.services.scanner.catalog_print import LIMITED_EDITION_CODES
 from src.services.search_service import search_service
@@ -166,8 +167,10 @@ async def get_compact_collection(filename: str, if_none_match: str = Header(""))
         raise common.collection_gone(name) from None
     except ValueError as error:
         raise common.bad_request(str(error)) from error
-    headers = {"ETag": f'"{revision}"', "Cache-Control": "private, no-cache"}
-    if revision in common.etags(if_none_match):
+    corrected = printing_names.version()  # the codes shown can change while the file does not
+    etag = f"{revision}~{corrected}" if corrected else revision
+    headers = {"ETag": f'"{etag}"', "Cache-Control": "private, no-cache"}
+    if etag in common.etags(if_none_match):
         return Response(status_code=304, headers=headers)
     content = await _io_bound(app_data.collection_columns, name, collection, revision)
     return _body(await _io_bound(app_data.to_json, content), headers)

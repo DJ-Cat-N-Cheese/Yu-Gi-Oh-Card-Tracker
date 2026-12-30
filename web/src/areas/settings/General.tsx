@@ -39,7 +39,7 @@ function CardLanguage() {
   const here = useQuery(manifestQuery).data?.catalog.languages;
   const [asked, setAsked] = useState<Language>();
   const change = useChange({
-    send: (body: { language: Language }, once) => take(api.PATCH("/api/v1/settings/app", { body, headers: once })),
+    send: (body: { language: Language }, once) => take(api.PATCH("/api/v1/settings/app", { body, headers: once, keepalive: true })), // also if the page is left right after it
     refreshes: ["settings"],
     apply: (cache, saved) => cache.setQueryData(settingsQuery.queryKey, saved),
     onSaved: () => setAsked(undefined),
@@ -49,7 +49,8 @@ function CardLanguage() {
     send: (body: { language: string }, once) => take(api.POST("/api/v1/db/refresh", { body, headers: once })),
     refreshes: ["app", "updates"],
     onSaved: (saved) => {
-      say(saved ? `${languageName.of(saved.language)}: ${counted(saved.cards, "card")}` : "Downloaded");
+      const left = saved?.unreleased_skipped ? `. Not released yet, left out: ${counted(saved.unreleased_skipped, "printing")}` : "";
+      say(saved ? `${languageName.of(saved.language)}: ${counted(saved.cards, "card")}${left}` : "Downloaded");
       void client.invalidateQueries({ queryKey: manifestQuery.queryKey });
     },
   });

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.services import market_links as ml
+from src.services.art_sources import code_key, same_print
 from src.services.catalog_overlay import source_names
 
 ORDER = ["Super Rare", "Ultra Rare", "Secret Rare"]
@@ -350,3 +351,39 @@ def test_a_card_whose_prices_contradict_the_order_is_never_linked():  # C1-12
     twins = [{"idProduct": i, "idExpansion": 6, "name": f"Twin (V.{i} - Rare)"} for i in (1, 2)]
     assert ml.cardmarket_links(ml.sets_of(twice), twins, {("Art Set", "ART"): [6]}, {1: 1.0, 2: 9.0}, {})[
         1, "ART-EN001", "Rare"] == ml.Link((1, 2), ml.OPEN)
+
+
+@pytest.mark.parametrize("german, english", [
+    ("INV-DESP1", "INV-ENSP1"), ("INV-DESE2", "INV-ENSE2"),  # letters before the number
+    ("INV1-GC31", "INV1-ENC31"), ("INV1-GJ05", "INV1-ENJ05"),  # old German letter, then letters of the number
+])
+def test_codes_with_letters_before_the_number_belong_to_their_print(german, english):  # #704
+    assert code_key(german) == code_key(english) and same_print(german, english)
+
+
+def test_letters_before_the_number_keep_numbers_apart():  # #704
+    keys = [code_key(code) for code in ("INV-EN001", "INV-ENSP1", "INV-ENSE1", "INV-EN1", "INV-ENC31", "INV-EN31")]
+    assert len(set(keys)) == len(keys)
+    assert not same_print("INV-AESP1", "INV-ENSP1")
+
+
+def test_a_proof_stays_until_something_contradicts_it():
+    """A set near the limit was certain one week and open the next, and the value of the collection moved with it."""
+    of = (4, "INV-EN004", "Ultra Rare")
+    week = lambda **prices: in_blocks(prices={"Super Rare": 2.0, "Ultra Rare": 2.6, "Secret Rare": 30.0, **prices}, cards=20)  # noqa: E731
+    first = links_of(*week())
+    proven = {p: link.products[0] for p, link in first.items() if link.method == ml.ORDERED}
+    assert first[of] == ml.Link((700_104,), ml.ORDERED)
+    alike = week(**{"Ultra Rare": 2.0})  # the two cost the same now: that shows nothing, and nothing against
+    assert not links_of(*alike)[of].confirmed
+    assert links_of(*alike, before=proven)[of] == ml.Link((700_104,), ml.ORDERED)
+    swapped = week(**{"Ultra Rare": 6.0})
+    for card in range(20):  # now Europe says clearly that the other one is the Ultra Rare
+        swapped[2][700_000 + card], swapped[2][700_100 + card] = 8.0, 2.0
+    after = links_of(*swapped, before=proven)
+    assert after[of] != ml.Link((700_104,), ml.ORDERED)
+    # A card whose own prices speak against it opens alone.
+    sets, products, europe, us = week(**{"Ultra Rare": 2.0})
+    europe[700_004], europe[700_104], us[of], us[4, "INV-EN004", "Super Rare"] = 9.0, 2.0, 9.0, 2.0
+    links = links_of(sets, products, europe, us, before=proven)
+    assert links[of] != ml.Link((700_104,), ml.ORDERED) and links[5, "INV-EN005", "Ultra Rare"] == ml.Link((700_105,), ml.ORDERED)

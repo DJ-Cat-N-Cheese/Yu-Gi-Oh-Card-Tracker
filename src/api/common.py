@@ -60,7 +60,8 @@ class _Revision:
     change: Optional[Dict[str, Any]] = None
 
     def __init__(self, if_match: Optional[str], response: Response):
-        tags = etags(if_match)
+        # After "~": which corrections of the card catalog the answer showed (``printing_names``). The file is the same.
+        tags = [tag.split("~")[0] for tag in etags(if_match)]
         self.expected = None if not tags or "*" in tags else tags
         self.response = response
 

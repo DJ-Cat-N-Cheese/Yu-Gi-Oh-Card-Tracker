@@ -70,7 +70,8 @@
 }
 .toast-close { display: grid; place-items: center; padding: 0; }
 .toast .toast-action:focus-visible { outline-color: var(--on-ink); outline-offset: -3px; box-shadow: none; }
-body:has(.dialog) .msgs { inset: calc(16px + env(safe-area-inset-top)) 0 auto; margin: 0 auto; }
+/* A window that is closing does not count: a message that comes with that would jump under the finger. */
+body:has(.dialog:not([data-ending-style])) .msgs { inset: calc(16px + env(safe-area-inset-top)) 0 auto; margin: 0 auto; }
 @media (max-width: 559px), (max-width: 699px) and (min-height: 500px) {
   .msgs { right: 16px; left: 16px; bottom: calc(var(--tabbar) + 12px + var(--selbar, 0px) + env(safe-area-inset-bottom)); width: auto; max-width: none; margin: 0; }
   /* Where the buttons of a decision stand low on the page (data-decision), messages come below the bar at the top. */

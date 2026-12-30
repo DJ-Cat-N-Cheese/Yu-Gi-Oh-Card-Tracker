@@ -88,3 +88,43 @@ test("a set shows the picture somebody chose, else its own one, never that of an
   expect(pictureWith({ cover: "AAA", picture: "chosen.jpg" })).toBe("/media/own-sets/chosen.jpg");
   expect(pictureWith({ cover: null })).toBeNull();
 });
+
+test("a copy the catalog does not have shows the price that Money finds by its code and rarity", () => {
+  const card = { ...DRAGON, printings: [{ code: "AAA-EN001", rarity: "Rare", image: 1, cents: 500 }] };
+  const sources = testSources([card], [stack({ image: 11 }), stack({ code: "OWN-EN001" }), stack({ code: "OWN-EN002" })]);
+  const unlisted = { card_id: [1], code: ["OWN-EN001"], rarity: ["Rare"], cents: [700], state: [1], date: [0] };
+  const library = buildLibrary({ ...sources, prices: { ...sources.prices, unlisted } });
+  expect([...library.stacks.printing].map((printing) => library.printings.cents[printing])).toEqual([500, 700, -1]);
+  expect(printingPrice(library, library.stacks.printing[1]!)).toMatchObject({ amount: 7, state: "normal" });
+});
+
+test("copies of another language with a price of their own show it, where they are all the copies of the printing", () => {
+  const card = { ...DRAGON, printings: [{ code: "AAA-EN001", rarity: "Rare", image: 1, cents: 200 }] };
+  const unlisted = { card_id: [1], code: ["AAA-DE001"], rarity: ["Rare"], cents: [4400], state: [1], date: [0] };
+  const shown = (...codes: string[]) => {
+    const sources = testSources([card], codes.map((code) => stack({ code })));
+    const library = buildLibrary({ ...sources, prices: { ...sources.prices, unlisted } });
+    return [...library.stacks.printing].map((printing) => [library.printings.code[printing], library.printings.cents[printing]]);
+  };
+  expect(shown("AAA-DE001")).toEqual([["AAA-EN001", 4400]]);
+  // One price per printing: with an English copy beside it, neither gets the other's.
+  expect(shown("AAA-DE001", "AAA-EN001")).toEqual([["AAA-EN001", 200], ["AAA-EN001", 200]]);
+});
+
+const numberedCode = (at: number) => `AAA-DE${1000 + at}`;
+test("the prices stated beside the catalog are read once each, however many copies ask", () => {
+  const many = 300;
+  const card = { ...DRAGON, printings: [{ code: "AAA-EN001", rarity: "Rare", image: 1, cents: 200 }] };
+  const sources = testSources([card], Array.from({ length: many }, (_, at) => stack({ code: numberedCode(at) })));
+  let reads = 0;
+  const card_id = new Proxy(Array.from({ length: many }, () => 1), {
+    get: (list, key, receiver) => {
+      if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+      return Reflect.get(list, key, receiver) as unknown;
+    },
+  });
+  const unlisted = { card_id, code: Array.from({ length: many }, (_, at) => numberedCode(at)), rarity: Array.from({ length: many }, () => "Rare"), cents: Array.from({ length: many }, () => 4400), state: Array.from({ length: many }, () => 1), date: Array.from({ length: many }, () => 0) };
+  const library = buildLibrary({ ...sources, prices: { ...sources.prices, unlisted } });
+  expect(library.printings.cents[library.stacks.printing[0]!]).toBe(4400);
+  expect(reads).toBeLessThan(5 * many);
+});

@@ -21,7 +21,7 @@ from typing import Any, Dict, Generic, Iterable, List, Mapping, Optional, Tuple,
 from src.core import vocabulary
 from src.core.audit_snapshots import entry_rows
 from src.core.models import ApiCard, Collection
-from src.services import ygo_api
+from src.services import printing_names, ygo_api
 from src.services.async_utils import io_bound
 from src.services.catalog_sets import belongs_to, image_key
 from src.services.market_values import CardRef, references
@@ -176,7 +176,12 @@ def build_prices(catalog: CatalogData, prices: ShownPrices) -> PriceData:
         columns["low"].append(shown.low)
         columns["high"].append(shown.high)
         columns["date"].append(dates.number_or_none(shown.date))
-    content = {"catalog": catalog.version, "currency": "EUR", "states": list(STATES), "dates": dates.list, **columns}
+    other: Dict[str, List[Any]] = {name: [] for name in ("card_id", "code", "rarity", "cents", "state", "date")}
+    for (card_id, code, rarity), shown in table.unlisted({ref.printing for ref in catalog.printing_refs}):
+        for name, value in (("card_id", card_id), ("code", code), ("rarity", rarity), ("cents", shown.cents),
+                            ("state", STATES.index(shown.state)), ("date", dates.number_or_none(shown.date))):
+            other[name].append(value)
+    content = {"catalog": catalog.version, "currency": "EUR", "states": list(STATES), "dates": dates.list, **columns, "unlisted": other}
     version = _versioned(content)
     return PriceData(version, to_json({"version": version, **content}))
 
@@ -188,10 +193,14 @@ def collection_columns(filename: str, collection: Collection, revision: str) -> 
     columns: Dict[str, List[Any]] = {name: [] for name in (
         "card_id", "variant_id", "set_code", "rarity", "image_id", "quantity", "condition", "language",
         "first_edition", "storage", "position", "paid_cents", "bought", "added")}
+    found, former = printing_names.index(), {}
     for stack in entry_rows(collection.cards).values():  # a stack that the file lists twice is one row
+        code, rarity = printing_names.shown(stack["card_id"], stack["variant_id"], stack["set_code"], stack["rarity"], stack["image_id"], found)
+        if code != stack["set_code"]:
+            former[stack["variant_id"]] = stack["set_code"]
         row = {
-            "card_id": stack["card_id"], "variant_id": stack["variant_id"], "set_code": stack["set_code"],
-            "rarity": rarities.number(stack["rarity"]),
+            "card_id": stack["card_id"], "variant_id": stack["variant_id"], "set_code": code,
+            "rarity": rarities.number(rarity),
             "image_id": stack["image_id"], "quantity": stack["quantity"],
             "condition": conditions.number(stack["condition"]),
             "language": languages.number(stack["language"]), "first_edition": stack["first_edition"],
@@ -208,6 +217,7 @@ def collection_columns(filename: str, collection: Collection, revision: str) -> 
         "storages": [{"name": name, "type": defined[name].type if name in defined else "",
                       "set_code": defined[name].set_code if name in defined else None} for name in storages.list],
         "names": {card.card_id: card.name for card in collection.cards}, "entries": columns,
+        **({"former_codes": former} if former else {}),
     }
 
 

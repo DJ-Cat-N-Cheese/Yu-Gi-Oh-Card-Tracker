@@ -23,17 +23,28 @@ export interface SameKind {
   /** The message for all of them together. */
   all: (count: number) => string;
 }
+/** One of the changes that a message is about. */
+interface Part {
+  ids: readonly string[];
+  count: number;
+  /** What Ctrl+Z has for it. */
+  step: () => void;
+}
 /** A message that may still be open, and the changes that it is about, the oldest first. */
 interface Said {
   message: number;
-  count: number;
-  changes: string[];
-  /** What Ctrl+Z has for each of them. */
-  steps: (() => void)[];
+  parts: Part[];
+  all?: ((count: number) => string) | undefined;
   /** Takes back all of them. */
   undo: () => void;
 }
 const shared = new Map<string, Said>(); // by kind
+
+const countOf = ({ parts }: Said): number => parts.reduce((sum, { count }) => sum + count, 0);
+const together = (client: QueryClient, said: Said, text: string): (() => void) => undoOnce(client, said.parts.flatMap(({ ids }) => ids), text, () => {
+  said.parts.forEach(({ step }) => forgetUndo(step));
+  closeMessage(said.message);
+});
 
 /** The changes that a step of Ctrl+Z is about. */
 const changesOf = new Map<() => void, readonly string[]>();
@@ -41,12 +52,25 @@ function addStep(step: () => void, changes: readonly string[]): void {
   changesOf.set(step, changes);
   addUndo(step);
 }
-/** Taken back as a part of something else, so there is nothing left for Ctrl+Z. */
-function forgetSteps(done: readonly string[]): void {
+/** Taken back as a part of something else, so there is nothing left for Ctrl+Z, and the shared message leaves it out. */
+function forgetSteps(client: QueryClient, done: readonly string[]): void {
   for (const [step, changes] of changesOf) {
     if (!changes.every((id) => done.includes(id))) continue;
     changesOf.delete(step);
     forgetUndo(step);
+  }
+  for (const said of shared.values()) {
+    const left = said.parts.filter(({ ids }) => !ids.every((id) => done.includes(id)));
+    if (left.length === said.parts.length) continue;
+    said.parts = left;
+    if (!isOpen(said.message)) continue;
+    if (left.length === 0) {
+      closeMessage(said.message);
+      continue;
+    }
+    const text = said.all!(countOf(said));
+    said.undo = together(client, said, text);
+    sayInstead(said.message, text, said.undo);
   }
 }
 
@@ -70,18 +94,15 @@ export function sayDone(client: QueryClient, text: string, change: Done | undefi
   }
   const before = same && shared.get(same.kind);
   const open = before && isOpen(before.message) ? before : undefined;
-  const count = (open?.count ?? 0) + (same?.count ?? 0);
-  const changes = [...(open?.changes ?? []), ...ids];
-  const textOfAll = open && same ? same.all(count) : text;
-  const step = () => (isOpen(said.message) ? said.undo() : alone());
-  const steps = [...(open?.steps ?? []), step];
+  const said: Said = open ?? { message: 0, parts: [], undo: () => {} };
   const alone = undoOnce(client, ids, text);
-  const undo = undoOnce(client, changes, textOfAll, () => {
-    steps.forEach(forgetUndo);
-    closeMessage(said.message);
-  });
-  if (open) sayInstead(open.message, textOfAll, undo);
-  const said = Object.assign(open ?? { message: say(text, { undo }) }, { count, changes, steps, undo });
+  const step = () => (isOpen(said.message) ? said.undo() : alone());
+  said.parts = [...said.parts, { ids, count: same?.count ?? 0, step }];
+  said.all = same?.all;
+  const textOfAll = open && same ? same.all(countOf(said)) : text;
+  said.undo = together(client, said, textOfAll);
+  if (open) sayInstead(open.message, textOfAll, said.undo);
+  else said.message = say(text, { undo: said.undo });
   addStep(step, ids);
   if (same) shared.set(same.kind, said);
 }
@@ -264,7 +285,7 @@ function undoing(client: QueryClient, changes: readonly string[], text?: string,
       else if (text && changes.length === 1 && isOfDecks(only!)) sayTakenBack(client, text, back, () => sayDone(client, text, { undo_id: only! }));
       else if (!isPart) sayUndone(text, whereOf(client, changes));
       if (isPart) {
-        forgetSteps(changes);
+        forgetSteps(client, changes);
         await refresh(client, ["collections"]);
       }
       return true;

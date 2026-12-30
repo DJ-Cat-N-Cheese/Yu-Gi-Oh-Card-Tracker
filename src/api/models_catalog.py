@@ -233,6 +233,7 @@ class SyncPrintings(SyncCounts):
     art_mismatch: int = 0
     unverified: int = 0
     unmatched: int = 0
+    yugipedia_fallback: int = 0
     missing_reasons: Dict[str, int] = {}
 
 
@@ -247,6 +248,7 @@ class SyncReport(_Answer):
     local_only: List[SyncEntry] = []
     printings_art_mismatch: List[SyncEntry] = []
     printings_unmatched: List[SyncEntry] = []
+    printings_yugipedia: List[SyncEntry] = []
     failed: List[SyncFailure] = []
 
 

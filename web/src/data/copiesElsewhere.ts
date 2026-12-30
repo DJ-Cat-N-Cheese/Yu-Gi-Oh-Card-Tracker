@@ -1,5 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 
 import { collectionQuery } from "./catalog";
 import { useOpenCollection } from "./openCollection";
@@ -9,11 +9,12 @@ export interface Elsewhere {
   copies: number;
 }
 
-/** The copies of a card in the other collections, the most first. Undefined until all of them are loaded. */
+/** The copies of a card in the other collections, the most first. Undefined until all of them are loaded once; while one
+ * that is new is loading, what was known stays. */
 export function useCopiesElsewhere(card: number, file: string | undefined): Elsewhere[] | undefined {
   const { files = [] } = useOpenCollection();
   const others = files.filter((other) => other !== file);
-  return useQueries({
+  const now = useQueries({
     queries: others.map((other) => ({ ...collectionQuery(other), enabled: file !== undefined })),
     combine: useCallback((all: { data?: Awaited<ReturnType<NonNullable<ReturnType<typeof collectionQuery>["queryFn"]>>> | undefined; isPending: boolean }[]) => {
       if (all.some(({ isPending }) => isPending)) return undefined;
@@ -23,4 +24,7 @@ export function useCopiesElsewhere(card: number, file: string | undefined): Else
         .toSorted((a, b) => b.copies - a.copies);
     }, [card]),
   });
+  const [last, setLast] = useState<Elsewhere[]>();
+  if (now && now !== last) setLast(now);
+  return now ?? last?.filter((one) => others.includes(one.file));
 }

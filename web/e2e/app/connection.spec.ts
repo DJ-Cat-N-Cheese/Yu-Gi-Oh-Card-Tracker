@@ -8,13 +8,21 @@ const LINE = "Connection lost, trying again";
 test("the line appears when the server is gone, and the page goes on by itself", async ({ page, context }) => {
   await openSignedIn(page, "/cards");
   await context.setOffline(true);
-  // The browser can say "offline" a moment before it really is, and the server still answers what the page asks then.
-  // Said once more, now that the line is surely dead.
-  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
   await expect(page.getByText(LINE)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Collection" })).toBeVisible(); // what is there stays
   await context.setOffline(false);
   await expect(page.getByText(LINE)).toBeHidden({ timeout: 15_000 });
+});
+
+test("the line appears also if the server still answered when the browser said it is offline", async ({ page }) => {
+  await openSignedIn(page, "/cards");
+  let asked = 0;
+  await page.route("**/api/v1/session", (route) => (asked++ === 0 ? route.fallback() : route.abort("connectionrefused")));
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+    window.dispatchEvent(new Event("offline"));
+  });
+  await expect(page.getByText(LINE)).toBeVisible();
 });
 
 test("a page opened without a connection appears afterwards", async ({ page }) => {

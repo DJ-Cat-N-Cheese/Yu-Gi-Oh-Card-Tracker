@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 
 import type { components } from "../api/schema";
@@ -132,6 +132,71 @@ export function isJust(loaded: Collection, change: Schemas["CollectionChange"], 
   return there.size === here.size && [...there].every(([key, copies]) => here.get(key) === copies);
 }
 
+/** One move that is not answered yet, with what it moves. */
+interface Waiting {
+  batch: Batch;
+  done: number;
+}
+/** What one page still waits for, the oldest first: only that one can have been sent. */
+interface Mover {
+  waiting: readonly Waiting[];
+  /** Of the oldest one so many moves are in what is loaded already: the news of an own change often comes before its answer. */
+  heard: number;
+}
+/**
+ * Shared by all pages of the tab, also those that were left: what is shown is what is loaded with every move on it that
+ * is not saved yet. With a layer for each page the lower ones could not be taken off again, and their moves counted twice.
+ */
+const movers = new Set<Mover>();
+/** By the file: without and with those moves. */
+const shown = new Map<string, { before: Collection; now: Collection }>();
+const tops = new Map<string, OnTop>();
+/** What each batch moves, kept while the batch is: one that left the queue without an answer comes back when tried again. */
+const moving = new WeakMap<Batch, { wheres: readonly Where[]; made: number }>();
+/** In the order they were made, over all pages. */
+let made = 0;
+
+const waitingFor = (file: string) => [...movers].flatMap((mover) => mover.waiting.map((one, at) => ({ ...one, done: Math.max(one.done, at === 0 ? mover.heard : 0), ...moving.get(one.batch)! }))).filter(({ batch }) => batch.file === file).toSorted((a, b) => a.made - b.made);
+
+function on(client: QueryClient, file: string): void {
+  const before = client.getQueryData<Collection>(collectionKey(file));
+  const all = waitingFor(file);
+  if (!before || all.length === 0) return;
+  // All that wait are put in together. If more than one makes a storage, only the kind of the others is not shown yet.
+  const [first] = all.filter((one) => one.done === 0 && one.batch.newStorage);
+  const next = movedHere(before, all.flatMap((one) => one.wheres.slice(one.done)), first?.batch.newStorage);
+  if (next) shown.set(file, { before, now: client.setQueryData<Collection>(collectionKey(file), next)! }); // not `next` itself: equal parts are kept
+}
+
+function off(client: QueryClient, file: string): void {
+  const old = shown.get(file);
+  shown.delete(file);
+  if (old && client.getQueryData(collectionKey(file)) === old.now) client.setQueryData(collectionKey(file), old.before);
+}
+
+function listen(client: QueryClient, file: string): void {
+  if (tops.has(file)) return;
+  const top: OnTop = {
+    file,
+    off: (change) => {
+      off(client, file);
+      const loaded = client.getQueryData<Collection>(collectionKey(file));
+      if (!loaded) return;
+      for (const mover of movers) {
+        const [first] = mover.waiting;
+        if (!first || first.batch.file !== file || mover.heard > first.done) continue;
+        const upTo = first.done + MOST_AT_ONCE;
+        if (!isJust(loaded, change, moving.get(first.batch)!.wheres.slice(first.done, upTo))) continue;
+        mover.heard = upTo;
+        return;
+      }
+    },
+    on: () => on(client, file),
+  };
+  tops.set(file, top);
+  showOnTop(top);
+}
+
 /**
  * Moves copies. The page shows them at their new place at once, and puts them back if the server says no; then
  * the note says so: `<NotSavedNote change={move} />` belongs on the page, not into the window that closes.
@@ -141,62 +206,29 @@ export function useMove() {
   const client = useQueryClient();
   const preferences = usePreferences();
   const remember = useRememberChoice();
-  const wheres = useRef(new WeakMap<Batch, Where[]>());
-  /** By the file: without and with the moves that are not saved yet. */
-  const shown = useRef(new Map<string, { before: Collection; now: Collection }>());
-  /** What is not answered yet, the oldest first: only that one can have been sent. */
-  const waiting = useRef<readonly { batch: Batch; done: number }[]>([]);
-  /** Of the oldest one so many moves are in what is loaded already: the news of an own change often comes before its answer. */
-  const heard = useRef(0);
-  const tops = useRef(new Map<string, OnTop>());
-
-  const on = (file: string) => {
-    const before = client.getQueryData<Collection>(collectionKey(file));
-    const own = waiting.current.filter(({ batch }) => batch.file === file);
-    if (!before || own.length === 0) return;
-    const doneOf = (one: (typeof own)[number]) => Math.max(one.done, one === waiting.current[0] ? heard.current : 0);
-    // All that wait are put in together. If more than one makes a storage, only the kind of the others is not shown yet.
-    const [first] = own.filter((one) => doneOf(one) === 0 && one.batch.newStorage);
-    const next = movedHere(before, own.flatMap((one) => wheres.current.get(one.batch)!.slice(doneOf(one))), first?.batch.newStorage);
-    if (next) shown.current.set(file, { before, now: client.setQueryData<Collection>(collectionKey(file), next)! }); // not `next` itself: equal parts are kept
-  };
+  const mover = useRef<Mover>({ waiting: [], heard: 0 });
   /** Somebody else may have changed the collection meanwhile; then only loading it takes a refused move back for certain. */
   const refused = useRef(new Set<string>());
-  const off = (file: string) => {
-    const old = shown.current.get(file);
-    shown.current.delete(file);
-    if (old && client.getQueryData(collectionKey(file)) === old.now) client.setQueryData(collectionKey(file), old.before);
-  };
-  const listen = (file: string) => {
-    if (tops.current.has(file)) return;
-    const top: OnTop = {
-      file,
-      off: (change) => {
-        off(file);
-        const [first] = waiting.current;
-        const loaded = client.getQueryData<Collection>(collectionKey(file));
-        if (!first || first.batch.file !== file || heard.current > first.done || !loaded) return;
-        const upTo = first.done + MOST_AT_ONCE;
-        if (isJust(loaded, change, wheres.current.get(first.batch)!.slice(first.done, upTo))) heard.current = upTo;
-      },
-      on: () => on(file),
-    };
-    tops.current.set(file, top);
-    showOnTop(top);
-  };
   const { add, ...change } = useBatches({
-    answered: off,
+    answered: (file) => off(client, file),
     settled: (left, { file }, isSaved) => {
-      off(file);
+      off(client, file);
       if (!isSaved) refused.current.add(file);
-      waiting.current = left.map(({ batch, done }) => ({ batch, done }));
-      heard.current = 0;
-      on(file);
-      if (left.some(({ batch }) => batch.file === file)) return;
-      const top = tops.current.get(file);
-      if (top) nothingOnTop(top);
-      tops.current.delete(file);
-      if (refused.current.delete(file)) void reload(client, { queryKey: collectionKey(file) });
+      const own = mover.current;
+      own.waiting = left.map(({ batch, done }) => ({ batch, done }));
+      own.heard = 0;
+      if (own.waiting.length === 0) movers.delete(own);
+      else {
+        movers.add(own); // a change that was tried again brings its job back
+        for (const { batch } of own.waiting) listen(client, batch.file);
+      }
+      on(client, file);
+      const top = tops.get(file);
+      if (top && waitingFor(file).length === 0) {
+        nothingOnTop(top);
+        tops.delete(file);
+      }
+      if (!left.some(({ batch }) => batch.file === file) && refused.current.delete(file)) void reload(client, { queryKey: collectionKey(file) });
     },
   });
   const place = (library: Library, places: readonly Place[], text?: string, make?: Move["make"], after?: Pick<Batch, "onDone" | "onRefusal">) => {
@@ -227,11 +259,12 @@ export function useMove() {
       },
       ...(after?.onRefusal && { onRefusal: after.onRefusal }),
     };
-    wheres.current.set(batch, moves);
-    off(file);
-    waiting.current = [...waiting.current, { batch, done: 0 }];
-    listen(file);
-    on(file);
+    off(client, file);
+    moving.set(batch, { wheres: moves, made: made++ });
+    mover.current.waiting = [...mover.current.waiting, { batch, done: 0 }];
+    movers.add(mover.current);
+    listen(client, file);
+    on(client, file);
     add(batch);
   };
   return {

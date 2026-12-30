@@ -84,7 +84,8 @@ PRODUCT_LISTS = tuple(f"sources/{name}.json.gz" for name in ("cardmarket_singles
 REVIEW_QUEUE, REVIEW_PHOTOS = "review_queue.json", "review_queue.json.frames"
 SCAN_SESSION, SCAN_PICTURES = "scans/session.json", "scan_frames"
 # Moved from the old data/ into the restored one: secrets and local-only folders.
-CARRY_OVER = (".storage_secret", "sessions.json", "api_keys.json", ".api_keys.json.lock", ".nicegui", BACKUPS_DIR_NAME)
+CARRY_OVER = (".storage_secret", "sessions.json", "api_keys.json", ".api_keys.json.lock", ".nicegui", BACKUPS_DIR_NAME,
+              "models/second_look")
 
 # Bundle format migrations: {from_version: fn(staging_dir, manifest)} upgrades an older
 # bundle's files to the next version after extraction. Empty while FORMAT_VERSION == 1.
@@ -943,6 +944,7 @@ def tidy_left_restore(data_dir: str) -> None:
             continue
         for moved in (*CARRY_OVER, IMAGE_CACHE_DIR):
             if os.path.isdir(os.path.join(path, moved)) and not os.path.lexists(os.path.join(data_dir, moved)):
+                os.makedirs(os.path.dirname(os.path.join(data_dir, moved)), exist_ok=True)
                 os.replace(os.path.join(path, moved), os.path.join(data_dir, moved))
         shutil.rmtree(path, ignore_errors=True)
 
@@ -1113,6 +1115,7 @@ def _take_along(data_dir: str, staging: str, report: Dict[str, Any], has_images:
         if os.path.isdir(source) and not os.path.islink(source):
             move.append(name)  # gigabytes are not copied
         elif os.path.lexists(source):
+            os.makedirs(os.path.dirname(os.path.join(staging, name)), exist_ok=True)
             shutil.copy2(source, os.path.join(staging, name), follow_symlinks=False)
     return move
 

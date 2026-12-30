@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -109,6 +110,14 @@ def test_a_picture_brings_the_slot_its_page_showed(app):
         assert send(app.client, name=f"p{number}", placement=f"{number}", began="laid", place=place).json()["accepted"]
     app.scanner.work()
     assert [app.scanner.session.item(name).position for name in "abc"] == ["P1-S2", "P1-S6", None]
+
+
+def test_a_picture_may_say_how_long_it_waited(app):
+    app.scanner.engine.answers = [shows(seen("a"))]
+    assert send(app.client, placement="1", waited=3600).status_code == 202
+    app.scanner.work()
+    ago = datetime.now(timezone.utc) - datetime.fromisoformat(app.scanner.session.item("a").created_at.replace("Z", "+00:00"))
+    assert 3599 < ago.total_seconds() < 3660
 
 
 def test_unread_pictures_can_be_decided(app):

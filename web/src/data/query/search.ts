@@ -80,6 +80,13 @@ export function searchText(library: Library, text: string, server?: ServerHits, 
     }
   }
 
+  // A code that was corrected in the card catalog still finds the copies that were saved with it.
+  if (CODE.test(code)) {
+    library.stacks.formerCode?.forEach((former, stack) => {
+      if (former?.toUpperCase().startsWith(code)) foundPrinting(library.stacks.printing[stack]!, former.toUpperCase() === code ? 980 : 780);
+    });
+  }
+
   const wanted = raritiesFor(rarities, query);
   if (wanted.size > 0) {
     printings.rarity.forEach((own, printing) => {

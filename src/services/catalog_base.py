@@ -538,7 +538,7 @@ def check_view(before: Iterable[ApiCard], after: Sequence[ApiCard], lang_doc: Op
                 problems.append(f"local edit of {key} on card {cid} would be lost")
         present = {s.variant_id for s in card.card_sets}
         for vid, op in (entry.get("variants") or {}).items():
-            if op.get("op") == "delete" and vid in present:
+            if catalog_overlay.is_hiding(op) and vid in present:
                 problems.append(f"printing {vid} of card {cid} was deleted locally and would come back")
     if problems:
         raise CatalogGuardError(problems)

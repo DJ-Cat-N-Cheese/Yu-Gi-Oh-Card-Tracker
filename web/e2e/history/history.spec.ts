@@ -36,10 +36,10 @@ test("shows what happened, and undoes it", async ({ page }) => {
   await shot(page, "history-window");
   await window.getByRole("button", { name: "Close" }).first().click();
 
-  await days(page).getByRole("button", { name: /^Moved 2/ }).click();
+  await days(page).getByRole("button", { name: /^Moved 2 .* to Binder$/ }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Undo" }).click();
   await expect(days(page).getByRole("button", { name: /^Undone, / })).toBeVisible();
-  await expect(days(page).getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Moved 2/ }) })).toContainText("Undone, ");
+  await expect(days(page).getByRole("listitem").filter({ has: page.getByRole("button", { name: /^Moved 2 .* to Binder$/ }) })).toContainText("Undone, ");
 });
 
 test("the number behind the pictures of an undone entry can be read", async ({ page }) => {

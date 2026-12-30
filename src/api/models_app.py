@@ -98,6 +98,17 @@ class CatalogTexts(BaseModel):
     text: List[Optional[str]]
 
 
+class UnlistedPrices(BaseModel):
+    """Printings that collections have and the catalog does not, as far as they have a price."""
+
+    card_id: List[int]
+    code: List[str]
+    rarity: List[str]
+    cents: List[int]
+    state: List[int]
+    date: List[Optional[int]]
+
+
 class CatalogPrices(BaseModel):
     version: str
     catalog: str = Field(..., description="Version of the catalog whose printings are meant")
@@ -109,6 +120,7 @@ class CatalogPrices(BaseModel):
     low: List[Optional[int]]
     high: List[Optional[int]]
     date: List[Optional[int]]
+    unlisted: UnlistedPrices
 
 
 class Term(BaseModel):
@@ -186,6 +198,7 @@ class CompactCollection(BaseModel):
     storages: List[CompactStorage] = Field(..., description="Defined ones first, then names only found on copies")
     names: Dict[int, str] = Field(..., description="Name per card id as saved in the collection")
     entries: CompactEntries
+    former_codes: Optional[Dict[str, str]] = Field(None, description="By `variant_id`: the stored code, where `set_code` shows one that was corrected in the card catalog")
 
 
 class CollectionStack(BaseModel):

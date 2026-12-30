@@ -15,6 +15,7 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
+import { useArrived } from "../../ui/useArrived";
 import { type Key, keysQuery, keyWords, type Scope, SCOPES } from "./data";
 import { GUIDES } from "./links";
 
@@ -29,6 +30,7 @@ export function Keys() {
   const keys = data?.toSorted((a, b) => b.created_at.localeCompare(a.created_at));
   const active = keys?.filter(({ status }) => status === "active") ?? [];
   const ended = keys?.filter(({ status }) => status !== "active") ?? [];
+  const arrived = useArrived(!data && !error); // the list stands above the button
   const row = (key: Key) => (
     <Row
       key={key.id}
@@ -41,7 +43,7 @@ export function Keys() {
     <>
       <p className="small">Let Claude or a script use your collection. <a href={GUIDES.mcp} target="_blank" rel="noreferrer">Guide for Claude</a> · <a href="/api/docs" target="_blank" rel="noreferrer">API</a></p>
       {!keys ? (error ? <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note> : <LoadingRows label="Loading the keys" />) : active.length > 0 ? <List label="Keys">{active.map(row)}</List> : <p>No keys yet.</p>}
-      <div><Button look="main" onClick={() => setCreating(true)}><Icon name="plus" />New key</Button></div>
+      {arrived && <div><Button look="main" onClick={() => setCreating(true)}><Icon name="plus" />New key</Button></div>}
       {ended.length > 0 && <Fold title={`Ended (${ended.length})`}><List label="Ended keys">{ended.map(row)}</List></Fold>}
       <Dialog open={creating} onClose={() => setCreating(false)} title="New key">
         <CreateKey

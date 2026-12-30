@@ -1,0 +1,1 @@
+import{Mt as e,Wt as t,jt as n}from"./B4wDkjIK.js";var r=`/updates/questions`,i=t({queryKey:[`updates`,`repair`],queryFn:({signal:t})=>e(n.GET(`/api/v1/updates/catalog/repair`,{signal:t}))}),a=(e,t)=>e.reduce((e,n)=>e+(!!n.quiet===t?n.entries.length:0),0);export{a as n,i as r,r as t};

@@ -311,7 +311,8 @@ def test_a_code_without_letters_means_the_printing_the_catalog_has_with_them(let
         answer = lettered.post(CARDS_URL, json=body) if way == "add" else lettered.patch(f"{CARDS_URL}/1", json=body)
     assert answer.status_code in (200, 201), answer.text
     assert _codes(env) == [(stored, language, 1)]
-    assert [stored in text for text in answer.json()["warnings"]] == ([True] if stored != typed else [])
+    other = stored == "DS11-FR012"  # a French code on a German copy is stored, and said (#737)
+    assert [stored in text for text in answer.json()["warnings"]] == ([True] if stored != typed or other else [])
 
 
 def _send(client, way, body):
@@ -331,7 +332,7 @@ def test_a_printing_nobody_knows_is_refused_unless_it_is_meant(lettered, env, wa
         assert f"no {code} ({rarity})" in refused.json()["detail"] and "DS11-EN012 (Ultra Rare)" in refused.json()["detail"]
         assert {"set_code": "OLD-012", "rarity": "Ultra Rare"} in refused.json()["current"]["printings"]
         assert _codes(env) == []
-    for known in ({"set_code": "DS11-EN012"}, {"set_code": "ds11-fr012", "rarity": "ultra rare"}, {"set_code": "OLD-012", "rarity": "UR"}):
+    for known in ({"set_code": "DS11-EN012"}, {"set_code": "ds11-fr012", "rarity": "ultra rare", "language": "FR"}, {"set_code": "OLD-012", "rarity": "UR"}):
         answer = _send(lettered, way, {**NEW, **known})
         assert answer.status_code in (200, 201) and answer.json()["warnings"] == [], answer.text
     meant = _send(lettered, way, {**NEW, "set_code": "NOPE-EN999", "not_in_catalog": True})
@@ -427,3 +428,12 @@ def test_a_copy_that_is_stored_without_letters_is_still_found(lettered, env):
     assert lettered.post(CARDS_URL, json=body).status_code == 201
     assert lettered.patch(f"{CARDS_URL}/1", json={**body, "quantity": 5}).status_code == 200
     assert _codes(env) == [("DS11-012", "DE", 5)]
+
+
+@pytest.mark.parametrize("way", ["add", "set", "batch add", "batch set"])
+def test_a_code_of_another_language_than_the_copy_is_said(lettered, env, way):
+    """#737: stored as sent, with a hint."""
+    answer = _send(lettered, way, {**NEW, "set_code": "DS11-EN012", "language": "DE"})
+    assert answer.status_code in (200, 201), answer.text
+    assert answer.json()["warnings"] == ["DS11-EN012 is the code of another language (EN, not DE)."]
+    assert _codes(env) == [("DS11-EN012", "DE", 1)]

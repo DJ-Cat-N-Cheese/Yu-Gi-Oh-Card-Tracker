@@ -162,7 +162,8 @@ test("the old ones can be deleted later too, and a lost answer is not called a f
   await expect(later).toBeVisible();
   // Changed since: it says so, and the menu of the collection is the way.
   await change(page, "POST", `/collections/${encodeURIComponent(second)}/batch`, { operations: [{ op: "add", quantity: 1, card_id: 1012, set_code: "DS22-DE012", rarity: "Common" }] });
-  await expect(page.getByText(`${nameOf(second)} changed since the merge`)).toBeVisible();
+  // Visible ones only: a row that is out of date keeps its place, with its old words hidden.
+  await expect(page.getByText(`${nameOf(second)} changed since the merge`).filter({ visible: true })).toBeVisible();
   await expect(later).toHaveCount(0);
 });
 
@@ -250,7 +251,7 @@ test("an earlier merge can report a changed source just before disappearing with
   const place = await button.boundingBox();
   merges = [{ ...old, changed: [first] }, next];
   await change(page, "POST", `/collections/${encodeURIComponent(first)}/batch`, { operations: [{ op: "add", ...CARD, quantity: 1 }] });
-  await expect(page.getByText(`${nameOf(first)} changed since the merge`)).toBeVisible();
+  await expect(page.getByText(`${nameOf(first)} changed since the merge`).filter({ visible: true })).toBeVisible();
   await expect(earlier).toHaveCount(0);
   expect(await button.boundingBox()).toEqual(place);
   merges = [next];

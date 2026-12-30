@@ -258,11 +258,13 @@ def test_main_leaves_helper_processes_as_they_were(tmp_path, name, configured):
             "from src.services import memory_budget\nfrom src.core import waiting_restore\n"
             "waiting_restore.before_start = lambda *a, **k: None\n"
             "memory_budget.configure_allocator = lambda: print('configured')\n"
-            "runpy.run_path(sys.argv[1] + '/main.py', run_name=sys.argv[2])")
+            "runpy.run_path(sys.argv[1] + '/main.py', run_name=sys.argv[2])\n"
+            "print('app built' if 'src.web.app' in sys.modules else 'no app')")
     done = subprocess.run([sys.executable, "-c", code, root, name], cwd=tmp_path, capture_output=True, text=True,
                           env={**os.environ, "OPENYUGI_AUTO_UPDATES": "off"}, timeout=60)
     assert done.returncode == 0, done.stderr
     assert ("configured" in done.stdout) is configured
+    assert ("app built" in done.stdout) is configured  # a helper process needs none of the app
 
 
 def test_a_container_whose_limit_is_set_above_it_counts_what_meminfo_says(monkeypatch):

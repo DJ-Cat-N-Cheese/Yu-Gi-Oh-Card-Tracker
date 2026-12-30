@@ -155,7 +155,9 @@ def test_the_second_look_downloads_only_these_files_and_says_who_asks():
     assert files.model == (local_model.MODEL, local_model.EYES) and files.program in (None, *local_model.PROGRAMS.values())
     code = (REPO / "src" / "services" / "local_model.py").read_text()
     assert set(re.findall(r"https?://[^\s\"']+", code)) == {llama, qwen}
-    assert re.findall(r"requests\.(?:get|post|put|head|request|Session)\b[^,]*", code) == ["requests.get(wanted.url"]
+    # Whatever else of the library it would call, ``patch`` and ``delete`` too, shows here.
+    assert sorted(re.findall(r"\brequests\.\w+[(\w.]*", code)) == ["requests.RequestException", "requests.get(wanted.url"]
+    assert "from requests" not in code
     assert '"User-Agent": "OpenYuGi"' in code
 
 

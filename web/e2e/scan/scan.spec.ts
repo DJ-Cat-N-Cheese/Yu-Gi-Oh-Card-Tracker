@@ -97,6 +97,7 @@ test("the same card scanned again is no line and no question; one press counts i
   await lay(page, 31, "sameCard");
   const again = page.getByRole("button", { name: /^Seen again: one more/ });
   await expect(again).toBeVisible();
+  await expect(line(page)).toContainText("Seen again: "); // also when its line is far up in the list
   await expect(recent(page)).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Save 1 card" })).toBeEnabled();
   expect(await items(page)).toMatchObject([{ state: "ready", seen_again: expect.any(String) }]);
@@ -510,6 +511,112 @@ test("cards laid down while the line is cut all arrive when it is back", async (
   await expect.poll(async () => (await items(page)).map(({ name }) => String(name).split(" ").at(-1)), { timeout: 40_000 }).toEqual(["60", "61", "62", "63", "64"]);
 });
 
+test("a card whose picture was not sent yet is still there after the page is loaded again", async ({ page }) => {
+  const file = await emptySession(page, "Loaded again");
+  await page.addInitScript(() => {
+    // How many connections to the browser's storage are not closed again.
+    const counts = (window as unknown as { storage: { opened: number; closed: number } }).storage = { opened: 0, closed: 0 };
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (...args) => (counts.opened++, open(...args));
+    const close = IDBDatabase.prototype.close;
+    IDBDatabase.prototype.close = function () {
+      counts.closed++;
+      close.call(this);
+    };
+  });
+  await startScanning(page);
+  let cut = true;
+  await page.route("**/api/v1/scan/captures", (route) => (cut ? route.abort("connectionreset") : route.fallback()));
+  await lay(page, 60);
+  await expect(recent(page).first()).toContainText("Sending picture");
+  const laid = Date.now();
+  await expect.poll(() => page.evaluate(() => {
+    const { opened, closed } = (window as unknown as { storage: { opened: number; closed: number } }).storage;
+    return opened - closed;
+  })).toBe(0);
+  page.on("dialog", (dialog) => void dialog.accept()); // the browser asks before the page is left
+  await page.waitForTimeout(3000);
+  await page.reload();
+  await expect(recent(page).first()).toContainText("Sending picture");
+  const reloaded = Date.now();
+  cut = false;
+  await expect(recent(page).first()).toContainText("EN060", { timeout: 40_000 });
+  await expect(recent(page)).toHaveCount(1);
+  // The line counts from when the card was laid down, so a product opened since does not take it.
+  const [first] = await items(page);
+  expect(Date.parse(String(first!.created_at))).toBeLessThan(Math.min(reloaded - 2000, laid + 1000));
+  await page.reload(); // sent: nothing is left that would be sent again
+  await expect(recent(page)).toHaveCount(1);
+  await page.getByRole("button", { name: "Save 1 card" }).click();
+  await expect.poll(() => copiesIn(page, file)).toBe(1);
+});
+
+/** Until the browser has written the picture down: only then can the next visit send it. */
+const expectKept = (page: Page) => expect.poll(() => page.evaluate(() => new Promise<number>((resolve, reject) => {
+  const opening = indexedDB.open("openyugi-scan", 1);
+  opening.addEventListener("error", () => reject(opening.error));
+  opening.addEventListener("success", () => {
+    const counting = opening.result.transaction("waiting-pictures").objectStore("waiting-pictures").count();
+    counting.addEventListener("success", () => {
+      opening.result.close();
+      resolve(counting.result);
+    });
+  });
+}))).toBe(1);
+
+/**
+ * A line that is cut for as long as the page that is open now is there. It sends again by itself, and must not get through
+ * just before it is left: then nothing is kept for the next one.
+ */
+async function cutUntilLeft(page: Page): Promise<() => boolean> {
+  let cut = true;
+  page.once("framenavigated", () => (cut = false));
+  return () => cut;
+}
+
+for (const [what, refused] of [["sent", false], ["told if the server will not have it", true]] as const) {
+  test(`a picture that was not sent is ${what} also when the app is next opened on another page`, async ({ page }) => {
+    await emptySession(page, "Elsewhere");
+    await startScanning(page);
+    const cut = await cutUntilLeft(page);
+    await page.route("**/api/v1/scan/captures", (route) => {
+      if (cut()) return route.abort("connectionreset");
+      return refused ? route.fulfill({ status: 413, json: { detail: "Too large", code: "too_large" } }) : route.fallback();
+    });
+    await lay(page, 60);
+    await expect(recent(page).first()).toContainText("Sending picture");
+    await expectKept(page);
+    page.on("dialog", (dialog) => void dialog.accept()); // the browser asks before the page is left
+    await page.goto("/");
+    if (refused) await expect(page.getByRole("region", { name: "Messages" })).toContainText("Scan that card again");
+    else await expect.poll(async () => (await items(page)).map(({ set_code: code }) => code), { timeout: 40_000 }).toEqual([expect.stringMatching(/EN060$/)]);
+  });
+}
+
+test("a browser whose storage is slow to answer when the app opens still sends what it kept", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (location.pathname !== "/") return;
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (...args) => {
+      const request = open(...args);
+      const listen = request.addEventListener.bind(request);
+      request.addEventListener = (type: string, heard: EventListenerOrEventListenerObject) =>
+        listen(type, type === "success" ? (event) => setTimeout(() => (heard as EventListener)(event), 3000) : heard);
+      return request;
+    };
+  });
+  await emptySession(page, "Slow storage");
+  await startScanning(page);
+  const cut = await cutUntilLeft(page);
+  await page.route("**/api/v1/scan/captures", (route) => (cut() ? route.abort("connectionreset") : route.fallback()));
+  await lay(page, 60);
+  await expect(recent(page).first()).toContainText("Sending picture");
+  await expectKept(page);
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.goto("/");
+  await expect.poll(async () => (await items(page)).map(({ set_code: code }) => code), { timeout: 40_000 }).toEqual([expect.stringMatching(/EN060$/)]);
+});
+
 test("a card every 1.2 seconds on a slow line: none is lost, none is twice, also when the page is left", async ({ page }) => {
   await emptySession(page, "Slow line");
   await startScanning(page);
@@ -750,6 +857,33 @@ test("a typed slot that a card has moves on to the next free one, and the next c
   await lay(page, 61);
   await expect(recent(page)).toHaveCount(2);
   await expect(recent(page).first()).toContainText("page 1, slot 3");
+});
+
+for (const [how, close] of [
+  ["its button", (page: Page) => page.getByRole("dialog", { name: "New cards" }).getByRole("button", { name: "Done" }).click()],
+  ["Escape", (page: Page) => page.keyboard.press("Escape")],
+  ["the back button", (page: Page) => page.goBack()],
+] as const) test(`a page typed first goes together with its slot, also when the slot still shown is taken on that page and the window is closed with ${how}`, async ({ page }) => {
+  await emptySession(page, "Page first", ["Blue"]);
+  await change(page, "PATCH", "/scan/session", { defaults: { storage: "Blue" }, auto_slot: { enabled: true, page: 2, slot: 2, slots_per_page: 2 } });
+  // Not by its address: from the first page of a visit, the back button leaves the app.
+  await page.goto("/");
+  await page.getByRole("link", { name: isPhone(page) ? "Scan" : "Add", exact: true }).first().click(); // the menu names the area or its first page
+  await page.getByRole("button", { name: "Start scanning" }).click();
+  await expect(line(page)).toHaveText("Ready, place a card");
+  await lay(page, 60);
+  await expect(recent(page).first()).toContainText("page 2, slot 2");
+  await change(page, "PATCH", "/scan/session", { auto_slot: { page: 1, slot: 2 } });
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New cards" });
+  await expect(dialog.getByLabel("Page", { exact: true })).toHaveValue("1");
+  await dialog.getByLabel("Page", { exact: true }).fill("2");
+  await dialog.getByLabel("Slot", { exact: true }).focus();
+  await page.waitForTimeout(500); // whatever the page would send now has been answered
+  await dialog.getByLabel("Slot", { exact: true }).fill("1");
+  await close(page);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".scan-new")).toContainText("Blue page 2, slot 1");
 });
 
 test("a reload keeps the page's own camera", async ({ page }) => {
@@ -1340,4 +1474,16 @@ test("delete all by keyboard keeps the place on the page, and Undo pressed twice
     await page.waitForTimeout(500);
     await expect(page.getByText("Cannot be undone")).toHaveCount(0);
   }
+});
+
+test("a press on Save that does not arrive is told where it was pressed, and the cards stay", async ({ page }) => {
+  const file = await emptySession(page, "Unheard");
+  await scanned(page, { number: 3 });
+  await page.route("**/api/v1/scan/session/commit", (route) => route.abort("connectionreset"));
+  await page.goto("/scan");
+  const save = page.getByRole("button", { name: /^Save \d/ });
+  await save.click();
+  await expect(page.getByRole("alert").filter({ hasText: /connection/i })).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeInViewport();
+  expect(await copiesIn(page, file)).toBe(0);
 });

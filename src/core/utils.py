@@ -173,6 +173,15 @@ def language_of_code(set_code: str) -> Optional[str]:
         return None
     return REGION_TO_LANGUAGE_MAP[region]
 
+def code_contradiction(set_code: str, language: str) -> Optional[str]:
+    """A sentence if the region letters of a set code say another language than the one of the copy, else ``None``."""
+    said = language_of_code(set_code or "")
+    spoken = REGION_TO_LANGUAGE_MAP.get(language, "ZH" if language == "CN" else language)
+    if not said or not language or said == spoken:
+        return None
+    return f"{set_code.strip().upper()} is the code of another language ({said}, not {language})."
+
+
 def normalize_set_code(set_code: str) -> str:
     """
     Normalizes a set code to Prefix-Number format, stripping the region code.

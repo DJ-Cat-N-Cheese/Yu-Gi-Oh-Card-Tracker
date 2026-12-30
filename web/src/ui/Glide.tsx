@@ -131,7 +131,8 @@ function again(event: MouseEvent): MouseEvent {
  */
 class Guard {
   private about: Gliding | undefined;
-  private begunAt = 0;
+  /** No frame yet with the rows at their new places: what was there before is still on the screen. */
+  private unseen = false;
   /** A press that means something else than it hits, until its click has passed, however long it is held. */
   private press: Press | undefined;
   private isPassingOn = false;
@@ -141,9 +142,12 @@ class Guard {
 
   start(about: Gliding): void {
     this.about = about;
-    this.begunAt = about.since;
-    // They have arrived when it is seen, which on a busy computer is later than the clock says.
-    void Promise.all(about.glides.map((glide) => glide.finished)).then(() => (about.since = Math.max(about.since, performance.now() - GLIDE_MS)), () => undefined);
+    this.unseen = true;
+    requestAnimationFrame(() => {
+      if (this.about !== about) return;
+      about.since = performance.now();
+      this.unseen = false;
+    });
     for (const name of EVENTS) window.addEventListener(name, this.hear, { capture: true, passive: false });
     if (!this.press) this.stopAfter(AIM_MS);
   }
@@ -154,11 +158,17 @@ class Guard {
     for (const name of EVENTS) window.removeEventListener(name, this.hear, true);
   }
 
-  /** Since the rows began to glide, as it was seen: a busy computer shows it late, and until then somebody aims at what was there. */
+  /**
+   * Since the rows began to glide, as it was seen: a busy computer shows it late, and until then somebody aims at what was
+   * there. Counted from the first frame after the change, or from when the browser says it began to draw them, if that is
+   * later. When the page hears that they have arrived says nothing: they glide on also while the page is busy.
+   */
   private get passed(): number {
     if (!this.about) return Infinity;
     const now = performance.now();
-    return now - this.begunAt < LATE_MS && this.about.glides.some(({ playState }) => playState === "running") ? 0 : now - this.about.since;
+    const { glides, since } = this.about;
+    if (now - since < LATE_MS && (this.unseen || glides.some(({ playState }) => playState === "running"))) return 0;
+    return now - Math.max(since, ...glides.map(({ startTime }) => Number(startTime ?? 0)));
   }
 
   private stopAfter(ms: number): void {
@@ -190,11 +200,13 @@ class Guard {
     if (!(target instanceof Element && root.contains(target)) || target.closest(`.${GAP}`)) return undefined;
     let spot = series?.spot;
     if (!spot) {
-      if (this.passed >= (isNear(lastPress, place) ? GLIDE_MS : AIM_MS)) return undefined;
+      const passed = this.passed;
+      if (passed >= (isNear(lastPress, place) ? GLIDE_MS : AIM_MS)) return undefined;
       const list = root.getBoundingClientRect(); // the page may have been scrolled since
       const [x, y] = [clientX - list.x + before.list.x, clientY - list.y + before.list.y];
       const [key, old] = [...before.drawn].find(([, { box }]) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) ?? [];
-      if (!old) return { target: undefined, isDown: true };
+      // Where the place was empty there is nothing else to aim at, once the others have arrived there.
+      if (!old) return passed >= GLIDE_MS ? undefined : { target: undefined, isDown: true };
       spot = { key, x: x - old.box.x, y: y - old.box.y };
     }
     this.series = { spot, place, at }; // also if it hits what it means: the row may glide away before the next press
@@ -212,6 +224,8 @@ class Guard {
     }
     const { press } = this;
     const isEnd = type === "pointerup" || type === "pointercancel";
+    // A swipe began here and scrolls the page: what is pressed afterwards is what is under it then.
+    if (type === "pointercancel") this.series = undefined;
     if (isEnd && !press && this.series) {
       this.series.at = performance.now();
       this.stopAfter(Math.max(REST_MS, AIM_MS - this.passed));

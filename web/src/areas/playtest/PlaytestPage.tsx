@@ -31,7 +31,9 @@ export function Component() {
   const { library } = useOpenLibrary();
   const decks = useQuery(deckNamesQuery);
   const running = useQuery(duelsQuery);
-  const duel = useQuery({ ...duelQuery(id ?? ""), enabled: id !== null });
+  // A game that has ended is not asked for again: "Loading" would take away "New game" for a moment.
+  const [over, setOver] = useState<string>();
+  const duel = useQuery({ ...duelQuery(id ?? ""), enabled: id !== null && id !== over });
   const [setup, setSetup] = useState<boolean>(); // undefined: nobody opened or closed it
 
   const start = useChange({
@@ -70,6 +72,7 @@ export function Component() {
 
   const failed = duel.error ?? (id === null ? (decks.error ?? running.error) : null);
   const ended = failed instanceof ApiError && failed.status === 404;
+  if (ended && id !== null && over !== id) setOver(id);
   const isOpen = setup ?? (nobody && id === null);
   const dialog = isOpen && suggested && decks.data && <SetupDialog decks={decks.data} first={suggested} start={start} onClose={() => setSetup(false)} />;
   if (id !== null && duel.data && !ended) return <><Table key={id} duel={duel.data} library={library} onSetup={() => setSetup(true)} />{dialog}</>;

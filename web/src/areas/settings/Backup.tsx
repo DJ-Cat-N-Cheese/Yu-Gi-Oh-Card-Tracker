@@ -10,6 +10,8 @@ import { Dialog } from "../../ui/Dialog";
 import { CheckBox, RadioList } from "../../ui/Field";
 import { FileDrop } from "../../ui/FileDrop";
 import { Icon } from "../../ui/Icon";
+import { Loading } from "../../ui/Loading";
+import { useArrived } from "../../ui/useArrived";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Progress } from "../../ui/Progress";
@@ -18,6 +20,12 @@ import { say } from "../../ui/say";
 import { type Checked, countsOf, effectOf, type Kept, keptQuery, madeQuery, type Mode, photosQuery, restoredQuery, sendBackup, type Waiting } from "./data";
 
 export function Backup() {
+  // What these add stands above buttons: a choice and a line under Download, a note above "Choose a backup".
+  const photos = useQuery(photosQuery);
+  const made = useQuery(madeQuery);
+  const restored = useQuery(restoredQuery);
+  const arrived = useArrived(photos.isPending, made.isPending, restored.isPending);
+  if (!arrived) return <Loading lines={4} label="Loading the backup page" />;
   return (
     <>
       <Download />

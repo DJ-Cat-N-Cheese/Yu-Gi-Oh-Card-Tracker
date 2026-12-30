@@ -1,7 +1,7 @@
 import "./import.css";
 
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { messageOf } from "../../api/errors";
@@ -30,7 +30,7 @@ export function Component() {
   const navigate = useNavigate();
   const [pasting, setPasting] = useState(false);
   const [tooLarge, setTooLarge] = useState<string>();
-  const { file: shown, asks } = useOpenCollection();
+  const { file: shown, asks, error: noCollections } = useOpenCollection();
   const open = asks ? null : shown; // the one it was meant for is gone, or nobody ever chose one, so it asks
   const create = useCreate(open, (id) => {
     setPasting(false);
@@ -38,23 +38,34 @@ export function Component() {
   });
   const [reading, setReading] = useState("");
   const [kind, setKind] = useState<Kind | null>(null);
+  // A file that is chosen before the open collection is known waits for it, so that the import does not ask.
+  const [chosen, setChosen] = useState<{ file: File }>();
+  const sent = useRef(chosen);
+  const isKnown = open !== undefined || noCollections !== null;
+  const { run } = create;
+  useEffect(() => {
+    if (!chosen || !isKnown || sent.current === chosen) return;
+    sent.current = chosen;
+    run({ file: chosen.file, kind });
+  }, [chosen, isKnown, kind, run]);
+  const isBusy = create.busy || (chosen !== undefined && !isKnown);
   return (
     <Page title="Import" intro="Nothing is saved before you have looked at it.">
       <div className="import-start">
         <FileDrop
-          label={create.busy && !pasting ? `Reading ${reading}` : "Drop a file here, or choose one"}
+          label={isBusy && !pasting ? `Reading ${reading}` : "Drop a file here, or choose one"}
           hint="Cardmarket order (PDF), table (CSV), backup or scan session"
           accept=".pdf,.csv,.tsv,.json,.yaml,.yml,.txt,.xlsx,.xls,.ods" // the answer to a spreadsheet says how to go on
           onFiles={([file]) => {
-            if (!file || create.busy) return;
+            if (!file || isBusy) return;
             setTooLarge(file.size > MOST_BYTES ? `${file.name} is larger than 20 MB. Split it into several files.` : undefined);
             if (file.size > MOST_BYTES) return;
             setReading(file.name);
-            create.run({ file, kind });
+            setChosen({ file });
           }}
         />
-        <span className="sr" role="status">{create.busy && "Reading the file"}</span>
-        {create.busy && <StillReading />}
+        <span className="sr" role="status">{isBusy && "Reading the file"}</span>
+        {isBusy && <StillReading />}
         {tooLarge && <Note kind="bad">{tooLarge}</Note>}
         {!pasting && <NotSavedNote change={create} />}
         <div className="import-how import-pair">

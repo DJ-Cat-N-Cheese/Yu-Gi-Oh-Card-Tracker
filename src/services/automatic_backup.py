@@ -154,6 +154,23 @@ def _remove_unfinished() -> None:
             _remove(name)
 
 
+def _made_but_not_noted() -> Optional[str]:
+    """A backup from before this update that holds exactly what is there now: OpenYuGi was ended before it was noted."""
+    found = sorted(name for name in os.listdir(_folder())
+                   if (match := OURS.fullmatch(name)) and match[1] == "before" and match[2] == str(DATA_VERSION))
+    if not found:
+        return None
+    data_dir = persistence_module.DATA_DIR
+    try:
+        kept = backup_service.verify_bundle(os.path.join(_folder(), found[-1]))["manifest"]["files"]
+        now = {rel: backup_service._sha256_file(path) for rel, path in backup_service.iter_data_files(data_dir, include_images=False)
+               if not backup_service.is_rebuilt(rel, data_dir)}
+    except Exception as error:
+        logger.warning("The backup %s cannot be used, so another one is made: %s", found[-1], error)
+        return None
+    return found[-1] if now == {item["path"]: item["sha256"] for item in kept} else None
+
+
 def make(run: JobRun, untouched: bool = False) -> None:
     """Make the backup and note it. If it fails, the reason is noted and raised. ``untouched``: this version has not
     changed anything yet, which only the start can know."""
@@ -166,12 +183,17 @@ def make(run: JobRun, untouched: bool = False) -> None:
         try:
             os.makedirs(_folder(), exist_ok=True)
             _remove_unfinished()
-            _require_space(_size())
-            manifest = backup_service.export_bundle(path + UNCHECKED, data_dir, include_images=False, allow_pending_migration=True)
-            backup_service.verify_bundle(path + UNCHECKED)
-            with open(path + UNCHECKED, "rb+") as file:
-                os.fsync(file.fileno())  # or the name could be there after a power cut, and the content not
-            os.replace(path + UNCHECKED, path)
+            made = _made_but_not_noted() if untouched and wanted else None
+            if made:
+                name, path = made, os.path.join(_folder(), made)
+                manifest = backup_service.verify_bundle(path)["manifest"]
+            else:
+                _require_space(_size())
+                manifest = backup_service.export_bundle(path + UNCHECKED, data_dir, include_images=False, allow_pending_migration=True)
+                backup_service.verify_bundle(path + UNCHECKED)
+                with open(path + UNCHECKED, "rb+") as file:
+                    os.fsync(file.fileno())  # or the name could be there after a power cut, and the content not
+                os.replace(path + UNCHECKED, path)
             if wanted:
                 _note(data_version=DATA_VERSION, file=name, bytes=os.path.getsize(path), problem=None, after_update=not untouched,
                       created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))

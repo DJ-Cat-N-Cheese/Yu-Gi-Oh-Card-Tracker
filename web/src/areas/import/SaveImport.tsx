@@ -1,10 +1,10 @@
 import { useIsMutating } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button, ButtonLink } from "../../ui/Button";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
-import type { Draft, useSaveImport } from "./data";
+import { type Draft, type Shown, useDraftChanging, type useSaveImport } from "./data";
 import { MoneyQuestions } from "./Options";
 import { RatesUsed } from "./RatesUsed";
 import { Removals } from "./Removals";
@@ -13,12 +13,26 @@ import { askedElsewhere, saveLabel, some } from "./words";
 type Save = ReturnType<typeof useSaveImport>;
 const REMOVES = ["replace", "subtract"];
 
-/** Saves exactly what is shown. As long as a correction is on its way, the button waits for it. */
+/** Saves exactly what is shown. As long as a correction of this import is on its way, the button waits for it and keeps no press. */
 export function SaveButton({ draft, save, wide = false }: { draft: Draft; save: Save; wide?: boolean }) {
   const waiting = useIsMutating() > 0;
+  const changing = useDraftChanging(draft.id);
+  // A press while something else is being saved is kept and carried out then, with what was shown at the press.
+  const [pressed, setPressed] = useState<{ shown: Shown; due: boolean }>();
+  if (pressed && changing) setPressed(undefined); // what was pressed is not what comes out of the change
+  else if (pressed && !pressed.due && !waiting) setPressed({ ...pressed, due: true });
+  const { revision, base } = draft;
+  const { run } = save;
+  useEffect(() => {
+    if (pressed?.due) run(pressed.shown);
+  }, [pressed, run]);
   if (draft.block_reason || draft.state !== "ready") return null;
   return (
-    <Button look={REMOVES.includes(draft.options.mode) ? "confirm" : "main"} wide={wide} busy={save.busy || waiting} onClick={() => save.run({ revision: draft.revision, base: draft.base })}>
+    <Button look={REMOVES.includes(draft.options.mode) ? "confirm" : "main"} wide={wide} busy={save.busy || changing || pressed?.due === false} onClick={() => {
+      if (save.isRunning()) return; // the second of a double press: what it asks for is being done
+      if (waiting) setPressed({ shown: { revision, base }, due: false });
+      else run({ revision, base });
+    }}>
       {saveLabel(draft)}
     </Button>
   );
@@ -35,7 +49,7 @@ export function SaveNotes({ draft, save }: { draft: Draft; save: Save }) {
       <NotSavedNote change={save} />
       <MoneyQuestions draft={draft} />
       <RatesUsed draft={draft} />
-      {draft.state === "ready" && reason && !askedElsewhere(reason) && <Note kind="warn" action={saves.open_rows > 0 && options.collection ? decide : undefined}>{reason}</Note>}
+      {draft.state === "ready" && reason && !askedElsewhere(draft) && <Note kind="warn" action={saves.open_rows > 0 && options.collection ? decide : undefined}>{reason}</Note>}
       {draft.state === "ready" && saves.removed > 0 && (
         <Note kind="warn" action={<Button small onClick={() => setLooking(true)}>View what goes</Button>}>
           {some(saves.removed, "copy", "copies")} will be removed from {some(saves.removed_stacks, "place")}. You can undo it.

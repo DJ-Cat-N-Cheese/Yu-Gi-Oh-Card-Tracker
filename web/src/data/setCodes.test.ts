@@ -41,6 +41,8 @@ test("a code without letters means the printing of the card that the catalog lis
   const regions = { E: "EN", G: "DE", EN: "EN", DE: "DE", FR: "FR" };
   expect(letteredCode("DS11-012", ["DS11-DE012", "DS11-EN012", "DS11-EN013"], regions)).toBe("DS11-EN012");
   expect(letteredCode("DS11-012", ["DS11-FR012"], regions)).toBe("DS11-FR012");
+  expect(letteredCode("DS11-012", ["DS11-A012", "DS11-E012", "DS11-EN012"], regions)).toBe("DS11-EN012");
+  expect(letteredCode("DS11-012", ["DS11-A012", "DS11-E012"], regions)).toBe("DS11-E012");
   expect(letteredCode("OLD-012", ["OLD-012", "OLD-EN012"], regions)).toBe("OLD-012");
   expect(letteredCode("ZZ99-012", ["DS11-EN012"], regions)).toBe("ZZ99-012");
   expect(letteredCode("DS11-DE012", ["DS11-EN012"], regions)).toBe("DS11-DE012");

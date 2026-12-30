@@ -2113,6 +2113,140 @@
         ]
       }
     },
+    "/api/v1/db/unreleased": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "List Unreleased",
+        "description": "Printings in the card database that are not released yet.",
+        "operationId": "list_unreleased_api_v1_db_unreleased_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreleasedList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/db/unreleased/remove": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Remove Unreleased",
+        "description": "Take unreleased printings out of the card database. Those in use stay. Each comes back on its release day.",
+        "operationId": "remove_unreleased_api_v1_db_unreleased_remove_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnreleasedRemove"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreleasedRemoved"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/db/cards": {
       "post": {
         "tags": [
@@ -37961,6 +38095,9 @@
             },
             "type": "array",
             "title": "Date"
+          },
+          "unlisted": {
+            "$ref": "#/components/schemas/UnlistedPrices"
           }
         },
         "type": "object",
@@ -37973,7 +38110,8 @@
           "state",
           "low",
           "high",
-          "date"
+          "date",
+          "unlisted"
         ],
         "title": "CatalogPrices"
       },
@@ -40517,6 +40655,21 @@
           },
           "entries": {
             "$ref": "#/components/schemas/CompactEntries"
+          },
+          "former_codes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Former Codes",
+            "description": "By `variant_id`: the stored code, where `set_code` shows one that was corrected in the card catalog"
           }
         },
         "type": "object",
@@ -49513,6 +49666,25 @@
             ],
             "title": "Block Reason"
           },
+          "block_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "recorded",
+                  "again",
+                  "known_again",
+                  "currency",
+                  "rate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Code",
+            "description": "Set where `block_reason` is something to answer about the order or its money as a whole"
+          },
           "operation_id": {
             "anyOf": [
               {
@@ -49565,6 +49737,7 @@
           "ignored_lines",
           "earlier",
           "block_reason",
+          "block_code",
           "operation_id",
           "dated"
         ],
@@ -50563,6 +50736,30 @@
               }
             ],
             "title": "Kept At"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why",
+            "description": "Of `not_opened`: the reason the disk gives"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File",
+            "description": "Of `not_opened`: where the file lies"
           },
           "stacks": {
             "items": {
@@ -55201,6 +55398,39 @@
           "text"
         ],
         "title": "OpenRows"
+      },
+      "OpenVersion": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "set_code",
+          "rarity",
+          "copies"
+        ],
+        "title": "OpenVersion"
       },
       "OpeningAmountInput": {
         "properties": {
@@ -60738,6 +60968,19 @@
             ],
             "title": "Recorded At",
             "description": "That of the link to take again; null if there was none"
+          },
+          "made": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Made",
+            "description": "`recorded.recorded_at` of the answer to the change that is taken back, empty if it forgot the choice. Given, nothing is undone if something else was chosen since (409)"
           }
         },
         "type": "object",
@@ -60878,6 +61121,25 @@
               }
             ],
             "description": "The cheapest offer of one copy, only where no price is known. To show, not to count: it is in no sum"
+          },
+          "price_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "medium",
+                  "low",
+                  "converted",
+                  "card"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price State",
+            "description": "How sure `price` is, as the page of its set says it; null: as `price.confidence` says"
           }
         },
         "type": "object",
@@ -62622,6 +62884,12 @@
           "variants": {
             "type": "integer",
             "title": "Variants"
+          },
+          "unreleased_skipped": {
+            "type": "integer",
+            "title": "Unreleased Skipped",
+            "description": "Printings that are not released yet and were not taken over",
+            "default": 0
           }
         },
         "type": "object",
@@ -67139,12 +67407,34 @@
             "type": "string",
             "title": "Reason"
           },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "left_out",
+                  "left_out_removes",
+                  "arrival",
+                  "printings_fit"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code",
+            "description": "What a page has to know about `reason` without reading it: left out with nothing else to say, or with copies that are then removed; copies on their way or not all arrived; several printings fit and `alternatives` name them"
+          },
           "notes": {
             "items": {
               "type": "string"
             },
             "type": "array",
             "title": "Notes"
+          },
+          "price_unclear": {
+            "type": "boolean",
+            "title": "Price Unclear"
           },
           "edited": {
             "items": {
@@ -67563,7 +67853,9 @@
           "section",
           "status",
           "reason",
+          "reason_code",
           "notes",
+          "price_unclear",
           "edited",
           "name",
           "item",
@@ -74617,6 +74909,11 @@
             "title": "Unmatched",
             "default": 0
           },
+          "yugipedia_fallback": {
+            "type": "integer",
+            "title": "Yugipedia Fallback",
+            "default": 0
+          },
           "missing_reasons": {
             "additionalProperties": {
               "type": "integer"
@@ -74706,6 +75003,14 @@
             },
             "type": "array",
             "title": "Printings Unmatched",
+            "default": []
+          },
+          "printings_yugipedia": {
+            "items": {
+              "$ref": "#/components/schemas/SyncEntry"
+            },
+            "type": "array",
+            "title": "Printings Yugipedia",
             "default": []
           },
           "failed": {
@@ -75529,6 +75834,70 @@
         "title": "UnknownOut",
         "description": "Copies whose figure is missing in the sums next to it (expenses count as one)."
       },
+      "UnlistedPrices": {
+        "properties": {
+          "card_id": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Card Id"
+          },
+          "code": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Code"
+          },
+          "rarity": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Rarity"
+          },
+          "cents": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Cents"
+          },
+          "state": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "State"
+          },
+          "date": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "code",
+          "rarity",
+          "cents",
+          "state",
+          "date"
+        ],
+        "title": "UnlistedPrices",
+        "description": "Printings that collections have and the catalog does not, as far as they have a price."
+      },
       "UnpackInput": {
         "properties": {
           "lot_id": {
@@ -75568,6 +75937,127 @@
         "additionalProperties": false,
         "type": "object",
         "title": "UnpackInput"
+      },
+      "UnreleasedList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UnreleasedPrinting"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "UnreleasedList"
+      },
+      "UnreleasedPrinting": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "variant_id": {
+            "type": "string",
+            "title": "Variant Id"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "set_name": {
+            "type": "string",
+            "title": "Set Name"
+          },
+          "set_rarity": {
+            "type": "string",
+            "title": "Set Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "released": {
+            "type": "string",
+            "title": "Released",
+            "description": "The day it comes out"
+          },
+          "in_use": {
+            "type": "boolean",
+            "title": "In Use",
+            "description": "Somebody owns it or has it waiting, or a deck needs the card: it is not removed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "variant_id",
+          "set_code",
+          "set_name",
+          "set_rarity",
+          "image_id",
+          "released",
+          "in_use"
+        ],
+        "title": "UnreleasedPrinting"
+      },
+      "UnreleasedRemove": {
+        "properties": {
+          "variant_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Variant Ids",
+            "description": "Printings from the list"
+          }
+        },
+        "type": "object",
+        "required": [
+          "variant_ids"
+        ],
+        "title": "UnreleasedRemove"
+      },
+      "UnreleasedRemoved": {
+        "properties": {
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For ``POST /db/edits/{edit_id}/undo``; missing if nothing was removed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "removed"
+        ],
+        "title": "UnreleasedRemoved"
       },
       "UpdateApplyRequest": {
         "properties": {
@@ -76139,12 +76629,21 @@
             },
             "type": "array",
             "title": "Points"
+          },
+          "open_versions": {
+            "items": {
+              "$ref": "#/components/schemas/OpenVersion"
+            },
+            "type": "array",
+            "title": "Open Versions",
+            "description": "What is in the collection now and has no proven version at Cardmarket: these count with the cheapest one, and `high` with the dearest"
           }
         },
         "type": "object",
         "required": [
           "collection",
-          "points"
+          "points",
+          "open_versions"
         ],
         "title": "ValueHistory"
       },

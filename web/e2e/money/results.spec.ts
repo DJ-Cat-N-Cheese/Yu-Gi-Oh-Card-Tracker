@@ -26,7 +26,7 @@ async function withFigures(page: Page): Promise<void> {
   ];
   const timeline = Array.from({ length: 11 }, (_, at) => ({ month: `2026-${`${at + 2}`.padStart(2, "0")}`, money_in: "0.00", money_out: "50.00", realized: "0.00", net_so_far: `${(at + 1) * 50}.00` }));
   await page.route("**/api/v1/ledger/results?*", (route) => route.fulfill({ json: { ...empty, totals, lines, total: 4, timeline, notes: [] } }));
-  await page.route("**/value-history", (route) => route.fulfill({ json: { collection: "Demo.json", currency: "EUR", points: Array.from({ length: 300 }, (_, at) => ({ date: new Date(Date.UTC(2026, 1, 20 + at)).toISOString().slice(0, 10), value: (300 + at * 3).toFixed(2) })) } }));
+  await page.route("**/value-history", (route) => route.fulfill({ json: { collection: "Demo.json", currency: "EUR", open_versions: Array.from({ length: 25 }, (_, at) => ({ card_id: 89631139, name: "Azure Dragon", set_code: `DS12-EN${`${at + 1}`.padStart(3, "0")}`, rarity: "Ultra Rare", copies: at ? 1 : 2 })), points: Array.from({ length: 300 }, (_, at) => ({ date: new Date(Date.UTC(2026, 1, 20 + at)).toISOString().slice(0, 10), value: (300 + at * 3).toFixed(2) })) } }));
 }
 
 test("profit and loss: what is known, what is not, and a table that adds up", async ({ page }) => {
@@ -38,6 +38,16 @@ test("profit and loss: what is known, what is not, and a table that adds up", as
   await expect(page.getByText("€128,106.06")).toBeVisible();
   await expect(page.getByText(/you would be ahead by €712.46 so far/)).toBeVisible();
   await expect(page.getByText(/38 copies worth €186.30 are not counted/)).toBeVisible();
+  // Which cards have no proven version is said, not a range that covers the dearest of each.
+  const unproven = page.getByText(/\d+ cards have no confirmed version/);
+  await unproven.click();
+  const named = page.getByRole("link", { name: "Azure Dragon" });
+  // Each leads to that printing; a large collection does not fill the page with them.
+  await expect(named.first()).toHaveAttribute("href", /\/cards\/89631139\?code=DS12-EN001&rarity=Ultra\+Rare$/);
+  await expect(named).toHaveCount(20);
+  await page.getByRole("button", { name: "Show all 25" }).click();
+  await expect(named).toHaveCount(25);
+  await unproven.click();
   const rows = page.getByRole("table", { name: "Where the money went" }).getByRole("row");
   await expect(rows.nth(1)).toContainText("Single cards");
   await expect(rows.nth(1)).toContainText("€1,133.70"); // what is held and what was sold

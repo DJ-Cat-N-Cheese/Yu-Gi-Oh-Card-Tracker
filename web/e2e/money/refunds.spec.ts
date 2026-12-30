@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { expectAccessible, expectNoSidewaysScroll, openSignedIn } from "../app/helpers";
+import { expectAccessible, expectNoSidewaysScroll, later, openSignedIn } from "../app/helpers";
 import { draftOf, makeImport, ownFile } from "../import/draft";
 import { copiesIn } from "../scan/session";
 import { test } from "../quiet";
@@ -140,4 +140,34 @@ test("an order that was saved without its number is asked about, and only gets w
   const { entries } = await entriesOf(page, seller);
   expect(await Promise.all(entries.map(async (entry) => (await entryOf(page, entry.id)).reference))).toEqual([reference]);
   expect(await copiesIn(page, file)).toBe(5);
+});
+
+test("a press on Create is not lost while the change is looked at again", async ({ page }) => {
+  const id = await record(page, { type: "buy", counterparty: ownName("Papierfuchs"), lines: [line(149, 2, "8.00", { expected: 2 })] });
+  const entry = await entryOf(page, id);
+  const missing = { order: { id }, changes: [{ do: "remove", line: entry.line_list[0]!.id, quantity: 2 }], answers: {} };
+  const { preview } = await send<{ preview: { token: string } }>(page, "POST", "/money/orders/change", missing);
+  await send(page, "POST", "/money/orders/change", { ...missing, token: preview.token });
+  await openSignedIn(page, `/money/purchases/${id}`);
+  await button(page, /^Create refund/).first().click();
+  const window = dialog(page, "Create refund");
+  const held = later();
+  let [looks, saves] = [0, 0];
+  await page.route("**/money/orders/change", async (route) => {
+    if (route.request().postDataJSON().token) {
+      if (++saves === 1) return route.fulfill({ status: 409, json: { detail: "Something else was saved", code: "conflict" } });
+    } else if (saves === 1) { // the looks after the refusal
+      looks++;
+      await held.promise;
+    }
+    await route.continue().catch(() => undefined);
+  });
+  await button(window, "Create").click();
+  await expect.poll(() => saves).toBe(1); // refused
+  await record(page, { type: "expense", counterparty: ownName("Elsewhere"), lines: [{ label: "Sleeves", quantity: 1, amount: "1.00" }] });
+  await expect.poll(() => looks).toBeGreaterThan(0); // something else was saved, so it is looked at again
+  await button(window, "Create").click();
+  held.resolve();
+  await expect(window).toBeHidden();
+  await expect.poll(async () => (await entryOf(page, id)).refunded).toBe("8.00");
 });

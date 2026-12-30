@@ -149,7 +149,7 @@ function Choices({ row, busy, onChoose, onOpen }: { row: ImportRow; busy: boolea
   const [forEqual, setForEqual] = useState(false);
   const { alternatives: all } = row;
   if (all.length === 0) return <Button small onClick={onOpen}>Find the card</Button>;
-  const why = !row.reason.endsWith("printings fit; choose one.") && <span className="small import-why">{row.reason}</span>;
+  const why = row.reason_code !== "printings_fit" && <span className="small import-why">{row.reason}</span>;
   if (all.length > FEW || row.alternatives_total > FEW) return <>{why}<Button small onClick={onOpen}>Choose the printing</Button></>;
   const equal = row.equal_rows;
   const names = new Set(all.map(({ card_id }) => card_id)).size > 1;

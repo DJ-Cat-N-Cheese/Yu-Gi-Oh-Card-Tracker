@@ -33,7 +33,7 @@ def collection_refs(persistence: Any, check: Check = never) -> List[CardRef]:
         except Exception as exc:  # reported by the totals
             logger.warning("Collection %s cannot be read: %s", name, exc)
             continue
-        refs += [CardRef(card.card_id, v.set_code, v.rarity) for card in collection.cards for v in card.variants]
+        refs += [CardRef(card.card_id, v.set_code, v.rarity, v.image_id, v.variant_id) for card in collection.cards for v in card.variants]
     return refs
 
 
@@ -91,7 +91,8 @@ class ValueJob:
             sets = await self._sets()
             result = await stoppable(partial(self.book.build, registry=sets), cards, signature, owned, names)
         progress("value of the collections")
-        totals = await stoppable(self.totals.record)
+        await self.catalog().load_card_database("en")  # to know which printing each copy is
+        totals = await stoppable(partial(self.totals.record, card=self.catalog().get_card))
         # Last: after a stop anywhere before this, the next start does it all again.
         await io_bound(write_json, self.state_path, {"signature": signature, "collections": stamps})
         return {**result, "totals": totals}

@@ -194,6 +194,17 @@ test("a single picture stands alone: no row of small ones, and no way to the sca
   await shot("two-pictures");
 });
 
+test("the link to Cardmarket stands beside price and number where there is room", async ({ page }) => {
+  test.skip(isPhone(page), "the price stands beside the picture there");
+  await openSignedIn(page, "/");
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await page.goto("/cards/1001");
+  const link = page.locator(".card-price .card-shop a");
+  await expect(link).toBeVisible();
+  const price = (await page.locator(".card-price .price").boundingBox())!;
+  expect((await link.boundingBox())!.y).toBeLessThan(price.y + price.height);
+});
+
 test("the buttons stay where they are when the scans arrive", async ({ page }) => {
   const { first } = await start(page);
   await addScan(page, { card_id: CARD, ...first, colour: RED! });
@@ -1027,3 +1038,48 @@ for (const edit of [false, true]) {
     await expect(field).toHaveValue(typed);
   });
 }
+
+test("where else the card is stays said while a new collection is loading", async ({ page }) => {
+  const { first, file } = await start(page);
+  const other = await makeCollection(page, "Also", [{ card_id: CARD, ...first }]);
+  const known = [file, other];
+  await page.route("**/api/v1/collections", (route) => (route.request().method() === "GET" ? route.fulfill({ json: { collections: known } }) : route.fallback()));
+  await page.goto(`/cards/${CARD}`);
+  const where = page.locator(".card-where").getByRole("button");
+  await expect(where).toHaveCount(1);
+  const [asked, held] = [later(), later()];
+  const third = await makeCollection(page, "Third", [{ card_id: CARD, ...first }]);
+  await page.route((address) => decodeURIComponent(address.pathname).includes(third) && address.pathname.endsWith("/compact"), async (route) => {
+    asked.resolve();
+    await held.promise;
+    await route.continue().catch(() => undefined);
+  });
+  known.push(third);
+  await change(page, "POST", "/collections", { name: `Fourth ${Date.now()}` }); // the page asks for the list again
+  await asked.promise;
+  await expect(where).toHaveCount(1);
+  held.resolve();
+  await expect(where).toHaveCount(2);
+});
+
+test("an owned card opens on My copies, also when the copies come late", async ({ page }) => {
+  await start(page);
+  const held = later();
+  await page.route((address) => address.pathname.endsWith("/compact"), async (route) => {
+    await held.promise;
+    await route.continue().catch(() => undefined);
+  });
+  await page.goto(`/cards/${CARD}`, { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(1500); // all else is there
+  held.resolve();
+  await expect(page.getByRole("tab", { name: /^My copies/ })).toHaveAttribute("aria-selected", "true");
+});
+
+test("a card that is opened right away is under Last opened", async ({ page }) => {
+  await openSignedIn(page, "/");
+  await page.evaluate(() => localStorage.removeItem("openyugi-recent"));
+  await page.route("**/assets/AfterStart-*.js", () => undefined); // comes later than anybody waits
+  await page.goto(`/cards/${CARD}`);
+  await expect(page.getByRole("tab", { name: /^My copies|^Printings/ }).first()).toBeVisible();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("openyugi-recent") ?? "")).toContain(String(CARD));
+});

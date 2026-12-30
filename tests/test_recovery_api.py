@@ -173,6 +173,24 @@ def test_a_file_that_cannot_be_opened_for_a_moment_is_not_damaged(app, monkeypat
     assert _stack(app.pm.load_collection("Main.json")).quantity == 5
 
 
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs a file that this user may not read")
+def test_a_file_that_the_disk_refuses_says_what_is_wrong_and_where_it_lies(app):
+    name = _keep(app, quantity=5)
+    path = os.path.join(app.pm.data_dir, name)
+    os.chmod(path, 0)
+    try:
+        (kept,) = _list(app)
+        assert (kept["state"], kept["why"], kept["file"]) == ("not_opened", "Permission denied", os.path.abspath(path))
+        for answer in (app.client.get(f"/api/v1/recovery/{name}/file"), app.client.delete(f"/api/v1/recovery/{name}", headers=WEB),
+                       app.client.post(f"/api/v1/recovery/{name}/restore", json={}, headers=WEB)):
+            assert answer.status_code == 409 and answer.json()["code"] == "kept_edits_not_opened", answer.text
+            assert "Permission denied" in answer.text and os.path.basename(path) in answer.text
+    finally:
+        os.chmod(path, 0o600)
+    (kept,) = _list(app)
+    assert (kept["state"], kept["why"], kept["file"]) == ("not_saved", None, None)
+
+
 def test_a_damaged_file_is_named_and_can_be_discarded(app):
     name = "Main.json.1.unsaved"
     with open(os.path.join(app.pm.data_dir, name), "w", encoding="utf-8") as file:
