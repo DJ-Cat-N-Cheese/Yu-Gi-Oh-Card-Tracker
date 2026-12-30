@@ -1,4 +1,5 @@
 import { onOwnAnswer } from "../api/client";
+import { whenDrawn } from "../ui/whenDrawn";
 import { queryClient } from "./queryClient";
 
 /**
@@ -21,7 +22,7 @@ const act = (event: Event): void => {
   if (!event.isTrusted) return;
   const now: typeof acted = { drawn: undefined, arrived };
   acted = now;
-  requestAnimationFrame(() => setTimeout(() => (now.drawn = performance.now())));
+  whenDrawn(() => (now.drawn = performance.now()));
 };
 if (typeof window !== "undefined") for (const name of ["click", "keydown"]) window.addEventListener(name, act, true);
 

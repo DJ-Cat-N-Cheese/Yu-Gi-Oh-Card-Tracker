@@ -1,11 +1,15 @@
 import { useEffect, useState } from "react";
 import { useAddress } from "./useAddress";
+import { whenDrawn } from "./whenDrawn";
 
 /** What shows that somebody has begun to use the page. */
 const USES = ["pointerdown", "keydown", "wheel", "click"] as const;
 /** So long after the page opens does news still choose the tab: what a fresh load brings. */
 const FOLLOW_MS = 2000;
-/** So long does a part that has switched by itself take no press: a press means what was seen. As for new scan lines. */
+/**
+ * So long does a part that has switched by itself take no press, counted from when it is drawn: a press means what was
+ * seen. As for new scan lines.
+ */
 const ARRIVED_MS = 400;
 
 /**
@@ -45,8 +49,12 @@ export function useAddressTab<Value extends string>(values: readonly Value[], fi
   }, [untouched]);
   useEffect(() => {
     if (switches === 0) return;
-    const timer = setTimeout(() => setSettled(switches), ARRIVED_MS);
-    return () => clearTimeout(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const callOff = whenDrawn(() => (timer = setTimeout(() => setSettled(switches), ARRIVED_MS)));
+    return () => {
+      callOff();
+      clearTimeout(timer);
+    };
   }, [switches]);
   // The tabs ignore a press on the selected tab, so the selection must follow each press immediately.
   const choose = (next: Value) =>

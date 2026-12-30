@@ -184,23 +184,41 @@ export async function animationsDone(page: Page): Promise<void> {
 }
 
 /**
- * Taps at this point just after another row has come into the list: when it is there and nobody has had time to aim
- * anew. Call it before the row is made, and await it afterwards. `rows`: selects the rows of the list.
+ * Taps just after one more element that `selector` matches has come, e.g. a row or a button: it is there and nobody has had
+ * time to aim anew. Call it before it is made, and await it afterwards. The tap is made inside the page: a round trip can
+ * take longer on a slow machine than the page holds a press.
+ * `point`: where; else in the middle of what has come. `drawnIn`: the picture of it takes so long to draw, as on a slow
+ * device, and the finger comes down meanwhile. `after`: the finger comes down so long after it is drawn; the page's own
+ * timers that are shorter or longer come before or after it, also on a slow machine.
  */
-export function tapAsRowComes(page: Page, rows: string, point: { x: number; y: number }): Promise<void> {
-  return page.evaluate(({ rows: selector, x, y }) => new Promise<void>((tapped) => {
-    const before = document.querySelectorAll(selector).length;
-    const observer = new MutationObserver(() => {
-      if (document.querySelectorAll(selector).length <= before) return;
-      observer.disconnect();
-      // At once: waiting for drawn frames can take longer on a slow machine than the page holds a press for the old line.
+export function tapAsItComes(page: Page, selector: string, point?: { x: number; y: number }, { drawnIn = 0, after = 0 } = {}): Promise<void> {
+  return page.evaluate(({ selector: wanted, point: at, drawnIn: slow, after: pause }) => new Promise<void>((tapped) => {
+    const before = document.querySelectorAll(wanted).length;
+    const tap = () => {
+      let { x, y } = at ?? { x: 0, y: 0 };
+      if (!at) {
+        const come = [...document.querySelectorAll(wanted)].at(-1)!;
+        come.scrollIntoView({ block: "center" }); // not under a bar at an edge
+        const box = come.getBoundingClientRect();
+        [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+      }
       const target = document.elementFromPoint(x, y)!;
       const where = { clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true, pointerType: "touch" };
       target.dispatchEvent(new PointerEvent("pointerdown", where));
       target.dispatchEvent(new PointerEvent("pointerup", where));
       target.dispatchEvent(new MouseEvent("click", { ...where, detail: 1 }));
       tapped();
+    };
+    const observer = new MutationObserver(() => {
+      if (document.querySelectorAll(wanted).length <= before) return;
+      observer.disconnect();
+      if (!slow && !pause) return tap(); // at once
+      requestAnimationFrame(() => {
+        const end = performance.now() + slow;
+        while (performance.now() < end);
+        setTimeout(tap, pause || 30); // what was due meanwhile comes first, then the press that has waited
+      });
     });
     observer.observe(document.body, { childList: true, subtree: true });
-  }), { rows, ...point });
+  }), { selector, point, drawnIn, after });
 }

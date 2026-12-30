@@ -2,6 +2,7 @@ import { Component, type ReactNode, type RefObject } from "react";
 
 import { isOwnDoing } from "../data/own";
 import { isNear, type Point, REST_MS } from "./rest";
+import { whenDrawn } from "./whenDrawn";
 
 /** The neighbours are at their new place after this. Also without movement: so long a press may still mean what was there. */
 export const GLIDE_MS = 200;
@@ -140,7 +141,7 @@ function again(event: MouseEvent): MouseEvent {
  */
 class Guard {
   private about: Gliding | undefined;
-  /** No frame yet with the rows at their new places: what was there before is still on the screen. */
+  /** No picture yet with the rows at their new places: what was there before is still on the screen. */
   private unseen = false;
   /** A press that means something else than it hits, until its click has passed, however long it is held. */
   private press: Press | undefined;
@@ -152,7 +153,7 @@ class Guard {
   start(about: Gliding): void {
     this.about = about;
     this.unseen = true;
-    requestAnimationFrame(() => {
+    whenDrawn(() => {
       if (this.about !== about) return;
       about.since = performance.now();
       this.unseen = false;
@@ -169,8 +170,8 @@ class Guard {
 
   /**
    * Since the rows began to glide, as it was seen: a busy computer shows it late, and until then somebody aims at what was
-   * there. Counted from the first frame after the change, or from when the browser says it began to draw them, if that is
-   * later. When the page hears that they have arrived says nothing: they glide on also while the page is busy.
+   * there. Counted from when the first picture after the change is drawn, or from when the browser says it began to move
+   * them, if that is later. When the page hears that they have arrived says nothing: they glide on also while the page is busy.
    */
   private get passed(): number {
     if (!this.about) return Infinity;
