@@ -11,16 +11,18 @@ import os
 from typing import Any, Tuple
 
 import requests
-from fastapi import Header, Path, Query
+from fastapi import Header, Path, Query, Request
 from fastapi.responses import Response
 from pydantic import ValidationError
 
 from src.api import common
+from src.api.auth import iter_routes
 from src.api.common import _io_bound, make_router
 from src.api.errors import ApiError
+from src.api.models_report import ReportBatch
 from src.api.models_app import (CardSearchResult, CatalogCards, CatalogPrices, CatalogPrintings, CatalogTexts,
                                 CompactCollection, Manifest, Preferences, Vocabulary)
-from src.core import vocabulary
+from src.core import field_log, vocabulary
 from src.core.persistence import revision_of
 from src.core.utils import REGION_TO_LANGUAGE_MAP
 from src.services import printing_names
@@ -199,3 +201,20 @@ async def change_preferences(changes: Preferences) -> Any:
         common.safe_collection_filename(changes.collection)
     stored = await _io_bound(preferences.update_preferences, changes.model_dump(exclude_unset=True, exclude={"former_collections", "replaced_collection"}))
     return _valid_preferences(stored)
+
+
+REPORT_BUDGET = field_log.Budget(240)  # lines a minute, of all pages together
+
+
+@router.post("/app/reports", status_code=204, response_class=Response)
+async def post_report(batch: ReportBatch, request: Request) -> None:
+    """What the page saw, for the logs on this server (``src/core/field_log.py``). Nothing is done with it besides."""
+    routes = {getattr(route, "path", None) for route in iter_routes(request.app.routes)}
+    given = REPORT_BUDGET.take(len(batch.events))
+    for event in batch.events[:given]:
+        facts = event.model_dump(exclude={"kind", "route", "request"}, exclude_none=True)
+        route = event.route and (event.route if event.route in routes else "?")
+        field_log.write(event.kind, log="scan" if event.kind.startswith("scan-") else "events", page_id=batch.page_id,
+                        web=batch.build, browser=batch.browser, system=batch.system, dropped=batch.dropped or None,
+                        route=route, of=event.request, **facts)
+

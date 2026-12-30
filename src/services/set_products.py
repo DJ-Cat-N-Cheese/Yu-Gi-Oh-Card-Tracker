@@ -19,6 +19,7 @@ import re
 from collections import defaultdict
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
+from src.core import field_log
 from src.services.catalog_sets import SetMatcher
 from src.services.market_links import FEW_CARDS, FOREIGN, NAMED, NAMED_OVERLAP, PACKAGING, label_similarity, name_key, words
 
@@ -104,10 +105,24 @@ def products_of_sets(sealed: Sequence[Mapping[str, Any]], singles: Sequence[Mapp
         return ref if not theirs or not ours or len(theirs & ours) >= NAMED_OVERLAP * min(len(theirs), len(ours)) else None
 
     result: Dict[int, List[str]] = {}
+    why = {"by_name": 0, "by_cards": 0}  # no product or set in the log; the same input gives the same answer
     for expansion, products in listed.items():
         by_cards = next(iter(held[expansion])) if len(held.get(expansion, ())) == 1 else None
         for product in products:
-            ref = named(product) or by_cards
+            by_name = named(product)
+            ref = by_name or by_cards
             if ref:
+                why["by_name" if by_name else "by_cards"] += 1
                 result[product["idProduct"]] = [ref, *parts[ref]]
+    _log_reasons(why)
     return result
+
+
+_logged: Dict[str, int] = {}
+
+
+def _log_reasons(why: Dict[str, int]) -> None:
+    """Once, and again when the numbers change: how many products were put under a set, and why."""
+    if why != _logged:
+        _logged.update(why)
+        field_log.write("set-products", **why)

@@ -42,7 +42,7 @@ from src.core import live, work_done
 from src.core.audit import audit
 from src.core.persistence import persistence
 from src.core.utils import generate_variant_id, language_of_code
-from src.services import printing_names
+from src.services import printing_names, scan_log
 from src.services.printing_moves import NAMES, chosen_now, line_stays, told_apart
 from src.services.scan_core import CardSeen, CoreUnavailable, Known, PictureFailed, Reading, ScanCore
 from src.services.scan_printings import code_of
@@ -1484,17 +1484,18 @@ class ScanSession:
             if known is not None:
                 if known.digest != digest:
                     raise SessionError("capture_id_reused", "This capture_id belongs to another picture.", field="capture_id")
+                scan_log.again(capture_id)
                 return self._answer(True, item_id=self._entry_of(known.meta) if isinstance(known, Capture) else known.item_id)
             holder = self.camera_now()
             earlier = meta.get("camera")  # the card was laid down while this device was scanning: it must not get lost
             if holder and holder.id != device_id and not earlier:
-                return self._answer(False, "other_camera")
+                return self._refused(capture_id, "other_camera")
             if state.settings.paused and not earlier:
-                return self._answer(False, "paused")
+                return self._refused(capture_id, "paused")
             if self.core.status()["status"] == "unavailable" and (not self.core.can_start() or time.monotonic() < self._blocked_until):
-                return self._answer(False, "scanner_unavailable")
+                return self._refused(capture_id, "scanner_unavailable")
             if self.counts()["waiting_pictures"] - len(self._for_better) >= MAX_WAITING:
-                return self._answer(False, "queue_full")
+                return self._refused(capture_id, "queue_full")
             capture = Capture(id=capture_id, order=state.order + 1, digest=digest, received_at=_iso(),
                               meta={"rotation": state.settings.rotation, **meta, "capture_id": capture_id, "device": device_id,
                                     "place": {**_place_now(state.settings), **(meta.get("place") or {})}})
@@ -1543,6 +1544,10 @@ class ScanSession:
                 return one.placement
         return f"{name}~{len(same) + 1}" if same else name
 
+    def _refused(self, capture_id: str, reason: str) -> Dict[str, Any]:
+        scan_log.refused(capture_id, reason, self.counts()["waiting_pictures"])
+        return self._answer(False, reason)
+
     def _answer(self, accepted: bool, reason: Optional[str] = None, item_id: Optional[str] = None) -> Dict[str, Any]:
         return {"accepted": accepted, "reason": reason, "queue": self.counts()["waiting_pictures"], "item_id": item_id}
 
@@ -1583,6 +1588,7 @@ class ScanSession:
                 raise SessionError("being_read", "This picture is being read right now. Its card appears in a moment.")
             capture = self._waiting(draft, capture_id)
             draft.set_aside(capture, Reading(accepted=False, reason="discarded"))
+            scan_log.line(capture, "discarded")
             laid = self._laid(draft, capture)
             if laid and not self._more_of(draft, laid.id):
                 draft.drop(laid.id)
@@ -1715,12 +1721,14 @@ class ScanSession:
 
     def _read(self, capture: Capture) -> None:
         soon = self.core.better_soon()  # also if it gets ready during this very picture
+        scan_log.reading_begins(capture.id)
         try:
             with open(self._capture_path(capture), "rb") as file:
                 picture = file.read()
             if hashlib.sha256(picture).hexdigest() != capture.digest:
                 raise PictureFailed("picture_damaged", "The stored picture is damaged.", again=False)
             reading = self.core.read(picture, capture.meta)
+            scan_log.was_read(capture.id)
         except CoreUnavailable as error:
             self._blocked_until = time.monotonic() + UNAVAILABLE_SECONDS
             logger.warning("Pictures wait, the scanner does not work: %s", error)
@@ -1750,6 +1758,7 @@ class ScanSession:
                 while len(self._looked_at) > 100:
                     self._looked_at.popitem(last=False)
             busy = set(self.being_saved())
+            known = set(self.state.items)
             with self.change(by_person=False) as draft:
                 named = {card.id: self._under_own_name(draft, self._corrected(card, self._read_since)) for card in reading.cards}
                 reading = replace(reading, cards=tuple(named.values()), item_id=named[reading.item_id].id if reading.item_id in named else reading.item_id)
@@ -1792,6 +1801,10 @@ class ScanSession:
                 if reading.item_id:
                     self._note_seen(draft, capture, reading)
             self._unstored = None
+            shows = self.state.items.get(reading.item_id or "") or (laid and self.state.items.get(laid.id))
+            scan_log.line(capture, "again" if again else "unread" if left else shows.state if shows else "no_line",
+                          reason=problem if again or left else reading.reason, item=shows,
+                          own_line=shows and (shows.id == capture.meta.get("item") or shows.id not in known))
             late = self.state.items.get(reading.item_id or "")
             if late and late.taken_again and late.state == "removed":  # after a restart the scanner takes it for a card that counts
                 self.done_with([late.id], again=True)
@@ -1818,6 +1831,7 @@ class ScanSession:
         needless = [one for one in draft.state.captures.values() if one.state == "waiting" and one.meta.get("auto") and one.id != read.id and self._put_down(one) == card]
         for one in needless:
             draft.finish_capture(one, Reading(item_id=item.id))
+            scan_log.line(one, "enough", item=item)
         return [one.id for one in needless]
 
     @staticmethod
@@ -1873,6 +1887,7 @@ class ScanSession:
                 self._busy_at = time.monotonic()
             else:
                 draft.put_capture(capture.model_copy(update={"tries": tries, "state": "unread" if unread else "waiting", "problem": error.code}))
+        scan_log.line(capture, "unread" if unread else "again", reason=error.code, item=laid)
         if unread:
             self.was_read(capture.id, None, error.code)
         live.publish("scan", "capture.failed", {"capture_id": capture.id, "reason": error.code, "unread": unread})
