@@ -224,6 +224,16 @@ export function tapAsItComes(page: Page, selector: string, point?: { x: number; 
 }
 
 /**
+ * Waits until a press means what is there again, after rows have moved: the gliding is over, and a timer of the page has run
+ * that is set once their new places are drawn and lasts as long as the page holds a press for the old ones (400 ms). The
+ * page's own timer is the shorter way there, so it has run by then, also on a slow machine.
+ */
+export async function pressHeldNoMore(page: Page): Promise<void> {
+  await animationsDone(page);
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(() => setTimeout(done, 400)))));
+}
+
+/**
  * For a press that the page may hold back (the glide guard, a message over it): call before the page is opened, so that
  * it listens before anything of the page does. What it gives then says for a failed test what each press hit, what of it
  * arrived in the page, and what is open now.
@@ -232,6 +242,7 @@ export async function hearPresses(page: Page): Promise<() => Promise<string>> {
   await page.addInitScript(() => {
     const heard: string[] = [];
     (window as unknown as { heard: string[] }).heard = heard;
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- it runs in the page
     const name = (target: EventTarget | null) => {
       const one = target instanceof Element ? target.closest("button, a, input, [role^=menuitem]") ?? target : null;
       return one ? `${one.tagName} ${one.getAttribute("aria-label") ?? one.textContent?.slice(0, 40)}` : "?";
