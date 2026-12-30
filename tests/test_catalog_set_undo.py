@@ -332,3 +332,58 @@ def test_a_removed_own_printing_does_not_come_back_into_a_set_that_was_deleted_s
     for edit in (deleted, remove, rarity):
         run(hand.edits.undo(edit))
     assert _normal(_view(hand.service)) == before
+
+
+def _fifty_texts_later(hand, monkeypatch):
+    monkeypatch.setattr(catalog_edits, "KEEP", 50)
+    for number in range(52):
+        hand.changes[f"note {number}"] = lambda number=number: hand.service.update_card_fields(1, {"desc": f"Note {number}"})
+        hand.do(f"note {number}")
+
+
+def test_what_stands_in_the_way_of_an_old_rename_can_be_taken_back_on_the_cards_page(hand, monkeypatch):
+    hand.do("rename set")
+    hand.changes["more"] = lambda: hand.service.add_card_variant(1, "Alpha", "ALX-EN051", "Common", image_id=1)
+    hand.do("more")
+    _fifty_texts_later(hand, monkeypatch)
+    with pytest.raises(EditRefused, match=r"First Dragon was changed since: ALX-EN051\. Take that change back on the card's page"):
+        run(hand.edits.undo(_undo_id(hand.edits)))
+    run(hand.service.forget_card_edits(1, "variants", variant_id=hand.printing(1, "ALX-EN051")))  # as its page does
+    run(hand.edits.undo(_undo_id(hand.edits)))
+    card = _view(hand.service)[1]
+    assert card["desc"] == "Note 51" and {one["set_code"] for one in card["card_sets"]} == {"ALP-EN001", "BET-001"}
+
+
+def test_a_card_change_that_was_given_up_on_the_page_no_longer_stands_in_the_way(hand):
+    hand.do("add printing")
+    hand.do("rename set")
+    hand.changes["rarer"] = lambda: hand.service.update_card_variant(1, hand.printing(1, "ALX-EN050"), "ALX-EN050", "Secret Rare", 1)
+    hand.changes["given up"] = lambda: hand.service.forget_card_edits(1, "variants", variant_id=hand.printing(1, "ALX-EN050"))
+    hand.do("rarer")
+    hand.do("given up")
+    run(hand.edits.undo(_undo_id(hand.edits)))
+    assert run(hand.edits.own("en"))["sets"] == []
+
+
+def test_a_removal_does_not_bring_back_a_rename_that_was_taken_back(hand):
+    hand.do("add printing")
+    hand.do("rename set")
+    hand.changes["remove"] = lambda: hand.service.delete_card_variant(1, hand.printing(1, "ALX-EN050"))
+    removed = hand.do("remove")
+    run(hand.edits.undo(_undo_id(hand.edits)))
+    with pytest.raises(EditRefused, match="ALP was taken back since"):
+        run(hand.edits.undo(removed))
+    assert {one["set_code"] for one in _view(hand.service)[1]["card_sets"]} == {"ALP-EN001", "BET-001"}
+
+
+def test_an_addition_whose_removal_cannot_be_undone_any_more_is_still_taken_back(hand):
+    hand.do("add printing")
+    before = _normal(_view(hand.service))
+    hand.changes["more"] = lambda: hand.service.add_card_variant(1, "Alpha", "ALP-EN051", "Common", image_id=1)
+    more = hand.do("more")
+    hand.do("rename set")
+    hand.changes["remove"] = lambda: hand.service.delete_card_variant(1, hand.printing(1, "ALX-EN051"))
+    hand.do("remove")
+    run(hand.edits.undo(_undo_id(hand.edits)))
+    run(hand.edits.undo(more))
+    assert _normal(_view(hand.service)) == before

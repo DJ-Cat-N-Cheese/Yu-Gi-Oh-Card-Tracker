@@ -146,6 +146,22 @@ def _parts(entry: Optional[Mapping[str, Any]]) -> Dict[Tuple[str, ...], Any]:
     return found
 
 
+def _taken_back_since(title: str) -> str:
+    return f"{title} was taken back since, so this change cannot be taken back any more"
+
+
+def _in_sight(entry: Optional[Mapping[str, Any]]) -> Dict[Tuple[str, ...], Any]:
+    """The single own changes that the page of the card shows."""
+    return _parts({**entry, "variants": _in_force(entry)} if entry else None)
+
+
+def _code(part: Any) -> str:
+    """The code of the printing that this own change is about, if it is about one."""
+    if not isinstance(part, Mapping):
+        return ""
+    return str((part.get("data") or {}).get("set_code") or (part.get("match") or {}).get("set_code") or "")
+
+
 def _entry(parts: Mapping[Tuple[str, ...], Any]) -> Dict[str, Any]:
     entry: Dict[str, Any] = {}
     for key, value in parts.items():
@@ -322,6 +338,8 @@ class CatalogEdits:
             await service.load_card_database(language)
             if await io_bound(self._check, record):
                 await self._put_back(record, f"Undo: {record['summary']}")
+            if _own_rules(record):
+                await io_bound(self._close_overtaken, record)
             await io_bound(self._mark, edit_id)
         return {"id": edit_id, "summary": record["summary"]}
 
@@ -352,7 +370,18 @@ class CatalogEdits:
             raise LookupError("This change is not known any more")
         return found
 
-    def _mark(self, edit_id: str) -> None:
+    def _close_overtaken(self, record: Mapping[str, Any]) -> None:
+        """A later change of a card that removed what this change of a set had made can no longer be taken back: it
+        would bring back the set as it was before this undo."""
+        cards = self.service.overlay.language(record["language"]).get("cards") or {}
+        mine = _changed(record)
+        for later in self._newer(record):
+            if not _own_rules(later) and any(key not in _parts(cards.get(cid)) and _parts(later["before"][cid]).get(key) is not None
+                                             for cid, key in mine & _changed(later)):
+                self._mark(later["id"], overtaken=_title(_own_rules(record)[0]))
+
+    def _mark(self, edit_id: str, **note: str) -> None:
+        note = note or {"undone": iso(now())}
         for path, records, compact in ((self.path, self._records, False), (self.sets_path, self._set_records, True)):
             with lock_for(path):
                 try:
@@ -363,7 +392,7 @@ class CatalogEdits:
                     logger.warning("The older changes of sets cannot be read: %s", exc)
                     continue
                 if any(r["id"] == edit_id for r in listed):
-                    write_json(path, [{**r, "undone": iso(now())} if r["id"] == edit_id else r for r in listed], compact=compact)
+                    write_json(path, [{**r, **note} if r["id"] == edit_id else r for r in listed], compact=compact)
 
     def _newer(self, record: Mapping[str, Any]) -> List[Dict[str, Any]]:
         """The changes made after this one that still stand, oldest first."""
@@ -377,8 +406,11 @@ class CatalogEdits:
 
     def _check_newer(self, record: Mapping[str, Any], cards: Mapping[str, Any], entries: Mapping[str, Any]) -> None:
         """A later change of the same value, printing or own card stands on this one, also if it looks the same now. And
-        no printing comes back into a set that was changed since it was removed."""
-        mine = _changed(record)
+        no printing comes back into a set that was changed since it was removed.
+
+        The changes of single cards have no Undo on a page. So for a change of a set they stand in the way only as long
+        as what they made is there, which the page of the card gives up."""
+        mine, of_set = _changed(record), bool(_own_rules(record))
         back = [(cid, key, op) for cid, entry in entries.items() for key, op in _parts(entry).items()
                 if key[0] == "variants" and _parts(cards.get(cid)).get(key) != op]
         for later in self._newer(record):
@@ -387,9 +419,26 @@ class CatalogEdits:
                 if _is_of(op, _naming(own)) and all(op != _parts(part.get(cid)).get(key) for part in (later["before"], later["after"])):
                     raise EditRefused(f"{_title(own[0])} was changed since; undo that first")
             both = mine & _changed(later)
+            if of_set and not own:
+                both = {(cid, key) for cid, key in both if key in _in_sight(cards.get(cid))}
+                if both:
+                    cid, key = min(both, key=lambda one: (int(one[0]), one[1]))
+                    raise self._on_page(cid, _in_sight(cards.get(cid))[key], record["language"])
+            if later.get("overtaken"):  # its removal stays; only what would bring the printing back is refused
+                if both & {(cid, key) for cid, key, _ in back}:
+                    raise EditRefused(_taken_back_since(later["overtaken"]))
+                continue
             if both:
                 what = _title(own[0]) if own else self._name(min((cid for cid, _ in both), key=int), record["language"])
                 raise EditRefused(f"{what} was changed since; undo that first")
+
+    def _on_page(self, cid: str, part: Any, language: str) -> EditRefused:
+        """A change of one card stands in the way of a change of a set: where it is given up."""
+        card = self.service.overlay.language(language).get("cards", {}).get(cid) or {}
+        code = _code(part)
+        what = f"{self._name(cid, language)} was changed since{f': {code}' if code else ''}. "
+        way = "Remove that printing" if card.get("card") else "Take that change back"
+        return EditRefused(f"{what}{way} on the card's page first{'' if card.get('card') else ' (My changes)'}")
 
     def _check(self, record: Mapping[str, Any]) -> bool:
         """Whether something is left to do: not if a stop of the app came between the undo and its note."""
@@ -398,6 +447,8 @@ class CatalogEdits:
         cards, rules = doc.get("cards") or {}, doc.get("set_rules") or []
         before, after = record["before"], record["after"]
 
+        if record.get("overtaken"):
+            raise EditRefused(_taken_back_since(record["overtaken"]))
         own = _own_rules(record)
         entries, clashes = _reverted(cards, record)
         if own:
@@ -416,9 +467,13 @@ class CatalogEdits:
             named = _naming(own)
             for cid, entry in cards.items():  # an own printing that came into the set later, or was changed again
                 noted = [_parts(part.get(cid)) for part in (before, after)]
-                if any(_is_of(op, named) and all(op != parts.get(("variants", vid)) for parts in noted)
-                       for vid, op in (entry.get("variants") or {}).items()):
-                    clashes.add(cid)
+                for vid, op in _in_force(entry).items():
+                    if _is_of(op, named) and all(op != parts.get(("variants", vid)) for parts in noted):
+                        raise self._on_page(cid, op, record["language"])
+            for cid, key in sorted(_changed(record), key=lambda one: (int(one[0]), one[1])):
+                current = _in_sight(cards.get(cid))
+                if cid in clashes and key in current and current[key] not in (_parts(before[cid]).get(key), _parts(after[cid]).get(key)):
+                    raise self._on_page(cid, current[key], record["language"])
         else:
             self._check_newer(record, cards, entries)
             if all(_parts(cards.get(cid)).get(key) == _parts(before[cid]).get(key) for cid, key in _changed(record)):

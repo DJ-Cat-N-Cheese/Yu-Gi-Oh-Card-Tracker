@@ -340,9 +340,10 @@ are not local edits; they come from their sources.
 A change of a set (rename, delete, correction) stays listed on **Card catalog → Changed** and can be taken back however
 long ago it was: it is kept in `data/catalog/set_edits.json`, which is never shortened. It is refused, and named, only if
 something newer stands on it: a later change of the same set (also under its new code), of the same value or printing,
-or, for a change of its name or code, an own printing of the set that was added or changed since. A change that a later
-one covers is not taken back before that one, so it never comes back with it. What else was changed later stays, and so
-does an own printing that was removed since. For a change that an older version forgot, the way back is read from the
+or, for a change of its name or code, an own printing of the set that was added or changed since: the message names it,
+and it is removed or given up on the page of the card (**My changes**). A change that a later one covers is not taken back
+before that one, so it never comes back with it. What else was changed later stays, and so does an own printing that was
+removed since; its removal can then not be undone any more. For a change that an older version forgot, the way back is read from the
 history; if the history does not have it, or it cannot be written down, the line says that it cannot be taken back. A
 deleted own card is listed there too and comes back the same way. Own changes of single cards and printings are given up
 on the page of the card at any age. A change whose way back cannot be written down (full disk, read-only folder) is not
