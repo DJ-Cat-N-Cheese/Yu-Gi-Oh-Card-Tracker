@@ -81,3 +81,16 @@ test("what was not saved is still said after the page was loaded anew by itself"
   expect(await page.evaluate(() => "before" in window)).toBe(false); // it was loaded anew
   await expect(message).toBeVisible();
 });
+
+test("the menu stays when Home cannot be loaded either", async ({ page }) => {
+  await openSignedIn(page, "/decks");
+  await expect(page.getByRole("heading", { level: 1, name: "Decks" })).toBeVisible();
+  await page.route("**/{api,assets}/**", (route) => route.abort("connectionrefused"));
+  const notes = page.waitForEvent("requestfailed", (request) => /\/assets\/StartNotes-.*\.js$/.test(request.url()));
+  await page.getByRole("link", { name: /^(OpenYuGi, home|Home)$/ }).filter({ visible: true }).first().click();
+  await notes; // the notes above Home are a file of their own
+  await page.waitForTimeout(500); // nothing shows when the failure has arrived
+  await expect(page.getByRole("heading", { name: "This page could not be loaded" })).toBeVisible();
+  await expect(page.getByText(LINE)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Decks" }).filter({ visible: true })).toBeVisible();
+});

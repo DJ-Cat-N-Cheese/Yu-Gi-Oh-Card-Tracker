@@ -57,7 +57,7 @@ export function ByHand({ details, language, onLanguage, library, busy, onChoose,
       {card !== null && !lacks && <Combobox label="Printing" options={options} value={printing} onChange={(value) => { setPrinting(value); onLook?.(fits.find(({ id }) => id === value)?.image_id ?? artwork ?? images[0]); }} placeholder="Set code or rarity" />}
       {card !== null && <Switch label="The catalog does not have this printing" checked={lacks} onChange={({ target }) => setLacks(target.checked)} />}
       {card !== null && lacks && <NewPrinting card={Number(card)} listed={data} details={details} language={language} onLanguage={onLanguage} library={library} busy={busy} onSend={onSend} />}
-      {!lacks && chosen && <Button look="main" busy={busy} onClick={() => onChoose(chosen, artwork ?? undefined)}>It is {chosen.code}, {chosen.rarity}</Button>}
+      {!lacks && chosen && <Button data-saves look="main" busy={busy} onClick={() => onChoose(chosen, artwork ?? undefined)}>It is {chosen.code}, {chosen.rarity}</Button>}
     </div>
   );
 }

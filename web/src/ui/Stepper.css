@@ -1,4 +1,8 @@
-.stepper { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.stepper { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px; flex: none; }
+/* Takes no width of its own, so the number stays where it is. */
+.stepper-wrong { display: flex; align-items: flex-start; gap: var(--s1); width: 0; min-width: 100%; color: var(--bad); font-size: var(--t-ui); }
+.stepper-wrong > svg { flex: none; }
+.stepper-input[aria-invalid="true"] { color: var(--bad); }
 .stepper-box { display: inline-flex; overflow: hidden; border: 1px solid var(--field); border-radius: var(--r); background: var(--up); }
 .stepper-box:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .stepper-input:focus-visible { outline: none; box-shadow: none; }

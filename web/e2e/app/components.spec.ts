@@ -151,12 +151,24 @@ test("a quantity is typed, stepped and kept within its limits", async ({ page })
   const field = page.getByRole("textbox", { name: "Copies" });
   await field.fill("250");
   await field.press("Enter");
+  // What does not fit is said and stays as it was typed; no other number is made of it.
+  const wrong = page.getByText("Enter a whole number from 0 to 99");
+  await expect(wrong).toBeVisible();
+  await expect(field).toHaveValue("250");
+  await expect(page.getByTestId("copies")).toHaveText("3 copies");
+  await field.fill("99");
+  await field.press("Enter");
+  await expect(wrong).toBeHidden();
   await expect(page.getByTestId("copies")).toHaveText("99 copies");
   await field.press("ArrowDown");
   await expect(page.getByTestId("copies")).toHaveText("98 copies");
   await field.fill("many");
   await field.blur();
-  await expect(field).toHaveValue("98");
+  await expect(wrong).toBeVisible();
+  await expect(field).toHaveValue("many");
+  await expect(page.getByTestId("copies")).toHaveText("98 copies");
+  await field.fill("98");
+  await field.press("Enter");
   await page.getByRole("button", { name: "One more" }).click();
   await expect(page.getByTestId("copies")).toHaveText("99 copies");
 });

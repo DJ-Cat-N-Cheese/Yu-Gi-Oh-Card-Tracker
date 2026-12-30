@@ -40,14 +40,32 @@ const correctedWords = (code: string | null, was: string | null | undefined, { n
 
 /** Everything that is different from the sources because somebody changed it by hand. */
 export function Changed({ own, error, library, to, selected }: Props) {
+  const takeBack = useChange({
+    send: ({ id }: { id: string; what: string }, once) => take(api.POST("/api/v1/db/edits/{edit_id}/undo", { params: { path: { edit_id: id } }, headers: once })),
+    refreshes: ["app"],
+    onSaved: (_, { what }) => say(`${what} taken back`),
+  });
   if (!own) return error ? <Note kind="bad">{messageOf(error)}</Note> : <LoadingRows label="Loading your changes" />;
   return (
     <>
       <OldVersion />
       <Unreleased />
+      <NotSavedNote change={takeBack} />
       {own.sets.length > 0 && (
         <List label="Changed sets">
-          {own.sets.map(({ set, renamed_to, name, corrected }, at) => <Row key={`${set}${at}`} title={corrected ? (corrected.name ?? name ?? set ?? "Set") : (set ?? "Set")} before={<Thumb icon="sets" />} detail={corrected ? correctedWords(set, name, corrected) : renamed_to ? `Now ${renamed_to}` : "Deleted"} />)}
+          {own.sets.map(({ set, renamed_to, name, corrected, undo_id }, at) => {
+            const title = corrected ? (corrected.name ?? name ?? set ?? "Set") : (set ?? "Set");
+            const detail = corrected ? correctedWords(set, name, corrected) : renamed_to ? `Now ${renamed_to}` : "Deleted";
+            return (
+              <Row
+                key={`${set}${at}`}
+                title={title}
+                before={<Thumb icon="sets" />}
+                detail={undo_id ? detail : `${detail}. Too long ago to be taken back.`}
+                actions={undo_id && <Button small look="quiet" disabled={takeBack.busy} onClick={() => takeBack.run({ id: undo_id, what: title })}>Undo<span className="sr">, {title}: {detail}</span></Button>}
+              />
+            );
+          })}
         </List>
       )}
       {own.cards.length > 0 && (

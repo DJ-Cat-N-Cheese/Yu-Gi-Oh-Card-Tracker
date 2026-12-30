@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.api import common, routes_imports
+from src.api.models import CollectionExport
 from src.core import live, persistence
 from src.core.models import ApiCard, ApiCardSet, Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
 from src.services.import_drafts import pdf, pdf_child, reader
@@ -571,6 +572,23 @@ def test_backup_files_keep_storages(imports):
     assert view.plan.new_storages == ["Shelf"] and view.plan.block_reason is None
 
 
+def test_what_the_export_route_gives_comes_back_with_every_field(imports):
+    """``GET /collections/{f}/export`` puts the collection under ``collection``."""
+    entry = CollectionEntry(quantity=2, condition="Good", language="DE", first_edition=True, storage_location="Box",
+                            storage_position="P3-S5", purchase_price=1.25, purchase_date="2026-05-05", market_value=9.5)
+    source = Collection(name="Mine", storage_definitions=[StorageDefinition(name="Box")], cards=[CollectionCard(
+        card_id=1001, name="Test Dragon", variants=[CollectionVariant(variant_id="v1001-0", set_code="TDE-EN001",
+                                                                      rarity="Ultra Rare", image_id=1001, entries=[entry])])])
+    export = CollectionExport(exported_at="2026-12-29T00:00:00Z", filename="mine.json", collection=source)
+    imports.world.store.save_collection(Collection(name="Back"), "back.json")
+    view = read(imports, json.dumps(export.model_dump(mode="json")), "Mine.export.json", collection="back.json")
+    assert view.draft.kind == "collection_backup" and view.plan.block_reason is None
+    imports.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)
+    back = imports.world.store.load_collection("back.json")
+    assert [e.model_dump() for e in back.cards[0].variants[0].entries] == [entry.model_dump()]
+    assert [one.name for one in back.storage_definitions] == ["Box"]
+
+
 # --------------------------------------------------------------------------- hostile and broken files
 
 
@@ -779,7 +797,7 @@ def test_an_imported_order_with_an_accessory_can_be_corrected(imports, api):  # 
     [sleeves] = [line for line in lines if line["item"]["kind"] == "accessory"]
     sleeves["amount"] = "2.50"
     lines.append({"item": {"kind": "accessory", "key": "new", "label": "Test Binder"}, "quantity": 1, "amount": "1.00"})
-    body = {"type": "buy", "date": read_back["date"], "lines": lines}
+    body = {"type": "buy", "date": read_back["date"], "lines": lines, "extras": read_back["extras"]}
     answer = api("PUT", f"/ledger/transactions/{entry.id}", body)
     assert answer.status_code == 200, answer.text
     kept = {line["item"]["key"]: line["amount"] for line in answer.json()["transaction"]["lines"] if line["item"]["kind"] == "accessory"}
@@ -914,3 +932,27 @@ def test_codes_say_what_the_page_must_know_without_reading_the_sentences(imports
     doubtful = read(imports, "name,set code,rarity,quantity,price\nTest Dragon,TDE-EN001,Ultra Rare,1,1.500\n", "p.csv").draft.id
     [row] = api("GET", f"/imports/{doubtful}/rows", scope="read").json()["rows"]
     assert row["price_unclear"], row
+
+
+def test_too_few_to_take_away_says_in_which_storages_the_others_are(imports):
+    view = mode_view(imports, "subtract", "Test Dragon,TDE-EN001,{n},1st,,", n=2)
+    reason = view.plan.rows[0].reason
+    assert view.plan.rows[0].status == "needs_decision"
+    assert reason == "Only 0 copies without a storage, not 2. In storages: 4 copies in Box."
+    reason = mode_view(imports, "subtract", n=5).plan.rows[0].reason
+    assert reason == "Only 4 copies in Box, not 5."
+
+
+def test_a_list_says_what_it_assumed_and_knows_a_set_by_its_name(imports):
+    view = read(imports, "1 Test Dragon [Mintish]\n1 Lonely Knight (Test Knights)\n1 Test Mage (Test Defenders) [LP]\n")
+    first, second, third = (plan.row for plan in view.plan.rows)
+    assert (first.condition, first.notes) == ("Near Mint", ["The condition 'Mintish' is not known; Near Mint is assumed."])
+    assert (second.printing.set_code, second.notes) == ("TLK-EN004", [])
+    # Test Mage has three printings in that set: it is asked which, among those alone.
+    assert {p.set_code.split("-")[0] for p in third.alternatives} == {"TDE"} and third.condition == "Light Played"
+
+
+def test_a_broken_pdf_is_said_without_the_name_of_an_error(imports):
+    with pytest.raises(ValueError) as refused:
+        read(imports, b"%PDF-1.4 broken", "a.pdf")
+    assert str(refused.value).endswith("this PDF is damaged or not a PDF")

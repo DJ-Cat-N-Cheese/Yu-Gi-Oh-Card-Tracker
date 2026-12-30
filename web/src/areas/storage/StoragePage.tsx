@@ -2,7 +2,7 @@ import "./storage.css";
 
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useLocation } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardAddress, storageAddress } from "../../data/addresses";
@@ -94,6 +94,14 @@ function StorageView({ name }: { name: string }) {
   const remove = useDeleteStorage(() => void navigate("/storage", { replace: true }));
 
   const storage = storages.data?.find((one) => one.name === name);
+  // Given a new name here: once the old one is back, by Undo, the page goes back to it. Each name is a new page.
+  const before = (useLocation().state as { renamedFrom?: string } | null)?.renamedFrom;
+  const wasThere = useRef(false);
+  useEffect(() => {
+    if (before === undefined || !storages.data) return;
+    if (storage) wasThere.current = true;
+    else if (wasThere.current && storages.data.some((one) => one.name === before)) void navigate(storageAddress(before), { replace: true });
+  }, [before, storages.data, storage, navigate]);
   const binder = useMemo(() => binderOf(storage), [storage]);
   const at = params.get("at");
   const passcode = params.get("card");
@@ -449,11 +457,11 @@ function StorageView({ name }: { name: string }) {
           {single !== undefined && <span className="storage-chosen">{nameOf(single)}</span>}
           {most > 1 && <Stepper label={`How many copies of ${nameOf(single!)}`} value={copies ?? most} min={1} max={most} onChange={setPart} />}
           {elsewhere
-            ? <Button small look="main" onClick={() => toTarget({ to: name })}>Put in here</Button>
+            ? <Button small data-saves look="main" onClick={() => toTarget({ to: name })}>Put in here</Button>
             : (
               <>
-                <Button small look="main" onClick={() => setWindow("move")}>{asPages ? "Other storage" : "Move"}</Button>
-                <Button small onClick={() => toTarget({ to: null })}>Take out</Button>
+                <Button small data-saves look="main" onClick={() => setWindow("move")}>{asPages ? "Other storage" : "Move"}</Button>
+                <Button small data-saves onClick={() => toTarget({ to: null })}>Take out</Button>
               </>
             )}
         </SelectionBar>
@@ -483,7 +491,7 @@ function StorageView({ name }: { name: string }) {
             names={storages.data.map((one) => one.name)}
             sections={sections}
             onClose={() => setWindow(undefined)}
-            onSaved={(next) => next !== name && void navigate(storageAddress(next), { replace: true })}
+            onSaved={(next) => next !== name && void navigate(storageAddress(next), { replace: true, state: { renamedFrom: name } })}
           />
           <more.DeleteStorageDialog open={window_ === "delete"} file={file} name={name} copies={copiesIn(library, inside)} others={storages.data.filter((one) => one.name !== name).map((one) => one.name)} change={remove} onClose={() => setWindow(undefined)} />
         </>
@@ -520,5 +528,5 @@ function byPosition(library: Library, result: Result, descending: boolean): Resu
   const direction = descending ? -1 : 1;
   const order = Array.from(result.stack, (_, row) => row).toSorted((a, b) => direction * comparePositions(position[result.stack[a]!]!, position[result.stack[b]!]!) || a - b);
   const sorted = (column: Int32Array) => Int32Array.from(order, (row) => column[row]!);
-  return { ...result, card: sorted(result.card), printing: sorted(result.printing), stack: sorted(result.stack), copies: sorted(result.copies), from: Uint8Array.from(order, (row) => result.from[row]!) };
+  return { ...result, card: sorted(result.card), printing: sorted(result.printing), stack: sorted(result.stack), copies: Float64Array.from(order, (row) => result.copies[row]!), from: Uint8Array.from(order, (row) => result.from[row]!) };
 }

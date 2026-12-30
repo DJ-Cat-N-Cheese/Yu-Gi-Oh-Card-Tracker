@@ -137,8 +137,9 @@ export function SaveListDialog({ list, cards, look, library, onSaved, onClose }:
     }
     save.run({ to: old ?? wanted, body: { cards: next, type: points ? "genesys" : "classical", max_points: data.max_points ?? 100, revision } });
   };
+  // Without the list to copy there is nothing to save yet, and a press would be lost.
   return (
-    <FormDialog open title="Save ban list as" onClose={onClose} onSubmit={() => void submit()} submit="Save list" busy={save.busy}>
+    <FormDialog open title="Save ban list as" onClose={onClose} onSubmit={() => void submit()} submit="Save list" busy={save.busy} disabled={!data && !failed}>
       <TextField
         label="Name"
         value={name}

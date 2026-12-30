@@ -12,6 +12,7 @@ import { Loading } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { AdditionForm, Changeable, type Item, itemName, LineForm, MoneyForm, Sums, wasOrdered } from "../../ui/OrderChange";
 import { List, Row, Thumb } from "../../ui/Row";
+import { useAfterPress } from "../../ui/useAfterPress";
 import { type EntryDetail, type EntryLine, orderPreviewQuery, reasonOf, useChangeOrder } from "./data";
 import { MoneyNotSaved } from "./MoneyNotSaved";
 import { changesOf, lineOf, stillThere, type Wanted, wantedWords } from "./orderChanges";
@@ -35,7 +36,9 @@ function Window({ entry, onClose }: { entry: EntryDetail; onClose: () => void })
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [asks, setAsks] = useState<Asks>();
   const changes = changesOf(wanted, entry.line_list);
-  const { data: preview, error, isPending, refetch } = useQuery(orderPreviewQuery(entry.id, { changes, answers }));
+  const { data, error: failure, isPending: isAsking, refetch } = useQuery(orderPreviewQuery(entry.id, { changes, answers }));
+  // With the sums the window grows, and its buttons move.
+  const { preview, error, isPending } = useAfterPress({ preview: data, error: failure, isPending: isAsking }, JSON.stringify([changes, answers]));
   const save = useChangeOrder(entry, onClose);
   const { currency } = entry;
   const back = () => setAsks(undefined);

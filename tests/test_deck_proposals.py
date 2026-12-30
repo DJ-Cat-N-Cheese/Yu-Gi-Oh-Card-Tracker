@@ -57,7 +57,7 @@ def test_it_never_replaces_a_deck(client):
 
 
 @pytest.mark.parametrize("change", [
-    lambda c: c.put("/api/v1/decks/Wave", json={"main": [1]}),
+    lambda c: c.put("/api/v1/decks/Wave", json={"main": [1], "extra": [], "side": []}),
     lambda c: c.patch("/api/v1/decks/Wave/metadata", json={"notes": "mine"}),
     lambda c: c.delete("/api/v1/decks/Wave"),
 ])

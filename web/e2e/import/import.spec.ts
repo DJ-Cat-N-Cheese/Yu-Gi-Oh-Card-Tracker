@@ -235,6 +235,16 @@ test("a table whose columns nobody knows is read after they are chosen", async (
   const id = await makeImport(page, file, "Aaa;Bbb;Ccc\nCrimson Dragon 3;DS13-EN003;2\nEmerald Dragon 5;DS15-EN005;1\n", {}, "cards.csv");
   await page.goto(`/import/${id}`);
   await page.getByRole("link", { name: "Choose the columns" }).click();
+  // The file is seen before anything is chosen, and the choices can be read.
+  const first = page.getByRole("region", { name: "First rows" });
+  await expect(first).toContainText("Aaa");
+  await expect(first).toContainText("DS15-EN005");
+  expect(await page.getByLabel("Name", { exact: true }).evaluate((select: HTMLSelectElement) => {
+    const style = getComputedStyle(select);
+    const pen = document.createElement("canvas").getContext("2d")!;
+    pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - pen.measureText("Not in the file").width;
+  })).toBeGreaterThan(2);
   await page.getByLabel("Name", { exact: true }).selectOption("Aaa");
   await page.getByLabel("Set code").selectOption("Bbb");
   await page.getByLabel("Copies", { exact: true }).selectOption("Ccc");
@@ -765,4 +775,44 @@ test("a file that is chosen before the open collection is known goes into it", a
   await page.waitForTimeout(500);
   held.resolve();
   expect((await sent).postDataJSON().options?.collection).toContain("Early");
+});
+
+test("a table with one line has one row", async ({ page }) => {
+  const file = await ownFile(page, "One");
+  const id = await makeImport(page, file, "Aaa;Bbb\nCrimson Dragon 3;DS13-EN003\n", {}, "one.csv");
+  await page.goto(`/import/${id}/columns`);
+  await expect(page.getByText("one.csv, 1 row", { exact: true })).toBeVisible();
+});
+
+test("a wrong number of copies keeps the import from being saved, also on a phone", async ({ page }) => {
+  const file = await ownFile(page, "Wrong", [], ["Blue Binder"]);
+  const id = await makeImport(page, file, TABLE);
+  await page.goto(`/import/${id}/rows`);
+  await page.getByRole("textbox", { name: "Copies of Crimson Dragon 3" }).fill("1,5");
+  await saveButton(page, /^Import \d+ copies/).click();
+  await expect(page.getByText("Enter a whole number from 1 to 100,000")).toBeVisible();
+  await expect(message(page).getByText(/added/)).toHaveCount(0);
+  expect(await copiesIn(page, file)).toBe(0);
+});
+
+test("a wrong number in one row does not stop the window of another row", async ({ page }) => {
+  const id = await makeImport(page, await ownFile(page, "Other row", [], ["Blue Binder"]), TABLE);
+  await page.goto(`/import/${id}/rows`);
+  await page.getByRole("textbox", { name: "Copies of Crimson Dragon 3" }).fill("1,5");
+  await page.getByRole("button", { name: /^Hollow Dragon 4/ }).first().click();
+  const window = page.getByRole("dialog", { name: "Hollow Dragon 4" });
+  await window.getByLabel("Copies", { exact: true }).fill("2");
+  await window.getByRole("button", { name: "Keep", exact: true }).click();
+  await expect(window).toBeHidden();
+});
+
+test("the number that keeps the import from being saved is brought into view", async ({ page }) => {
+  test.skip(!isPhone(page), "the button stays beside the rows on a wider screen");
+  const lines = Array.from({ length: 30 }, (_, at) => `Crimson Dragon 3;DS13-EN003;Ultra Rare;1;English;Near Mint;${at + 1},00;Blue Binder`);
+  const id = await makeImport(page, await ownFile(page, "Far", [], ["Blue Binder"]), [TABLE.split("\n")[0], ...lines].join("\n"));
+  await page.goto(`/import/${id}/rows`);
+  await page.getByRole("textbox", { name: "Copies of Crimson Dragon 3" }).nth(12).fill("1,5");
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await saveButton(page, /^Import \d+ copies/).click();
+  await expect(page.getByText("Enter a whole number from 1 to 100,000")).toBeInViewport({ ratio: 1 });
 });

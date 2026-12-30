@@ -1,5 +1,8 @@
 """Deck and deck-folder routes added for #571."""
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from tests.api_coverage_helpers import client, env, history  # noqa: F401
@@ -194,3 +197,87 @@ def test_a_folder_changes_only_while_it_is_as_it_was_seen(client, env):
     assert "A" in [node["path"] for node in client.get(path).json()]
     renamed = client.post(f"{path}/rename", json={**late, "expected": {"color": "#111111"}}).json()
     assert (renamed["path"], renamed["color"], renamed["description"]) == ("B", "#222222", "Mine")
+
+
+@pytest.mark.parametrize("body", [{"mian": [2]}, {}, {"bogus": 1}, {"main": [2]}, {"main": [2], "extra": [], "sidee": [1]}])
+def test_a_body_that_is_not_understood_leaves_the_deck_alone(client, env, body):
+    _create(client, main=(1, 1, 2), side=(1001,))
+    before = client.get("/api/v1/decks/Dragons").json()
+    r = client.put("/api/v1/decks/Dragons", json=body)
+    assert r.status_code == 422, r.text
+    assert client.get("/api/v1/decks/Dragons").json() == before
+
+
+def test_what_get_answers_for_a_deck_can_be_sent_back(client, env):
+    _create(client, main=(1, 1, 2), side=(1001,))
+    before = client.get("/api/v1/decks/Dragons").json()
+    r = client.put("/api/v1/decks/Dragons", json=before)
+    assert r.status_code == 200, r.text
+    after = client.get("/api/v1/decks/Dragons").json()
+    del before["metadata"]["updated_at"], after["metadata"]["updated_at"]  # the file was saved again
+    assert after == before
+    changed = client.put("/api/v1/decks/Dragons", json={**before, "main": [2], "name": "Other"})
+    assert changed.status_code == 200 and changed.json()["main"] == [2] and changed.json()["name"] == "Dragons"
+    assert client.put("/api/v1/decks/Dragons", json={**before, "mian": [2]}).status_code == 422
+
+
+def test_the_missing_list_of_a_replaced_deck_is_named_and_a_new_deck_needs_one(client, env):
+    _create(client)
+    assert "extra, side" in client.put("/api/v1/decks/Dragons", json={"main": [2]}).text
+    assert client.put("/api/v1/decks/New", json={}).status_code == 422
+    assert client.get("/api/v1/decks/New").status_code == 404
+    made = client.put("/api/v1/decks/New", json={"main": [2]})
+    assert made.status_code == 200 and made.json()["extra"] == []
+
+
+def test_a_new_deck_with_a_misspelled_list_is_refused(client, env):
+    assert client.post("/api/v1/decks", json={"name": "Typo", "mian": [2]}).status_code == 422
+    assert client.get("/api/v1/decks/Typo").status_code == 404
+
+
+def test_only_one_of_two_that_create_the_same_folder_gets_it(client, env, monkeypatch):
+    from src.api import common
+
+    library = common.deck_library()
+    both, create = threading.Barrier(2, timeout=10), library.create_folder
+
+    def together(*args, **kwargs):  # both have seen that there is no such folder yet
+        both.wait()
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(library, "create_folder", together)
+    with ThreadPoolExecutor(2) as pool:
+        codes = list(pool.map(lambda path: client.post("/api/v1/deck-folders", json={"path": path}).status_code, ["Twice", "twice"]))
+    assert sorted(codes) == [201, 409]
+    assert client.get("/api/v1/decks/tree").json()[1]["path"].casefold() == "twice"
+
+
+def test_an_import_of_an_empty_file_says_that_it_is_empty(client, env):
+    for empty in ("", " \n\n"):
+        answer = client.post("/api/v1/decks/import", json={"ydk": empty})
+        assert answer.status_code == 400 and "The file is empty." in answer.text, answer.text
+    answer = client.post("/api/v1/decks/import", json={"ydk": "Buy sleeves\n"})
+    assert "The file has no card numbers in it." in answer.text, answer.text
+
+
+def test_a_refused_deck_name_is_one_plain_sentence(client, env):
+    for name in ("Harbour", "Lantern"):
+        assert client.post("/api/v1/decks", json={"name": name, "main": [1]}).status_code == 201
+    answer = client.post("/api/v1/decks/Lantern/rename", json={"new_name": "Harbour"})
+    assert (answer.status_code, answer.json()["detail"], answer.json()["code"]) == (409, "A deck named Harbour is there already.", "name_taken")
+    client.post("/api/v1/deck-folders", json={"path": "Box"})
+    assert client.post("/api/v1/decks", json={"name": "Harbour", "folder": "Box", "main": [1]}).status_code == 201
+    answer = client.post("/api/v1/decks/Harbour/move", json={"destination_folder": "main"}, params={"folder": "Box"})
+    assert answer.json()["detail"] == "A deck named Harbour is already outside the folders.", answer.text
+    for path, body in (("/api/v1/decks", {"name": "a/b"}), ("/api/v1/decks/Lantern/rename", {"new_name": "a/b"})):
+        answer = client.post(path, json=body)
+        assert (answer.status_code, answer.json()["detail"]) == (400, "A deck name cannot have / or \\ or .. in it."), answer.text
+
+
+def test_a_link_that_cannot_be_fetched_says_so_in_plain_words(client, env, monkeypatch):
+    async def fails(url):
+        raise OSError("Cannot connect to host ygoprodeck.com:443 ssl:default [None]")
+
+    monkeypatch.setattr("src.api.routes_decks.fetch_ygoprodeck_deck", fails)
+    answer = client.post("/api/v1/decks/import", json={"url": "https://ygoprodeck.com/deck/x-1"})
+    assert (answer.status_code, answer.json()["detail"]) == (502, "YGOPRODeck did not answer. Try again in a moment.")

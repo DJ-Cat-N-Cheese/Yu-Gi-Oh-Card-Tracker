@@ -6,6 +6,7 @@ import type { Library } from "../data/library";
 import { copiesIn, type Target } from "../data/move";
 import { sectionPosition } from "../data/positions";
 import { usePreferences } from "../data/preferences";
+import { storageNamed } from "../data/storages";
 import { fold } from "../data/text";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
@@ -50,7 +51,7 @@ function Places({ library: { storages }, sections, note, onMove }: MoveProps) {
   const name = useField("", (value) => {
     if (value.trim() === "") return "Enter a name";
     if (/[/\\]/.test(value)) return "Use a name without / and \\";
-    return storages.some((one) => fold(one.name) === fold(value)) ? "There is a storage with this name" : undefined;
+    return storageNamed(storages.map((one) => one.name), value) ? "There is a storage with this name" : undefined;
   });
   const [type, setType] = useState<"Binder" | "Box">("Box");
 

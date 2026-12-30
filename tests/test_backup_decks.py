@@ -144,3 +144,14 @@ def test_damaged_details_of_one_deck_do_not_hide_the_others(library, tmp_path, d
     fresh = DeckLibraryService(PersistenceManager(data_dir=str(tmp_path / "data" / "collections"), decks_dir=str(tmp_path / "data" / "decks")))
     assert {entry.filename: entry.notes for entry in fresh.list_deck_entries()}["Good.ydk"] == "mine"
     assert len(fresh.list_deck_entries()) == 2
+
+
+@pytest.mark.parametrize("mode", ["replace", "merge"])
+def test_a_restored_deck_keeps_the_time_it_was_last_changed(library, tmp_path, mode):
+    library.add_deck(Deck(main=[1]), "Old")
+    then = 1_700_000_000
+    os.utime(tmp_path / "data" / "decks" / "Old.ydk", (then, then))
+    export(tmp_path)
+    restored = tmp_path / "restored"
+    backup_service.restore_bundle(str(tmp_path / "out" / "b.zip"), str(restored), mode=mode)
+    assert abs(os.path.getmtime(restored / "decks" / "Old.ydk") - then) <= 2  # a zip file knows even seconds

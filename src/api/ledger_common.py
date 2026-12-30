@@ -8,6 +8,7 @@ import os
 from typing import Any, Callable, Optional, TypeVar
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from pydantic import BaseModel
 
 from src.api.common import make_router
 from src.api.errors import NOTHING_SAVED
@@ -74,6 +75,12 @@ def refusal(exc: Exception) -> HTTPException:
     if isinstance(exc, RepairRefused):
         return _error(409, "repair_refused", str(exc))
     return _error(422, "invalid", str(exc))
+
+
+def keep_extras(data: BaseModel, held: object) -> None:
+    """A replacement by a sender who leaves ``extras`` out would drop the postage and fees of the entry. Refused here, at the API."""
+    if held and "extras" not in data.model_fields_set:
+        raise _error(422, "invalid", "Nothing was saved. Send the list extras too; an empty list is sent as [] and empties it")
 
 
 async def call(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:

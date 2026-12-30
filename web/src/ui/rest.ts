@@ -21,15 +21,22 @@ export class Rest {
   private isKept = false;
   private changedAt = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private readonly close: () => void;
+  private readonly close: (rest: Rest) => void;
+  /** A mouse is on the list. */
+  isOn = false;
+  /** Somebody has pressed in the list since its order was last free. */
+  hasPressed = false;
+  /** The keys of the rows as the list has them now; asked only when the order may be given up. */
+  keys: () => readonly string[] = () => [];
 
-  constructor(close: () => void) {
+  constructor(close: (rest: Rest) => void) {
     this.close = close;
   }
 
   pressed({ clientX, clientY }: Point): void {
     this.place = { clientX, clientY };
     this.isDown = true;
+    this.hasPressed = true;
     this.wait();
   }
   /** Where the last press was. */
@@ -41,6 +48,15 @@ export class Rest {
     this.isDown = false;
     this.at = performance.now();
     this.wait();
+  }
+  sees(keys: () => readonly string[]): void {
+    this.keys = keys;
+  }
+  mouse(isOn: boolean): void {
+    this.isOn = isOn;
+  }
+  freed(): void {
+    this.hasPressed = false;
   }
   /** Of the mouse. Going to a neighbour closes nothing: it would glide away while somebody aims at it. */
   moved(buttons: number): void {
@@ -57,6 +73,6 @@ export class Rest {
 
   private wait(): void {
     this.stop();
-    if (this.isKept && !this.isDown) this.timer = setTimeout(this.close, Math.max(this.at + REST_MS, this.changedAt + SEEN_MS) - performance.now());
+    if (this.isKept && !this.isDown) this.timer = setTimeout(() => this.close(this), Math.max(this.at + REST_MS, this.changedAt + SEEN_MS) - performance.now());
   }
 }

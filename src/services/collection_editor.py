@@ -1,6 +1,6 @@
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard
 from src.core import stack_origin
-from src.core.stack_cost import UNKNOWN, add_copies, cost_from, merge_stack, set_cost, set_price, take_copies
+from src.core.stack_cost import UNKNOWN, EditError, check_stack, add_copies, cost_from, merge_stack, set_cost, set_price, take_copies
 from src.core.utils import generate_variant_id, printing_variant_id
 from src.services import printing_names
 import re
@@ -17,10 +17,6 @@ def remove_entry(variant: CollectionVariant, entry: CollectionEntry) -> None:
     """Take exactly this entry out. ``list.remove`` compares values: of two stacks
     that just became equal it can drop the other one, and its copies are lost."""
     variant.entries = [other for other in variant.entries if other is not entry]
-
-
-class EditError(ValueError):
-    """The edit is not possible as asked; the message is for the user, nothing was changed."""
 
 
 def _variant_id(collection: Collection, api_card: ApiCard, set_code: str, rarity: str, image_id: Optional[int]) -> str:
@@ -245,6 +241,7 @@ class CollectionEditor:
                 final_quantity = quantity
             elif mode == 'ADD':
                 final_quantity = current_quantity + quantity
+            check_stack(current_quantity, final_quantity)
 
             # 6. Apply Quantity Change
             added_cost = cost_from(quantity, purchase_price, priced_quantity)

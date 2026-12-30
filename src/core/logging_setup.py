@@ -2,6 +2,21 @@ import logging
 import logging.handlers
 import os
 
+FORMAT = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s', datefmt='%Y-%m-%d %H:%M:%S')
+
+
+def note_in_log(message: str) -> None:
+    """One line in the log file only, for what ends the start before logging is set up."""
+    try:
+        os.makedirs("logs", exist_ok=True)
+        handler = logging.FileHandler(os.path.join("logs", "app.log"), encoding="utf-8")
+    except OSError:
+        return  # the console has it
+    handler.setFormatter(FORMAT)
+    handler.handle(logging.makeLogRecord({"name": "main", "levelname": "ERROR", "levelno": logging.ERROR, "msg": message}))
+    handler.close()
+
+
 def setup_logging():
     log_dir = "logs"
     if not os.path.exists(log_dir):
@@ -25,14 +40,8 @@ def setup_logging():
     f_handler = logging.handlers.RotatingFileHandler(log_file, maxBytes=10*1024*1024, backupCount=5, encoding='utf-8')
     f_handler.setLevel(logging.INFO)
 
-    # Create formatter
-    log_format = logging.Formatter(
-        '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S'
-    )
-
-    c_handler.setFormatter(log_format)
-    f_handler.setFormatter(log_format)
+    c_handler.setFormatter(FORMAT)
+    f_handler.setFormatter(FORMAT)
 
     # Add handlers to the logger
     logger.addHandler(c_handler)

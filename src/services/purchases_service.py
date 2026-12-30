@@ -20,7 +20,9 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.services import operations
 from src.services.ledger.model import ItemRef, Line, Transaction
-from src.services.ledger.service import ORDER_CHANGES, ORDER_TIMES, ConflictError, Draft, LedgerService, Outcome, fingerprint, ledger_service
+from src.services.ledger.money import real_currency
+from src.services.ledger.service import (
+    ORDER_CHANGES, ORDER_TIMES, ConflictError, Draft, LedgerService, LineInput, Outcome, TransactionInput, fingerprint, ledger_service)
 from src.services.order_copies import Given, Put, given, is_imported, of_lines, placed
 from src.services.purchase_models import (  # noqa: F401 - names used by callers of this module
     CONDITIONS, PLATFORMS, DuplicateOrderError, PurchaseItem, PurchaseOrder, PurchaseOrderInput, order_fingerprint,
@@ -269,6 +271,7 @@ class PurchasesService:
             return PurchaseOrder(**data.model_dump(), id=order_id, source=source, import_fingerprint=import_fingerprint, created_at=at, updated_at=at)
 
         def change(draft: Draft) -> Dict[str, Any]:
+            real_currency(data.currency)
             duplicate = None if allow_duplicate else self._duplicate(
                 self._all(draft).shown.values(), data.platform, data.external_order_id, import_fingerprint)
             if duplicate is not None:
@@ -314,14 +317,21 @@ class PurchasesService:
         done = self._change("undo order", order_id, change, summary=f"Marked order {order_id} undone (import undone)")
         return self.get_order(done.result["id"])
 
-    def _delete(self, draft: Draft, orders: Orders, order: PurchaseOrder, release_sales: bool = False) -> Dict[str, Any]:
+    def _delete(self, draft: Draft, orders: Orders, order: PurchaseOrder, release_sales: bool = False,
+                keep_stock: bool = False) -> Dict[str, Any]:
         record, tx = orders.parts(order.id)
         draft.remove(ORDER_TIMES, order.id)
         draft.remove(ORDER_CHANGES, order.id)
         if tx is not None:
-            if release_sales:
-                release(draft, tx)
-            draft.remove("tx", tx.id)
+            def gone() -> None:
+                if release_sales:
+                    release(draft, tx)
+                draft.remove("tx", tx.id)
+
+            if keep_stock:
+                self.ledger.keep_stock(draft, tx, gone, f"Kept when order {order.external_order_id or order.id} was deleted")
+            else:
+                gone()
         if order.id in self._old():  # so that it does not come back from there
             draft.put(KIND, order.id, OrderRecord(id=order.id, state="deleted", created_at=order.created_at, updated_at=draft.now))
         elif record is not None:
@@ -337,11 +347,12 @@ class PurchasesService:
             self._delete(draft, orders, self._get(orders, order_id), release_sales)
             draft.book()
 
-    def delete_order(self, order_id: str, request_id: Optional[str] = None, *, release_sales: bool = False) -> Outcome:
+    def delete_order(self, order_id: str, request_id: Optional[str] = None, *, release_sales: bool = False,
+                     keep_stock: bool = False) -> Outcome:
         """Only the order. Refused while sales or openings use its copies; with ``release_sales`` its sales stay with an
-        unknown cost, and only openings refuse. With its cards and prices as one step:
+        unknown cost, and only openings refuse. With ``keep_stock`` the sealed copies on the shelf stay. With its cards and prices as one step:
         :func:`src.services.purchase_import.delete_order_with_cards`."""
-        return self._change("delete order", order_id, partial(self._delete, release_sales=release_sales), summary=f"Deleted order {order_id}", action="delete", request_id=request_id)
+        return self._change("delete order", order_id, partial(self._delete, release_sales=release_sales, keep_stock=keep_stock), summary=f"Deleted order {order_id}", action="delete", request_id=request_id)
 
     def brought(self, order_id: str) -> Tuple[Optional[Transaction], List[Tuple[Line, Put, int]]]:
         """An imported order, and which copies it put into a collection that are neither sold nor lost: ``(line, where, copies)``."""

@@ -38,8 +38,8 @@ function tabId(name: string): string {
     return newKey(); // no storage in this browser, or no browser
   }
 }
-/** Goes with every change, so that the step belongs to this tab: `{ body, headers: mine(once) }`. */
-export const mine = (once?: Once) => ({ ...once, "X-Device-Id": DEVICE });
+/** Goes with every change, so that the step belongs to this tab and to the page it was done on: `{ body, headers: mine(once) }`. */
+export const mine = (once?: Once) => ({ ...once, "X-Device-Id": DEVICE, "X-Scan-Page": String(globalThis.location?.pathname).startsWith("/review") ? "review" as const : "scan" as const });
 
 export const sessionQuery = queryOptions({
   queryKey: ["scan", "session"],
@@ -82,17 +82,20 @@ export function useScanNews(listener: (event: LiveEvent) => void = () => undefin
   });
 }
 
-/** Takes one step of the list back. It is named by its id, because another card may have been scanned since. */
-export async function takeBack(client: QueryClient, id: string, done = "Undone", key = newKey()): Promise<void> {
+/** Takes one step of the list back. It is named by its id, because another card may have been scanned since. False: not done. */
+export async function takeBack(client: QueryClient, id: string, done = "Undone", key = newKey()): Promise<boolean> {
+  let isDone = true;
   try {
     await take(api.POST("/api/v1/scan/session/undo", { body: { id }, headers: mine({ "Idempotency-Key": key }) }));
     say(done);
   } catch (error) {
-    if (error instanceof ApiError && error.code === "already_done") say(done);
+    isDone = error instanceof ApiError && error.code === "already_done";
+    if (isDone) say(done);
     else if (error instanceof ConnectionError) say(failedText(error, "Not undone"), { bad: true, action: { label: "Try again", run: () => void takeBack(client, id, done, key) } });
     else say(`Cannot be undone. ${messageOf(error)}`, { bad: true });
   }
   void refresh(client, ["scan", "review", "sealed", "collections"]); // a card of an opened product leaves the collection with it
+  return isDone;
 }
 
 /** Says what was done to the list and offers to take it back. `isSaid`: a window says both itself; Ctrl+Z still knows the step. */

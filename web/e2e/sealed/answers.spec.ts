@@ -237,6 +237,25 @@ test("ticked cards go into the collection, never twice with a scan", async ({ pa
   await expect(page.getByText(/ticked off in Ticked Deck/).first()).toBeVisible();
 });
 
+test("Add to the collection pressed while the storages are still on their way is not lost", async ({ page }) => {
+  const id = await deck(page, "Early Deck");
+  let arrive!: () => void;
+  const later = new Promise<void>((done) => { arrive = done; });
+  await page.route("**/api/v1/collections/*/compact", async (route) => {
+    await later;
+    await route.fallback();
+  });
+  await page.goto(`/sealed/openings/${id}`);
+  await page.getByRole("region", { name: "In every copy" }).getByRole("button", { name: /^Is there/ }).first().click();
+  await expect(dialog(page).getByLabel("Collection")).toHaveValue(file);
+  const pressed = dialog(page).getByRole("button", { name: "Add to the collection" }).click();
+  await page.waitForTimeout(500);
+  arrive();
+  await pressed;
+  await expect(dialog(page)).toHaveCount(0);
+  await expect.poll(() => copiesIn(page, file)).toBe(1);
+});
+
 test("ticked one by one: where is asked once, a lost answer adds nothing twice, Undo takes back", async ({ page }) => {
   const id = await deck(page, "One Deck");
   await page.goto(`/sealed/openings/${id}`);

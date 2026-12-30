@@ -14,6 +14,7 @@ import { EndPackDialog } from "../../ui/EndPack";
 import { Fold } from "../../ui/Fold";
 import { LoadingRows } from "../../ui/Loading";
 import { MenuButton, type MenuEntry } from "../../ui/Menu";
+import { LedgerNote, ledgerState } from "../../ui/LedgerNote";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { PackPlaces } from "../../ui/PackPlaces";
@@ -44,7 +45,7 @@ export function Component() {
   if (data && arrived) return <Opened key={data.id} opening={data} />;
   return (
     <Page title="Opened product">
-      {error && !data ? <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note> : <LoadingRows count={5} label="Loading the opened product" />}
+      {error && !data ? ledgerState(error) ? <LedgerNote state={ledgerState(error)!} /> : <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note> : <LoadingRows count={5} label="Loading the opened product" />}
     </Page>
   );
 }

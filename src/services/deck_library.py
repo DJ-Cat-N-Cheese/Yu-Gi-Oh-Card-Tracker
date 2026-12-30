@@ -279,10 +279,11 @@ def _record_metadata_changes(before: Dict[str, Dict[str, Any]], after: Dict[str,
                              else {f: None for f in new_value})
             if old_value == new_value:
                 continue
-            audit_snapshots.record_document_change(
-                entity_type, key, old_value, new_value, depth=1, action="update",
-                summary=f"Updated {'deck details' if section == 'decks' else 'folder style'} of {key}",
-            )
+            what = "deck details of" if section == "decks" else "folder style of"
+            if section == "decks" and {f for f in new_value if new_value[f] != old_value.get(f)} == {"banlist"}:
+                what = "the ban list of deck"
+            audit_snapshots.record_document_change(entity_type, key, old_value, new_value, depth=1, action="update",
+                                                   summary=f"Updated {what} {key}")
 
 
 class DeckDetailsUnreadable(ValueError):
@@ -844,8 +845,12 @@ class DeckLibraryService:
         color: str = "",
         icon: str = "folder",
         description: str = "",
+        new: bool = False,
     ) -> str:
+        """``new``: ``FileExistsError`` if there is such a folder, looked up where nobody else makes one meanwhile."""
         with self._change(f"Created the folder {path}"):
+            if new and self.folder_exists(path):
+                raise FileExistsError("Folder already exists")
             self._load_metadata()  # if it cannot be read, nothing is changed at all
             clean_path = self.persistence.create_deck_group(path)
             meta = self._load_metadata()

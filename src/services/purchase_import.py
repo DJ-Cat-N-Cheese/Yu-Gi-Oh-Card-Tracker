@@ -296,7 +296,7 @@ def delete_order_with_cards(service: PurchasesService, order_id: str, *, remove_
         return operations.Parts(
             {"deleted": order_id, "cards_removed": removed, "kept_cards": not remove_cards, "price_points_removed": len(points),
              "prices_restored": restored, "prices_kept": sum(one.copies for one in prices) - restored, "warnings": warnings},
-            f"Deleted {name} and its cards" if sum(removed.values()) else f"Deleted {name}", lambda key: service.delete_order(order_id, key, release_sales=release_sales),
+            f"Deleted {name} and its cards" if sum(removed.values()) else f"Deleted {name}", lambda key: service.delete_order(order_id, key, release_sales=release_sales, keep_stock=not remove_cards),
             [{"store": ORDER_STORE, "data": {"order_id": now.id}}], [{"store": ORDER_STORE, "data": {"order_id": now.id, "restore": points}}],
             history=("purchase", "delete"))
 

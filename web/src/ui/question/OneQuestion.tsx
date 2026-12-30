@@ -57,7 +57,8 @@ export interface OneQuestionProps {
   /** Answered on this page; the groups of the server follow a moment later. */
   isAnswered: (item: Pick<Question, "id" | "revision">) => boolean;
   edition: EditionForAll;
-  onDone: (ids: string[], given?: Given) => void;
+  /** `step`: what Undo takes back for this answer. */
+  onDone: (ids: string[], given?: Given, step?: string | null) => void;
   /** Without it `onDone` is called. */
   /** To the next open card; this one stays open. */
   onNext?: (() => void) | undefined;
@@ -90,7 +91,7 @@ export function OneQuestion({ details: latest, members, isAnswered, edition, onD
     setTogether(false);
   };
   const answer = useAnswer(onDone, startAnew, (error) => setFollow((now) => neededBy(error) ?? now), inWindow !== undefined);
-  const oneMore = useOneMoreCopy(onDone, inWindow !== undefined);
+  const oneMore = useOneMoreCopy((ids, step) => onDone(ids, undefined, step), inWindow !== undefined);
   // Live news can bring the next question before the reply to "one more copy".
   // Keep the busy question in place until the first press on the new one can count.
   const [previous, setPrevious] = useState(latest);
@@ -131,8 +132,8 @@ export function OneQuestion({ details: latest, members, isAnswered, edition, onD
   const forAll = edition.open && !edition.mixed && !together && !details.from_import;
   const sayMore = (word: Said, all_ = false) => send(chosen?.what ?? {}, chosen?.printing, { ...said, ...word }, all_);
   // A word is enough: these answers have buttons of their own instead of pictures.
-  const words: { label: string; best?: boolean; run: () => void }[] = asksCopy
-    ? [{ label: members ? `Yes, ${members.length} more copies` : "Yes, one more copy", run: () => (isPrintingClear(details) && (details.open.length === 0 || likely !== undefined) ? send({}) : oneMore.run(members ?? [details])) }, { label: "No, the same card", run: () => onDiscard(members ?? [details]) }]
+  const words: { label: string; best?: boolean; discards?: boolean; run: () => void }[] = asksCopy
+    ? [{ label: members ? `Yes, ${members.length} more copies` : "Yes, one more copy", run: () => (isPrintingClear(details) && (details.open.length === 0 || likely !== undefined) ? send({}) : oneMore.run(members ?? [details])) }, { label: "No, the same card", discards: true, run: () => onDiscard(members ?? [details]) }]
     : part === "edition" ? (likely === false ? [false, true] : [true, false]).map((first) => ({ label: first ? "1st Edition" : "Unlimited", best: first === likely, run: () => sayMore({ first_edition: first }, forAll) }))
     : part === "language" ? languagesFirst(library, [follow?.first, suggested.language, session?.settings.defaults.language]).map(({ id, label }) => ({ label, run: () => sayMore({ language: id }) }))
     : [];
@@ -152,17 +153,18 @@ export function OneQuestion({ details: latest, members, isAnswered, edition, onD
     setFollow(undefined);
     answer.dismiss();
   } : undefined;
+  // A key is a press on its button, so a wrong number stops both alike.
+  const answersAt = useRef<HTMLDivElement>(null);
+  const press = (index: number) => () => answersAt.current?.querySelectorAll<HTMLButtonElement>("[data-answer]")[index]?.click();
+  const actions = !pictures ? words : artworks.length > 0 ? artworks : shown;
   // Enter takes only what the page itself puts first; without that there is nothing to accept.
   const first = shown[0];
-  const accept = !pictures ? words.find(({ best }) => best)?.run : artworks.length === 0 && first && first.id === suggested.choice_id ? () => choose(first) : undefined;
-  const actions = !pictures ? words.map(({ run }) => run)
-    : artworks.length > 0 ? artworks.map((image) => () => choose(chosen!.printing!, image))
-      : shown.map((printing) => () => choose(printing));
+  const preferred = !pictures ? words.findIndex((word) => word.best) : artworks.length === 0 && first && first.id === suggested.choice_id ? 0 : -1;
   useKeys(oneMore.busy ? {} : {
     Escape: inWindow ? undefined : back, // there it closes the window
-    Enter: inPlace || answer.busy ? undefined : accept,
+    Enter: inPlace || answer.busy || preferred < 0 ? undefined : press(preferred),
     Delete: discarding ? undefined : () => onDiscard(members ?? [details]),
-    ...Object.fromEntries(actions.slice(0, 9).map((run, index) => [`${index + 1}`, run])),
+    ...Object.fromEntries(actions.slice(0, 9).map((_, index) => [`${index + 1}`, press(index)])),
   }, inWindow !== undefined);
   const printing = chosen?.printing;
   // The scanner could not read it, so a better picture helps more than any search. The question goes: the card comes once.
@@ -211,7 +213,7 @@ export function OneQuestion({ details: latest, members, isAnswered, edition, onD
           {artworks.length > 0 ? artworks.map((image, index) => (
             <li key={image} {...pointing(image)}>
               <PictureButton name={`Artwork ${index + 1}`} onOpen={() => setLooked(image)}><CatalogPicture image={image} /></PictureButton><b>Artwork {index + 1}</b>
-              <Button small busy={answer.busy} onClick={() => choose(chosen!.printing!, image)}>This one <span className="sr">Artwork {index + 1}</span>{index < 9 && <kbd>{index + 1}</kbd>}</Button>
+              <Button data-answer data-saves small busy={answer.busy} onClick={() => choose(chosen!.printing!, image)}>This one <span className="sr">Artwork {index + 1}</span>{index < 9 && <kbd>{index + 1}</kbd>}</Button>
             </li>
           )) : shown.map((one, index) => {
             const image = one.image_id ?? seenImage;
@@ -224,14 +226,14 @@ export function OneQuestion({ details: latest, members, isAnswered, edition, onD
                 <b>{name}</b>
                 <span className="review-printing">{one.code} {rarity && <RarityStamp rarity={rarity} />}</span>
                 {one.source === "region" && <small>Known from another language</small>}
-                <Button {...(best && { look: "main" as const })} small busy={answer.busy && one.id === printing?.id} onClick={() => choose(one)}>{together && equal ? `All ${equal.items.length}` : "This one"} <span className="sr">{name}, {one.code}</span>{index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>
+                <Button data-answer data-saves {...(best && { look: "main" as const })} small busy={answer.busy && one.id === printing?.id} onClick={() => choose(one)}>{together && equal ? `All ${equal.items.length}` : "This one"} <span className="sr">{name}, {one.code}</span>{index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>
               </li>
             );
           })}
         </ul>
       ) : (
         <div className="review-words">
-          {words.map(({ label, best, run }, index) => <Button key={label} {...(best && { look: "main" as const })} busy={answer.busy || oneMore.busy} onClick={run}>{label} {index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>)}
+          {words.map(({ label, best, discards, run }, index) => <Button key={label} data-answer data-saves={!discards || undefined} {...(best && { look: "main" as const })} busy={answer.busy || oneMore.busy} onClick={run}>{label} {index < 9 && <kbd>{best ? "Enter" : index + 1}</kbd>}</Button>)}
           {part === "edition" && forAll && <p className="small">Counts for all cards of this session. <Button small onClick={() => edition.setMixed(true)}>Only this card</Button></p>}
           {part === "edition" && edition.open && edition.mixed && <p className="small">Counts only for this card. <Button small onClick={() => edition.setMixed(false)}>All cards of this session</Button></p>}
         </div>
@@ -268,7 +270,7 @@ export function OneQuestion({ details: latest, members, isAnswered, edition, onD
         {asked}
         {why}
         {equalCards}
-        <div className="review-compare">{answers}</div>
+        <div className="review-compare" ref={answersAt}>{answers}</div>
         {notes}
         <div className="review-others">
           {follow && <Button disabled={!back} onClick={back}>Back</Button>}
@@ -286,7 +288,7 @@ export function OneQuestion({ details: latest, members, isAnswered, edition, onD
       {why}
       {traits}
       {equalCards}
-      <div className="review-compare">
+      <div className="review-compare" ref={answersAt}>
         <OwnPicture details={details} before={pictured} image={chosen?.printing?.image_id ?? details.image_id ?? first?.image_id ?? null}>{closeUp && <CloseUps details={details} part={closeUp} library={library} />}</OwnPicture>
         {pictured && <Picture picture={picturesOf(details, pictured, null).find(({ name }) => name === otherName(details, pictured))} name={otherName(details, pictured)} />}
         {answers}

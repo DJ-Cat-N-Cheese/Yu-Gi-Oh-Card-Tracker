@@ -54,7 +54,7 @@ export interface Result {
   /** The stack of the row in the view of stacks; -1 for a printing without copies, and in the other views. */
   stack: Int32Array;
   /** Copies that pass the filters. */
-  copies: Int32Array;
+  copies: Float64Array;
   /** 1 if the price is the lowest of several different ones. */
   from: Uint8Array;
   totals: Totals;
@@ -162,7 +162,7 @@ export function evaluate(library: Library, { filter, sort, view, serverHits, las
     for (const card of order) listedCard[card] = 1;
     printings.card.forEach((card, printing) => (listed[printing] = passesPrinting[printing]! & listedCard[card]!));
   } else {
-    copies = new Int32Array(printings.card.length);
+    copies = new Float64Array(printings.card.length);
     for (const row of order) {
       const printing = rows.printingOfRow(row);
       listed[printing] = 1;
@@ -175,7 +175,7 @@ export function evaluate(library: Library, { filter, sort, view, serverHits, las
     card: order.map(rows.cardOfRow),
     printing: order.map((row) => prices?.printing[row] ?? rows.printingOfRow(row)),
     stack: order.map(rows.stackOfRow),
-    copies: order.map((row) => copiesOf[row] ?? 0),
+    copies: Float64Array.from(order, (row) => copiesOf[row] ?? 0),
     from: Uint8Array.from(order, (row) => prices?.differ[row] ?? 0),
     totals: { rows: order.length, cards: countOf("cards"), printings: countOf("printings"), ...totalsOf(library, copies, listed) },
   };
@@ -186,8 +186,8 @@ interface Passing {
   kept: number[];
   rows: Rows;
   passesPrinting: Uint8Array;
-  copiesOf: Int32Array;
-  copiesOfPrinting: Int32Array;
+  copiesOf: Float64Array;
+  copiesOfPrinting: Float64Array;
   prices: CardPrices | undefined;
 }
 
@@ -203,7 +203,7 @@ function passing(library: Library, filter: Filter, view: View, text: ReturnType<
 
   // Copies that pass, per printing. One copy has to pass all copy filters by itself.
   const passesStack = new Uint8Array(stacks.printing.length);
-  const copiesOfPrinting = new Int32Array(printingCount);
+  const copiesOfPrinting = new Float64Array(printingCount);
   const ownedPrinting = new Uint8Array(printingCount); // whatever the copy filters say
   stacks.printing.forEach((printing, stack) => {
     const quantity = stacks.quantity[stack]!;
@@ -216,7 +216,7 @@ function passing(library: Library, filter: Filter, view: View, text: ReturnType<
 
   // Printings that pass; a card passes if one of its printings does.
   const passesPrinting = new Uint8Array(printingCount);
-  const copiesOfCard = new Int32Array(cardCount);
+  const copiesOfCard = new Float64Array(cardCount);
   const ownedCard = new Uint8Array(cardCount);
   const passesCard = new Uint8Array(cardCount);
   const cardOk = new Uint8Array(cardCount);
@@ -269,7 +269,7 @@ interface CardPrices {
   differ: Uint8Array;
 }
 
-function cardPrices({ cards, printings }: Library, passesPrinting: Uint8Array, copiesOfPrinting: Int32Array, copiesOfCard: Int32Array): CardPrices {
+function cardPrices({ cards, printings }: Library, passesPrinting: Uint8Array, copiesOfPrinting: Float64Array, copiesOfCard: Float64Array): CardPrices {
   const best = new Int32Array(cards.id.length).fill(-1);
   const differ = new Uint8Array(cards.id.length);
   printings.card.forEach((card, printing) => {
@@ -318,7 +318,7 @@ function stackRows({ printings, stacks }: Library): Rows {
   };
 }
 
-function totalsOf({ printings }: Library, copiesOfPrinting: Int32Array, listed: Uint8Array): Pick<Totals, "copies" | "value"> {
+function totalsOf({ printings }: Library, copiesOfPrinting: Float64Array, listed: Uint8Array): Pick<Totals, "copies" | "value"> {
   let copies = 0;
   const sum = new ValueSum();
   listed.forEach((isListed, printing) => {
@@ -333,7 +333,7 @@ function totalsOf({ printings }: Library, copiesOfPrinting: Int32Array, listed: 
 interface Columns {
   rows: Rows;
   passesPrinting: Uint8Array;
-  copiesOf: Int32Array;
+  copiesOf: Float64Array;
   /** Only in the view of cards. */
   prices: CardPrices | undefined;
   score: Float32Array | undefined;

@@ -13,7 +13,8 @@
   padding: 24px max(var(--page-x), env(safe-area-inset-right)) 44px var(--page-x);
 }
 .page-head { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s3) var(--s5); }
-.page-head > div:first-child { flex: 1 1 240px; min-width: 0; display: grid; gap: 6px; }
+/* What somebody wrote wraps, also a long word or address without a space. */
+.page-head > div:first-child { flex: 1 1 240px; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; overflow-wrap: anywhere; }
 
 /* From edge to edge and up to the bar. */
 .page-band { position: relative; margin: -24px calc(-1 * max(var(--page-x), env(safe-area-inset-right))) 0 calc(-1 * var(--page-x)); padding: 0 max(var(--page-x), env(safe-area-inset-right)) 0 var(--page-x); overflow: hidden; }

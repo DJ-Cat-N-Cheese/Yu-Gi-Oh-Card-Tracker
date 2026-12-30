@@ -1,5 +1,6 @@
 """Catalog overlay (#570): local card database edits survive refreshes; catalog admin API."""
 
+import os
 import asyncio
 import contextvars
 import json
@@ -1243,3 +1244,16 @@ def test_a_stale_checksum_also_identifies_a_hand_edit_on_first_read(svc, tmp_pat
     for number in range(7):
         store.update("en", lambda language: language["cards"]["1"]["fields"].update(desc=f"Ordinary {number}"))
     assert [store._read_copy(name)["languages"] for name in store._former() if name.endswith("-external.json")] == [doc["languages"]]
+
+
+@pytest.mark.parametrize("part", ["fields", "all"])
+def test_forgetting_what_was_never_changed_writes_nothing(api, svc, part):
+    _cards(svc)
+    folder = os.path.dirname(svc.overlay.path)
+    for name in os.listdir(folder):  # an installation without own changes
+        if name.startswith("overlay"):
+            os.remove(os.path.join(folder, name))
+    before = audit.query(limit=500)["items"]
+    r = api.client.delete(f"/api/v1/db/cards/1/edits?part={part}", headers=_h(api.keys["admin"]))
+    assert r.status_code == 404
+    assert not svc.overlay.exists() and audit.query(limit=500)["items"] == before

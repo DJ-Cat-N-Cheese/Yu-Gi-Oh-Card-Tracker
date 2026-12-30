@@ -344,7 +344,7 @@ test("columns: a chosen column stays when another device reads the file with oth
   await changedElsewhere(page, DRAFT, '"quantity":"Many"', () => read({ name: "Card", set_code: "", quantity: "Many" }));
   await expect(page.getByLabel("Set code", { exact: true })).toHaveValue("Code");
   await expect(page.getByLabel("Copies", { exact: true })).toHaveValue("Many");
-  await page.getByRole("button", { name: /^Read all/ }).click();
+  await page.getByRole("button", { name: "Read the row" }).click();
   await expect(page).toHaveURL(new RegExp(`/import/${id}$`));
   expect(((await draftOf(page, id)) as unknown as { csv: { column_map: Record<string, string> } }).csv.column_map).toMatchObject({ name: "Card", set_code: "Code", quantity: "Many" });
 });
@@ -378,6 +378,31 @@ test("card editor, at once: the server notices", async ({ page }) => {
   heard();
   await choice(editor, "Take the other", "ATK").click();
   await expect(editor.getByLabel("ATK", { exact: true })).toHaveValue("2500");
+});
+
+test("Save list pressed while the list to copy is still on its way is not lost", async ({ page }) => {
+  const own = `Held ${process.pid} ${made++}`;
+  const copy = `${own} copy`;
+  const folder = await ownDecks(page, ["Lantern"]);
+  await change(page, "PUT", `/banlists/${encodeURIComponent(own)}`, { cards: { 1001: "Limited" }, type: "classical" });
+  await change(page, "PATCH", detailsPath(folder), { banlist: own });
+  let arrive!: () => void;
+  const answered = new Promise<void>((resolve) => { arrive = resolve; });
+  await page.route(`**/api/v1/banlists/${encodeURIComponent(own)}`, async (route) => {
+    await answered;
+    await route.fallback();
+  });
+  await openSignedIn(page, `/decks/${encodeURIComponent(folder)}/Lantern`);
+  await page.locator("main").getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Save ban list as" }).click();
+  const form = page.getByRole("dialog", { name: "Save ban list as" });
+  await form.getByLabel("Name", { exact: true }).fill(copy);
+  const pressed = form.getByRole("button", { name: "Save list" }).click();
+  await page.waitForTimeout(500);
+  arrive();
+  await pressed;
+  await expect(form).toHaveCount(0);
+  expect((await page.request.get(`/api/v1/banlists/${encodeURIComponent(copy)}`)).ok()).toBe(true);
 });
 
 test("an own ban list is replaced only while it is the one that was read", async ({ page }) => {

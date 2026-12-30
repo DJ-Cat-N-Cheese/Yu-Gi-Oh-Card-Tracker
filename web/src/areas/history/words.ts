@@ -235,6 +235,7 @@ export function plain(summary: string): string {
     .replace(/^(?:Create|Update) settings \w+: /, "Changed settings: ")
     .replace(/^Updated folder style of /, "Changed the folder ")
     .replace(/^Updated deck details of /, "Changed notes, tags or cover of ")
+    .replace(/^Updated the ban list of deck /, "Changed the ban list of ")
     .replaceAll(/\b(main|extra|side) \+(\d+)\/-(\d+)/g, (_, section: string, more: string, less: string) =>
       [`${section[0]!.toUpperCase()}${section.slice(1)} Deck`, more !== "0" && `+${more}`, less !== "0" && `−${less}`].filter(Boolean).join(" "))
     .replaceAll(/\.ydk\b/gi, "");

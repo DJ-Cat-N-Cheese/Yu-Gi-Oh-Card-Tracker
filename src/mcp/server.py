@@ -608,10 +608,11 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(destructive=True)
     async def deck_save(
-        name: str, main: List[int], extra: List[int] = [], side: List[int] = [], folder: FOLDER = "main",
+        name: str, main: List[int], extra: Optional[List[int]] = None, side: Optional[List[int]] = None, folder: FOLDER = "main",
         revision: Annotated[Optional[str], Field(description="Of the deck you read")] = None,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE: replace a deck's cards with exactly these lists. Read it first and give its revision."""
+        """DESTRUCTIVE: replace a deck's cards with exactly these lists. Read it first and give its revision. A list that holds cards
+        has to be given; [] empties it."""
         try:
             before = (await call("GET", f"/decks/{seg(name)}", params={"folder": folder})).data
         except ApiError as exc:
@@ -620,9 +621,17 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
             before = None
         old = {k: before[k] for k in ("main", "extra", "side")} if before else None
         # At least what was read right now, so that `previous` is always what this call replaces.
-        r = await call("PUT", f"/decks/{seg(name)}", json={"main": main, "extra": extra, "side": side},
+        lists = {"main": main, "extra": extra, "side": side}
+        # A list left out that holds nothing is empty. One that holds cards stays out, and the server refuses that.
+        lists = {part: cards or [] for part, cards in lists.items() if cards is not None or not (old or {}).get(part)}
+        r = await call("PUT", f"/decks/{seg(name)}", json=lists,
                        params={"folder": folder}, if_match=revision or (before or {}).get("revision"))
         return changed(r, f"Saved deck {named(name)}", deck=r.data, previous=old, undo="deck_save with the previous lists" if old else NO_DECK)
+
+    # An argument nobody knows is a misspelled list: refused, not ignored.
+    arguments = server._tool_manager.get_tool("deck_save").fn_metadata.arg_model
+    arguments.model_config["extra"] = "forbid"
+    arguments.model_rebuild(force=True)
 
     @tool(destructive=True)
     async def deck_import(
@@ -911,7 +920,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         request_id: NEW_ID,
     ) -> Dict[str, Any]:
         """DESTRUCTIVE (replaces the entry; lines left out are gone): correct a purchase, sale, expense or adjustment.
-        Read it with ledger_list first."""
+        Read it with ledger_list first. If it has `extras` (postage, fees), send them; [] removes them."""
         r = await call("PUT", f"/ledger/transactions/{seg(transaction_id)}", json=transaction, params={"revision": revision},
                        request_id=request_id)
         return changed(r, f"Corrected {transaction_id}", transaction=r.data["transaction"])
@@ -919,19 +928,21 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
     @tool(destructive=True, needs=("DELETE", "/ledger/transactions/{transaction_id}", LEDGER))
     async def ledger_remove(
         transaction_id: str,
-        with_cards: Annotated[bool, Field(description="Of a purchase: also take out the cards it brought, unless sold or uncertain")] = False,
+        with_cards: Annotated[bool, Field(description="Of a purchase: also remove what came with it, its cards unless sold or uncertain and its sealed products")] = False,
         restore_prices: Annotated[bool, Field(description="Also undo prices it gave to cards owned before")] = False,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE. Ask first. Delete a transaction, keeping cards unless with_cards. Use undo_apply for sales with cards. Sales or
-        openings using copies block removal."""
-        if with_cards or restore_prices:
+        """DESTRUCTIVE. Ask first. Delete a transaction, keeping cards and sealed products unless with_cards (`kept_sealed`). Use
+        undo_apply for sales with cards. Sales or openings using copies block removal."""
+        if with_cards or restore_prices:  # without with_cards /purchases keeps the sealed products too
             r = await call("DELETE", f"/purchases/{seg(transaction_id)}", params={"remove_cards": with_cards, "restore_prices": restore_prices}, request_id=request_id)
             removed = sum(r.data["cards_removed"].values())
             return changed(r, f"Removed {transaction_id} and {removed} of its cards" if removed else f"Removed {transaction_id}; no card left a collection",
                            cards_removed=r.data["cards_removed"], prices_restored=r.data["prices_restored"], prices_kept=r.data["prices_kept"])
-        r = await call("DELETE", f"/ledger/transactions/{seg(transaction_id)}", request_id=request_id)
-        return changed(r, f"Removed {transaction_id}")
+        r = await call("DELETE", f"/ledger/transactions/{seg(transaction_id)}", params={"keep_sealed": True}, request_id=request_id)
+        kept = r.data["kept_sealed"]
+        said = f"; kept {kept} sealed {'product' if kept == 1 else 'products'} on the shelf, cost unknown" if kept else ""
+        return changed(r, f"Removed {transaction_id}{said}", **({"kept_sealed": kept} if kept else {}))
 
     @tool(needs=("POST", "/money/entries/{entry_id}/arrived", LEDGER))
     async def ledger_receive(

@@ -28,7 +28,7 @@ from src.services.import_drafts.pdf import UnreadablePdf, pdf_text
 from src.services.import_drafts.shop_order import ShopLine, ShopOrder, record_of, shown
 from src.services.import_drafts.which_printing import ask_again, of_ending
 from src.services.importers.adapters import (
-    CSV_PRESETS, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter,
+    CSV_PRESETS, SHOWN_COLUMNS, SHOWN_PRICE_NOT_IMPORTED, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter,
 )
 from src.services.importers.models import (
     AdapterParseResult, AmbiguousImportItem, FailedImportRow, ImportRecord, ResolvedImportItem, normalize_condition,
@@ -216,7 +216,12 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         draft.ignored_lines = [line for line in lines if line.startswith(("#", "//"))]
         _not_too_many(len(lines) - len(draft.ignored_lines))
-        _add_records(draft, CardmarketAdapter()._parse_wants_list(text), resolver)
+        parsed = CardmarketAdapter()._parse_wants_list(text)
+        for record in parsed.records:  # brackets may hold a set's name instead of its code
+            prefix = resolver.prefix_of_set_name(record.set_prefix or record.set_code)
+            if prefix:
+                record.set_prefix, record.set_code = prefix, None
+        _add_records(draft, parsed, resolver)
     return None
 
 
@@ -458,6 +463,14 @@ def _read_csv(draft: Draft, text: str, resolver: VariantResolver, column_map: Op
             fields.pop(name, None)
     if "purchase_price" not in given and "market" in fields.get("purchase_price", "").lower():
         fields["market_value"] = fields.pop("purchase_price")  # a shop's market price is not what the owner paid
+    shown = {name.strip().lower(): name for name in headers}
+    if set(shown) == set(SHOWN_COLUMNS):  # "Export as CSV" of the Cards page
+        if "storage_position" not in (column_map or {}):
+            fields["storage_position"] = shown["position"]
+        if "purchase_price" not in given and fields.get("purchase_price") == shown["price"]:
+            del fields["purchase_price"]
+            draft.warnings.append(SHOWN_PRICE_NOT_IMPORTED)
+        lines = [[value[1:] if value[:1] == "'" and value[1:2] in tuple("=+-@\t\r") else value for value in line] for line in lines]
     draft.csv = Csv(headers=headers, separator=separator, preset=preset, column_map=fields, total_rows=len(lines),
                     sample_rows=[dict(zip(headers, line)) for line in lines[:5]])
     unused = [name for name in headers if name not in fields.values()]
@@ -541,7 +554,7 @@ def _read_backup(draft: Draft, text: str, resolver: VariantResolver, kind: Optio
     else:
         draft.kind, adapter = "collection_backup", JsonBackupAdapter()
     parsed = adapter.parse(content, name)
-    if not parsed.records and not parsed.storage_definitions:
+    if not parsed.records and not parsed.storage_definitions and not (scans and parsed.failed_rows):  # open scans are listed
         raise UnreadableSource(parsed.failed_rows[0].reason if parsed.failed_rows else "there is nothing to import")
     for storage in parsed.storage_definitions:
         draft.rows.append(Row(id=len(draft.rows) + 1, kind="storage", name=storage.name, storage=storage.name, quantity=0,
@@ -586,7 +599,8 @@ def _add_records(draft: Draft, parsed: AdapterParseResult, resolver: VariantReso
                     _noted(row, (None, note))
                 else:
                     setattr(row, f"{name}_exact", number)
-            row.storage_position, row.scanned_at = _text(said.get("storage_position")) or None, _text(said.get("scanned_at")) or None
+            row.scanned_at = _text(said.get("scanned_at")) or None
+        row.storage_position = _text(said.get("storage_position")) or None
         _match(row, entry, resolver)
         draft.rows.append(row)
 

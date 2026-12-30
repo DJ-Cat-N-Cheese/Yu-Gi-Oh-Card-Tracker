@@ -402,3 +402,18 @@ test("a message that comes while a window closes stands where it will stay", asy
   await expect.poll(() => top("open")).toBe("above"); // the styles of windows come a moment after the page
   expect(await top("closing")).toBe("below");
 });
+
+test("Tab closes an open menu and does not go on into the page behind it", async ({ page }) => {
+  await open(page);
+  const button = page.getByRole("button", { name: "More actions" });
+  for (const key of ["Tab", "Shift+Tab"]) {
+    await button.focus();
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("menu", { name: "More actions" });
+    await expect(menu).toBeVisible();
+    await expect.poll(() => menu.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press(key);
+    await expect(menu).toBeHidden();
+    await expect(button).toBeFocused();
+  }
+});

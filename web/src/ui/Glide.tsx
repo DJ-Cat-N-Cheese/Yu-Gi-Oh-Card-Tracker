@@ -1,5 +1,6 @@
 import { Component, type ReactNode, type RefObject } from "react";
 
+import { isOwnDoing } from "../data/own";
 import { isNear, type Point, REST_MS } from "./rest";
 
 /** The neighbours are at their new place after this. Also without movement: so long a press may still mean what was there. */
@@ -20,12 +21,16 @@ interface GlideProps {
   keyAt: (place: number) => string | undefined;
   /** Where the last press was. */
   lastPress: () => Point | undefined;
+  /** The page scrolls so that the rows stay where they are on the screen; then nothing is to be done. */
+  isStill?: () => boolean;
   children: ReactNode;
 }
 interface Before {
   drawn: Drawn;
   gaps: number;
   list: DOMRect;
+  /** A part that a row has opened below itself, marked `data-opened`: the person asked for it. */
+  opened: Element | null;
 }
 
 const GAP = "kept-place";
@@ -46,7 +51,7 @@ function look({ root: { current: root }, keyAt }: GlideProps): Before | null {
       for (let at = 0; at < Math.min(columns, child.children.length); at++) add(keyAt(Number(part) * columns + at), child.children[at]!);
     }
   }
-  return { drawn, gaps, list: root.getBoundingClientRect() };
+  return { drawn, gaps, list: root.getBoundingClientRect(), opened: root.querySelector(":scope > [data-opened]") };
 }
 
 /** Around a list: when an empty place closes, the others glide to their new places instead of jumping. */
@@ -58,17 +63,19 @@ export class Glide extends Component<GlideProps> {
   }
 
   override componentDidUpdate(_props: GlideProps, _state: unknown, before: Before | null): void {
-    const now = before && look(this.props);
-    if (!now || now.list.width !== before.list.width) return;
+    const now = before && !this.props.isStill?.() && look(this.props);
+    // Opening or closing a part of a row moves the others at once, as the person expects.
+    if (!now || now.list.width !== before.list.width || now.opened !== before.opened) return;
     const gone = [...before.drawn.keys()].filter((key) => !now.drawn.has(key)).length;
     const stayed = [...now.drawn.keys()].filter((key) => before.drawn.has(key));
     if (gone > MOST_GONE || stayed.length === 0 || (gone === 0 && stayed.length === now.drawn.size && now.gaps === before.gaps)) return;
-    // A row that comes in takes its place at once: another one gliding away over it would get the press on it.
     const keys = [...now.drawn.keys()];
-    if (keys.slice(0, keys.indexOf(stayed.at(-1))).some((key) => !before.drawn.has(key))) return;
+    const cameIn = keys.slice(0, keys.indexOf(stayed.at(-1))).some((key) => !before.drawn.has(key));
     let last = -1;
     const order = new Map([...before.drawn.keys()].map((key, at) => [key, at]));
     if (stayed.some((key) => last > (last = order.get(key)!))) return; // sorted anew
+    // Then what an earlier change left to guard is out of date too.
+    if (cameIn && isOwnDoing()) return this.guard.stop();
     const moved = stayed.flatMap((key) => {
       const { element, box } = now.drawn.get(key)!;
       const old = before.drawn.get(key)!.box;
@@ -76,7 +83,9 @@ export class Glide extends Component<GlideProps> {
       return Math.abs(x) + Math.abs(y) > 1 ? [{ element, x, y }] : [];
     });
     if (moved.length === 0) return;
-    const glides = matchMedia("(prefers-reduced-motion: reduce)").matches ? [] : moved.map(({ element, x, y }) =>
+    // A row that comes in takes its place at once: another one gliding away over it would get the press on it. The guard
+    // still holds, so a press just after means the row that was seen there.
+    const glides = cameIn || matchMedia("(prefers-reduced-motion: reduce)").matches ? [] : moved.map(({ element, x, y }) =>
       element.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: "none" }], { duration: GLIDE_MS, easing: "ease-out" }));
     this.guard.start({ root: this.props.root.current!, before, now, glides, lastPress: this.props.lastPress(), since: performance.now() });
   }
@@ -186,8 +195,14 @@ class Guard {
     if (!row?.isConnected) return undefined;
     for (const glide of this.about!.glides) glide.finish(); // nothing lies over it any more
     const box = row.getBoundingClientRect();
-    const part = document.elementFromPoint(box.x + x, box.y + y);
-    return part && row.contains(part) ? part : row;
+    const [left, top] = [box.x + x, box.y + y];
+    const part = document.elementFromPoint(left, top);
+    if (part && row.contains(part)) return part;
+    // It may have gone out of view or under the bar at the bottom: then by where its buttons are.
+    return [...row.querySelectorAll("button, a, input")].find((one) => {
+      const at = one.getBoundingClientRect();
+      return left >= at.left && left <= at.right && top >= at.top && top <= at.bottom;
+    }) ?? row;
   }
 
   /** Undefined if the press means what it hits. */

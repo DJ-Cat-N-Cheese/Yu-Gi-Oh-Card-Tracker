@@ -95,6 +95,10 @@ def _read_cards_file(path: str) -> List[ApiCard]:
     return parse_cards_data(_drained(raw or []))
 
 
+class _NoSuchEdit(Exception):
+    """There is none of the own changes that were to be forgotten."""
+
+
 class CatalogMigrationDeferred(RuntimeError):
     """The overlay migration needs the upstream database, which is unreachable."""
 
@@ -105,6 +109,10 @@ class VariantConflict(ValueError):
     def __init__(self, message: str, conflicts: List[Dict[str, Any]]):
         super().__init__(message)
         self.conflicts = conflicts
+
+
+class CodeTaken(ValueError):
+    """The code belongs to another set."""
 
 
 def _catalog_mutation(func):
@@ -1378,25 +1386,26 @@ class YugiohService:
             cards = doc.get("cards") or {}
             entry = cards.get(str(card_id))
             if not entry:
-                return
+                raise _NoSuchEdit
             if entry.get("card") is not None:
                 raise ValueError("This is a custom card: its local record is the card itself. "
                                  "Edit its details or delete the card instead.")
             if variant_id is not None:
-                if (entry.get("variants") or {}).pop(variant_id, None) is not None:
-                    found["variant"] = True
+                if (entry.get("variants") or {}).pop(variant_id, None) is None:
+                    raise _NoSuchEdit
                 return
             keys = ["fields", "variants", "deleted"] if part == "all" else [part]
-            for key in keys:
-                if key in entry:
-                    found[key] = True
-                    entry.pop(key)
+            if not [entry.pop(key) for key in keys if key in entry]:
+                raise _NoSuchEdit
 
         what = f"variant {variant_id}" if variant_id else part
-        await self._record_overlay(language, mutate, summary=f"Forgot local {what} edits of card {card_id}")
-        if found and os.path.exists(self._get_db_file(language)):
+        try:
+            await self._record_overlay(language, mutate, summary=f"Forgot local {what} edits of card {card_id}")
+        except _NoSuchEdit:  # nothing is written, and nothing enters the history
+            return False
+        if os.path.exists(self._get_db_file(language)):
             await self.save_card_database(await self._reload_view(language), language)  # records the change
-        return bool(found)
+        return True
 
     @audited("Resolve possible deletions")
     @_catalog_mutation
@@ -2335,6 +2344,32 @@ class YugiohService:
             return next((s for s in self._all_sets if s["id"] == ref), None)
         return self._sets_cache.get(ref.split("-")[0])
 
+    def _sets_under(self, code: str, cards: List[ApiCard]) -> List[Tuple[set, str]]:
+        """``(its names, what it is called)`` of every set with this code, the primary one first: of the list and of the printings."""
+        if not self._all_sets:
+            self._load_set_registry()  # only what is here: no download for a change by hand
+        code, key = code.upper(), catalog_sets.name_key
+        entries = sorted((s for s in self._all_sets if str(s.get("code") or "").upper() == code),
+                         key=lambda s: not s.get("primary"))
+        found = [({key(n) for n in (s.get("name"), s.get("source_name"), *(s.get("names") or [])) if n}, s.get("name")) for s in entries]
+        listed = set().union(*(names for names, _ in found))
+        for card in cards:
+            for p in card.card_sets or []:
+                if (p.set_code or "").split("-")[0].upper() == code and p.set_name and key(p.set_name) not in listed:
+                    listed.add(key(p.set_name))
+                    found.append(({key(p.set_name)}, p.set_name))
+        return found
+
+    async def refuse_new_set_under_taken_code(self, set_code: str, set_name: str, language: str = "en") -> None:
+        """``CodeTaken`` if ``set_name`` would be a new set with the code of another one."""
+        cards = await self.load_card_database(language)
+        code = set_code.split("-")[0].upper()
+        there = self._sets_under(code, cards)
+        # "Alpha: Special Edition" is a part of "Alpha" and has its code.
+        if there and not any(catalog_sets.name_key(set_name) in names or catalog_sets.belongs_to(set_name, name)
+                             for names, name in there):
+            raise CodeTaken(f"{code} is the code of {there[0][1]}")
+
     async def get_set_name_by_code(self, set_code: str) -> Optional[str]:
         """
         Resolves a full set code (e.g. 'BP02-DE137' or 'BP02') to its set name (e.g. 'Battle Pack 2').
@@ -2494,6 +2529,10 @@ class YugiohService:
         if old_p == new_p or not old_p or not new_p:
             return 0
 
+        # Sets that share a code already (from the sources) may stay together; a set never moves to another one's code.
+        own = set().union(*(names for names, _ in self._sets_under(old_p, cards)))
+        others = [name for names, name in self._sets_under(new_p, cards) if not names & own]
+
         affected = [
             card for card in cards
             if any(s.set_code.split('-')[0] == old_p for s in card.card_sets or [])
@@ -2501,6 +2540,8 @@ class YugiohService:
         if not affected:
             logger.info(f"Bulk updated prefix from {old_p} to {new_p}. Updated 0 variants.")
             return 0
+        if others:
+            raise CodeTaken(f"{new_p.upper()} is the code of {others[0]}")
 
         conflicts = []
         for card in affected:

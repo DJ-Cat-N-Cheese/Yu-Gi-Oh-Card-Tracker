@@ -8,7 +8,7 @@ import { type InWindow, OwnPicture } from "./OneQuestion";
 
 interface FromProductProps {
   details: Details;
-  onDone: (ids: string[], given?: Given) => void;
+  onDone: (ids: string[], given?: Given, step?: string | null) => void;
   onNext?: (() => void) | undefined;
   onDiscard: (items: readonly Question[]) => void;
   discarding: boolean;
@@ -28,7 +28,7 @@ export function FromProduct({ details, onDone, onNext, onDiscard, discarding, in
       </div>
       <div className="review-compare">
         {!inWindow && <OwnPicture details={details} />}
-        <div className="review-words"><WhereFrom key={details.id} asked inWindow={inWindow !== undefined} cards={[{ ...details, state: "needs_review" }]} onDone={onDone} /></div>
+        <div className="review-words"><WhereFrom key={details.id} asked inWindow={inWindow !== undefined} cards={[{ ...details, state: "needs_review" }]} onDone={(ids, step) => onDone(ids, undefined, step)} /></div>
       </div>
       <div className={inWindow ? "actions review-leave" : "review-actions"}>
         {inWindow?.link}

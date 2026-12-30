@@ -88,7 +88,7 @@ export interface From {
 }
 
 /** Says from which opened product scanned cards are. Those that are saved already move there. `inWindow`: that says it. */
-export function useSayFrom(onSaved: (ids: string[]) => void, inWindow = false) {
+export function useSayFrom(onSaved: (ids: string[], step?: string | null) => void, inWindow = false) {
   const client = useQueryClient();
   const into = useScanInto();
   return useChange({
@@ -102,7 +102,7 @@ export function useSayFrom(onSaved: (ids: string[]) => void, inWindow = false) {
       if (saved?.operation_id) sayDone(client, text, { undo_id: saved.operation_id });
       else sayStep(client, text, saved?.undo_id, inWindow);
       if (keep && opening) into.run(opening);
-      onSaved(items.map(({ id }) => id));
+      onSaved(items.map(({ id }) => id), saved?.undo_id);
     },
   });
 }

@@ -72,6 +72,14 @@ def answers(box):
     box.desk.desk = ReviewDesk(box.session, lambda: {"en": tde_cards})
 
 
+@pytest.fixture
+def on_scan_page():
+    """What a person does here comes from the scan page, which names itself."""
+    token = scan_session.acting_page.set("scan")
+    yield
+    scan_session.acting_page.reset(token)
+
+
 def undo_last(box):
     box.operations.undo(box.session.undo_list()[0]["operation_id"])
 
@@ -191,7 +199,7 @@ def test_the_line_counts_from_when_the_card_was_laid_down_at_most_a_day_back(box
     assert abs((now - datetime.fromisoformat(item.created_at.replace("Z", "+00:00"))).total_seconds() - ago) < 10
 
 
-def test_two_boxes_that_fit_are_asked_about_and_nothing_is_saved_before(box):
+def test_two_boxes_that_fit_are_asked_about_and_nothing_is_saved_before(box, on_scan_page):
     first, second = box.running_box(), box.running_box(name="Another Box")
     box.desk.scan(tde("a"))
     assert states(box) == {"a": ("needs_review", "product")} and copies(box) == 0
@@ -202,7 +210,7 @@ def test_two_boxes_that_fit_are_asked_about_and_nothing_is_saved_before(box):
         box.filer.say({"a": item.revision}, first)  # another device, with what it saw before
     box.desk.work()
     assert packs(box, second) == {"a": 2} and packs(box, first) == {} and copies(box) == 1
-    undo_last(box)  # a person had decided: the question stands again
+    box.session.undo()  # a person had decided: the question stands again
     box.desk.work()
     assert states(box) == {"a": ("needs_review", "product")} and copies(box) == 0
 
@@ -230,6 +238,37 @@ def test_undo_of_an_answer_takes_the_card_out_of_the_pack_again(box, answers):
     assert packs(box, opening) == {} and copies(box) == 0 and states(box) == {"a": ("needs_review", "rarity")}
     assert not any(one["possible"] and one["operation_id"] for one in box.session.undo_list()), "the save went with it"
     assert not [lot for lot in box.ledger.book().lots.values() if lot.item.kind == "card" and lot.on_hand > 0]
+
+
+def test_the_last_step_after_an_answer_that_filed_a_card_is_the_answer(box, answers, on_scan_page):
+    box.running_box()
+    box.desk.scan(tde("x", 2))  # filed by itself
+    unclear(box, "a")
+    answered(box, "a")
+    first = box.session.undo_list()[0]
+    assert (first["operation_id"], first["summary"].split()[0]) == (None, "Answered"), "not the saving that came of it"
+    box.session.undo(first["id"])
+    box.desk.work()
+    assert states(box) == {"x": ("saved", None), "a": ("needs_review", "rarity")} and copies(box) == 1
+
+
+@pytest.mark.parametrize("page", ["scan", None])
+def test_the_scan_page_takes_back_the_answered_card_also_a_page_from_before_the_update(box, answers, page):
+    opening = box.running_box()
+    box.desk.scan(tde("x", 2))  # filed by itself
+    unclear(box, "a")
+    token = scan_session.acting_page.set(page)  # a page from before the update does not name itself
+    try:
+        answered(box, "a")
+    finally:
+        scan_session.acting_page.reset(token)
+    newest = next(one for one in box.session.undo_list() if one["scope"] == "scan")  # what "Undo" of the scan page takes
+    if newest["operation_id"]:
+        box.operations.undo(newest["operation_id"])
+    else:
+        box.session.undo(newest["id"])
+    box.desk.work()
+    assert packs(box, opening) == {"x": 1} and copies(box) == 1 and states(box)["x"] == ("saved", None) and states(box)["a"][0] == "needs_review"
 
 
 def test_one_answer_for_several_filed_cards_is_undone_for_all(box, answers):
@@ -278,7 +317,7 @@ def test_after_undoing_only_the_saving_the_answer_can_still_be_undone(box, answe
     box.running_box()
     unclear(box, "a")
     answered(box, "a")
-    undo_last(box)
+    box.operations.undo(next(one["operation_id"] for one in box.session.undo_list() if one["operation_id"]))  # the saving alone, as in History
     assert states(box) == {"a": ("needs_review", "product")}
     box.session.undo(scope="review")
     box.desk.work()

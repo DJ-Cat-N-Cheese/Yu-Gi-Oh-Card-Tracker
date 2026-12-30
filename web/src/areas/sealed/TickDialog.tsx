@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
 import { messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
@@ -23,17 +23,19 @@ export const intoText = ({ collection, storage, language, condition, first_editi
 interface TickProps { opening: OpeningDetail; start: Into | undefined; onChoose: (into: Into) => void }
 /** Where ticked cards go and what they are. Asked with the first one, and kept for the others. */
 export function TickDialog({ open, onClose, isFirst, ...rest }: TickProps & { open: boolean; isFirst: boolean; onClose: () => void }) {
+  // Until the storages of the collection are there nothing can be saved, and a press would be lost.
+  const [isLoading, setLoading] = useState(true);
   return (
     <Dialog
       open={open} onClose={onClose} title="Where do these cards go?"
-      actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={FORM}>{isFirst ? "Add to the collection" : "Save"}</Button></>}
+      actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={FORM} disabled={isLoading}>{isFirst ? "Add to the collection" : "Save"}</Button></>}
     >
-      <Fields {...rest} />
+      <Fields {...rest} onLoading={setLoading} />
     </Dialog>
   );
 }
 
-function Fields({ opening, start, onChoose }: TickProps) {
+function Fields({ opening, start, onChoose, onLoading }: TickProps & { onLoading: (isLoading: boolean) => void }) {
   const { library } = useOpenLibrary();
   const last = usePreferences()?.new_copies;
   const session = useQuery(sessionQuery).data;
@@ -50,6 +52,8 @@ function Fields({ opening, start, onChoose }: TickProps) {
   const { data, error, isPending } = useQuery({ ...collectionQuery(collection), enabled: collection !== "" });
   const storages = data?.storages ?? [];
   const { storage, gone } = useChosenStorage(collection, data?.storages, place || null);
+  const isLoading = collection !== "" && isPending;
+  useLayoutEffect(() => onLoading(isLoading), [isLoading, onLoading]);
   const submit = () => {
     if (collection === "" || isPending) return;
     onChoose({ collection, storage, language, condition: condition as Into["condition"], first_edition: first });

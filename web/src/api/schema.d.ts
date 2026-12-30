@@ -1688,7 +1688,8 @@ export interface paths {
         get: operations["get_deck_api_v1_decks__filename__get"];
         /**
          * Save Deck
-         * @description Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids).
+         * @description Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids). Replacing needs all three
+         *     lists; a new deck needs at least one.
          */
         put: operations["save_deck_api_v1_decks__filename__put"];
         post?: never;
@@ -2672,6 +2673,7 @@ export interface paths {
         /**
          * Correct Transaction
          * @description Replace a transaction. Send each kept line with its ``id``, and ``revision`` to notice changes made elsewhere.
+         *     422 if it has ``extras`` and they are left out; ``[]`` empties them.
          */
         put: operations["correct_transaction_api_v1_ledger_transactions__transaction_id__put"];
         post?: never;
@@ -2933,6 +2935,7 @@ export interface paths {
          * Correct Entry
          * @description Replace an entry, as one operation with one undo. Send each kept line with its ``id``. An order that was only a note
          *     then counts. 409 if it was changed since ``revision``, if the order number is already recorded, or if copies would not add up.
+         *     422 if it has ``extras`` and they are left out; ``[]`` empties them.
          */
         put: operations["correct_entry_api_v1_money_entries__entry_id__put"];
         post?: never;
@@ -4234,12 +4237,17 @@ export interface paths {
         };
         /** Get Purchase */
         get: operations["get_purchase_api_v1_purchases__order_id__get"];
-        /** Update Purchase */
+        /**
+         * Update Purchase
+         * @description Replace an order. One that has items, ``shipping``, ``fees`` or an entered ``total`` needs them again;
+         *     ``[]``, 0 and, for the total, null take them off.
+         */
         put: operations["update_purchase_api_v1_purchases__order_id__put"];
         post?: never;
         /**
          * Delete Purchase
-         * @description Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them. Only copies that are
+         * @description Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them,
+         *     and its sealed products stay on the shelf at an unknown cost. Only copies that are
          *     certainly of this order are removed; ``warnings`` names the others. ``POST /undo`` with the ``operation_id`` of the answer
          *     brings back all of it: order, cards and price points.
          */
@@ -11171,6 +11179,18 @@ export interface components {
             undo: string[];
         };
         /**
+         * DeckSaveRequest
+         * @description The cards of a deck. What reading it answered can be sent back with them.
+         */
+        DeckSaveRequest: {
+            /** Main */
+            main?: number[];
+            /** Extra */
+            extra?: number[];
+            /** Side */
+            side?: number[];
+        };
+        /**
          * DeckSuggestion
          * @description `asked`, `reason` and `by` are words of an assistant or a person: show them as plain text only.
          */
@@ -14664,6 +14684,11 @@ export interface components {
              * @description Copies that `DELETE /purchases/{id}?remove_cards=true` looks for in the collection: put there by this order, not sold
              */
             removable: number;
+            /**
+             * In Stock
+             * @description Sealed copies of this line that the owner has: `DELETE /purchases/{id}` keeps them unless `remove_cards=true`
+             */
+            in_stock: number;
         };
         /** LineInput */
         LineInput: {
@@ -16527,6 +16552,11 @@ export interface components {
             corrected?: components["schemas"]["SetCorrection"] | null;
             /** At */
             at: string | null;
+            /**
+             * Undo Id
+             * @description For `/db/edits/{edit_id}/undo`. Null: not noted any more
+             */
+            undo_id?: string | null;
         };
         /** OwnSetProduct */
         OwnSetProduct: {
@@ -17866,8 +17896,8 @@ export interface components {
              */
             prices_kept: number;
         };
-        /** PurchaseItem */
-        PurchaseItem: {
+        /** PurchaseItemRequest */
+        PurchaseItemRequest: {
             /**
              * Kind
              * @default card
@@ -17920,10 +17950,10 @@ export interface components {
             source_line?: string | null;
         };
         /**
-         * PurchaseOrderInput
-         * @description Fields a caller may set on an order (create and full update).
+         * PurchaseOrderRequest
+         * @description An order as a caller sends it: what is not understood is refused, not left out.
          */
-        PurchaseOrderInput: {
+        PurchaseOrderRequest: {
             /**
              * Platform
              * @default other
@@ -17944,7 +17974,7 @@ export interface components {
              */
             currency: string;
             /** Items */
-            items?: components["schemas"]["PurchaseItem"][];
+            items?: components["schemas"]["PurchaseItemRequest"][];
             /**
              * Shipping
              * @default 0
@@ -18438,6 +18468,11 @@ export interface components {
             warnings: string[];
             /** Id */
             id: string;
+            /**
+             * Kept Sealed
+             * @default 0
+             */
+            kept_sealed: number;
         };
         /** RemovedPrinting */
         RemovedPrinting: {
@@ -28364,7 +28399,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DeckContent"];
+                "application/json": components["schemas"]["DeckSaveRequest"];
             };
         };
         responses: {
@@ -31241,6 +31276,8 @@ export interface operations {
     remove_transaction_api_v1_ledger_transactions__transaction_id__delete: {
         parameters: {
             query?: {
+                /** @description Of a purchase: its sealed products that are on the shelf stay, at an unknown cost */
+                keep_sealed?: boolean;
                 /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
                 allow_incomplete?: boolean;
             };
@@ -35185,7 +35222,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PurchaseOrderInput"];
+                "application/json": components["schemas"]["PurchaseOrderRequest"];
             };
         };
         responses: {
@@ -35361,7 +35398,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PurchaseOrderInput"];
+                "application/json": components["schemas"]["PurchaseOrderRequest"];
             };
         };
         responses: {
@@ -35399,7 +35436,7 @@ export interface operations {
     delete_purchase_api_v1_purchases__order_id__delete: {
         parameters: {
             query: {
-                /** @description Also remove the order's cards from their collections */
+                /** @description Also remove what came with the order: its cards from their collections, its sealed products */
                 remove_cards: boolean;
                 /** @description Also if copies were sold or lost: those sales stay, their cost becomes unknown, and losses reported for this order go. Default: 409 */
                 release_sales?: boolean;
@@ -35768,6 +35805,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -35809,6 +35848,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -35850,6 +35891,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path: {
                 item_id: string;
@@ -35893,6 +35936,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path: {
                 item_id: string;
@@ -35936,6 +35981,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path: {
                 item_id: string;
@@ -35983,6 +36030,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path: {
                 item_id: string;
@@ -36026,6 +36075,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path: {
                 item_id: string;
@@ -36073,6 +36124,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path: {
                 item_id: string;
@@ -36116,6 +36169,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36164,6 +36219,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36205,6 +36262,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36253,6 +36312,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36297,6 +36358,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36341,6 +36404,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36386,6 +36451,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36427,6 +36494,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36468,6 +36537,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36513,6 +36584,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36560,6 +36633,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36599,6 +36674,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36644,6 +36721,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36689,6 +36768,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36730,6 +36811,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36783,6 +36866,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path: {
                 capture_id: string;
@@ -36826,6 +36911,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path: {
                 capture_id: string;
@@ -36873,6 +36960,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path: {
                 capture_id: string;
@@ -36927,6 +37016,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -36970,6 +37061,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -37011,6 +37104,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path: {
                 item_id: string;
@@ -37058,6 +37153,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path: {
                 item_id: string;
@@ -37101,6 +37198,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -37146,6 +37245,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path: {
                 item_id: string;
@@ -37193,6 +37294,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path?: never;
             cookie?: never;
@@ -37241,6 +37344,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path: {
                 item_id: string;
@@ -37286,6 +37391,8 @@ export interface operations {
             header?: {
                 /** @description The page's own `device_id`: what it does here is offered to it for the undo */
                 "x-device-id"?: string | null;
+                /** @description The page it was done on; the undo of that page offers it */
+                "x-scan-page"?: ("scan" | "review") | null;
             };
             path: {
                 item_id: string;

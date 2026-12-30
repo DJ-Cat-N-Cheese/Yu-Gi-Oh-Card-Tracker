@@ -168,9 +168,12 @@ def _why_not(event: Event) -> str:
     if "storage" in kinds:
         return "Storages are added, changed and removed on the Storage page. It cannot be undone from here."
     if "collection" in kinds:
-        return "New, renamed and deleted collections cannot be undone from here."
+        back = " A deleted one is brought back with Deleted collections." if event.collection_gone else ""
+        return "New, renamed and deleted collections cannot be undone from here." + back
     if "settings" in kinds:
         return "Settings cannot be undone from here. Change them back in Settings."
+    if "update" in kinds and event.by_hand and not event.fetched:
+        return "Changes of cards and sets are taken back in the Card catalog, under Changed."
     if "update" in kinds:
         return "Updates of cards, prices and ban lists cannot be undone from here."
     return "This cannot be undone from here."
@@ -204,7 +207,8 @@ def _undo_of(event: Event) -> EventUndo:
         problem = deck_suggestions.undo_problem(deck, one)
         return EventUndo(possible=problem is None, reason=f"{problem}." if problem else "",
                          suggestion=EventSuggestion(folder=folder, filename=filename, id=one.id))
-    if event.added or event.removed or event.moved or event.altered:
+    # Only a change of cards alone can be too old; the other kinds have their own reason.
+    if (event.added or event.removed or event.moved or event.altered) and event.kinds.isdisjoint(("deck", "storage", "collection", "settings", "update")):
         return EventUndo(possible=False, reason="This change is too old, or it was made in a way that cannot be undone from here.")
     return EventUndo(possible=False, reason=_why_not(event))
 

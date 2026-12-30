@@ -66,6 +66,27 @@ def _parse_storage_definitions(raw_defs: Any, failed_rows: List[FailedImportRow]
     return defs
 
 
+# "Export as JSON/CSV" of the Cards page: ``price`` is what the printing was worth then, not what anybody paid.
+SHOWN_PRICE_NOT_IMPORTED = ("The column price is what a card was worth when the list was exported, not what you paid for it; "
+                            "it is not imported.")
+
+
+SHOWN_COLUMNS = ("name", "card_id", "set_code", "rarity", "language", "condition", "first_edition", "quantity", "storage", "position", "price",
+                 "currency")
+
+
+def _is_session(payload: Any) -> bool:
+    """What ``GET /scan/session/export`` writes."""
+    return isinstance(payload, dict) and isinstance(payload.get("items"), list) and "exported_at" in payload
+
+
+def _collection_of(payload: Any) -> Any:
+    """The collection in ``payload``: the export route puts it under ``collection``."""
+    if isinstance(payload, dict) and "cards" not in payload and isinstance(payload.get("collection"), dict):
+        return payload["collection"]
+    return payload
+
+
 def _parse_nested_collection_dict(
     data: Dict[str, Any],
     source_format: str,
@@ -271,7 +292,7 @@ class JsonBackupAdapter(ImportAdapter):
             return True
         if lower.endswith(".json"):
             try:
-                parsed = json.loads(_decode_bytes(content))
+                parsed = _collection_of(json.loads(_decode_bytes(content)))
                 return isinstance(parsed, dict) and "cards" in parsed
             except Exception:
                 return False
@@ -321,6 +342,7 @@ class JsonBackupAdapter(ImportAdapter):
                     source_format=self.format_name,
                 )
 
+        data = _collection_of(data)
         if not isinstance(data, dict):
             return AdapterParseResult(
                 failed_rows=[
@@ -351,7 +373,7 @@ class ScanExportAdapter(ImportAdapter):
             parsed = json.loads(_decode_bytes(content))
         except Exception:
             return False
-        if isinstance(parsed, list):
+        if isinstance(parsed, list) or _is_session(parsed):
             return True
         if isinstance(parsed, dict) and "cards" in parsed and "scan" in lower:
             return True
@@ -372,6 +394,9 @@ class ScanExportAdapter(ImportAdapter):
                 source_format=self.format_name,
             )
 
+        session = _is_session(data)
+        if session:
+            data = data["items"]
         if isinstance(data, dict):
             return _parse_nested_collection_dict(data, source_format=self.format_name, allow_unlisted_variant=True)
 
@@ -396,6 +421,18 @@ class ScanExportAdapter(ImportAdapter):
                         reason="Malformed scan item (expected object)",
                         source_line=str(item),
                         row_index=idx,
+                    )
+                )
+                continue
+
+            if session and (item.get("open") or item.get("state") != "ready"):
+                unsure = ", ".join(str(part) for part in item.get("open") or ()) or "the card"
+                failed_rows.append(
+                    FailedImportRow(
+                        reason=f"{item.get('name') or 'A card'} still had an open question in the scan list ({unsure}); it is not imported.",
+                        source_line=json.dumps(item, ensure_ascii=False),
+                        row_index=idx,
+                        raw_data=item,
                     )
                 )
                 continue
@@ -428,9 +465,11 @@ class ScanExportAdapter(ImportAdapter):
                 )
                 continue
 
-            storage_loc = item.get("storage_location")
+            # The list of the Cards page says storage and position.
+            storage_loc = item.get("storage_location") or item.get("storage")
             if isinstance(storage_loc, str):
                 storage_loc = storage_loc.strip() or None
+            position = item.get("storage_position") or item.get("position")
 
             records.append(
                 ImportRecord(
@@ -452,14 +491,16 @@ class ScanExportAdapter(ImportAdapter):
                     market_value=parse_price(item.get("market_value")),
                     purchase_date=item.get("purchase_date") or None,
                     allow_unlisted_variant=True,
-                    raw_data=item,
+                    raw_data={**item, "storage_position": position},
                 )
             )
 
+        shown = any(isinstance(item, dict) and item.get("price") is not None for item in data)
         return AdapterParseResult(
             records=records,
             failed_rows=failed_rows,
             source_format=self.format_name,
+            warnings=[SHOWN_PRICE_NOT_IMPORTED] if shown else [],
         )
 
 
@@ -537,6 +578,7 @@ class CardmarketAdapter(ImportAdapter):
                     set_prefix=set_prefix,
                     quantity=qty,
                     condition=normalize_condition(cond_hint) if cond_hint else "Near Mint",
+                    raw_data={"condition": cond_hint} if cond_hint else {},
                 )
             )
 
@@ -706,6 +748,7 @@ CSV_PRESETS: Dict[str, Dict[str, List[str]]] = {
         "language": ["language", "lang"],
         "first_edition": ["first_edition", "first edition", "1st edition", "edition", "printing"],
         "storage_location": ["storage_location", "storage location", "storage", "binder", "folder", "folder name"],
+        "storage_position": ["storage_position", "storage position", "slot"],
         "purchase_price": ["purchase_price", "purchase price", "price", "price bought"],
         "priced_quantity": ["priced_quantity", "priced quantity"],
         "market_value": ["market_value", "market value", "market price"],

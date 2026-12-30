@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 import re
 from collections import Counter
 from datetime import date as date_type
@@ -18,7 +19,7 @@ from typing import Any, Dict, List, Literal, Optional, Union
 from fastapi import Body, Depends, HTTPException, Query, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.api import uploads
 from src.api.common import ADMIN, _io_bound, make_router
@@ -33,12 +34,12 @@ from src.services import catalog_overlay, deck_rules
 from src.services.catalog_base import CatalogGuardError
 from src.services.banlist_service import banlist_service, revision_of
 from src.services.catalog_edits import AlreadyUndone, EditRefused, edited_parts
-from src.services.sources import Unreadable, reason
+from src.services.sources import SOURCES, SourceError, Unreadable, now, reason
 from src.services import card_pictures, catalog_migration, set_pictures, unreleased_cleanup, updates
 from src.services.image_sync import MAX_IMAGE_BYTES
 from src.services.remote_picture import TIMEOUT_SECONDS
 from src.services.update_scheduler import UpdatesOff
-from src.services.ygo_api import CatalogMigrationDeferred, VariantConflict, ygo_service
+from src.services.ygo_api import CatalogMigrationDeferred, CodeTaken, VariantConflict, ygo_service
 
 router = make_router("catalog")
 
@@ -75,7 +76,28 @@ class CardFieldsUpdate(BaseModel):
     archetype: Optional[str] = None
 
 
+# Far beyond any card, and every number up to here is held exactly by a page.
+MOST_POINTS, MOST_CARD_ID = 1_000_000, 2**31
+NUMBERS = ("id", "atk", "def", "def_", "level", "scale", "linkval")
+
+
+def _whole_numbers(data: Any) -> Any:
+    """What a person sends as a card: true and false are no numbers, and no card has any size of number."""
+    if isinstance(data, dict):
+        for name in NUMBERS:
+            value = data.get(name)
+            if isinstance(value, bool):
+                raise ValueError(f"{name} must be a number")
+            if name in ("atk", "def", "def_") and isinstance(value, (int, float, str)) and str(value).strip().lstrip("-").isdigit() and int(value) > MOST_POINTS:
+                raise ValueError(f"{name} must be at most {MOST_POINTS}")
+            if name == "id" and isinstance(value, int) and value > MOST_CARD_ID:
+                raise ValueError(f"id must be at most {MOST_CARD_ID}")
+    return data
+
+
 class CardFieldsChange(CardFieldsUpdate):
+    check_numbers = model_validator(mode="before")(classmethod(lambda cls, data: _whole_numbers(data)))
+
     expected: Optional[CardFieldsUpdate] = Field(None, description=(
         "The values you saw, best of the fields you change. If the card has others by now, nothing is changed: 409"))
 
@@ -83,7 +105,9 @@ class CardFieldsChange(CardFieldsUpdate):
 class CustomCardCreate(CardFieldsUpdate):
     """A card that is not in the downloaded database."""
 
-    id: Optional[int] = Field(None, gt=0, description="Card id; a free id in 900000000-999999999 if omitted")
+    check_numbers = model_validator(mode="before")(classmethod(lambda cls, data: _whole_numbers(data)))
+
+    id: Optional[int] = Field(None, gt=0, le=MOST_CARD_ID, description="Card id; a free id in 900000000-999999999 if omitted")
     name: str = Field(..., min_length=1)
     type: str = Field(..., min_length=1)
     card_images: List[ApiCardImage] = []
@@ -113,10 +137,23 @@ def _required_text(value: Optional[str]) -> Optional[str]:
     return value
 
 
+# The form that codes have, up to twice the longest of a real set ("?" stands in some numbers not yet known).
+SET_CODE = re.compile(r"[A-Za-z0-9?]+(-[A-Za-z0-9?]+)*")
+NO_SET_CODE = "A set code has letters, digits and hyphens, such as LOB-EN001, at most 20 characters."
+
+
+def _set_code(value: Optional[str]) -> Optional[str]:
+    value = _required_text(value)
+    if value is not None and (len(value) > 20 or not SET_CODE.fullmatch(value)):
+        raise ValueError(NO_SET_CODE)
+    return value
+
+
 class VariantCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    _strip = field_validator("set_code", "set_rarity")(classmethod(lambda cls, v: _required_text(v)))
+    _strip = field_validator("set_rarity")(classmethod(lambda cls, v: _required_text(v)))
+    _code = field_validator("set_code")(classmethod(lambda cls, v: _set_code(v)))
 
     set_code: str = Field(..., min_length=1)
     set_rarity: str = Field(..., min_length=1)
@@ -129,7 +166,8 @@ class VariantCreate(BaseModel):
 class VariantUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    _strip = field_validator("set_code", "set_rarity")(classmethod(lambda cls, v: _required_text(v)))
+    _strip = field_validator("set_rarity")(classmethod(lambda cls, v: _required_text(v)))
+    _code = field_validator("set_code")(classmethod(lambda cls, v: _set_code(v)))
 
     set_code: Optional[str] = Field(None, min_length=1)
     set_rarity: Optional[str] = Field(None, min_length=1)
@@ -167,7 +205,7 @@ class PrefixRename(BaseModel):
         value = value.strip()
         if not value or "-" in value:
             raise ValueError("new_prefix must be a set prefix without '-'")
-        return value
+        return _set_code(value)
 
 
 class RarityAdd(BaseModel):
@@ -601,8 +639,17 @@ async def refresh_database(request: RefreshRequest = Body(RefreshRequest())) -> 
         raise _overlay_unreadable(exc) from exc
     except CatalogGuardError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except SourceError as exc:
+        if not exc.retry_at:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {exc}") from exc
+        minutes = max(1, math.ceil((exc.retry_at - now()).total_seconds() / 60))
+        wait = f"{math.ceil(minutes / 60)} hours" if minutes > 90 else "1 minute" if minutes == 1 else f"{minutes} minutes"
+        raise ApiError(503, f"{SOURCES[exc.source].title} can be asked again in {wait}, not before: the last try failed.",
+                       "source_waiting") from exc
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {reason(exc)}") from exc
+        why = reason(exc)
+        detail = "YGOPRODeck did not answer, so nothing was downloaded." if why == "No answer" else f"Refresh failed: {why}"
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail) from exc
     cards, variants = await ygo_service.get_database_counts(request.language)
     return RefreshResponse(language=request.language, cards=cards, variants=variants,
                            unreleased_skipped=ygo_service.skipped_unreleased.get(request.language, 0))
@@ -769,6 +816,11 @@ async def forget_card_edits(card_id: int, part: Literal["fields", "variants", "a
              status_code=status.HTTP_201_CREATED, dependencies=ADMIN)
 async def add_variant(card_id: int, request: VariantCreate, language: str = Depends(_language)) -> Any:
     await _card(card_id, language)
+    if request.set_name:
+        try:
+            await ygo_service.refuse_new_set_under_taken_code(request.set_code, request.set_name, language)
+        except CodeTaken as exc:
+            raise ApiError(409, str(exc), "code_taken", field="set_code") from exc
     set_name = request.set_name or await ygo_service.get_set_name_by_code(request.set_code) or "Custom Set"
     try:
         variant, undo_id = await _saved(language, f"{request.set_code} added", lambda: ygo_service.add_card_variant(
@@ -894,6 +946,7 @@ class OwnSet(BaseModel):
     name: Optional[str] = Field(None, description="Of a corrected set: what it was called")
     corrected: Optional[SetCorrection] = None
     at: Optional[str]
+    undo_id: Optional[str] = Field(None, description="For `/db/edits/{edit_id}/undo`. Null: not noted any more")
 
 
 class OwnChanges(BaseModel):
@@ -1008,6 +1061,8 @@ async def rename_set_prefix(prefix: str, request: PrefixRename, language: str = 
                                       lambda: ygo_service.bulk_update_set_prefix(old, request.new_prefix, language))
     except VariantConflict as exc:
         raise _conflict(exc) from exc
+    except CodeTaken as exc:
+        raise ApiError(409, str(exc), "code_taken", field="new_prefix") from exc
     if not count:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No variants with this set prefix")
     return CountResponse(count=count, message=f"Renamed {count} variants from {old} to {request.new_prefix}", undo_id=undo_id)

@@ -58,7 +58,7 @@ export function oncePerPrinting(result: Result, standsFor: Int32Array): Result {
   if (rows.length === result.totals.rows) return result;
   const pick = (column: Int32Array) => Int32Array.from(rows, (row) => column[row]!);
   return {
-    ...result, card: pick(result.card), printing: pick(result.printing), stack: pick(result.stack), copies: pick(result.copies),
+    ...result, card: pick(result.card), printing: pick(result.printing), stack: pick(result.stack), copies: Float64Array.from(rows, (row) => result.copies[row]!),
     from: Uint8Array.from(rows, (row) => result.from[row]!), totals: { ...result.totals, rows: rows.length, printings: rows.length },
   };
 }

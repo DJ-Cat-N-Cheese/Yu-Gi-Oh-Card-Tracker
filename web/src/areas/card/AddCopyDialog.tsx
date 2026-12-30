@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useId, useLayoutEffect, useState } from "react";
 
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
@@ -40,6 +40,8 @@ interface AddCopyProps {
 export function AddCopyDialog({ open, onClose, ...rest }: AddCopyProps & { open: boolean; onClose: () => void }) {
   const form = useId();
   const [busy, setBusy] = useState(false);
+  // Until the storages of the collection are there nothing can be saved, and a press would be lost.
+  const [isLoading, setLoading] = useState(true);
   return (
     <Dialog
       open={open}
@@ -48,11 +50,11 @@ export function AddCopyDialog({ open, onClose, ...rest }: AddCopyProps & { open:
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button look="main" type="submit" form={form} busy={busy}>Add</Button>
+          <Button look="main" type="submit" form={form} busy={busy} disabled={isLoading}>Add</Button>
         </>
       }
     >
-      <AddCopyForm {...rest} id={form} onBusy={setBusy} onDone={onClose} />
+      <AddCopyForm {...rest} id={form} onBusy={setBusy} onLoading={setLoading} onDone={onClose} />
     </Dialog>
   );
 }
@@ -62,7 +64,7 @@ interface Addition {
   body: components["schemas"]["CardAddRequest"];
 }
 
-function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddCopyProps & { id: string; onBusy: (busy: boolean) => void; onDone: () => void }) {
+function AddCopyForm({ library, file, card, printing, id, onBusy, onLoading, onDone }: AddCopyProps & { id: string; onBusy: (busy: boolean) => void; onLoading: (isLoading: boolean) => void; onDone: () => void }) {
   const { vocabulary, cards } = library;
   const client = useQueryClient();
   const last = usePreferences()?.new_copies;
@@ -98,6 +100,8 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
     },
   });
   useTellBusy(add.busy, onBusy);
+  const isLoading = !into.problem && collection.isPending; // failed, it says so below
+  useLayoutEffect(() => onLoading(isLoading), [isLoading, onLoading]);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!fieldsReady(event.currentTarget, [into, chosen, ...byHand.fields]) || collection.isPending) return;

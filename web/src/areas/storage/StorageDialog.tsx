@@ -6,8 +6,7 @@ import { storagePhoto } from "../../data/addresses";
 import { ApiError } from "../../api/errors";
 import { type CollectionChange, takeChange, useCollectionChange } from "../../data/collectionChange";
 import { useFormCollection } from "../../data/openCollection";
-import type { Storage } from "../../data/storages";
-import { fold } from "../../data/text";
+import { type Storage, storageNamed } from "../../data/storages";
 import { sayDone } from "../../data/undo";
 import { Button, IconButton } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -60,7 +59,7 @@ function StorageForm({ storage: now, start = "", file: opened, names, sections: 
   const name = useField(storage?.name ?? start, (text) => {
     if (text.trim() === "") return "Enter a name";
     if (/[/\\]/.test(text)) return "Use a name without / and \\";
-    return names.some((one) => one !== storage?.name && fold(one) === fold(text)) ? "There is a storage with this name" : undefined;
+    return storageNamed(names.filter((one) => one !== storage?.name), text) ? "There is a storage with this name" : undefined;
   });
   const [type, setType] = useState(storage?.type ?? "Box");
   const [description, setDescription] = useState(storage?.description ?? "");

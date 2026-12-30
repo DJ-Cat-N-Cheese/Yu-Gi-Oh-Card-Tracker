@@ -23,7 +23,7 @@ from src.api import common
 from src.api.common import ADMIN, _io_bound, bad_request, conflict, make_router, not_found
 from src.api.errors import ApiError
 from src.api.models import (
-    DeckContent,
+    DeckSaveRequest,
     DeckCreateRequest,
     DeckDuplicateRequest,
     DeckMoveRequest,
@@ -90,7 +90,7 @@ def _deck_path(filename: str, folder: str) -> Tuple[str, str]:
     try:
         clean_folder, clean_name, _ = common.persistence_manager().resolve_deck(filename, folder)
     except ValueError as exc:
-        raise bad_request(str(exc)) from exc
+        raise ApiError(400, str(exc), "validation_failed") from exc
     return clean_folder, clean_name
 
 
@@ -99,7 +99,7 @@ def _new_name(name: str) -> str:
     try:
         return common.persistence_manager().new_deck_filename(name)
     except ValueError as exc:
-        raise bad_request(str(exc)) from exc
+        raise ApiError(400, str(exc), "validation_failed", field="name") from exc
 
 
 def _folder(path: str) -> str:
@@ -119,7 +119,7 @@ def _map_errors(exc: Exception) -> HTTPException:
     if isinstance(exc, FileNotFoundError):
         return not_found(str(exc) or "Not found")
     if isinstance(exc, FileExistsError):
-        return conflict(str(exc) or "Already exists")
+        return ApiError(409, str(exc) or "Already exists", "name_taken")
     return bad_request(str(exc))
 
 
@@ -369,6 +369,8 @@ async def create_deck(request: DeckCreateRequest) -> DeckPage:
 
 async def _deck_to_import(request: DeckImportOptions) -> Tuple[Deck, str]:
     """The deck in the request or behind its link, and its name."""
+    if request.ydk is not None and not request.ydk.strip() and not request.url:
+        raise bad_request("The file is empty.")
     if bool(request.ydk) == bool(request.url):
         raise bad_request("Give exactly one of ydk or url")
     if request.url:
@@ -381,8 +383,9 @@ async def _deck_to_import(request: DeckImportOptions) -> Tuple[Deck, str]:
         except ValueError as exc:
             raise bad_request(str(exc)) from exc
         except Exception as exc:
+            logger.warning("Deck link %s could not be read: %s", url, exc)
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY,
-                                detail=f"Could not import from YGOPRODeck: {exc}") from exc
+                                detail="YGOPRODeck did not answer. Try again in a moment.") from exc
         if fetched is None:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="YGOPRODeck returned no deck")
         deck = fetched
@@ -393,7 +396,7 @@ async def _deck_to_import(request: DeckImportOptions) -> Tuple[Deck, str]:
         except ValueError as exc:
             raise bad_request(str(exc)) from exc
         if not (deck.main or deck.extra or deck.side):
-            raise bad_request("The YDK text contains no cards")
+            raise bad_request("The file has no card numbers in it.")
         name = request.name or "Imported Deck"
     if any(len(getattr(deck, s)) > 200 for s in deck_export.SECTIONS):
         raise bad_request("Deck is too large")
@@ -516,13 +519,18 @@ async def get_deck(filename: str, response: Response, folder: str = FOLDER_QUERY
 
 @router.put("/decks/{filename}", response_model=DeckPage)
 async def save_deck(
-    filename: str, request: DeckContent, response: Response, folder: str = FOLDER_QUERY,
+    filename: str, request: DeckSaveRequest, response: Response, folder: str = FOLDER_QUERY,
     if_match: Optional[str] = Header(None, description="The deck's `revision` you last saw. If it was changed since, "
                                                        "nothing is saved: 412 with the deck as it is now in `current` "
                                                        "(null: it is gone)"),
 ) -> DeckPage:
-    """Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids)."""
+    """Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids). Replacing needs all three
+    lists; a new deck needs at least one."""
     folder, filename = _deck_path(filename, folder)
+    missing = [part for part in ("main", "extra", "side") if part not in request.model_fields_set]
+    if missing and (len(missing) == 3 or await _io_bound(_deck_exists, folder, filename)):
+        raise HTTPException(status_code=422, detail=f"Nothing was saved. Send the list {', '.join(missing)} too; "
+                                                    "an empty list is sent as []")
     deck = Deck(name=filename[:-4], main=request.main, extra=request.extra, side=request.side)
     expected = _expected(if_match)
     if expected is None and not await _io_bound(_deck_exists, folder, filename):
@@ -891,7 +899,7 @@ async def create_deck_folder(request: FolderCreateRequest) -> DeckFolderChanged:
     existing = await _io_bound(common.persistence_manager().list_deck_groups)
     if any(same_name(g) == same_name(path) for g in existing):
         raise conflict("Folder already exists")
-    created, undo_id = await _change(library.create_folder, path, request.color, request.icon, request.description)
+    created, undo_id = await _change(library.create_folder, path, request.color, request.icon, request.description, new=True)
     return _changed_node(await _io_bound(library.get_folder_tree), created, undo_id)
 
 

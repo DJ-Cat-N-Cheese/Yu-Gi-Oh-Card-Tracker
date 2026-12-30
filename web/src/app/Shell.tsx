@@ -1,4 +1,4 @@
-import { lazy, type RefObject, Suspense, useEffect, useRef, useState } from "react";
+import { type ComponentType, lazy, type RefObject, Suspense, useEffect, useRef, useState } from "react";
 import { type BlockerFunction, Outlet, ScrollRestoration, useBlocker, useLocation, useNavigationType } from "react-router";
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -23,8 +23,10 @@ import { signInPage } from "./signIn";
 import { useWayBack, type WayBack } from "./wayBack";
 
 /** Only for a new installation, so nobody else loads it. */
-const DefaultPassword = lazy(() => styled(import("./DefaultPassword")));
-const StartNotes = lazy(() => styled(import("./StartNotes")));
+// A note that cannot be loaded stays away: it must not take the menu with it.
+const none = (): { default: ComponentType } => ({ default: () => null });
+const DefaultPassword = lazy(() => styled(import("./DefaultPassword") as Promise<{ default: ComponentType }>).catch(none));
+const StartNotes = lazy(() => styled(import("./StartNotes") as Promise<{ default: ComponentType }>).catch(none));
 const afterStart = loadLater(() => import("./AfterStart"));
 
 export function Shell() {

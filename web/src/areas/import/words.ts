@@ -136,7 +136,7 @@ export const FIELDS: readonly { id: string; label: string; more?: true }[] = [
   { id: "storage_location", label: "Storage" },
   { id: "purchase_date", label: "Bought on", more: true }, { id: "set_name", label: "Name of the set", more: true }, { id: "set_prefix", label: "Short name of the set", more: true },
   { id: "card_number", label: "Number in the set", more: true }, { id: "passcode", label: "Passcode", more: true }, { id: "card_id", label: "Card ID", more: true },
-  { id: "image_id", label: "Artwork ID", more: true }, { id: "market_value", label: "Market price", more: true }, { id: "priced_quantity", label: "Copies with a price", more: true },
+  { id: "storage_position", label: "Slot", more: true }, { id: "image_id", label: "Artwork ID", more: true }, { id: "market_value", label: "Market price", more: true }, { id: "priced_quantity", label: "Copies with a price", more: true },
   { id: "comment", label: "Comment", more: true },
 ];
 export const PRESETS: Record<string, string> = {

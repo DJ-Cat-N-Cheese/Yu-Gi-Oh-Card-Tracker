@@ -156,7 +156,7 @@ def test_a_day_corrected_at_the_order_counts_from_then_on(imports, service, api)
     book = imports.ledger.get(entry)
     body = {"type": "buy", "date": "2026-11-04", "platform": book.platform, "reference": book.reference,
             "lines": [{"id": line.id, "item": line.item.model_dump(), "quantity": line.quantity, "amount": None} for line in book.lines],
-            "received_on": "2026-11-10"}
+            "received_on": "2026-11-10", "extras": shown["extras"]}
     done = api("PUT", f"/money/entries/{entry}", body, revision=shown["revision"])
     assert done.status_code == 200, done.text
     now = api("GET", f"/money/entries/{entry}", scope="read").json()

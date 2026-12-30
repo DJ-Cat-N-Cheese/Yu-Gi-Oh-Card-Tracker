@@ -21,7 +21,7 @@ export function EntryItem({ entry, open, onToggle, onForm }: { entry: Entry; ope
         onOpen={onToggle}
         expanded={open}
       />
-      {open && <li className="money-open"><EntryBody id={entry.id} onGone={onToggle} onForm={onForm} /></li>}
+      {open && <li className="money-open" data-opened><EntryBody id={entry.id} onGone={onToggle} onForm={onForm} /></li>}
     </>
   );
 }

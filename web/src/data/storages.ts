@@ -15,6 +15,9 @@ export const storagesQuery = (file: string) =>
     queryFn: ({ signal }) => take(api.GET("/api/v1/collections/{filename}/storage", { params: { path: { filename: file } }, signal })),
   });
 
+/** Whether the server has a storage of this name already: only the very same name, without spaces around it. */
+export const storageNamed = (names: readonly string[], name: string): boolean => names.includes(name.trim());
+
 /** The same library with only these stacks; every position stays what it is, so `evaluate` and the pages can use both. */
 export function onlyStacks(library: Library, keep: (stack: number) => boolean): Library {
   return { ...library, stacks: { ...library.stacks, quantity: library.stacks.quantity.map((quantity, stack) => (keep(stack) ? quantity : 0)) } };

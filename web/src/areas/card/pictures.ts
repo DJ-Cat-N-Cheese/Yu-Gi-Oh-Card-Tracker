@@ -8,6 +8,7 @@ import { stacksOfCard } from "../../data/copies";
 import { printingOfStack } from "../../data/exactPrinting";
 import type { Library } from "../../data/library";
 import { type CardScan, type Picture, samePrinting } from "../../data/query/pictures";
+import { sayUndoable } from "../../data/undo";
 import { say } from "../../ui/say";
 import { useArrived } from "../../ui/useArrived";
 import { useLate } from "../../ui/useLate";
@@ -110,9 +111,9 @@ export function useScanAction(onDone?: (action: ScanAction) => void) {
     },
     refreshes: ["images"],
     onSaved: (undoId, action) => {
-      const undo = undoId ? { undo: () => void takeBack(undoId) } : {};
-      if (action.do === "delete") say(action.scan.source_file ? "Scan hidden. Its file stays" : `Scan deleted. Kept for ${KEPT_DAYS} days under “Deleted scans”`, undo);
-      else if (action.do === "link") say(action.file ? `Scan moved to ${action.to}` : "Scan belongs to no copy now", undo);
+      const tell = (text: string) => (undoId ? sayUndoable(text, () => void takeBack(undoId)) : void say(text));
+      if (action.do === "delete") tell(action.scan.source_file ? "Scan hidden. Its file stays" : `Scan deleted. Kept for ${KEPT_DAYS} days under “Deleted scans”`);
+      else if (action.do === "link") tell(action.file ? `Scan moved to ${action.to}` : "Scan belongs to no copy now");
       else say(action.do === "undo" ? "Undone" : "Scan is back");
       onDone?.(action);
     },

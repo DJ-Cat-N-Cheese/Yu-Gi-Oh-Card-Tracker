@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import errno
 import logging
+import math
 from typing import Any, Dict, List, Optional, Union
 
 import requests
@@ -25,6 +26,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from src.core.stack_cost import EditError
 from src.core.persistence import CollectionBusyError
 from src.core.seen import ChangedMeanwhile
 from src.services.catalog_overlay import OverlayDamaged, OverlayLost
@@ -98,9 +100,11 @@ class ApiError(HTTPException):
 
 
 def _printable(value: Any) -> Any:
-    """An answer may repeat what was sent. Half a surrogate pair in it cannot be written as UTF-8, so it becomes "?"."""
+    """An answer may repeat what was sent. Half a surrogate pair in it cannot be written as UTF-8, so it becomes "?"; a number that is none becomes null."""
     if isinstance(value, str):
         return value.encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, float) and not math.isfinite(value):  # NaN and Infinity cannot be written as JSON
+        return None
     if isinstance(value, dict):
         return {_printable(key): _printable(item) for key, item in value.items()}
     return [_printable(item) for item in value] if isinstance(value, list) else value
@@ -117,7 +121,8 @@ def error_body(status_code: int, detail: Any, code: Optional[str] = None, *, fie
         body["field"] = field
     if current is not None:
         body["current"] = current
-    return _printable(jsonable_encoder(body))
+    # An upload sent where JSON is expected is repeated as the bytes it is, and those need not be text.
+    return _printable(jsonable_encoder(body, custom_encoder={bytes: lambda value: value.decode("utf-8", "replace")}))
 
 
 async def _http_error(_request: Request, exc: StarletteHTTPException) -> Response:
@@ -204,7 +209,12 @@ def own_changes_damaged(exc: Exception) -> str:
     return f"The file with your own catalog changes is damaged. Go to Updates to repair it. (data/db/overlay.json: {exc})"
 
 
+async def _edit_refused(_request: Request, exc: EditError) -> Response:
+    return JSONResponse(error_body(422, str(exc), "validation_failed"), status_code=422)
+
+
 def install_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(EditError, _edit_refused)
     app.add_exception_handler(ChangedMeanwhile, _changed_meanwhile)
     app.add_exception_handler(OverlayDamaged, _own_changes_damaged)
     app.add_exception_handler(CollectionBusyError, _collection_busy)

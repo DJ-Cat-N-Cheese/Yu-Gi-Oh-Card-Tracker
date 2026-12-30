@@ -21,15 +21,20 @@ class ConfigManager:
         self._ensure_auth_config()
 
     def _load_config(self) -> Dict[str, Any]:
-        if not os.path.exists(self.config_file):
+        if not os.path.lexists(self.config_file):  # a link to a file that is away is there, too
             return self._default_config()
 
         try:
-            with open(self.config_file, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except Exception as e:
-            logger.warning(f"Failed to load config file {self.config_file}: {e}; falling back to defaults")
-            return self._default_config()
+            with open(self.config_file, 'r', encoding='utf-8-sig') as f:  # an old Notepad puts a mark in front
+                config = json.load(f)
+            if not isinstance(config, dict) or any(key in config and not isinstance(config[key], str)
+                                                   for key in ("auth_username", "auth_password_hash")):
+                raise ValueError("not the settings of OpenYuGi")
+        except (OSError, ValueError, RecursionError):
+            # Defaults would be saved over the file and open the sign-in with admin/admin: the program ends instead.
+            raise SystemExit(f"OpenYuGi does not start, because the settings file {os.path.abspath(self.config_file)} cannot be "
+                             "read; the file is left as it is, so repair it, or move it aside to start with new settings.") from None
+        return config
 
     def _default_config(self) -> Dict[str, Any]:
         return {

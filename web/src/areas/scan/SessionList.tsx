@@ -3,6 +3,7 @@ import { createContext, memo, type RefObject, useCallback, useContext, useEffect
 import type { Library } from "../../data/library";
 import type { Item } from "../../data/scan";
 import { Button } from "../../ui/Button";
+import { Glide } from "../../ui/Glide";
 import { MenuButton } from "../../ui/Menu";
 import { Row, Thumb } from "../../ui/Row";
 import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords, SeenAgain } from "./ItemRow";
@@ -46,7 +47,7 @@ export function SessionList({ items, library, ticked, joined, ...actions }: Sess
     (): Entry[] => sessionLines(items, waiting, (id) => laying.keyOf(id), (key) => laying.placeOf(key)).flatMap((head) => [...(hasPacks ? [{ head }] : []), ...head.lines]),
     [items, waiting, hasPacks],
   );
-  useHeld(list);
+  const isHeld = useHeld(list);
   useEffect(() => {
     if (!end) return;
     const observer = new IntersectionObserver(([entry]) => entry?.isIntersecting && setShown((now) => now + AT_ONCE), { rootMargin: "600px" });
@@ -62,6 +63,8 @@ export function SessionList({ items, library, ticked, joined, ...actions }: Sess
   const now = useNow(1000);
   return (
     <Now value={now}>
+      {/* Every card has to show at once, so nothing waits here; but a press just after one came in means what was seen. */}
+      <Glide root={list} keyAt={() => undefined} lastPress={() => undefined} isStill={isHeld}>
       <ul ref={list} className={isLive ? "list scan-list scan-list--live" : "list scan-list"} aria-label="Cards of this session">
         {/* In one row of siblings, so that a line is the same one before and after the session has its card. */}
         {lines.slice(0, shown).map((line) => ("head" in line
@@ -74,6 +77,7 @@ export function SessionList({ items, library, ticked, joined, ...actions }: Sess
             )))}
         {lines.length > shown && <li key={`more ${shown}`} ref={setEnd} className="scan-list-end" aria-hidden="true" />}
       </ul>
+      </Glide>
     </Now>
   );
 }
@@ -165,7 +169,7 @@ function useSteady(actions: RowActions): RowActions {
  * Whoever has scrolled down keeps the line they look at, whatever comes in above it. At the top the new cards are seen.
  * Works for a list that scrolls itself and, on a phone, for one that scrolls with the page. Safari does not do it.
  */
-function useHeld(list: RefObject<HTMLUListElement | null>): void {
+function useHeld(list: RefObject<HTMLUListElement | null>): () => boolean {
   const held = useRef<{ row: Element; at: number }>(undefined);
   const look = useCallback(() => {
     const element = list.current;
@@ -196,6 +200,8 @@ function useHeld(list: RefObject<HTMLUListElement | null>): void {
       window.removeEventListener("scroll", look);
     };
   }, [list, look]);
+  const [isHeld] = useState(() => () => held.current !== undefined);
+  return isHeld;
 }
 
 const placeIn = (list: Element, row: Element): number => row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;

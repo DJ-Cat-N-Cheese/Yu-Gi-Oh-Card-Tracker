@@ -15,7 +15,7 @@ import { type CardAction, deckActions, freePlaces, playedTo, targets } from "./a
 import { BACK } from "./CardFace";
 import { CardPanel } from "./CardPanel";
 import { Controls, LifePoints, VIEWS } from "./Controls";
-import { type Action, bottomOf, type Card, type Duel, findCard, nameOf, otherOf, PHASES, type PileZone, type Side } from "./duel";
+import { readable, type Action, bottomOf, type Card, type Duel, findCard, nameOf, otherOf, PHASES, type PileZone, type Side } from "./duel";
 import { areaName, type Choosing, Hand, Mat, readArea } from "./Mat";
 import { type OpenPile, PileWindow } from "./PileWindow";
 import { useDuel } from "./useDuel";
@@ -141,7 +141,8 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
       return cancel();
     }
     const focus = document.activeElement;
-    if (focus?.matches("input:not([type=radio]):not([type=checkbox]), textarea, select, [contenteditable]") || document.querySelector("[role=dialog]:not(.toast) :focus, [role=menu]")) return;
+    // A window counts from the moment it is there: its first field gets the focus a little later.
+    if (focus?.matches("input:not([type=radio]):not([type=checkbox]), textarea, select, [contenteditable]") || document.querySelector(".dialog, .waiting, [role=dialog]:not(.toast) :focus, [role=menu]")) return;
     const key = event.key.toLowerCase();
     if (key === " ") {
       // Whoever goes from button to button with the keyboard presses them with Space.
@@ -196,7 +197,7 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
       actions={!phone && <><Button onClick={onSetup}>Change</Button><Button look="danger" onClick={startOver}>Start over</Button></>}
     >
       {problem && <Note kind="bad" action={<><Button small onClick={problem.again}>Try again</Button><Button small look="quiet" onClick={problem.leave}>Leave it out</Button></>}>{problem.text} The last action may not have arrived. Trying again is safe.</Note>}
-      <p className="sr" role="status">{duel.log[0]?.text}</p>
+      <p className="sr" role="status">{readable(duel.log[0]?.text ?? "")}</p>
       <div className="playtest" style={BACK}>
         <div className="playtest-board" tabIndex={-1}>
           <Board keyboard={false} onDrop={onDrop} areaName={(area) => areaName(area, bottom)}>

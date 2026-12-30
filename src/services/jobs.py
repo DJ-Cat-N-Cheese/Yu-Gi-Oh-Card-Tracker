@@ -55,6 +55,7 @@ from src.core.actor_context import Actor, acting_as
 from src.core.audit import audit
 from src.core.persistence import persistence
 from src.services import background
+from src.services.sources import reason
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +120,8 @@ _FOLDERS = re.compile(r"(?<![\w:/\\.])(?:[A-Za-z]:|\\)?(?:[\\/][^\\/\n'\":]+)+[\
 
 def plain_reason(error: Union[BaseException, str]) -> str:
     """An error for the pages and for every key that may read: without the folders of the server."""
+    if isinstance(error, BaseException) and reason(error) == "No answer":
+        return "The source did not answer. Try again later"  # not the address and the insides of the request
     text = str(getattr(error, "strerror", None) or error)
     for folder in (os.path.abspath(persistence_module.DATA_DIR), os.getcwd(), os.path.expanduser("~")):
         if len(folder) > 1:
@@ -198,6 +201,10 @@ class JobService:
         """After any change of ``run``, as often as you like: the pages hear of it a few times a second."""
         if time.monotonic() - run.told >= TELL_SECONDS:
             self._tell(run)
+
+    def tell_now(self, run: JobRun) -> None:
+        """For news that may be the last for a long time."""
+        self._tell(run)
 
     def end(self, run: JobRun, state: str = "done", error: Optional[str] = None) -> None:
         with self._wake:

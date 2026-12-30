@@ -316,7 +316,7 @@ function Lines({ filter, areas, scope }: { filter: ResultFilter; areas: Results;
         </table>
       )}
       {data && data.total > data.lines.length && <div className="money-flush"><Button look="quiet" small busy={grouped.isFetching} onClick={() => setLimit(limit + 50)}>Show {number(Math.min(50, data.total - data.lines.length))} more</Button></div>}
-      {scope === "all" && data && <Adds totals={data.totals} />}
+      {compared === "all" && data && <Adds totals={data.totals} />}
       {scope !== "held" && inside !== null && !isZero(inside) && <p className="small">Postage and fees of {amount(inside)} are inside these costs, shared by the value of each item. Selling fees and postage are taken off the sales.</p>}
     </section>
   );

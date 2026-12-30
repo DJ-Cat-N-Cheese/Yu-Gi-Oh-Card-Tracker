@@ -644,6 +644,22 @@ def test_a_mirrored_lamp_is_only_told_while_it_hides_the_edition(scanner, monkey
     assert [result.lamp for result in scanner.session.state.results.values()] == [lamp]
 
 
+def test_after_reading_a_picture_again_nothing_older_is_taken_back(scanner):
+    scanner.scan(shows(seen("a")))
+    scanner.engine.answers = [EngineError("timeout")] * 3
+    scanner.send(placement="2")
+    scanner.work()
+    (unread,) = scanner.session.state.captures.values()
+    scanner.engine.answers = [[frame(None, accepted=False, reason="no_card")]]
+    scanner.session.try_again(unread.id)
+    scanner.work()
+    last = scanner.session.undo_list()[0]
+    assert (last["summary"], last["possible"]) == ("Read a picture again", False) and last["reason"]
+    with pytest.raises(SessionError):
+        scanner.session.undo(scope="scan")
+    assert [item.state for item in scanner.items()] == ["ready"]
+
+
 def test_every_card_is_read_once_before_any_is_read_again(scanner):
     """On a slow computer the next cards come while earlier ones are still read."""
     for placement in ("1", "2"):

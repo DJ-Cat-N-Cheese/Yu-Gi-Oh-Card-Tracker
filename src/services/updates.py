@@ -26,7 +26,7 @@ from src.services.sealed.shop_products import ShopProducts
 from src.services.shown_price import ShownPrices
 from src.services.sources import SourceClient
 from src.services.update_scheduler import Job, Progress, UpdateScheduler
-from src.services.value_job import ValueJob
+from src.services.value_job import ValueJob, collection_refs
 from src.services.job_child import isolate
 
 _runs: Dict[str, JobRun] = {}
@@ -97,8 +97,8 @@ price_archive = PriceArchive()
 pricing_service.history.printing_ids = printing_ids
 price_book = PriceBook(price_archive, source_client.store, _history, sealed_number=_sealed_number)
 shop_products = ShopProducts(lambda: source_client.store)
-shown_prices = ShownPrices(pricing_service, price_book)
 collection_totals = CollectionTotals(price_book, lambda: persistence)
+shown_prices = ShownPrices(pricing_service, price_book, owned=lambda: collection_refs(persistence), owned_stamp=collection_totals.stamps)
 persistence.rename_listeners.append(collection_totals.rename)
 persistence.delete_listeners.append(collection_totals.close)
 persistence.back_listeners.append(collection_totals.reopen)

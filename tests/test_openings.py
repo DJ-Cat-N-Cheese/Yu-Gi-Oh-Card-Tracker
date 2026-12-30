@@ -2,16 +2,17 @@
 
 import pytest
 
+from src.api.ledger_views import OpeningResultOut
 from src.services.ledger.book import LedgerError
 from src.services.ledger.model import Transaction
 from src.services.ledger.service import ConflictError, LedgerService, NotFoundError
 from src.services.price_history import PriceHistoryStore
 from src.services.sealed import matching, scan_target
 from src.services.sealed.openings import (
-    Assignment, FinishOpening, IncompleteOpening, MissingValues, OpeningChange, OpeningService,
+    Assignment, FinishOpening, IncompleteOpening, MissingValues, OpeningChange, OpeningService, StartOpening,
 )
 from src.services.sealed.prices import HistoryPrices
-from src.services.sealed.products import FixedCard, ProductInput, ProductService
+from src.services.sealed.products import FixedCard, ProductInput, ProductService, SealedProduct
 from src.services.sealed.yugioh import code_language, set_prefix
 from tests.ledger_helpers import card, tx, world  # noqa: F401
 
@@ -1088,3 +1089,39 @@ def test_the_place_of_a_product_stays_with_an_old_client_and_a_patch_empties_it(
     else:
         world.products.update(made, ProductInput(**whole, stored_in=""))
         assert not world.products.get(made).stored_in
+
+
+def test_an_opening_holds_a_pack_or_cards_that_lie_in_every_copy(world):  # noqa: F811
+    box = world.product("Test Defenders Box", packs=24, fixed_count=0)
+    world.stock(box)
+    with pytest.raises(ValueError, match="at least one pack"):
+        world.openings.start(StartOpening(product_id=box, date="2026-12-05", packs=0))
+    assert next(one for one in world.products.stock(with_prices=False) if one.product.id == box).sealed == 1
+    deck = world.product("Test Defenders Deck", packs=0, fixed_count=40, type="structure_deck")
+    world.stock(deck)
+    world.openings.start(StartOpening(product_id=deck, date="2026-12-05"))
+
+
+def test_an_opening_that_never_was_leaves_no_single_pack_behind(world):
+    opening = tin(world)
+    world.ledger.record(tx("expense", {"label": "Sleeves", "amount": "2.00"}))  # an entry whose line names no item
+    before = set(world.ledger.records("product", SealedProduct))
+    world.openings.take_packs(opening, 2)
+    assert len(world.ledger.records("product", SealedProduct)) == len(before) + 1
+    world.openings.cancel(opening)
+    after = world.ledger.records("product", SealedProduct)
+    assert set(after) == before and all(one.contains_product_id is None for one in after.values())
+
+
+def test_a_single_pack_that_was_there_before_stays_when_an_opening_never_was(world):
+    pack = world.product(name="Test Pack", type="booster_pack", packs=1, cards=9)
+    opening = tin(world)
+    world.openings.take_packs(opening, 2)
+    world.openings.cancel(opening)
+    assert pack in world.ledger.records("product", SealedProduct)
+
+
+def test_packs_taken_out_are_nothing_that_was_pulled(world):
+    opening = tin(world)
+    world.openings.take_packs(opening, 2)
+    assert OpeningResultOut.of(world.view(opening)).pulled_value == "0.00"

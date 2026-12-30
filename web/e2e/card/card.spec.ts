@@ -1,7 +1,8 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { animationsDone, change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
+import { animationsDone, change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection, ownPreferences, signIn, tapAsRowComes } from "../app/helpers";
+import { places } from "../storage/helpers";
 import { addScan, CARD, printingsOf, type TestPrinting } from "./helpers";
 
 declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
@@ -94,6 +95,25 @@ test("a scan can be compared, moved to another copy, deleted and brought back", 
   await more(page, "Deleted scans");
   await page.getByRole("dialog").getByRole("button", { name: /Bring .*back|back/i }).first().click();
   await done(page, "Scan is back");
+});
+
+test("Undo last takes back the deleted scan, not the change before it", async ({ page }) => {
+  const { first } = await start(page);
+  const scan = await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  await page.goto(`/cards/${CARD}`);
+  await copies(page).getByRole("listitem").filter({ hasText: first.set_code }).first().getByRole("button", { name: /^Edit / }).click();
+  const form = page.getByRole("dialog", { name: "Edit copy" });
+  await form.getByLabel("Storage").selectOption("Red Binder");
+  await form.getByRole("button", { name: "Save copy" }).click();
+  await done(page, "Moved 2 copies to Red Binder");
+  await page.locator(`main .card-gallery-strip button:has(img[src*="${scan}"])`).click();
+  await page.getByRole("button", { name: "Enlarge" }).last().click();
+  await page.getByRole("dialog").filter({ has: page.locator(".card-viewer") }).getByRole("button", { name: "Delete" }).click();
+  await done(page, /^Scan deleted/);
+  await page.keyboard.press("Escape");
+  await more(page, "Undo last");
+  await expect(page.locator(`main .card-gallery-strip img[src*="${scan}"]`)).toHaveCount(1);
+  await expect(copies(page)).toContainText("Red Binder");
 });
 
 test("copies are edited in place, with one Undo", async ({ page }) => {
@@ -346,6 +366,34 @@ for (const count of [0, 1, 2, 8]) {
     release();
     await expect(page.locator(".card-where").getByRole("button")).toHaveCount(count);
     expect(await Promise.all(pressed.map((one) => one.boundingBox()))).toEqual(before);
+  });
+}
+
+// The open collection is loaded before the page offers to add. Another one is not.
+for (const how of ["is still on its way", "cannot be loaded"] as const) {
+  test(`Add pressed while the other collection chosen ${how} is not lost`, async ({ page }) => {
+    const { first } = await start(page);
+    const other = await makeCollection(page, "Held");
+    let arrive!: () => void;
+    const answered = new Promise<void>((resolve) => { arrive = resolve; });
+    await page.route(`**/api/v1/collections/${encodeURIComponent(other)}/compact`, async (route) => {
+      await answered;
+      if (how === "cannot be loaded") await route.fulfill({ status: 500, json: { detail: "The file is damaged" } });
+      else await route.fallback();
+    });
+    await page.goto(at(first));
+    await page.getByRole("button", { name: "Add copy" }).click();
+    const form = page.getByRole("dialog", { name: "Add copy" });
+    await form.getByLabel("Collection").selectOption(other);
+    await form.getByLabel("Printing").selectOption({ index: 1 });
+    const add = form.getByRole("button", { name: "Add", exact: true });
+    await expect(add).toBeDisabled();
+    const pressed = add.click();
+    await page.waitForTimeout(500);
+    arrive();
+    await pressed;
+    await expect(form).toHaveCount(0); // it is saved with the press that waited, so nothing else can be looked for in the window
+    await done(page, "1 copy added");
   });
 }
 
@@ -1082,4 +1130,90 @@ test("a card that is opened right away is under Last opened", async ({ page }) =
   await page.goto(`/cards/${CARD}`);
   await expect(page.getByRole("tab", { name: /^My copies|^Printings/ }).first()).toBeVisible();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("openyugi-recent") ?? "")).toContain(String(CARD));
+});
+
+test("a price entered by hand for a copy the card database lacks is shown on its page, as Money shows it", async ({ page }) => {
+  const id = 1100 + test.info().config.projects.findIndex((one) => one.name === test.info().project.name);
+  const code = `XXX-EN${700 + id % 100}`;
+  const file = await makeCollection(page, "Unlisted", [{ card_id: id, set_code: code, variant_id: `own-${id}`, rarity: "Common" }]);
+  await change(page, "POST", "/prices/points", { subject: { kind: "variant", card_id: `${id}`, variant_id: `own-${id}` }, source: "manual", currency: "EUR", price: 77.77, observed_at: new Date().toISOString().slice(0, 10) });
+  await ownPreferences(page, { collection: file });
+  await openSignedIn(page, `/cards/${id}?code=${code}&rarity=Common`);
+  await expect(page.locator("main")).toContainText("€77.77");
+});
+
+test("a wrong number on the card page does not stop the save of the window for another copy", async ({ page }) => {
+  await signIn(page);
+  const [first] = (await printingsOf(page, CARD)) as [TestPrinting];
+  await ownCollection(page, "Wrong number", [{ card_id: CARD, ...first, language: "EN", condition: "Near Mint", quantity: 2 }], ["Blue"]);
+  await page.goto(at(first));
+  const rows = copies(page).getByRole("listitem");
+  const number = rows.getByRole("textbox").or(rows.getByRole("spinbutton"));
+  await number.fill("1,5");
+  await page.getByRole("button", { name: "Add copy" }).click();
+  const add = page.getByRole("dialog", { name: "Add copy" });
+  await add.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(add).toBeHidden();
+  await number.first().fill("1,5");
+  await rows.first().getByRole("button", { name: /^Edit / }).click();
+  const edit = page.getByRole("dialog", { name: "Edit copy" });
+  await edit.getByLabel("Storage").selectOption("Blue");
+  await edit.getByRole("button", { name: "Save copy" }).click();
+  await expect(edit).toBeHidden();
+});
+
+const liveCopy = (printing: TestPrinting, condition: string) => ({ card_id: CARD, ...printing, language: "EN", condition, quantity: 2 });
+
+/** Two lines of the card; a third one that sorts between them comes from another device. */
+async function liveLines(page: Page) {
+  await openSignedIn(page, "/");
+  const [first] = (await printingsOf(page, CARD)) as [TestPrinting];
+  const other = (await printingsOf(page, CARD)).find(({ set_code }) => set_code !== first.set_code)!;
+  const file = await ownCollection(page, "Live", [liveCopy(first, "Played"), liveCopy(other, "Played")]);
+  await page.goto(`/cards/${CARD}`);
+  await expect(copies(page).getByRole("listitem")).toHaveCount(2);
+  const minus = copies(page).getByRole("listitem").last().getByRole("button", { name: "One less" });
+  await minus.scrollIntoViewIfNeeded();
+  const box = (await minus.boundingBox())!;
+  const add = () => change(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "add", ...liveCopy(first, "Mint"), quantity: 1, not_in_catalog: true }] });
+  return { file, add, x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+test("a line from another device does not come under a resting mouse; it is there once the mouse has left", async ({ page, hasTouch }) => {
+  test.skip(hasTouch, "a mouse");
+  const { file, add, x, y } = await liveLines(page);
+  await page.mouse.move(x, y);
+  await add();
+  await expect(page.getByRole("tab", { name: "My copies 5" })).toBeVisible();
+  await page.waitForTimeout(500); // long enough for the eye, and for the guard of the glide to be over
+  await expect(copies(page).getByRole("listitem")).toHaveCount(2);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect.poll(async () => (await places(page, file)).map((line) => line.slice(-2)).toSorted()).toEqual(["x1", "x1", "x2"]);
+  await page.waitForTimeout(700); // the press is long over, and the mouse is still there
+  await expect(copies(page).getByRole("listitem")).toHaveCount(2);
+  await page.mouse.move(5, 5);
+  await expect(copies(page).getByRole("listitem")).toHaveCount(3);
+});
+
+test("a tap just after a line from another device came in means the line that was there", async ({ page, hasTouch }) => {
+  test.skip(!hasTouch, "a finger");
+  const { file, add, x, y } = await liveLines(page);
+  const tapped = tapAsRowComes(page, '[aria-label="My copies"] > li', { x, y });
+  await add();
+  await tapped;
+  await expect.poll(async () => (await places(page, file)).map((line) => line.slice(-2)).toSorted()).toEqual(["x1", "x1", "x2"]);
+});
+
+test("a tap on a line from another device that came in just after one's own tap means the line that was there", async ({ page, hasTouch }) => {
+  test.skip(!hasTouch, "a finger");
+  const { file, add, x, y } = await liveLines(page);
+  const tapped = tapAsRowComes(page, '[aria-label="My copies"] > li', { x, y });
+  await page.touchscreen.tap(x, y);
+  await page.waitForTimeout(30); // the line comes well within half a second of the tap
+  await add();
+  await tapped;
+  // Both taps meant the last line, which had two copies. The line of the other device keeps its one.
+  await expect.poll(async () => (await places(page, file)).map((line) => line.slice(-2)).toSorted()).toEqual(["x1", "x2"]);
+  await expect(copies(page).getByRole("listitem").filter({ hasText: "Mint" })).toHaveCount(1);
 });

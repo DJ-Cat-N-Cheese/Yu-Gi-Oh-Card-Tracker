@@ -14,7 +14,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { countQuery, type Draft, useDraftChange } from "./data";
 import { WithDraft } from "./useDraft";
-import { FIELDS, number, PRESETS, SEPARATORS, titleOf } from "./words";
+import { FIELDS, number, PRESETS, SEPARATORS, some, titleOf } from "./words";
 
 /** Which column of a table holds what. The first lines show at once what a choice means. */
 export function Component() {
@@ -56,9 +56,11 @@ function Columns({ draft, csv }: { draft: Draft; csv: NonNullable<Draft["csv"]> 
     </Select>
   );
   const used = FIELDS.filter(({ id }) => chosen[id]);
+  // Until the card is named, the file is shown as it is: somebody has to see it to say what its columns are.
+  const shown = enough ? used.map(({ id, label }) => ({ id, label, header: chosen[id]! })) : headers.map((header) => ({ id: header, label: header, header }));
   const separator = csv.separator ?? ",";
   return (
-    <Page title="Columns" intro={`${titleOf(draft)}, ${number(total)} rows`}>
+    <Page title="Columns" intro={`${titleOf(draft)}, ${some(total, "row")}`}>
       <div className="import-main">
         <div className="import-pair import-how">
           <Select label="Program the file comes from" value={csv.preset ?? "custom"} onChange={({ target }) => again.run({ draft: { csv: { preset: target.value, separator, column_map: {}, discard_corrections: false, ...discard } } })}>
@@ -76,9 +78,9 @@ function Columns({ draft, csv }: { draft: Draft; csv: NonNullable<Draft["csv"]> 
         {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- wider than a phone, so the keyboard has to reach it to scroll */}
         <div className="import-sample" role="region" aria-label="First rows" tabIndex={0}>
           <table>
-            <thead><tr>{used.map(({ id, label }) => <th key={id} scope="col">{label}</th>)}</tr></thead>
+            <thead><tr>{shown.map(({ id, label }) => <th key={id} scope="col">{label}</th>)}</tr></thead>
             {/* oxlint-disable-next-line react/no-array-index-key -- lines have no name of their own and never move */}
-            <tbody>{(csv.sample_rows ?? []).map((line, at) => <tr key={at}>{used.map(({ id }) => <td key={id}>{line[chosen[id]!] || <span className="small">empty</span>}</td>)}</tr>)}</tbody>
+            <tbody>{(csv.sample_rows ?? []).map((line, at) => <tr key={at}>{shown.map(({ id, header }) => <td key={id}>{line[header] || <span className="small">empty</span>}</td>)}</tr>)}</tbody>
           </table>
         </div>
         {edited > 0 && <Note kind="warn">You corrected {edited === 1 ? "1 row" : `${number(edited)} rows`}. Reading the file again takes that back.</Note>}
@@ -89,7 +91,7 @@ function Columns({ draft, csv }: { draft: Draft; csv: NonNullable<Draft["csv"]> 
           {enough && <Button look="main" busy={read.busy} onClick={() => {
             if (read.problem?.saved === "unknown") read.again(); // first it has to be known
             else if (form.isClear()) read.run({ draft: { csv: { preset: csv.preset ?? "custom", separator, column_map: chosen, discard_corrections: false, ...discard } }, revision: draft.revision });
-          }}>Read all {number(total)} rows</Button>}
+          }}>{total === 1 ? "Read the row" : `Read all ${number(total)} rows`}</Button>}
           <ButtonLink to={`/import/${draft.id}`}>Back</ButtonLink>
         </div>
       </div>

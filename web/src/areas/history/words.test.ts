@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { asLines, byDay, changeWords, dayWords, detailOf, entryWords, folded, hiddenWords, type HistoryEvent, iconOf, type LogEntry, partsOf, picturesOf, titleOf, weekStarts, whereOf } from "./words";
+import { plain, asLines, byDay, changeWords, dayWords, detailOf, entryWords, folded, hiddenWords, type HistoryEvent, iconOf, type LogEntry, partsOf, picturesOf, titleOf, weekStarts, whereOf } from "./words";
 
 const card = (card_id: number, change = 1, copies = Math.abs(change)) => ({
   card_id, image_id: null, name: `Card ${card_id}`, change, copies, added: Math.max(change, 0), removed: Math.max(-change, 0), moved: change === 0 ? copies : 0, changed: 0,
@@ -187,4 +187,8 @@ it("says what was undone, and names what came from an assistant", () => {
   expect(titleOfDeck("undo", "Restored something")).toBe("Undone");
   expect(titleOfDeck("deck", "Created deck main/Tide (Main Deck +40); Made a deck of the proposed deck Tide")).toBe("Created the deck Tide from a proposal");
   expect(titleOfDeck("deck", "Applied a suggestion to deck main/Tide.ydk; Saved deck main/Tide.ydk")).toBe("Applied a suggestion to deck Tide");
+});
+
+it("names a change of a deck's ban list", () => {
+  expect(plain("Updated the ban list of deck main/Tide.ydk")).toBe("Changed the ban list of Tide");
 });

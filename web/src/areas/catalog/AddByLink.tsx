@@ -11,6 +11,7 @@ import { Dialog } from "../../ui/Dialog";
 import { TextField } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { withoutNotSaved } from "../../data/tries";
 import { List, Row } from "../../ui/Row";
 import { Segmented } from "../../ui/Segmented";
 import { SetFound } from "../../ui/SetWindows";
@@ -56,7 +57,8 @@ function LinkForm({ start, onClose }: { start: Kind; onClose: () => void }) {
       <form className="catalog-form" onSubmit={submit}>
         <Segmented label="What" value={kind} onChange={(next) => change(() => setKind(next))} options={[{ value: "card", label: "Card" }, { value: "set", label: "Set" }]} />
         <TextField label="Yugipedia page" type="url" inputMode="url" placeholder="https://yugipedia.com/wiki/Dark_Magician" value={typed} error={checked && !PAGE.test(url) ? "Enter a link such as https://yugipedia.com/wiki/Dark_Magician" : undefined} onChange={({ target }) => change(() => setTyped(target.value))} />
-        <NotSavedNote change={look} />
+        {/* A look saves nothing. */}
+        <NotSavedNote change={{ ...look, problem: look.problem && { ...look.problem, text: withoutNotSaved(look.problem.text) } }} />
         {!isCurrent && <div className="actions"><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" busy={look.busy}>Look</Button></div>}
       </form>
       {isCurrent && (found.kind === "card" ? <CardFound key={url} url={url} card={found.card} onClose={onClose} /> : <SetFound key={url} url={url} set={found.set} onClose={onClose} />)}

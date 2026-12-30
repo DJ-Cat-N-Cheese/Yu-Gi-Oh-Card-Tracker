@@ -1548,8 +1548,7 @@ class PlaytestEngine:
         old_lp = board.lp
         if mode == "delta":
             board.lp = max(0, old_lp + int(delta_or_set))
-            sign = "+" if delta_or_set >= 0 else ""
-            self._log(f"LP {old_lp} → {board.lp} ({sign}{delta_or_set}).", actor=p)
+            self._log(f"LP {old_lp} → {board.lp} ({board.lp - old_lp:+}).", actor=p)
         elif mode == "set":
             board.lp = max(0, int(delta_or_set))
             self._log(f"LP set to {board.lp}.", actor=p)

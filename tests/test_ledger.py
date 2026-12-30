@@ -11,7 +11,7 @@ from src.services.ledger.book import LedgerError
 from src.services.ledger.journal import JournalError
 from src.services.ledger.model import Transaction
 from src.services.ledger.money import MoneyError, convert, format_amount, parse_amount, parse_rate, portion, split
-from src.services.ledger.service import ConflictError, LedgerService, NotFoundError
+from src.services.ledger.service import ConflictError, LedgerService, NotFoundError, TransactionInput
 from src.services.sealed.openings import FinishOpening, IncompleteOpening, OpeningChange
 from tests.ledger_helpers import card, line, thing, tx, world  # noqa: F401
 
@@ -589,3 +589,13 @@ def test_missing_copies_come_from_the_order_on_its_way(world):
     ledger.receive(order)
     gone(4)  # nothing is on its way any more: the oldest first
     assert counts() == [(0, 0), (1, 0), (0, 0)]
+
+
+def test_three_letters_that_are_no_currency_are_refused(tmp_path):
+    ledger = LedgerService(str(tmp_path / "journal.jsonl"))
+    entry = dict(type="expense", date="2026-11-07", lines=[{"amount": "9.00", "label": "Sleeves"}])
+    with pytest.raises(ValueError, match="'XYZ' is not a currency"):
+        ledger.record(TransactionInput(**entry, currency="XYZ", fx_rate="1.5"))
+    kept = ledger.record(TransactionInput(**entry, currency="CHF", fx_rate="1.05")).result["id"]
+    with pytest.raises(ValueError, match="is not a currency"):
+        ledger.update(kept, TransactionInput(**entry, currency="ABC", fx_rate="1.5"))

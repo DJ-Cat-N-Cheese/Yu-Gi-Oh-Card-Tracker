@@ -119,7 +119,8 @@
 .money-bars i.money-bad { background: var(--bad); }
 .money-bars i.money-bar { background: var(--mute); }
 
-.money-chart, .money-chart-place { min-height: 340px; }
+/* As high as the chart with its fold, and on a phone its legend, or what stands below jumps when it comes. */
+.money-chart, .money-chart-place { min-height: 345px; }
 .money-area { fill: var(--act); fill-opacity: .12; }
 .money-line path { fill: none; stroke: var(--act); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
 .money-line circle { fill: var(--act); }
@@ -136,7 +137,7 @@
   .money-big { font-size: var(--t-bigp); }
   .money-table { font-size: var(--t-small); }
   .money-table :is(th, td) { padding-left: 8px; }
-  .money-chart, .money-chart-place { min-height: 270px; }
+  .money-chart, .money-chart-place { min-height: 310px; }
   .money-day { grid-column: 1 / -1; }
   .money-actions { width: 100%; }
   .money-foot > .money-buttons { width: 100%; }

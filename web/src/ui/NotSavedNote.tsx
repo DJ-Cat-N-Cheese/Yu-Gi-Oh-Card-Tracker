@@ -29,6 +29,7 @@ export function NotSavedNote({ change, allowDismiss = false }: { change: Change;
           kind="bad"
           action={
             change.problem.conflict ? <Button small onClick={change.dismiss}>OK</Button>
+            : change.problem.final ? allowDismiss && <Button small look="quiet" onClick={change.dismiss}>Dismiss</Button>
             : error instanceof ApiError && error.code === "own_changes_damaged" ? <ButtonLink small to="/updates">Updates</ButtonLink> : <>
               <Button small busy={change.busy} onClick={change.again}>{change.problem.look ? "Do it again" : "Try again"}</Button>
               {allowDismiss && !isLocked && <Button small look="quiet" disabled={change.busy} onClick={change.dismiss}>Dismiss</Button>}

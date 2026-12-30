@@ -25,12 +25,14 @@ from src.api.routes_storage import MAX_IMAGE_BYTES, _sniff
 from src.services import lab_camera, scan_api, scanning
 from src.services.scan_filing import InProduct
 from src.services.scan_saving import saving_error
-from src.services.scan_session import ScanItem, SessionError, acting_device
+from src.services.scan_session import ScanItem, SessionError, acting_device, acting_page
 
 
 
-async def of_device(x_device_id: Optional[str] = Header(None, max_length=64, description="The page's own `device_id`: what it does here is offered to it for the undo")) -> None:
+async def of_device(x_device_id: Optional[str] = Header(None, max_length=64, description="The page's own `device_id`: what it does here is offered to it for the undo"),
+                    x_scan_page: Optional[Literal["scan", "review"]] = Header(None, description="The page it was done on; the undo of that page offers it")) -> None:
     acting_device.set(x_device_id)
+    acting_page.set(x_scan_page)
 
 
 router = APIRouter(dependencies=[Depends(of_device)])

@@ -15,7 +15,7 @@ from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 from src.core import rarities
 from src.core.models import Collection, CollectionEntry, StorageDefinition
-from src.core.stack_cost import entry_cost
+from src.core.stack_cost import MAX_STACK, TOO_MANY, entry_cost
 from src.services.import_drafts.model import ORDERS, Draft, Row
 from src.services.import_drafts.reader import product_type
 from src.services.import_drafts.stacks import (WORDS, RateBasis, StackKey, UsedRate, differences, euros, fill_in, kept_values, other_values, partly_said, rate_of,
@@ -386,6 +386,10 @@ class _Planner:
             for key, rows in self.stack_rows.items():
                 before, after = self.before.get(key, 0), self.replaced.get(key, 0)
                 present = self.entries.get(key, [])
+                if after > max(before, MAX_STACK):
+                    for plan in rows:  # ``limit`` says so
+                        plan.status = "new"
+                    continue
                 self.after[key] = replaced(self.draft, present, [p.row for p in rows], key[5])
                 values = other_values(present, self.after[key]) if before and after else []
                 stays = kept_values(self.draft, present, [p.row for p in rows]) if before and after else []
@@ -416,6 +420,16 @@ class _Planner:
                         plan.before, plan.after = before, after
                         where = f" in {key[5]}" if key[5] else ""
                         plan.reason = f"Left out by you; {_count(before - after)}{where} will be removed."
+
+    def limit(self, plans: Iterable[RowPlan]) -> None:
+        """Rows that would make a stack larger than one can be."""
+        now = self.replaced if self.options.mode == "replace" else self.stacks
+        for plan in plans:
+            if plan.item is None or plan.status not in SAVED or plan.row.printing is None:
+                continue
+            key = self.key(plan.row, plan.storage)
+            if now.get(key, 0) > max(self.before.get(key, 0), MAX_STACK):
+                plan.status, plan.reason = "needs_decision", TOO_MANY
 
     def there(self, row: Row) -> int:
         """How many copies of the row are in the collection already, by what somebody said."""
@@ -494,6 +508,20 @@ class _Planner:
         out.places = [(key[5], count) for key, count in places.items() if count]
         if left:
             out.similar = sum(self.before[key] for key in self.printed[self.key(row, None)[:2]] if key not in keys)
+
+    def too_few(self, key: StackKey, wanted: int) -> str:
+        """Not enough of them where the row takes from: says where the others lie."""
+        storage, others = key[5], Counter()
+        for other in self.alike[key[:5]]:
+            if other[5] != storage:
+                others[other[5]] += self.stacks.get(other, 0)
+        others = +others  # only places that hold some
+        where = f" in {storage}" if storage else " without a storage" if others else ""
+        said = f"Only {_count(self.stacks.get(key, 0))}{where}, not {wanted}."
+        if not others:
+            return said
+        places = [f"{_count(count)} {f'in {name}' if name else 'without a storage'}" for name, count in sorted(others.items(), key=lambda one: one[0] or "")]
+        return f"{said} {'In storages' if not storage else 'Elsewhere'}: {', '.join(places)}."
 
     def add_rest(self, row: Row, out: RowPlan, key: StackKey) -> RowPlan:
         """The copies that are not there yet, besides those that only get their price."""
@@ -635,7 +663,7 @@ class _Planner:
                 return self.add_rest(row, out, key) if row.arrived > there and out.status != "needs_decision" else out
         if mode == "subtract":
             if before < row.arrived:
-                out.status, out.reason = "needs_decision", f"Only {_count(before)}{where}, not {row.arrived}."
+                out.status, out.reason = "needs_decision", self.too_few(key, row.arrived)
                 return out
             self.stacks[key] = out.after = before - row.arrived
             out.status, out.reason = "changes", f"Takes away {_count(row.arrived)}{where}."
@@ -720,6 +748,7 @@ def make_plan(draft: Draft, state: State) -> Plan:
     done = {row.id: planner.plan(row) for row in sorted(draft.rows, key=lambda r: r.kind != "storage")}
     rows = [done[row.id] for row in draft.rows]
     planner.settle(rows)
+    planner.limit(rows)
     questions: Dict[Any, List[int]] = defaultdict(list)
     for p in rows:
         if question_of(p.row):

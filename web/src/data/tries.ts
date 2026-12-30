@@ -7,6 +7,8 @@ export interface NotSaved {
   look: boolean;
   /** What the page showed was no longer true, so the same request can never succeed. The page shows the present state. */
   conflict?: boolean;
+  /** Refused for what was asked, so that sending the same again cannot help. */
+  final?: boolean;
   text: string;
   error: unknown;
 }
@@ -35,7 +37,8 @@ function changedText({ code, current, message, field }: ApiError): string {
   return copies === 0 ? "Not saved. Look at the copies there are now." : `Not saved. Now ${copies.toLocaleString("en-US")} ${copies === 1 ? "copy" : "copies"}. Try again.`;
 }
 
-const CONFLICTS = new Set(["stack_changed", "revision_changed", "session_changed", "item_changed", "state_changed"]);
+const FINAL = new Set(["name_taken", "code_taken", "validation_failed", "already_undone", "source_waiting"]);
+const CONFLICTS = new Set(["stack_changed", "revision_changed", "session_changed", "item_changed", "state_changed", "storage_missing"]);
 
 const blobs = new WeakMap<Blob, number>();
 let blobCount = 0;
@@ -72,8 +75,14 @@ function judge(before: NotSaved | undefined, error: unknown): NotSaved {
   // Refused on the way, for example because the session had ended: that says nothing about the earlier try.
   if (before && !error.answersKey) return { ...before, text: before.look ? LOOK : OPEN, error };
   if (CONFLICTS.has(error.code)) return { saved: "no", look: false, conflict: true, text: changedText(error), error };
-  return { saved: "no", look: false, text: error.status === 401 ? "Not saved, because your session had ended." : `Not saved. ${error.message}`, error };
+  return { saved: "no", look: false, final: FINAL.has(error.code) || (error.code === "conflict" && error.field === "undo_id"), text: error.status === 401 ? "Not saved, because your session had ended." : `Not saved. ${error.message}`, error };
 }
+
+/** For a button that saves nothing of yours: "Not saved." would only raise a question. */
+export const withoutNotSaved = (text: string): string => {
+  const rest = text.replace(/^Not saved[.:,]? /, "");
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+};
 
 /** For a change that is only said in a message, after its page was left: `failedText(error, "Not deleted")`. A lost answer is not called a refusal. */
 export const failedText = (error: unknown, notDone: string): string => judge(undefined, error).text.replace("Not saved", notDone);

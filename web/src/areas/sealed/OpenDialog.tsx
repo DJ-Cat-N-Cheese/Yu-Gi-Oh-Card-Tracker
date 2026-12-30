@@ -81,9 +81,11 @@ function Contents({ product: { product, stock, price, missing }, openings, sent,
   const [asksSet, setAsksSet] = useState(false);
   const lacks = (value: string) => missing.includes(value);
   const [isUnsure, setUnsure] = useState(sent?.body.allow_unknown ?? false); // nobody knows what is in it; it can be said later
-  const packs = useField(start(product.packs_per_box, sent?.body.packs), wholeNumber(0, isUnsure));
-  const cards = useField(start(product.cards_per_pack, sent?.body.cards_per_pack), wholeNumber(1, isUnsure || numberOf(packs.value) === 0));
   const fixed = useField(start(null, sent?.body.fixed_count), wholeNumber(0, isUnsure));
+  // No pack is right only where cards lie in every copy, as in a deck.
+  const hasFixed = !!product.fixed_cards?.length || (lacks("fixed_count") ? (numberOf(fixed.value) ?? 0) > 0 : (product.fixed_count ?? 0) > 0);
+  const packs = useField(start(product.packs_per_box, sent?.body.packs), wholeNumber(hasFixed ? 0 : 1, isUnsure));
+  const cards = useField(start(product.cards_per_pack, sent?.body.cards_per_pack), wholeNumber(1, isUnsure || numberOf(packs.value) === 0));
   const name = useField(sent?.name ?? freeName(product.name, openings), (text) => (text.trim() ? undefined : "Enter a name"));
   const asksPacks = lacks("packs_per_box") || (product.packs_per_box ?? 0) > 1;
   const asksCards = lacks("cards_per_pack") || typeof product.cards_per_pack === "number";

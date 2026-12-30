@@ -661,7 +661,13 @@ test("a copy that was taken out comes back once, also with two quick presses; a 
   await expect.poll(() => places(page, file)).toEqual([expect.stringMatching(/x2$/)]);
   for (let time = 0; time < 2; time++) await line.getByRole("button", { name: "One less" }).click();
   await expect.poll(() => places(page, file)).toEqual([]);
-  await slow(page, 1200);
+  // A line that comes to 0 goes once it is saved, so the answers wait until the 0 has been read.
+  let arrive!: () => void;
+  const read = new Promise<void>((done) => { arrive = done; });
+  await page.route("**/batch?*", async (route) => {
+    await read;
+    await route.continue();
+  });
   await line.getByRole("textbox").fill("1");
   await line.getByRole("textbox").press("Enter");
   await expect(line.getByRole("textbox")).toHaveValue("−1"); // at once
@@ -669,6 +675,7 @@ test("a copy that was taken out comes back once, also with two quick presses; a 
   await more.click();
   await expect(more).toBeDisabled(); // nothing is out any more
   await expect(line.getByRole("textbox")).toHaveValue("0");
+  arrive();
   await expect.poll(() => places(page, file), { timeout: 10_000 }).toEqual([expect.stringMatching(/x3$/)]);
   await page.waitForTimeout(1500);
   expect(await places(page, file)).toEqual([expect.stringMatching(/x3$/)]);

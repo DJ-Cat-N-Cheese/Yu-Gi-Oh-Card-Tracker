@@ -8,7 +8,7 @@ marked ``card``: it belongs to the cheapest printing, so nothing adds it to what
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Container, Dict, Iterable, Mapping, Optional, Tuple
+from typing import Any, Callable, Container, Dict, Iterable, Mapping, Optional, Set, Tuple
 
 from src.core import rarities
 from src.core.utils import normalize_set_code
@@ -62,21 +62,29 @@ def as_in_catalog(card: Optional[Any], ref: CardRef) -> CardRef:
 
 
 class ShownPrices:
-    """``pricing``: the recorded prices. Without ``book`` only those are used. Reads files: not on the event loop."""
+    """``pricing``: the recorded prices. Without ``book`` only those are used. Reads files: not on the event loop.
+    ``owned``: the copies of the collections; ``owned_stamp`` changes with them."""
 
-    def __init__(self, pricing: Any, book: Optional[PriceBook] = None) -> None:
-        self.pricing, self.book = pricing, book
+    def __init__(self, pricing: Any, book: Optional[PriceBook] = None,
+                 owned: Callable[[], Iterable[CardRef]] = tuple, owned_stamp: Callable[[], Any] = tuple) -> None:
+        self.pricing, self.book, self.owned, self._owned_stamp = pricing, book, owned, owned_stamp
         self._rows: Tuple[Optional[str], Dict[Tuple[int, str, str], int], Dict[str, int]] = (None, {}, {})
 
     def stamp(self) -> Tuple[Any, ...]:
-        """Changes with every price."""
-        return PriceBook.changed_at(self.pricing.history.path), self.book and PriceBook.changed_at(self.book.current_path)
+        """Changes with every price. Before prices were collected also with the collections, which alone then say which
+        copies the catalog lacks."""
+        return (PriceBook.changed_at(self.pricing.history.path), self.book and PriceBook.changed_at(self.book.current_path),
+                None if self._collected() else self._owned_stamp())
+
+    def _collected(self) -> Optional[Mapping[str, Any]]:
+        document = self.book.current() if self.book else None
+        return document if document and (document["price_date"] or "converted" in document["printings"]["state"]) else None
 
     def table(self, of_cards: Mapping[int, int]) -> "PriceTable":
         """The prices of this moment; all answers of one request come from the same calculation.
         ``of_cards``: see :func:`card_prices`."""
-        document = self.book.current() if self.book else None
-        if not document or not (document["price_date"] or "converted" in document["printings"]["state"]):
+        document = self._collected()
+        if not document:
             return PriceTable(self, of_cards, None, {}, None, {})
         if self._rows[0] != document["version"]:
             columns = document["printings"]
@@ -117,6 +125,14 @@ class PriceTable:
             if key not in listed:
                 shown = self.of(CardRef(*key))
                 if shown.cents is not None and not shown.of_card:
+                    yield key, shown
+        seen: Set[Tuple[int, str, str]] = set()
+        for ref in self._prices.owned():  # what no collected price names can have one recorded by hand
+            key = ref.printing
+            if key not in listed and key not in self._rows and key not in seen:
+                shown = self.of(ref)
+                if shown.cents is not None and not shown.of_card:
+                    seen.add(key)
                     yield key, shown
 
     def of_card(self, card_id: int) -> Shown:

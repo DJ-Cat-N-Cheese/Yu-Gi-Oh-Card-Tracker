@@ -126,11 +126,9 @@ def test_a_set_whose_cards_were_changed_since_keeps_its_name(hand):
         run(hand.edits.undo(renamed))
     hand.changes["other set"] = lambda: hand.service.bulk_delete_set("BET")
     other = hand.do("other set")
-    with pytest.raises(EditRefused, match="a set was changed since"):
-        run(hand.edits.undo(renamed))
-    for edit in (other, later, renamed):
-        run(hand.edits.undo(edit))
-    assert {s["set_code"] for s in _view(hand.service)[2]["card_sets"]} == {"ALP-EN005", "GAM-001"}
+    run(hand.edits.undo(later))
+    run(hand.edits.undo(renamed))  # another set that was changed since does not matter
+    run(hand.edits.undo(other))
 
 
 def test_a_printing_that_a_collection_has_stays(hand):
@@ -219,6 +217,29 @@ def test_the_own_changes_are_listed(hand):
     lines = {line["name"]: line for line in own["cards"]}
     assert (lines["First Dragon"]["fields"], lines["First Dragon"]["added"]) == (["atk", "desc"], 1)
     assert lines["Own Card"]["is_own"] and lines["Second Mage"]["deleted"] and own["sets"][0]["renamed_to"] == "ALX"
+
+
+def test_a_change_of_a_set_is_taken_back_from_the_list_of_own_changes(api, hand):
+    before = _normal(_view(hand.service))
+    listed = lambda: _ok(api.get("/api/v1/db/edits"))["sets"]  # noqa: E731
+    back = lambda line: api.post(f"/api/v1/db/edits/{line['undo_id']}/undo")  # noqa: E731
+    hand.do("rename set")
+    _ok(api.patch("/api/v1/db/sets/ALX", json={"set_name": "Alpha", "name": "Alpha Strike"}))
+    _ok(api.delete("/api/v1/db/sets/BET"))
+    renamed, corrected, deleted = listed()
+    assert back(renamed).json()["detail"] == "a set was changed since; undo that first"
+    _ok(back(corrected))  # the delete of another set came later and does not matter
+    renamed, deleted = listed()
+    _ok(back(renamed))
+    (deleted,) = listed()
+    _ok(back(deleted))
+    assert listed() == [] and _normal(_view(hand.service)) == before
+
+
+def test_a_change_of_a_set_that_is_not_noted_any_more_has_no_way_back(hand, monkeypatch):
+    monkeypatch.setattr(catalog_edits, "KEEP", 1)
+    hand.do("rename set"), hand.do("fields")
+    assert run(hand.edits.own("en"))["sets"][0]["undo_id"] is None
 
 
 def test_the_edits_file_stays_small(hand, monkeypatch):
@@ -472,3 +493,64 @@ def test_a_card_is_corrected_only_while_it_is_as_it_was_seen(api, hand):
     assert _view(hand.service) == before
     assert _ok(api.patch(card, json={"archetype": "Mine", "expected": {"archetype": None}}))["desc"] == "Other device."
     assert _ok(api.patch(card, json={"desc": "As before."}))["desc"] == "As before."  # without it, as before
+
+
+def _everything(service):
+    from src.services import ygo_api
+
+    with open(ygo_api.SETS_FILE, encoding="utf-8") as sets:
+        return _view(service), service.overlay.language("en"), sets.read()
+
+
+@pytest.mark.parametrize("old, new, name", [("ALP", "BET", "Beta"), ("ALP", "bet", "Beta"), ("BET", "ALP", "Alpha")])
+def test_a_set_cannot_take_the_code_of_another_set(api, hand, old, new, name):
+    install_error_handlers(api.app)
+    run(hand.service.fetch_all_sets())
+    before = _everything(hand.service)
+    answer = api.post(f"/api/v1/db/sets/{old}/rename", json={"new_prefix": new})
+    assert answer.status_code == 409, answer.text
+    assert (answer.json()["detail"], answer.json()["code"], answer.json()["field"]) == (f"{new.upper()} is the code of {name}", "code_taken", "new_prefix")
+    assert _everything(hand.service) == before
+
+
+def test_a_new_set_cannot_take_the_code_of_another_set(api, hand):
+    install_error_handlers(api.app)
+    run(hand.service.fetch_all_sets())
+    before = _everything(hand.service)
+    path, printing = "/api/v1/db/cards/1/variants", {"set_code": "BET-009", "set_rarity": "Common"}
+    answer = api.post(path, json={**printing, "set_name": "Brand New"})
+    assert (answer.status_code, answer.json()["detail"], answer.json()["field"]) == (409, "BET is the code of Beta", "set_code")
+    assert _everything(hand.service) == before
+    _ok(api.post(path, json={**printing, "set_name": "beta"}))
+    # Alpha and its anniversary edition share a code at the source.
+    _ok(api.post(path, json={"set_code": "ALP-EN009", "set_rarity": "Common", "set_name": "Alpha (Anniversary Edition)"}))
+    _ok(api.post(path, json={"set_code": "NEW-EN009", "set_rarity": "Common", "set_name": "Brand New"}))
+
+
+@pytest.mark.parametrize("code", ["a b/c", "ALP-EN0 01", "ALP\U0001F600-EN001", "A" * 21, "ALP--001", "-EN001"])
+def test_a_set_code_that_is_no_code_is_refused(api, hand, code):
+    first = run(hand.service.load_card_database("en"))[0]
+    path = f"/api/v1/db/cards/{first.id}/variants"
+    answer = api.post(path, json={"set_code": code, "set_rarity": "Common"})
+    assert answer.status_code == 422 and "letters, digits" in answer.text
+    assert api.patch(f"{path}/{first.card_sets[0].variant_id}", json={"set_code": code}).status_code == 422
+    assert api.post("/api/v1/db/sets/ALP/rename", json={"new_prefix": code}).status_code == 422
+
+
+@pytest.mark.parametrize("code", ["LOB-EN001", "MF03-EN0??", "DL17-002", "STP7-ENS02"])
+def test_the_codes_of_real_sets_pass(code):
+    assert routes_catalog.VariantCreate(set_code=code, set_rarity="Common").set_code == code
+
+
+def test_a_removal_that_has_ended_leaves_no_line_under_changed(api, hand):
+    first = run(hand.service.load_card_database("en"))[0]
+    from src.services import catalog_overlay
+
+    overlay = hand.service.overlay
+    with overlay.lock():
+        doc = overlay.load()
+        section = doc["languages"].setdefault("en", catalog_overlay.empty_language())
+        catalog_overlay.record_variant_delete(section, first.id, first.card_sets[0])
+        section["cards"][str(first.id)]["variants"][first.card_sets[0].variant_id]["until"] = "2000-01-01"
+        overlay.save(doc)
+    assert _ok(api.get("/api/v1/db/edits"))["cards"] == []

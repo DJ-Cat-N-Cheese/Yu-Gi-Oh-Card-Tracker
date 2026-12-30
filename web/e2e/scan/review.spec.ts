@@ -462,8 +462,14 @@ test("cards that come while a question is shown leave it where it is, and stand 
   await page.goto("/review");
   await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
   await expect(page.locator(".review-words").getByRole("button").first()).toBeVisible();
-  const places = () => page.locator(".review-one button, .review-top button").evaluateAll((all) => all.map((one) => [one.textContent, Math.round(one.getBoundingClientRect().x), Math.round(one.getBoundingClientRect().y)]));
+  // Only what is in view can be seen to move. The field for another card stands below it, and on this Mac Chromium
+  // gives its button a place a moment after the rest of the question.
+  const places = () => page.locator(".review-one button, .review-top button").evaluateAll((all) => all
+    .map((one) => ({ one, box: one.getBoundingClientRect() }))
+    .filter(({ box }) => box.width > 0 && box.top < innerHeight)
+    .map(({ one, box }) => [one.textContent, Math.round(box.x), Math.round(box.y)]));
   const before = await places();
+  expect(before.length).toBeGreaterThan(3);
   await change(page, "POST", `/review/items/${oldest!.id}/reopen`, undefined);
   await expect(waiting(page)).toHaveCount(2);
   await expect(waiting(page).last()).toContainText("Which rarity", { ignoreCase: true });
@@ -490,4 +496,77 @@ test("a waiting card whose photo is gone shows the sign for no picture, on the p
   await page.goto("/scan");
   await page.getByRole("list", { name: "Cards of this session" }).getByRole("listitem").first().click({ position: { x: 90, y: 20 } });
   await expect(page.locator(".review-look figure").first().locator(".review-none")).toBeVisible();
+});
+
+const wrongCopies = async (page: Page) => {
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("textbox", { name: "Copies" }).fill("1,5");
+};
+const refused = async (page: Page) => {
+  await expect(page.getByText("Enter a whole number from 1 to 100")).toBeInViewport();
+  expect((await items(page)).map(({ state }) => state)).toEqual(["needs_review"]);
+};
+
+test("a word over a wrong number of copies saves nothing and says why", async ({ page }) => {
+  await emptySession(page, "Wrong word");
+  await scanned(page, { number: 8, shows: "editionUnclear" });
+  await page.goto("/review");
+  await wrongCopies(page);
+  await page.locator(".review-words").getByRole("button", { name: /^1st Edition/ }).click();
+  await refused(page);
+});
+
+test("a printing over a wrong number of copies saves nothing, chosen from the list or by hand", async ({ page }) => {
+  await emptySession(page, "Wrong printing");
+  await scanned(page, { number: 4, shows: "rarityUnclear" });
+  await page.goto("/review");
+  await wrongCopies(page);
+  await choices(page).first().getByRole("button").last().click();
+  await refused(page);
+  await page.getByRole("button", { name: "None of these" }).click();
+  await page.getByRole("combobox", { name: "Card", exact: true }).fill("Gilded Dragon 7");
+  await page.getByRole("option", { name: "Gilded Dragon 7", exact: true }).click();
+  await page.getByRole("combobox", { name: "Printing" }).click();
+  await page.getByRole("option").first().click();
+  await page.getByRole("button", { name: /^It is / }).click();
+  await refused(page);
+});
+
+// The keys rest while a field is typed in, so the focus leaves it first.
+const keyRefused = async (page: Page, key: string) => {
+  await page.getByRole("textbox", { name: "Copies" }).blur();
+  await page.keyboard.press(key);
+  await refused(page);
+  await expect(page.getByRole("textbox", { name: "Copies" })).toBeFocused();
+};
+
+test("the keys of the answers save nothing over a wrong number of copies", async ({ page }) => {
+  test.skip(isPhone(page), "a phone has no keys");
+  await emptySession(page, "Wrong keys");
+  await scanned(page, { number: 8, shows: "editionUnclear" });
+  await page.goto("/review");
+  await wrongCopies(page);
+  await keyRefused(page, "1");
+});
+
+test("the keys of the printings save nothing over a wrong number of copies", async ({ page }) => {
+  test.skip(isPhone(page), "a phone has no keys");
+  await emptySession(page, "Wrong printing keys");
+  await scanned(page, { number: 61, shows: "rarityUnclear" }); // the scanner has a whole answer, so Enter takes it
+  await page.goto("/review");
+  await wrongCopies(page);
+  await keyRefused(page, "1");
+  await keyRefused(page, "Enter");
+});
+
+test("no, the same card: its key works over a wrong number of copies", async ({ page }) => {
+  test.skip(isPhone(page), "a phone has no keys");
+  await emptySession(page, "Wrong same");
+  await scanned(page, { number: 7 }, { number: 7, shows: "sameCard" });
+  await page.goto("/review");
+  await wrongCopies(page);
+  await page.getByRole("textbox", { name: "Copies" }).blur();
+  await page.keyboard.press("2");
+  await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
+  expect(await items(page)).toHaveLength(1);
 });

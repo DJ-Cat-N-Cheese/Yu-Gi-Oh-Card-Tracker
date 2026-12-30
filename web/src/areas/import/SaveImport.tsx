@@ -28,7 +28,7 @@ export function SaveButton({ draft, save, wide = false }: { draft: Draft; save: 
   }, [pressed, run]);
   if (draft.block_reason || draft.state !== "ready") return null;
   return (
-    <Button look={REMOVES.includes(draft.options.mode) ? "confirm" : "main"} wide={wide} busy={save.busy || changing || pressed?.due === false} onClick={() => {
+    <Button data-saves look={REMOVES.includes(draft.options.mode) ? "confirm" : "main"} wide={wide} busy={save.busy || changing || pressed?.due === false} onClick={() => {
       if (save.isRunning()) return; // the second of a double press: what it asks for is being done
       if (waiting) setPressed({ shown: { revision, base }, due: false });
       else run({ revision, base });

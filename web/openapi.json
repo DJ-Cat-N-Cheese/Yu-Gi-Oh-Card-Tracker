@@ -7799,7 +7799,7 @@
           "decks"
         ],
         "summary": "Save Deck",
-        "description": "Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids).",
+        "description": "Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids). Replacing needs all three\nlists; a new deck needs at least one.",
         "operationId": "save_deck_api_v1_decks__filename__put",
         "security": [
           {
@@ -7852,7 +7852,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DeckContent"
+                "$ref": "#/components/schemas/DeckSaveRequest"
               }
             }
           }
@@ -13125,7 +13125,7 @@
           "ledger"
         ],
         "summary": "Correct Transaction",
-        "description": "Replace a transaction. Send each kept line with its ``id``, and ``revision`` to notice changes made elsewhere.",
+        "description": "Replace a transaction. Send each kept line with its ``id``, and ``revision`` to notice changes made elsewhere.\n422 if it has ``extras`` and they are left out; ``[]`` empties them.",
         "operationId": "correct_transaction_api_v1_ledger_transactions__transaction_id__put",
         "security": [
           {
@@ -13264,6 +13264,18 @@
               "type": "string",
               "title": "Transaction Id"
             }
+          },
+          {
+            "name": "keep_sealed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Of a purchase: its sealed products that are on the shelf stay, at an unknown cost",
+              "default": false,
+              "title": "Keep Sealed"
+            },
+            "description": "Of a purchase: its sealed products that are on the shelf stay, at an unknown cost"
           },
           {
             "name": "allow_incomplete",
@@ -14530,7 +14542,7 @@
           "money"
         ],
         "summary": "Correct Entry",
-        "description": "Replace an entry, as one operation with one undo. Send each kept line with its ``id``. An order that was only a note\nthen counts. 409 if it was changed since ``revision``, if the order number is already recorded, or if copies would not add up.",
+        "description": "Replace an entry, as one operation with one undo. Send each kept line with its ``id``. An order that was only a note\nthen counts. 409 if it was changed since ``revision``, if the order number is already recorded, or if copies would not add up.\n422 if it has ``extras`` and they are left out; ``[]`` empties them.",
         "operationId": "correct_entry_api_v1_money_entries__entry_id__put",
         "security": [
           {
@@ -20734,7 +20746,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "format": "date"
                 },
                 {
                   "type": "null"
@@ -20750,7 +20763,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "format": "date"
                 },
                 {
                   "type": "null"
@@ -20875,7 +20889,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PurchaseOrderInput"
+                "$ref": "#/components/schemas/PurchaseOrderRequest"
               }
             }
           }
@@ -20936,7 +20950,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "format": "date"
                 },
                 {
                   "type": "null"
@@ -20952,7 +20967,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "format": "date"
                 },
                 {
                   "type": "null"
@@ -21169,6 +21185,7 @@
           "purchases"
         ],
         "summary": "Update Purchase",
+        "description": "Replace an order. One that has items, ``shipping``, ``fees`` or an entered ``total`` needs them again;\n``[]``, 0 and, for the total, null take them off.",
         "operationId": "update_purchase_api_v1_purchases__order_id__put",
         "security": [
           {
@@ -21191,7 +21208,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PurchaseOrderInput"
+                "$ref": "#/components/schemas/PurchaseOrderRequest"
               }
             }
           }
@@ -21236,7 +21253,7 @@
           "purchases"
         ],
         "summary": "Delete Purchase",
-        "description": "Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them. Only copies that are\ncertainly of this order are removed; ``warnings`` names the others. ``POST /undo`` with the ``operation_id`` of the answer\nbrings back all of it: order, cards and price points.",
+        "description": "Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them,\nand its sealed products stay on the shelf at an unknown cost. Only copies that are\ncertainly of this order are removed; ``warnings`` names the others. ``POST /undo`` with the ``operation_id`` of the answer\nbrings back all of it: order, cards and price points.",
         "operationId": "delete_purchase_api_v1_purchases__order_id__delete",
         "security": [
           {
@@ -21259,10 +21276,10 @@
             "required": true,
             "schema": {
               "type": "boolean",
-              "description": "Also remove the order's cards from their collections",
+              "description": "Also remove what came with the order: its cards from their collections, its sealed products",
               "title": "Remove Cards"
             },
-            "description": "Also remove the order's cards from their collections"
+            "description": "Also remove what came with the order: its cards from their collections, its sealed products"
           },
           {
             "name": "release_sales",
@@ -22108,6 +22125,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -22176,6 +22215,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -22254,6 +22315,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -22332,6 +22415,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -22411,6 +22516,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "requestBody": {
@@ -22500,6 +22627,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -22578,6 +22727,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "requestBody": {
@@ -22666,6 +22837,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -22734,6 +22927,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "requestBody": {
@@ -22823,6 +23038,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -22891,6 +23128,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "requestBody": {
@@ -22988,6 +23247,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -23073,6 +23354,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "requestBody": {
@@ -23161,6 +23464,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -23229,6 +23554,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -23295,6 +23642,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -23363,6 +23732,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "requestBody": {
@@ -23441,6 +23832,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "requestBody": {
@@ -23526,6 +23939,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -23587,6 +24022,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "requestBody": {
@@ -23665,6 +24122,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "requestBody": {
@@ -23743,6 +24222,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -23811,6 +24312,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -23914,6 +24437,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -23990,6 +24535,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "requestBody": {
@@ -24078,6 +24645,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -24249,6 +24838,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -24327,6 +24938,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -24405,6 +25038,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "requestBody": {
@@ -24493,6 +25148,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -24561,6 +25238,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "requestBody": {
@@ -24649,6 +25348,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "requestBody": {
@@ -24727,6 +25448,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "requestBody": {
@@ -24834,6 +25577,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -24927,6 +25692,28 @@
               "title": "X-Device-Id"
             },
             "description": "The page's own `device_id`: what it does here is offered to it for the undo"
+          },
+          {
+            "name": "x-scan-page",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "scan",
+                    "review"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page it was done on; the undo of that page offers it",
+              "title": "X-Scan-Page"
+            },
+            "description": "The page it was done on; the undo of that page offers it"
           }
         ],
         "responses": {
@@ -41688,6 +42475,7 @@
             "anyOf": [
               {
                 "type": "integer",
+                "maximum": 2147483648.0,
                 "exclusiveMinimum": 0.0
               },
               {
@@ -42251,6 +43039,7 @@
             "default": "main"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "name"
@@ -44008,6 +44797,44 @@
           "undo"
         ],
         "title": "DeckRestoreRequest"
+      },
+      "DeckSaveRequest": {
+        "properties": {
+          "main": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Main"
+          },
+          "extra": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Extra"
+          },
+          "side": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Side"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DeckSaveRequest",
+        "description": "The cards of a deck. What reading it answered can be sent back with them."
       },
       "DeckSuggestion": {
         "properties": {
@@ -52903,6 +53730,11 @@
             "type": "integer",
             "title": "Removable",
             "description": "Copies that `DELETE /purchases/{id}?remove_cards=true` looks for in the collection: put there by this order, not sold"
+          },
+          "in_stock": {
+            "type": "integer",
+            "title": "In Stock",
+            "description": "Sealed copies of this line that the owner has: `DELETE /purchases/{id}` keeps them unless `remove_cards=true`"
           }
         },
         "type": "object",
@@ -52926,7 +53758,8 @@
           "added_to_collection",
           "gone",
           "changes",
-          "removable"
+          "removable",
+          "in_stock"
         ],
         "title": "LineDetail"
       },
@@ -58045,6 +58878,18 @@
               }
             ],
             "title": "At"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For `/db/edits/{edit_id}/undo`. Null: not noted any more"
           }
         },
         "type": "object",
@@ -61734,7 +62579,7 @@
         ],
         "title": "PurchaseDeleted"
       },
-      "PurchaseItem": {
+      "PurchaseItemRequest": {
         "properties": {
           "kind": {
             "type": "string",
@@ -61902,10 +62747,11 @@
             "title": "Source Line"
           }
         },
+        "additionalProperties": false,
         "type": "object",
-        "title": "PurchaseItem"
+        "title": "PurchaseItemRequest"
       },
-      "PurchaseOrderInput": {
+      "PurchaseOrderRequest": {
         "properties": {
           "platform": {
             "type": "string",
@@ -61972,7 +62818,7 @@
           },
           "items": {
             "items": {
-              "$ref": "#/components/schemas/PurchaseItem"
+              "$ref": "#/components/schemas/PurchaseItemRequest"
             },
             "type": "array",
             "maxItems": 5000,
@@ -62012,9 +62858,10 @@
             "default": ""
           }
         },
+        "additionalProperties": false,
         "type": "object",
-        "title": "PurchaseOrderInput",
-        "description": "Fields a caller may set on an order (create and full update)."
+        "title": "PurchaseOrderRequest",
+        "description": "An order as a caller sends it: what is not understood is refused, not left out."
       },
       "PutBackInput": {
         "properties": {
@@ -63090,6 +63937,11 @@
           "id": {
             "type": "string",
             "title": "Id"
+          },
+          "kept_sealed": {
+            "type": "integer",
+            "title": "Kept Sealed",
+            "default": 0
           }
         },
         "type": "object",

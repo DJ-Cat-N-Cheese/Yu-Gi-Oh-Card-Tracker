@@ -14,7 +14,7 @@ from fastapi import Query, Response
 
 from src.api import common
 from src.api.common import load_collection
-from src.api.ledger_common import NAMES, IdempotencyKey, _error, call, change_fields, ledger_router
+from src.api.ledger_common import NAMES, IdempotencyKey, _error, call, change_fields, keep_extras, ledger_router
 from src.api.models_money import (
     ArrivedInput, EntriesOut, EntryChange, EntryDetail, EntryInput, OrderChangeInput, OrderChangeOut, OrderPreview, SaleOptionsOut, SellerChange, SellerGroup, SellerJoin, SellerOut, SellersOut,
 )
@@ -25,6 +25,7 @@ from src.services import deck_summary
 from src.services import purchases_service as purchases
 from src.services import sales
 from src.services.import_drafts import service as drafts
+from src.services.ledger import service as ledger
 from src.services.ledger.model import ItemRef
 from src.services.ledger.service import Outcome, TransactionInput
 from src.services.money_entries import EntryChanged, EntryType, MoneyEntries, Only, only_booked
@@ -87,7 +88,12 @@ async def _changed(outcome: Outcome) -> EntryChange:
 async def correct_entry(entry_id: str, data: EntryInput, revision: Optional[int] = None, allow_duplicate: bool = False,
                         key: Optional[str] = IdempotencyKey) -> EntryChange:
     """Replace an entry, as one operation with one undo. Send each kept line with its ``id``. An order that was only a note
-    then counts. 409 if it was changed since ``revision``, if the order number is already recorded, or if copies would not add up."""
+    then counts. 409 if it was changed since ``revision``, if the order number is already recorded, or if copies would not add up.
+    422 if it has ``extras`` and they are left out; ``[]`` empties them."""
+    if "extras" not in data.model_fields_set and not await call(ledger.ledger_service.has_answered, key):  # a repeat is answered as before
+        now = await call(_detail, entry_id)
+        if revision in (None, now.revision):  # else it is answered as changed meanwhile
+            keep_extras(data, now.extras)
     fields = {name: getattr(data, name) for name in TransactionInput.model_fields if name in data.model_fields_set}
     entry = TransactionInput(**fields) if data.lines else TransactionInput.model_construct(**fields)  # whether it may be empty, the order decides
     received = data.received_on and data.received_on.isoformat()
