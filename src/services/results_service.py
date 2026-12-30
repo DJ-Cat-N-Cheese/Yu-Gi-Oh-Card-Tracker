@@ -37,6 +37,7 @@ from src.services.stack_history import departures, moment_of
 
 logger = logging.getLogger(__name__)
 LINES_PER_ENTRY = 5000
+PAIRS_TOLD = 3  # pairs of collections with the same stacks that a note names
 Stack = Tuple[Any, ...]  # printing, condition, language, edition, storage, position
 
 
@@ -277,10 +278,14 @@ class ResultsService:
                 first, before = held.get(identity(item), (item, 0))
                 held[identity(item)] = first, before + quantity
         overlaps = _overlaps(files)
-        for one in overlaps:
+        # A note for every pair would be thousands with many collections that hold the same cards; the page stood still.
+        told = sorted(overlaps, key=lambda one: -one.copies)[:PAIRS_TOLD]
+        for one in told:
             first, second = one.collections
             notes.append(f"{first} and {second} have {one.stacks} of the same stacks ({one.copies} {'copy' if one.copies == 1 else 'copies'}). If one is a copy of the other, "
                          "these cards and their value are counted twice here; choose only one of them.")
+        if more := len(overlaps) - len(told):
+            notes.append(f"{more} more pair{'' if more == 1 else 's'} of collections {'has' if more == 1 else 'have'} some of the same stacks too.")
         return Owned([h for f in files.values() for h in f.holdings], list(files), overlaps,
                      None if names == there else _counts(everything, set(files)), held)
 
