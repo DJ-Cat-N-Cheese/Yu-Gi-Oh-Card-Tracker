@@ -38,7 +38,7 @@ from typing import Any, Callable, Container, Deque, Dict, Iterable, Iterator, Li
 
 from pydantic import BaseModel, Field, field_validator
 
-from src.core import live, work_done
+from src.core import field_log, live, work_done
 from src.core.audit import audit
 from src.core.persistence import persistence
 from src.core.utils import generate_variant_id, language_of_code
@@ -663,12 +663,17 @@ class _Draft:
         self.cleared: Set[str] = set()  # lines of saved cards that Undo brings back, too
         self.followed: List[ScanItem] = []  # as they were before the scanner changed them
         self.joins: Dict[str, str] = {}  # an entry that is gone, and the one it turned out to belong to
+        self.rules: Dict[str, str] = {}  # why something happens to a line, for ``scan_log.lines``
         self.state = state.model_copy()
         for name in ("items", "captures", "results", "laid", "hidden"):
             setattr(self.state, name, dict(getattr(state, name)))
         for name in ("undo", "gone", "joined", "cleared", "taken_over", "kept_files", "new_printings"):
             setattr(self.state, name, list(getattr(state, name)))
         self.state.hide_scans = dict(state.hide_scans)
+
+    def rule(self, item_id: str, rule: str) -> None:
+        """Say why this line is made, joined, asks or goes. The first that is said stays."""
+        self.rules.setdefault(item_id, rule)
 
     def order(self) -> int:
         self.state.order += 1
@@ -767,6 +772,7 @@ class _Draft:
         ids = tuple(dict.fromkeys((*line.seen_again, item_id, *(item.seen_again if item else ()))))
         if read.order < line.order:  # read later, but laid down before
             better.update(order=read.order, laid_at=read.laid_at, laid_clearly=read.laid_clearly)
+        self.rule(item_id, "seen_again")
         if ids != line.seen_again or better:
             (self.follow_scanner if better else self.follow)(line, seen_again=ids, **better)
         if item:
@@ -783,6 +789,7 @@ class _Draft:
                     line = self.follow(line, seen_again=tuple(name for name in line.seen_again if name != read.id))
                     del self.state.hidden[read.id]
                     self.state.joined = [name for name in self.state.joined if name != read.id]
+                    self.rule(read.id, "contradicts_the_line")
                     has_slot = bool(read.position) or read.slot_due
                     self.state.items[read.id] = read.model_copy(update={"position": self.position(read.storage, read.slot_shown) if has_slot else None, "slot_due": False, "state": "needs_review", "question": "possible_copy", "copy_of": line.id, "asked": True,
                                                                         "revision": read.revision + 1, "changed_at": self.now})
@@ -870,6 +877,7 @@ class _Draft:
         if item_id in self.state.items or item_id in self.state.gone or item_id in self.state.joined:
             return
         place = {**_place_now(self.state.settings), **capture.meta["place"]}
+        self.rules[f"made {item_id}"] = "laid"
         self.add(item_id, order=capture.order, state="reading", question="card", unseen=True, slot_due=bool(place["slot"]), slot_shown=_slot_shown(place),
                  condition=place["condition"], storage=place["storage"], device=capture.meta["device"], laid_at=capture.meta.get("at"),
                  laid_clearly=capture.meta.get("began") == "laid", created_at=capture.meta.get("since", self.now))
@@ -1180,6 +1188,7 @@ class ScanSession:
             for name in files - self._files(new):  # nobody can ask for them any more, and they are private
                 self._remove_picture(name)
             self._tell(old, new, ids, draft.joins)
+            scan_log.lines(old.items, new.items, draft.joins, draft.rules, by_person)
             self._wake.notify_all()
 
     @staticmethod
@@ -1202,6 +1211,7 @@ class ScanSession:
                 draft.see_again(twin, item)
                 cards = [now.get(one.id, one) for one in cards if one.id != item.id]
             elif twin:  # nobody has seen the revision in between, so it keeps its number
+                draft.rule(item.id, "two_alike")
                 now[item.id] = item.model_copy(update={"state": "needs_review", "question": "possible_copy", "copy_of": twin.id, "asked": True})
                 cards[next(at for at, one in enumerate(cards) if one is item)] = now[item.id]
 
@@ -1478,6 +1488,7 @@ class ScanSession:
     def submit(self, capture_id: str, picture: bytes, meta: Dict[str, Any], device_id: str) -> Dict[str, Any]:
         """Take a picture in. ``accepted`` means: it is stored and will be read. The same ``capture_id`` is one picture."""
         digest = hashlib.sha256(picture).hexdigest()
+        field_log.note(capture=capture_id)  # on the line of this request
         with self.lock:
             state = self.state
             known = state.captures.get(capture_id) or state.results.get(capture_id)
@@ -1577,6 +1588,7 @@ class ScanSession:
                     write_private(self.picture_path(item_id), _small(file.read(), capture.meta.get("rotation", 0)))
             except (OSError, ValueError) as error:  # the card counts more than its picture
                 logger.warning("The picture %s cannot be shown (%s)", os.path.basename(path), type(error).__name__)
+            draft.rule(item_id, "unread_picture")
             draft.add(item_id, state="needs_review", question="card", asked=True, edited=True, **draft.place(capture))
             draft.set_aside(capture, Reading(reason="unread", item_id=item_id))
         return item_id
@@ -1763,11 +1775,13 @@ class ScanSession:
                 named = {card.id: self._under_own_name(draft, self._corrected(card, self._read_since)) for card in reading.cards}
                 reading = replace(reading, cards=tuple(named.values()), item_id=named[reading.item_id].id if reading.item_id in named else reading.item_id)
                 shown = [card.id for card in reading.cards if self._put_card(draft, card, reading.more, busy, capture)]
-                if line := self._seen_on(draft, reading.item_id):
-                    reading = replace(reading, item_id=line.id)
+                again_on = self._seen_on(draft, reading.item_id)
+                if again_on:
+                    reading = replace(reading, item_id=again_on.id)
                 laid = self._laid(draft, capture)
                 if laid and reading.accepted and reading.item_id not in (None, laid.id) and (
                         reading.item_id in draft.state.items or reading.item_id in draft.state.gone):
+                    draft.rule(laid.id, "seen_again" if again_on else "moved")
                     draft.join(laid, reading.item_id)  # the card before, moved by a hand
                     laid = None
                 self._join_unread(draft, capture, reading)
@@ -1801,13 +1815,20 @@ class ScanSession:
                 if reading.item_id:
                     self._note_seen(draft, capture, reading)
             self._unstored = None
-            shows = self.state.items.get(reading.item_id or "") or (laid and self.state.items.get(laid.id))
+            # Where did it go: its own line may have been joined into another, or it shows an earlier card once more.
+            names = {capture.meta.get("item"), reading.item_id, *(card.id for card in reading.cards)} - {None}
+            into = draft.joins.get(capture.meta.get("item") or "") or next(
+                (one.id for one in self.state.items.values() if not names.isdisjoint(one.seen_again)), None)
+            if into not in known:  # made by this very picture
+                into = None
+            merged = into and (draft.rules.get(capture.meta.get("item") or "") or "seen_again")
+            shows = self.state.items.get(into or reading.item_id or "") or (laid and self.state.items.get(laid.id))
             twin = shows and shows.card_id and next((one.id for one in self.state.items.values()
                                                      if one.card_id == shows.card_id and one.id != shows.id and one.state != "removed"), None)
             scan_log.line(capture, "again" if again else "unread" if left else shows.state if shows else "no_line",
-                          reason=problem if again or left else reading.reason or (None if shows else "nothing_new"), item=shows,
+                          reason=problem if again or left else merged or reading.reason or (None if shows else "nothing_new"), item=shows,
                           same_card_as=twin or None,
-                          own_line=shows and (shows.id == capture.meta.get("item") or shows.id not in known))
+                          own_line=shows and not into and (shows.order == capture.order or shows.id not in known))
             late = self.state.items.get(reading.item_id or "")
             if late and late.taken_again and late.state == "removed":  # after a restart the scanner takes it for a card that counts
                 self.done_with([late.id], again=True)
@@ -1929,6 +1950,7 @@ class ScanSession:
             if new and line.order < card.order and line.position and (card.position or card.slot_due) and card.storage == line.storage:
                 draft.follow_scanner(line, position=card.position)
                 draft.follow_scanner(card, position=line.position, slot_due=False)
+            draft.rule(line.id, "moved_unread")
             draft.join(draft.state.items[line.id], card.id)
 
     def _pictures_of(self, capture: Capture, reading: Reading, picture: bytes) -> Tuple[bytes, Dict[str, bytes]]:
@@ -2056,6 +2078,7 @@ class ScanSession:
             return False
         others = any(old.order < one.order < line.order and one.name not in (None, card.name) for one in draft.state.items.values())
         if others and line.state == "ready":
+            draft.rule(line.id, "maybe_one_more")
             draft.follow_scanner(line, state="needs_review", question="possible_copy", copy_of=old.id, asked=True)
         return True
 
@@ -2176,6 +2199,7 @@ class ScanSession:
         more = {*still_reading, *(draft.state.laid[name].item_id if name in draft.state.laid else name for name in names)}
         for item in list(draft.state.items.values()):
             if item.state == "reading" and item.id not in more:
+                draft.rule(item.id, "settled")
                 item = draft.follow_scanner(item, state="needs_review" if item.question else "ready", **self._slot_of(draft, item))
             if item.state == "needs_review" and not item.asked:
                 draft.follow_scanner(item, asked=True)
@@ -2617,6 +2641,7 @@ class ScanSession:
     # ------------------------------------------------------------------ opened products (src/services/scan_filing.py)
     @staticmethod
     def _ask_product(draft: _Draft, item: ScanItem, note: Optional[str]) -> None:
+        draft.rule(item.id, "product")
         draft.follow(item, state="needs_review", question="product", product=None, product_pack=None, product_order=None,
                      product_note=note or None, asked=True, edited=True)
 

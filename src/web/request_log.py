@@ -21,6 +21,7 @@ HEADER = "x-openyugi-request"
 ID = re.compile(r"^[A-Za-z0-9]{8,24}$")
 SLOW_MS = 1000
 REPORTS = "/api/v1/app/reports"  # its lines are its content
+METHODS = READ_METHODS | {"POST", "PUT", "PATCH", "DELETE"}  # any other word is the sender's own
 
 
 def route_pattern(scope: Scope) -> str:
@@ -68,7 +69,11 @@ class RequestLogMiddleware:
         if method in READ_METHODS and status is not None and status < 400 and ms < SLOW_MS and not gone:
             return
         pattern: Any = route_pattern(scope)
+        method = method if method in METHODS else "?"
         if pattern == REPORTS and status is not None and status < 400:
             return
-        field_log.write("request", method=method, route=pattern, status=status or 500, ms=round(ms),
+        if status in (401, 403, 429) or pattern == "?":  # anybody who reaches the port can send these without end
+            field_log.count("refused", method=method, route=pattern, status=status or 500)
+            return
+        field_log.write("request", capture=request.get("capture"), method=method, route=pattern, status=status or 500, ms=round(ms),
                         code=request.get("code"), gone=gone or None)

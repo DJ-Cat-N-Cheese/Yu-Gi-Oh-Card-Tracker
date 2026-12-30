@@ -58,6 +58,7 @@ def start(folder: str = "logs") -> None:
 def stop() -> None:
     global _thread
     if _thread:
+        _write_tallies(every=True)
         _queue.put(None)
         _thread.join(5.0)
         _thread = None
@@ -67,8 +68,9 @@ def stop() -> None:
 
 
 def flush() -> None:
-    """Until everything written so far is in the files."""
+    """Until everything written so far is in the files, also what is still being counted."""
     if _thread:
+        _write_tallies(every=True)
         _queue.join()
 
 
@@ -80,6 +82,30 @@ def note(**facts: Any) -> None:
     """Add to what is logged about the request being answered."""
     if (request := current.get()) is not None:
         request.update(facts)
+
+
+_tallies: Dict[tuple, list] = {}  # (kind, log, facts) -> [number, since, when due]
+_tally_lock = threading.Lock()
+
+
+def count(kind: str, number: int = 1, *, log: str = "events", **facts: Any) -> None:
+    """For what may happen very often: one line a minute for each ``kind`` and ``facts``, with how many and since when."""
+    if not _thread or number <= 0:
+        return
+    with _tally_lock:
+        key = (kind, log, tuple(sorted(facts.items())))
+        if key not in _tallies and len(_tallies) >= 100:
+            key = (kind, log, ())
+        entry = _tallies.setdefault(key, [0, datetime.now(timezone.utc).isoformat(timespec="milliseconds"), time.monotonic() + 60])
+        entry[0] += number
+
+
+def _write_tallies(every: bool = False) -> None:
+    with _tally_lock:
+        due = [key for key, entry in _tallies.items() if every or time.monotonic() >= entry[2]]
+        found = [(key, _tallies.pop(key)) for key in due]
+    for (kind, log, facts), (number, since, _) in found:
+        write(kind, log=log, n=number, since=since, **dict(facts))
 
 
 def write(kind: str, *, log: str = "events", **facts: Any) -> None:
@@ -100,7 +126,11 @@ def write(kind: str, *, log: str = "events", **facts: Any) -> None:
 
 def _write_lines() -> None:
     while True:
-        entry = _queue.get()
+        try:
+            entry = _queue.get(timeout=5.0)
+        except queue.Empty:
+            _write_tallies()
+            continue
         try:
             if entry is None:
                 return
@@ -111,6 +141,7 @@ def _write_lines() -> None:
             pass
         finally:
             _queue.task_done()
+        _write_tallies()
 
 
 _version: Optional[str] = None

@@ -18882,6 +18882,11 @@ export interface components {
              */
             system: "ios" | "android" | "mac" | "windows" | "linux" | "other";
             /**
+             * Sent
+             * @description `Date.now()` of the device when this was sent, to set its clock beside the server's
+             */
+            sent?: number | null;
+            /**
              * Dropped
              * @description Events this page had to leave out
              * @default 0

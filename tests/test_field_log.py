@@ -11,7 +11,7 @@ from src.core import field_log
 from src.core import persistence
 from src.core.models import Collection
 from src.core.persistence import PersistenceManager
-from src.services import scanning, set_products
+from src.services import scan_session, scanning, set_products
 from tests.scan_helpers import EngineError, Scanner, catalog, jpeg, seen, shows, value
 from tests.web_helpers import WEB, server  # noqa: F401
 
@@ -96,7 +96,7 @@ def test_every_picture_has_a_line_that_says_why(app):
     assert send(app.client, "cap1", placement="x.1.1").json()["accepted"]  # the answer was lost
     send(app.client, "cap2", jpeg(9), placement="x.1.2")
     app.scanner.work()
-    scan = lines(app.logs, "scan")
+    scan = scans(app.logs)
     first, again = scan[0], scan[1]
     assert (first["capture"], first["outcome"], first["question"], first["began"], first["placement"], first["own_line"]) == (
         "cap1", "needs_review", "rarity", "laid", "x.1.1", True)
@@ -111,7 +111,7 @@ def test_a_second_line_of_the_same_card_names_the_first(app):
     for number, name in enumerate(("cap1", "cap2"), 1):
         send(app.client, name, jpeg(number), placement=f"x.1.{number}", began="laid", card=True)
         app.scanner.work()
-    first, second = lines(app.logs, "scan")
+    first, second = scans(app.logs)
     assert "same_card_as" not in first and second["same_card_as"] == first["item"] != second["item"]
 
 
@@ -124,7 +124,7 @@ def test_a_refused_picture_says_why(app):
 
 @pytest.mark.parametrize("event", [
     {"kind": "anything"}, {"reason": "a b"}, {"reason": "x\nrequest"}, {"code": TELLING}, {"file": "../secret.js"},
-    {"name": TELLING}, {"page": "/card/Quorra"}, {"capture": "a\n"}, {"error": "Error: Quorra"},
+    {"name": TELLING}, {"page": "/card/Quorra"}, {"capture": "a\n"},
 ])
 def test_a_report_takes_only_what_is_known(app, event):
     assert report(app.client, {"kind": "move", "at": 1, **event}).status_code == 422
@@ -146,7 +146,7 @@ def test_reports_are_limited_per_minute(app, monkeypatch):
     monkeypatch.setattr(routes_app, "REPORT_BUDGET", field_log.Budget(3))
     for _ in range(3):
         assert report(app.client, *[{"kind": "move", "at": 1}] * 2).status_code == 204
-    assert len(lines(app.logs)) == 3
+    assert [one["k"] for one in lines(app.logs)].count("move") == 3
 
 
 def test_no_names_and_amounts_in_the_logs(app, caplog):
@@ -212,3 +212,84 @@ def test_why_a_product_is_under_a_set_is_counted(logs, monkeypatch):
 
 def test_the_version_is_the_commit():
     assert len(field_log.server_version()) == 10
+
+
+# ---------------------------------------------------------------- review 1
+def scans(logs, kind="scan"):
+    return [one for one in lines(logs, "scan") if one["k"] == kind]
+
+
+def card_of(placement):
+    return f"laid-{scan_session._digest(f'phone {placement}', 24)}"  # as the scanner names a card after its placement
+
+
+def test_only_the_picture_that_made_the_line_says_so(app):
+    app.scanner.engine.answers = [shows(seen(card_of("x.1.1")), more=True) for _ in range(3)]
+    for number in range(3):
+        send(app.client, f"cap{number}", jpeg(number + 1), placement="x.1.1", began="laid", card=True)
+        app.scanner.work()
+    assert [one["own_line"] for one in scans(app.logs)] == [True, False, False]
+
+
+def test_a_picture_put_onto_an_earlier_line_says_which_and_why(app):
+    app.scanner.engine.answers = [shows(seen(card_of("x.1.1"))), shows(seen(card_of("x.1.2"), repeats=card_of("x.1.1")))]
+    for number in (1, 2):
+        send(app.client, f"cap{number}", jpeg(number), placement=f"x.1.{number}", card=True)
+        app.scanner.work()
+    first, second = scans(app.logs)
+    assert (second["item"], second["reason"], second["own_line"]) == (first["item"], "seen_again", False)
+    joined = [one for one in scans(app.logs, "line") if one["what"] == "joined"]
+    assert [(one["into"], one["rule"]) for one in joined] == [(first["item"], "seen_again")]
+
+
+def test_what_happens_to_a_line_says_by_which_rule(app):
+    app.scanner.engine.answers = [shows(seen(card_of("x.1.1"), reason="rarity", rarity=value(None, options=("Common",))))]
+    send(app.client, "cap1", placement="x.1.1", card=True)
+    app.scanner.work()
+    item = scans(app.logs)[0]["item"]
+    app.scanner.session.remove([item])
+    assert [(one["what"], one["rule"], one.get("question")) for one in scans(app.logs, "line") if one["item"] == item] == [
+        ("made", "laid", "card"), ("asks", "scanner", "rarity"), ("removed", "person", None)]
+
+
+def test_reports_over_the_budget_are_counted(app, monkeypatch):
+    from src.api import routes_app
+    monkeypatch.setattr(routes_app, "REPORT_BUDGET", field_log.Budget(3))
+    for _ in range(3):
+        report(app.client, *[{"kind": "move", "at": 1}] * 2)
+    (dropped,) = [one for one in lines(app.logs) if one["k"] == "reports-dropped"]
+    assert dropped["n"] == 3 and dropped["since"] <= dropped["t"]
+
+
+def test_refusals_without_sign_in_are_counted_together(app):
+    stranger = app.browser(signed_in=False)
+    for _ in range(50):
+        stranger.post(f"{API}/collections", json={"name": "x"})
+        stranger.request("Quorra", f"{API}/nowhere")
+    found = lines(app.logs)
+    assert len(found) <= 3 and sum(one["n"] for one in found) == 100 and {one["k"] for one in found} == {"refused"}
+    assert "Quorra" not in json.dumps(found).replace("QUORRA", "Quorra")
+
+
+def test_a_report_says_when_it_was_sent_and_only_known_error_names(app):
+    report(app.client, {"kind": "page-error", "at": 5, "error": "Sekritdeck"}, {"kind": "page-error", "at": 6, "error": "TypeError"}, sent=9000)
+    first, second = lines(app.logs)
+    assert (first["error"], second["error"], first["sent"]) == ("other", "TypeError", 9000)
+
+
+def test_the_request_line_of_an_upload_names_its_picture(app):
+    send(app.client, "cap1")
+    assert [one["capture"] for one in lines(app.logs) if one["k"] == "request"] == ["cap1"]
+
+
+def test_products_whose_set_changed_or_was_not_found_are_named(logs, monkeypatch):
+    monkeypatch.setattr(set_products, "_logged", {})
+    monkeypatch.setattr(set_products, "_told", set())
+    monkeypatch.setattr(set_products, "MOST_TOLD", 3)
+    sealed = [{"idProduct": number, "idExpansion": number, "name": f"Box {number}", "categoryName": "x"} for number in range(1, 9)]
+    before = {1: ["old"], 2: []}
+    set_products.products_of_sets(sealed, [], {}, {}, [], before=before)
+    told = [one for one in lines(logs) if one["k"] == "set-product"]
+    assert [(one["product"], one.get("before"), one["sets"]) for one in told] == [(1, ["old"], []), (2, None, []), (3, None, [])]
+    (counts,) = [one for one in lines(logs) if one["k"] == "set-products"]
+    assert (counts["changed"], counts["not_found"]) == (1, 8)

@@ -211,10 +211,11 @@ async def post_report(batch: ReportBatch, request: Request) -> None:
     """What the page saw, for the logs on this server (``src/core/field_log.py``). Nothing is done with it besides."""
     routes = {getattr(route, "path", None) for route in iter_routes(request.app.routes)}
     given = REPORT_BUDGET.take(len(batch.events))
+    field_log.count("reports-dropped", len(batch.events) - given)
     for event in batch.events[:given]:
         facts = event.model_dump(exclude={"kind", "route", "request"}, exclude_none=True)
         route = event.route and (event.route if event.route in routes else "?")
         field_log.write(event.kind, log="scan" if event.kind.startswith("scan-") else "events", page_id=batch.page_id,
-                        web=batch.build, browser=batch.browser, system=batch.system, dropped=batch.dropped or None,
+                        web=batch.build, browser=batch.browser, system=batch.system, dropped=batch.dropped or None, sent=batch.sent,
                         route=route, of=event.request, **facts)
 

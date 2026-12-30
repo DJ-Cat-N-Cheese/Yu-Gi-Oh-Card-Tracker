@@ -30,6 +30,7 @@ from typing import Any, Callable, Container, Dict, Iterable, List, Mapping, Opti
 from src.core import rarities
 from src.core.audit import audit
 from src.core.file_locks import lock_for
+from src.core import field_log
 from src.services import market_links, price_rule, set_products
 from src.services.art_sources import code_key, same_print
 from src.services.market_links import OPEN, RECORDED, Link, Printing
@@ -285,7 +286,8 @@ class PriceBook:
         singles = self._listed("cardmarket_singles")
         expansions = market_links.match_expansions(singles, sealed, sets)
         if registry:
-            of_sets: Optional[Dict[int, List[str]]] = set_products.products_of_sets(sealed, singles, sets, expansions, registry)
+            of_sets: Optional[Dict[int, List[str]]] = set_products.products_of_sets(sealed, singles, sets, expansions, registry,
+                                                                                     before=self._sets_before())
         else:  # the list of sets could not be read: what was known stays, and "none" is never made of it
             before = self._link_index()
             of_sets = None if before["of_set"] is None else {i: row["sets"] for i, row in before["sealed"].items()}
@@ -309,6 +311,15 @@ class PriceBook:
         document = {"schema_version": LINKS_VERSION, "made_at": iso(now()), "printings": rows, "sealed": sealed_rows, "pages": pages,
                     "stated": [[*printing, product] for printing, product in sorted(stated.items())], "typed": sorted(versions)}
         write_atomic(self.links_path, gzip.compress(json.dumps(document, separators=(",", ":")).encode(), 6, mtime=0))
+
+    def _sets_before(self) -> Optional[Dict[int, List[str]]]:
+        """What the last run said, only to log what changed."""
+        if not field_log.active():
+            return None
+        try:
+            return {i: row["sets"] for i, row in self._link_index()["sealed"].items() if "sets" in row}
+        except Exception:  # logging never makes the values fail
+            return None
 
     def _proven_before(self, stated: Mapping[Printing, int], typed: Container[Tuple[str, str, int, str]] = ()) -> Dict[Printing, int]:
         """The products that the order of their set proved last time, by the same rules. Nothing of a card set in which

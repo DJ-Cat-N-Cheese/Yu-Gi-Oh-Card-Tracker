@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { errorFacts, left, note, notes, reached } from "./report";
 
-const sent: { url: string; body: { events: { page?: string; kind: string }[]; dropped: number } }[] = [];
+const sent: { url: string; body: { events: { page?: string; kind: string }[]; dropped: number; sent: number } }[] = [];
 let answer = 204;
 let later = Date.now();
 
@@ -37,9 +37,11 @@ describe("reports of the page", () => {
   it("leaves names out of the address and names no text of an error", async () => {
     const error = Object.assign(new TypeError("Quorra is not in http://host/secret"), { stack: "TypeError: Quorra\n    at x (http://host:8090/assets/CardPage-a1.js:3:17)" });
     expect(errorFacts(error)).toEqual({ error: "TypeError", file: "CardPage-a1.js", line: 3, column: 17 });
-    expect(errorFacts("Quorra")).toEqual({ error: "Other" });
+    expect(errorFacts("Quorra")).toEqual({ error: "other" });
+    expect(errorFacts({ name: "Sekritdeck" })).toEqual({ error: "other" });
     note("page-error", errorFacts(error));
     await settle(5000);
+    expect(sent[0]!.body).toMatchObject({ sent: expect.any(Number) });
     expect(sent[0]!.body.events[0]).toMatchObject({ kind: "page-error", page: "/decks/*" });
     expect(JSON.stringify(sent[0]!.body)).not.toMatch(/Quorra|secret|host/);
   });

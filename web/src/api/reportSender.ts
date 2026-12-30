@@ -49,7 +49,7 @@ export async function flush(): Promise<void> {
       method: "POST",
       keepalive: true,
       headers: { ...CLIENT_HEADERS, ...dataHeader(), "Content-Type": "application/json" },
-      body: JSON.stringify({ page_id: pageId, build, ...deviceOf(navigator.userAgent, navigator.maxTouchPoints), dropped,
+      body: JSON.stringify({ page_id: pageId, build, sent: Date.now(), ...deviceOf(navigator.userAgent, navigator.maxTouchPoints), dropped,
         events: events.map((event) => ({ ...event, ...(event.page && { page: pagePattern(event.page) }) })) }),
     });
     if (response.status >= 500 || response.status === 429) throw new Error("later");

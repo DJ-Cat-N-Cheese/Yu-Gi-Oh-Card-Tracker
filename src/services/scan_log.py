@@ -37,6 +37,41 @@ def again(capture_id: str) -> None:
     field_log.write("scan", log="scan", capture=capture_id, outcome="sent_again")
 
 
+MOST_LINES = 50  # of one change; "delete all" of a long list must not push everything else out
+
+
+def lines(before: Mapping[str, Any], after: Mapping[str, Any], joins: Mapping[str, str], rules: Mapping[str, str],
+          by_person: bool) -> None:
+    """After a change of the session: which lines of the list were made, joined into another, began to ask or were removed,
+    and by which rule. A rule is what the change said (``draft.rule``), else who made the change."""
+    if not field_log.active():
+        return
+    try:
+        found = []
+        for name in dict.fromkeys((*after, *before, *joins)):
+            old, new = before.get(name), after.get(name)
+            rule = rules.get(name) or ("person" if by_person else "scanner")
+            if new is None:
+                if name in joins:
+                    found.append({"what": "joined", "item": name, "into": joins[name], "rule": rule})
+                elif old is not None:
+                    found.append({"what": "removed", "item": name, "rule": rule})
+                continue
+            if old is None:  # it may ask in the same change
+                found.append({"what": "made", "item": name, "rule": rules.get(f"made {name}") or rule, "state": new.state,
+                              "question": new.question})
+            if new.state == "removed" and old is not None and old.state != "removed":
+                found.append({"what": "removed", "item": name, "rule": rule})
+            elif new.state == "needs_review" and (old is None or old.state != "needs_review"):
+                found.append({"what": "asks", "item": name, "rule": rule, "question": new.question})
+        for facts in found[:MOST_LINES]:
+            field_log.write("line", log="scan", **facts)
+        if len(found) > MOST_LINES:
+            field_log.write("line", log="scan", what="more", n=len(found) - MOST_LINES)
+    except Exception:
+        pass
+
+
 def line(capture: Any, outcome: str, *, reason: Optional[str] = None, item: Any = None, own_line: Optional[bool] = None,
          **more: Any) -> None:
     """``capture``: a ``Capture``; ``item``: the line in the list that shows its card, if there is one."""

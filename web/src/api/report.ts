@@ -29,9 +29,13 @@ export function note(kind: Event["kind"], facts: Facts = {}): void {
 /** The server answered something: what could not be sent before may go now. */
 export const reached = (): void => void (notes.length && load());
 
+const ERRORS = new Set(("Error TypeError RangeError ReferenceError SyntaxError URIError EvalError AggregateError AbortError " +
+  "NotAllowedError NotFoundError NotReadableError OverconstrainedError SecurityError QuotaExceededError InvalidStateError DataError " +
+  "NetworkError TimeoutError NotSupportedError InternalError ApiError ConnectionError ChunkLoadError").split(" "));
+
 /** The kind of an error and where in our own files it happened; never its text, which can name anything. */
 export function errorFacts(error: unknown): Facts {
   const { name = "", stack = "" } = (error ?? {}) as Partial<Error>;
   const [, file, line, column] = /\/assets\/([\w-]+\.js):(\d+):(\d+)/.exec(stack) ?? [];
-  return { error: /^[A-Za-z]{1,40}$/.test(name) ? name : "Other", ...(file && { file, line: Number(line), column: Number(column) }) };
+  return { error: ERRORS.has(name) ? name : "other", ...(file && { file, line: Number(line), column: Number(column) }) };
 }
