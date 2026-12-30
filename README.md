@@ -118,6 +118,8 @@ python -m pip install -r requirements.txt
 
 Then start it again. Your data stays in `data/`; see [Backing up](#-backing-up).
 
+**Before you go back to an earlier version**, undo the card database corrections you may want to undo (they are called repairs): an earlier version cannot do that for a newer one's, and may say it did while your collection stays corrected. Otherwise restore the backup from before the update.
+
 ### Updating from a version before December 2026
 
 1. Stop OpenYuGi and **copy `data/` and `config.json`** to another disk. That is your way back.
