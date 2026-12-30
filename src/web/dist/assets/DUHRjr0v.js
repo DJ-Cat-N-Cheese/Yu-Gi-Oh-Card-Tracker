@@ -1,1 +1,0 @@
-import{Nt as e,Xt as t,jt as n}from"./Cy_yrI1Z.js";var r=r=>t({queryKey:[`history`,`last-changes`,r],queryFn:({signal:t})=>e(n.GET(`/api/v1/collections/{filename}/last-changes`,{params:{path:{filename:r}},signal:t}))}),i=t({queryKey:[`history`,`status`],queryFn:({signal:t})=>e(n.GET(`/api/v1/history/status`,{signal:t})),refetchInterval:6e4});export{r as n,i as t};

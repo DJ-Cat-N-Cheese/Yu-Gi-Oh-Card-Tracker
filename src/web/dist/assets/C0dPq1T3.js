@@ -1,0 +1,1 @@
+import{Nt as e,Xt as t,jt as n,kt as r}from"./CHdNNvJL.js";var i=t({queryKey:[`history`,`home`],queryFn:({signal:t})=>e(n.GET(`/api/v1/home`,{signal:t}))});function a(e,t){let{queryKey:n}=i;(e.getQueryData(n)?.scans_to_check!==t||e.isFetching({queryKey:n})>0)&&r(e,{queryKey:n})}export{a as n,i as t};
