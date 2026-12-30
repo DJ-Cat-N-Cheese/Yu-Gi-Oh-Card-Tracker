@@ -44,3 +44,13 @@ test("a deleted own card is brought back under Changed", async ({ page }, info) 
   await expect(undo).toHaveCount(0);
   expect((await page.request.get(`/api/v1/db/cards/${id}`)).status()).toBe(200);
 });
+
+test("an own printing that is removed again is not said to be back", async ({ page }, info) => {
+  await signIn(page);
+  const code = `R${info.project.name.replace(/\W/g, "").toUpperCase()}${info.repeatEachIndex}-EN001`;
+  await change(page, "POST", "/db/cards/1031/variants", { set_code: code, set_name: "Invented", set_rarity: "Common" });
+  await openSignedIn(page, "/catalog?card=1031");
+  await page.getByText("My changes", { exact: true }).click();
+  await page.getByRole("listitem").filter({ hasText: code }).getByRole("button", { name: /^Remove/ }).click();
+  await expect(page.locator(".toast", { hasText: "Printing removed" })).toBeVisible();
+});
