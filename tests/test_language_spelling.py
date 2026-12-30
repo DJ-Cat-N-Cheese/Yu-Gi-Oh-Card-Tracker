@@ -177,6 +177,23 @@ def test_an_order_that_says_capitals_finds_its_stack_in_either_spelling(stored):
     assert [(entry.language, entry.quantity) for entry in variant.entries] == [(stored, 1)]
 
 
+def test_another_card_in_capitals_does_not_hide_the_small_letters():
+    """What an order calls "EN" is looked up where this printing lies and lay, not in the whole collection."""
+    def printing(card_id, variant_id, language):
+        variant = CollectionVariant(variant_id=variant_id, set_code="AAA-EN001", rarity="Common",
+                                    entries=[CollectionEntry(language=language, quantity=2, first_edition=False)])
+        return SimpleNamespace(card_id=card_id, variants=[variant])
+
+    cards = [printing(1, "v", "en"), printing(2, "w", "EN")]
+    item = PurchaseItem(kind="card", card_id=1, variant_id="v", quantity=1, condition="Near Mint", language="EN", first_edition=False,
+                        collection="m.json", added_to_collection=True)
+    # the history of another printing of the same card says "EN" too
+    other = {"card_id": 1, "variant_id": "x", "condition": "Near Mint", "language": "EN", "first_edition": False, "quantity": 1}
+    changes = [{"timestamp": "2026-01-01T00:00:00+00:00", "before": {"cards": {}}, "after": {"cards": {"x": other}}}]
+    assert remove_order_cards(SimpleNamespace(cards=cards), SimpleNamespace(items=[item]), "m.json", changes) == (1, [])
+    assert [entry.quantity for card in cards for entry in card.variants[0].entries] == [1, 2]
+
+
 def test_a_scanned_card_goes_onto_it_and_its_picture_links_there():
     collection = make("m", owned(1, {"quantity": 1, "language": "en", "condition": "Near Mint"}))
     variant = collection.cards[0].variants[0]

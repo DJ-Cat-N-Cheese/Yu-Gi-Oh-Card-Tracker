@@ -808,7 +808,7 @@ class _Work:
             changes = only_cards(as_named_now(without_undone(named, rows), renames(rows, {file, *(one["entity_id"] for one in named)})), {printing[0]})
             # an old order can name the language in capitals where its stack has small letters
             stack = (stack[0], held_spelling(stack[1], [*(entry.language for variant in held[file] for entry in variant.entries),
-                                                        *languages_in(changes)]), *stack[2:])
+                                                        *languages_in(changes, printing)]), *stack[2:])
             others = own_copies_only(rows)
             changes = [one for one in changes if moment_of(one["timestamp"]) > moment_of(at) and one.get("correlation_id") not in self._groups(rows, at)]
             if stack not in refilled(printing, changes, others):

@@ -205,8 +205,14 @@ def remove_order_cards(collection: Collection, order: PurchaseOrder, collection_
     ``changes`` since then moved them. The same card anywhere else is another copy and is not touched."""
     items = [i for i in order.items if i.quantity and i.kind == "card" and i.collection == collection_filename and i.added_to_collection]
     relevant = only_cards(changes, {item.card_id for item in items})
-    held = [entry.language for card in collection.cards for variant in card.variants for entry in variant.entries] + languages_in(relevant)
-    items = [item.model_copy(update={"language": held_spelling(item.language, held)}) for item in items]  # an older file may spell it ``en``
+
+    def spelled(item: PurchaseItem) -> PurchaseItem:  # an older file may spell it ``en``: as this printing has it, or had
+        held = [entry.language for card in collection.cards if card.card_id == item.card_id
+                for variant in card.variants if variant.variant_id == item.variant_id for entry in variant.entries]
+        held += languages_in(relevant, (item.card_id, item.variant_id))
+        return item.model_copy(update={"language": held_spelling(item.language, held)})
+
+    items = [spelled(item) for item in items]
     added: Dict[Printing, Dict[Stack, int]] = {}
     for item in items:
         stacks, stack = added.setdefault((item.card_id, item.variant_id), {}), _put_at(item)
