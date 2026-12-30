@@ -1,0 +1,1 @@
+function e(e){let t,n=requestAnimationFrame(()=>t=setTimeout(e));return()=>{cancelAnimationFrame(n),clearTimeout(t)}}export{e as t};
