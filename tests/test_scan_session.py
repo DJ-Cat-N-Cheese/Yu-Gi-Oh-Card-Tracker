@@ -1369,6 +1369,18 @@ def test_the_card_takes_the_slot_of_the_line_it_swallows(scanner, settled):
     assert [item.position for item in scanner.items()] == ["P1-S1", "P1-S2", "P1-S3"]
 
 
+@pytest.mark.parametrize("repeats", ["a", None])
+def test_a_second_copy_laid_exactly_on_the_first_is_noted_and_one_press_counts_it(scanner, repeats):
+    """The page cannot tell it from the first card left where it was, so it says neither ``laid`` nor ``moved``."""
+    scanner.scan(shows(seen("a")), placement="s.1", card=True)
+    scanner.scan(shows(seen("b", repeats=repeats)), placement="s.2", card=True)
+    scanner.session.settle()
+    (line,) = scanner.items()
+    assert len(line.seen_again) == 1
+    scanner.session.add_copy(line.id, line.seen_again[0])
+    assert [(item.card_id, item.state) for item in scanner.items()] == [(1, "ready")] * 2 and not scanner.items()[0].seen_again
+
+
 def test_what_is_read_after_a_move_without_a_line_before_it_gets_its_line(scanner):
     scanner.scan(NO_CARD, placement="s.1")  # an empty table
     scanner.scan(HAND, placement="s.2", card=True, began="moved")
