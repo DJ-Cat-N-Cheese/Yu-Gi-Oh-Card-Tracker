@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 Kind = Literal[
     "change-refused", "change-lost", "change-not-sent", "page-error", "move", "card-open", "card-copies",
-    "scan-card", "scan-picture", "scan-gate", "scan-full", "scan-missed", "scan-pressed",
+    "scan-card", "scan-gate", "scan-full", "scan-missed",
 ]
 TOKEN = r"^[A-Za-z0-9._~-]{1,48}$"  # ids that mean nothing elsewhere; no spaces, no line breaks
 MOST = 50

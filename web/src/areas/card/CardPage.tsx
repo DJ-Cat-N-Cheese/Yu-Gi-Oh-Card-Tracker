@@ -8,6 +8,7 @@ import { messageOf } from "../../api/errors";
 import { cardPicture, printingId, setAddress } from "../../data/addresses";
 import { keyOf } from "../../data/collectionChange";
 import { useCopiesElsewhere } from "../../data/copiesElsewhere";
+import { useCardReport } from "./report";
 import { openPrinting, sharedCode, stacksOfCard, stacksOfPrinting } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
 import { entryOf, groupOf, idOfPrinting, type Library, printingName, printingPrice, printingWithId } from "../../data/library";
@@ -157,6 +158,7 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
   const cardId = cards.id[card]!;
   useEffect(() => rememberCard(cardId), [cardId]); // for "Last opened" in the quick search
   const [tab, setTab, followTab, isNewTab] = useAddressTab(TABS, copies > 0 ? "copies" : "printings", true); // the copies can be news
+  useCardReport(tab, copies, file, from === "all");
   useEffect(() => {
     if (settled.current || !elsewhere) return;
     settled.current = true;

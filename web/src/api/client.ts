@@ -3,6 +3,7 @@ import type { Client } from "openapi-fetch";
 import { isGatewayFailure, reportConnectionLost } from "./connection";
 import { DATA_HEADER, dataHeader, isSameData } from "./dataName";
 import { ApiError, ConnectionError } from "./errors";
+import { note, reached } from "./report";
 import type { paths } from "./schema";
 
 /** The server accepts changes with the session cookie only together with this header. */
@@ -70,18 +71,31 @@ const send = (method: string) => async (template: string, { params, body, header
   new Headers(headers).forEach((value, name) => all.set(name, value));
   const isForm = body instanceof FormData; // the browser says itself what it is
   if (body !== undefined && !isForm) all.set("Content-Type", "application/json");
-  const response = await trackedFetch(
-    new Request(new URL(addressOf(template, params), location.origin), {
-      method, headers: all, signal, keepalive, body: body === undefined ? null : isForm ? body : JSON.stringify(body),
-    }),
-  );
-  const text = await wholeText(response);
+  // With this id a press is found again in the server's log.
+  const request = `${Math.random().toString(36).slice(2)}00000000`.slice(0, 12);
+  all.set("X-OpenYuGi-Request", request);
+  const change = method !== "GET";
+  let response: Response;
+  let text: string;
+  try {
+    response = await trackedFetch(
+      new Request(new URL(addressOf(template, params), location.origin), {
+        method, headers: all, signal, keepalive, body: body === undefined ? null : isForm ? body : JSON.stringify(body),
+      }),
+    );
+    text = await wholeText(response);
+  } catch (error) {
+    if (change && !signal?.aborted) note("change-lost", { request, method: method as "POST", route: template });
+    throw error;
+  }
+  reached();
   if (all.has("Idempotency-Key")) answered.forEach((listener) => listener());
   if (response.ok) return { data: text ? JSON.parse(text) : undefined, response };
   let error: unknown = text;
   try {
     error = JSON.parse(text);
   } catch {} // a page of a server in between
+  if (change) note("change-refused", { request, method: method as "POST", route: template, status: response.status, code: codeOf(error) });
   return { error, response };
 };
 
@@ -95,6 +109,11 @@ const send = (method: string) => async (template: string, { params, body, header
 export const api = {
   GET: send("GET"), POST: send("POST"), PUT: send("PUT"), PATCH: send("PATCH"), DELETE: send("DELETE"),
 } as unknown as Pick<Client<paths, "application/json">, "GET" | "POST" | "PUT" | "PATCH" | "DELETE">;
+
+function codeOf(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[a-z0-9_]{1,48}$/.test(code) ? code : undefined;
+}
 
 interface Answer<T> {
   data?: T;
