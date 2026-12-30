@@ -184,24 +184,83 @@ export async function animationsDone(page: Page): Promise<void> {
 }
 
 /**
- * Taps at this point just after another row has come into the list: when it is on the screen and nobody has had time to
- * aim anew. Call it before the row is made, and await it afterwards. `rows`: selects the rows of the list.
+ * Taps just after one more element that `selector` matches has come, e.g. a row or a button: it is there and nobody has had
+ * time to aim anew. Call it before it is made, and await it afterwards. The tap is made inside the page: a round trip can
+ * take longer on a slow machine than the page holds a press.
+ * `point`: where; else in the middle of what has come. `drawnIn`: the picture of it takes so long to draw, as on a slow
+ * device, and the finger comes down meanwhile. `after`: the finger comes down so long after it is drawn; the page's own
+ * timers that are shorter or longer come before or after it, also on a slow machine.
  */
-export function tapAsRowComes(page: Page, rows: string, point: { x: number; y: number }): Promise<void> {
-  return page.evaluate(({ rows: selector, x, y }) => new Promise<void>((tapped) => {
-    const before = document.querySelectorAll(selector).length;
+export function tapAsItComes(page: Page, selector: string, point?: { x: number; y: number }, { drawnIn = 0, after = 0 } = {}): Promise<void> {
+  return page.evaluate(({ selector: wanted, point: at, drawnIn: slow, after: pause }) => new Promise<void>((tapped) => {
+    const before = document.querySelectorAll(wanted).length;
+    const tap = () => {
+      let { x, y } = at ?? { x: 0, y: 0 };
+      if (!at) {
+        const come = [...document.querySelectorAll(wanted)].at(-1)!;
+        come.scrollIntoView({ block: "center" }); // not under a bar at an edge
+        const box = come.getBoundingClientRect();
+        [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+      }
+      const target = document.elementFromPoint(x, y)!;
+      const where = { clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true, pointerType: "touch" };
+      target.dispatchEvent(new PointerEvent("pointerdown", where));
+      target.dispatchEvent(new PointerEvent("pointerup", where));
+      target.dispatchEvent(new MouseEvent("click", { ...where, detail: 1 }));
+      tapped();
+    };
     const observer = new MutationObserver(() => {
-      if (document.querySelectorAll(selector).length <= before) return;
+      if (document.querySelectorAll(wanted).length <= before) return;
       observer.disconnect();
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        const target = document.elementFromPoint(x, y)!;
-        const where = { clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true, pointerType: "touch" };
-        target.dispatchEvent(new PointerEvent("pointerdown", where));
-        target.dispatchEvent(new PointerEvent("pointerup", where));
-        target.dispatchEvent(new MouseEvent("click", { ...where, detail: 1 }));
-        tapped();
-      }));
+      if (!slow && !pause) return tap(); // at once
+      requestAnimationFrame(() => {
+        const end = performance.now() + slow;
+        while (performance.now() < end);
+        setTimeout(tap, pause || 30); // what was due meanwhile comes first, then the press that has waited
+      });
     });
     observer.observe(document.body, { childList: true, subtree: true });
-  }), { rows, ...point });
+  }), { selector, point, drawnIn, after });
+}
+
+/**
+ * Waits until a press means what is there again, after rows have moved: the gliding is over, and a timer of the page has run
+ * that is set once their new places are drawn and lasts as long as the page holds a press for the old ones (400 ms). The
+ * page's own timer is the shorter way there, so it has run by then, also on a slow machine.
+ */
+export async function pressHeldNoMore(page: Page): Promise<void> {
+  await animationsDone(page);
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(() => setTimeout(done, 400)))));
+}
+
+/**
+ * For a press that the page may hold back (the glide guard, a message over it): call before the page is opened, so that
+ * it listens before anything of the page does. What it gives then says for a failed test what each press hit, what of it
+ * arrived in the page, and what is open now.
+ */
+export async function hearPresses(page: Page): Promise<() => Promise<string>> {
+  await page.addInitScript(() => {
+    const heard: string[] = [];
+    (window as unknown as { heard: string[] }).heard = heard;
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- it runs in the page
+    const name = (target: EventTarget | null) => {
+      const one = target instanceof Element ? target.closest("button, a, input, [role^=menuitem]") ?? target : null;
+      return one ? `${one.tagName} ${one.getAttribute("aria-label") ?? one.textContent?.slice(0, 40)}` : "?";
+    };
+    // On the window before anything of the page listens there; on the document only what was not held back.
+    for (const [where, at] of [["pressed", window], ["arrived", window.document]] as const) {
+      for (const type of ["pointerdown", "click"] as const) {
+        at.addEventListener(type, (event) => heard.push(`${Math.round(performance.now())} ${where} ${type} ${name(event.target)}`), true);
+      }
+    }
+  });
+  return () => page.evaluate(() => [
+    ...(window as unknown as { heard: string[] }).heard.slice(-12),
+    `now ${Math.round(performance.now())}; open: ${[...document.querySelectorAll("[role=menu], [role=dialog], .toast")].map((one) => one.textContent?.slice(0, 80)).join(" / ") || "nothing"}`,
+  ].join("\n"));
+}
+
+/** Waits for `what`, and says on failure what became of the presses. */
+export async function expectShown(what: Locator, heard: () => Promise<string>): Promise<void> {
+  await expect(what).toBeVisible().catch(async (error: Error) => { throw new Error(`${error.message}\n${await heard()}`); });
 }

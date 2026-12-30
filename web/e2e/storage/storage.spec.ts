@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { animationsDone, change, dragAtOnce, expectAccessible, expectNoSidewaysScroll, isPhone, middleOf, openSignedIn, type TestCopy } from "../app/helpers";
+import { animationsDone, change, dragAtOnce, expectAccessible, expectNoSidewaysScroll, isPhone, middleOf, openSignedIn, pressHeldNoMore, type TestCopy } from "../app/helpers";
 import { demoCopies, places, remembered, stored } from "./helpers";
 
 const BINDER = { name: "Blue", type: "Binder", layout_type: "binder", pages: 6, rows: 3, cols: 3 };
@@ -609,7 +609,12 @@ test("on a short page the message of a move does not lie over the selection bar"
   await tiles(page).first().click();
   await bar(page).getByRole("button", { name: "Take out" }).click();
   await expect(toast(page, "Took")).toBeVisible();
+  // The place of the card that went closes, the others move, and until they have been seen there a press means what was there.
+  await expect(tiles(page)).toHaveCount(2);
+  await expect(page.locator(".kept-place")).toHaveCount(0);
+  await pressHeldNoMore(page);
   await tiles(page).first().click();
   await animationsDone(page);
   await bar(page).getByRole("button", { name: "Move", exact: true }).click({ trial: true, timeout: 2000 });
+  await expect(toast(page, "Took")).toBeVisible(); // the message was there all along
 });

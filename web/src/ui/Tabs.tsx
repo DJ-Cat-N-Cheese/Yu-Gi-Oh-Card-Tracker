@@ -19,7 +19,8 @@ export function Tabs<Value extends string>({ label, value, onChange, tabs, inert
       <Base.List className="tabs" aria-label={label} activateOnFocus>
         {tabs.map((tab) => <Base.Tab key={tab.value} value={tab.value} className="tab">{tab.label}</Base.Tab>)}
       </Base.List>
-      {tabs.map((tab) => <Base.Panel key={tab.value} value={tab.value} className="tab-panel" inert={inert}>{tab.content}</Base.Panel>)}
+      {/* `inert` only when it is so: an `inert={undefined}` would take it from the panel that is on its way out. */}
+      {tabs.map((tab) => <Base.Panel key={tab.value} value={tab.value} className="tab-panel" {...(inert && { inert })}>{tab.content}</Base.Panel>)}
     </Base.Root>
   );
 }

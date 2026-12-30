@@ -19,6 +19,7 @@ import re
 from collections import defaultdict
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
+from src.core import field_log
 from src.services.catalog_sets import SetMatcher
 from src.services.market_links import FEW_CARDS, FOREIGN, NAMED, NAMED_OVERLAP, PACKAGING, label_similarity, name_key, words
 
@@ -59,9 +60,9 @@ def _is_edition_of(name: str, main: str) -> bool:
 
 def products_of_sets(sealed: Sequence[Mapping[str, Any]], singles: Sequence[Mapping[str, Any]],
                      sets: Mapping[Tuple[str, str], Mapping[str, Any]], expansions: Mapping[Tuple[str, str], Sequence[int]],
-                     registry: Sequence[Mapping[str, Any]]) -> Dict[int, List[str]]:
+                     registry: Sequence[Mapping[str, Any]], before: Optional[Mapping[int, Sequence[str]]] = None) -> Dict[int, List[str]]:
     """Product -> ids of its sets. ``sets`` and ``expansions``: the cards and the Cardmarket expansions of (set name,
-    prefix), ``registry``: all sets of the catalog."""
+    prefix), ``registry``: all sets of the catalog. ``before``: what the last run said, for the log."""
     listed: Dict[int, List[Mapping[str, Any]]] = defaultdict(list)
     for product in sealed:
         if is_sealed(product):
@@ -104,10 +105,40 @@ def products_of_sets(sealed: Sequence[Mapping[str, Any]], singles: Sequence[Mapp
         return ref if not theirs or not ours or len(theirs & ours) >= NAMED_OVERLAP * min(len(theirs), len(ours)) else None
 
     result: Dict[int, List[str]] = {}
+    how: Dict[int, str] = {}  # how a set was found, or why none, by product
     for expansion, products in listed.items():
         by_cards = next(iter(held[expansion])) if len(held.get(expansion, ())) == 1 else None
         for product in products:
-            ref = named(product) or by_cards
+            by_name = named(product)
+            ref = by_name or by_cards
             if ref:
                 result[product["idProduct"]] = [ref, *parts[ref]]
+            several = len(held.get(expansion, ())) > 1
+            how[product["idProduct"]] = "by_name" if by_name else "by_cards" if ref else "cards_say_several" if several else (
+                "cards_unsure" if held.get(expansion) else "nothing")
+    _log_reasons(how, result, before)
     return result
+
+
+MOST_TOLD = 100  # products in one run
+_logged: Dict[str, int] = {}
+_told: Set[int] = set()  # without a set and said so, since the start
+
+
+def _log_reasons(how: Mapping[int, str], result: Mapping[int, List[str]], before: Optional[Mapping[int, Sequence[str]]]) -> None:
+    """Which products got another set than last time, or none. Cardmarket's numbers and the ids of sets of the whole
+    catalog: the matching never looks at what somebody owns, so they say nothing about the owner."""
+    if not field_log.active():
+        return
+    changed = [product for product in how if before is not None and product in before and list(before[product]) != result.get(product, [])]
+    missing = [product for product in how if product not in result]
+    told = [*changed, *(product for product in missing if product not in _told and product not in changed)][:MOST_TOLD]
+    for product in told:
+        field_log.write("set-product", product=product, sets=result.get(product, []), why=how[product],
+                        before=list(before[product]) if product in changed else None)
+    _told.update(product for product in told if product not in result)
+    counts = {"by_name": sum(one == "by_name" for one in how.values()), "by_cards": sum(one == "by_cards" for one in how.values()),
+              "not_found": len(missing), "changed": len(changed)}
+    if counts != _logged:
+        _logged.update(counts)
+        field_log.write("set-products", **counts)

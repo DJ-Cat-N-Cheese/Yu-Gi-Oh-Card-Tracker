@@ -339,6 +339,7 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/history/events/E", "read"),
     ("GET", "/api/v1/history/totals", "read"),
     ("GET", "/api/v1/playtest/duels", "read"),
+    ("POST", "/api/v1/app/reports", "write"),
     ("POST", "/api/v1/playtest/duels", "write"),
     ("GET", "/api/v1/playtest/duels/D", "read"),
     ("DELETE", "/api/v1/playtest/duels/D", "write"),

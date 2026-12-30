@@ -147,6 +147,7 @@ def main() -> None:
             draw_all(Path(folder) / "data", int(os.environ.get("DEMO_CARDS", "300")))
         from werkzeug.security import generate_password_hash
 
+        from src.core import field_log
         from src.core.config import config_manager
         from src.services.api_key_service import FailedAttemptLimiter
         from src.services import playtest_duels
@@ -171,6 +172,7 @@ def main() -> None:
         playtest_duels.PER_OWNER = playtest_duels.IN_ALL = 200  # all tests are one person
         shutdown.GRACE_SECONDS = 1.0
         app = create_app()
+        field_log.start(os.environ.get("E2E_LOGS", "logs"))  # beside the data, as main.py does
         app.router.routes.insert(0, APIRoute("/e2e/keep-edits", _keep_edits, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/e2e/hold", _hold, methods=["POST"]))
         app.router.routes.insert(0, APIRoute("/e2e/large", _large, methods=["POST"]))

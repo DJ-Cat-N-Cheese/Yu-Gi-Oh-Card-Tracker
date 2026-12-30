@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { askAgainNow, isServerAway } from "../api/connection";
 import { ApiError } from "../api/errors";
+import { note } from "../api/report";
 import { say } from "../ui/say";
 import type { QueryArea } from "./keys";
 import { refresh } from "./refresh";
@@ -120,6 +121,7 @@ export function useChange<Input, Output>(options: Options<Input, Output>) {
         askAgainNow(); // it may be back, and the next press then works
         const open = tries.unknown(); // its note stays, and with it "Try again" for it
         const problem = open ? NOT_SENT : NO_CONNECTION;
+        note("change-not-sent");
         if (mounted.current) setLast(open ?? { input, problem });
         if (open || !mounted.current) say(problem.text, { bad: true });
         latest.current.onNotSaved?.(problem, input);

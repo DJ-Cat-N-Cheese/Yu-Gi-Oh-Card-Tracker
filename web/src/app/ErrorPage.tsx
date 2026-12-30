@@ -3,6 +3,7 @@ import { useRouteError } from "react-router";
 
 import { checkConnection, isConnectionLost, onConnectionRestored } from "../api/connection";
 import { ApiError, ConnectionError } from "../api/errors";
+import { errorFacts, note } from "../api/report";
 import { Button, ButtonLink } from "../ui/Button";
 import { Empty, Page } from "../ui/Page";
 import { reloadPage } from "../ui/reloadPage";
@@ -21,6 +22,7 @@ export function NotFound() {
 export function ErrorPage() {
   const error = useRouteError();
   useEffect(() => console.error(error), [error]);
+  useEffect(() => note("page-error", errorFacts(error)), [error]);
   useEffect(() => {
     if (!isMissingFile(error)) return;
     // A browser never asks twice for a failed module.
