@@ -1,4 +1,4 @@
-import { type QueryClient, queryOptions, useQueryClient } from "@tanstack/react-query";
+import { notifyManager, type QueryClient, queryOptions, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useEffectEvent } from "react";
 
 import { api, take } from "../../api/client";
@@ -53,6 +53,9 @@ export function saveSettings(client: QueryClient, change: SettingsChange): void 
   const { queryKey } = sessionQuery;
   void client.cancelQueries({ queryKey });
   client.setQueryData(queryKey, (shown) => chosen(shown, change));
+  // The page hears of the choice a turn later, on a busy one after the answer. A field that shows what was typed only
+  // hears of a change, so the choice has to be told before the answer takes its place.
+  const told = new Promise<void>((done) => notifyManager.schedule(done));
   let asked = 0;
   const answer = savingNow(saving.then(() => {
     asked = asking();
@@ -61,11 +64,13 @@ export function saveSettings(client: QueryClient, change: SettingsChange): void 
   saving = (async () => {
     try {
       const session = await answer;
+      await told;
       noLongerWaiting(change);
       client.setQueryData(queryKey, withWaiting(session, asked));
       sayAnswered(client, session);
       sayTaken(change, session.settings.auto_slot, client.getQueryData(queryKey)?.settings.auto_slot);
     } catch (error) {
+      await told;
       noLongerWaiting(change);
       say(`Not saved. ${messageOf(error)}`, { bad: true });
       client.setQueryData(queryKey, (shown) => shown && withoutRefused(shown));
