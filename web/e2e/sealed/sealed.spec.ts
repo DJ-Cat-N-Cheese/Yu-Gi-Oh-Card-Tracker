@@ -474,6 +474,8 @@ test("a refusal that will not change by itself is not asked again and again", as
     asked++;
     return route.fulfill({ status: 422, json: { code: "invalid", detail: "This product cannot be sold" } });
   });
+  // Only what the window does by itself: news of the product just made may come late, and then it is rightly loaded again.
+  await page.routeWebSocket(/\/api\/v1\/live/, () => undefined);
   await page.clock.install();
   await page.goto(`/money/purchases?sell=${id}`);
   const note = dialog(page).getByText("The purchases could not be loaded.");
