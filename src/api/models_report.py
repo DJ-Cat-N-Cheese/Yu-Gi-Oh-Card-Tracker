@@ -12,6 +12,7 @@ Kind = Literal[
 ]
 TOKEN = r"^[A-Za-z0-9._~-]{1,48}$"  # ids that mean nothing elsewhere; no spaces, no line breaks
 MOST = 50
+LATEST = 10 ** 14  # milliseconds; a larger time would make the line too long for the log
 # A thrown object can call itself anything, so only the names that browsers and this app use are written.
 ERRORS = frozenset(("Error TypeError RangeError ReferenceError SyntaxError URIError EvalError AggregateError AbortError "
                     "NotAllowedError NotFoundError NotReadableError OverconstrainedError SecurityError QuotaExceededError "
@@ -50,6 +51,11 @@ class ReportEvent(BaseModel):
     reason: Optional[str] = Field(None, pattern=r"^[a-z_]{1,40}$")
     waiting: Optional[int] = Field(None, ge=0, le=1000)
 
+    @field_validator("at")
+    @classmethod
+    def _whole_line(cls, value: int) -> int:
+        return min(value, LATEST)
+
     @field_validator("error")
     @classmethod
     def _known_name(cls, value: Optional[str]) -> Optional[str]:
@@ -66,3 +72,8 @@ class ReportBatch(BaseModel):
     sent: Optional[int] = Field(None, ge=0, description="`Date.now()` of the device when this was sent, to set its clock beside the server's")
     dropped: int = Field(0, ge=0, le=10 ** 6, description="Events this page had to leave out")
     events: List[ReportEvent] = Field(min_length=1, max_length=MOST)
+
+    @field_validator("sent")
+    @classmethod
+    def _whole_line(cls, value: Optional[int]) -> Optional[int]:
+        return None if value is None else min(value, LATEST)

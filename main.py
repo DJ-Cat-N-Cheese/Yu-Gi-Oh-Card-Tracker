@@ -150,6 +150,8 @@ def main(arguments: list[str] | None = None) -> None:
         server.run()
     except KeyboardInterrupt:  # Ctrl+C, after a clean stop
         return
+    finally:
+        field_log.stop()  # also writes what is still being counted
     if server.start_again:
         waiting_restore.start_again()
 

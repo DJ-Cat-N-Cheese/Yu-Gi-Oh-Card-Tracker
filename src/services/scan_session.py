@@ -1816,7 +1816,8 @@ class ScanSession:
                     self._note_seen(draft, capture, reading)
             self._unstored = None
             # Where did it go: its own line may have been joined into another, or it shows an earlier card once more.
-            names = {capture.meta.get("item"), reading.item_id, *(card.id for card in reading.cards)} - {None}
+            # Only this picture's own card: a reading also carries late words about earlier ones.
+            names = {capture.meta.get("item"), reading.item_id} - {None}
             into = draft.joins.get(capture.meta.get("item") or "") or next(
                 (one.id for one in self.state.items.values() if not names.isdisjoint(one.seen_again)), None)
             if into not in known:  # made by this very picture

@@ -293,3 +293,30 @@ def test_products_whose_set_changed_or_was_not_found_are_named(logs, monkeypatch
     assert [(one["product"], one.get("before"), one["sets"]) for one in told] == [(1, ["old"], []), (2, None, []), (3, None, [])]
     (counts,) = [one for one in lines(logs) if one["k"] == "set-products"]
     assert (counts["changed"], counts["not_found"]) == (1, 8)
+
+
+# ---------------------------------------------------------------- review 2
+def test_a_late_word_about_an_earlier_card_does_not_move_the_next_picture(app):
+    first, second, third = (card_of(f"x.1.{number}") for number in (1, 2, 3))
+    late = shows(seen(second, repeats=first))[1]  # the engine hangs it on the next picture
+    app.scanner.engine.answers = [shows(seen(first)), shows(seen(second, repeats=first)), [*shows(seen(third, card_id=2)), late]]
+    for number in (1, 2, 3):
+        send(app.client, f"cap{number}", jpeg(number), placement=f"x.1.{number}", card=True)
+        app.scanner.work()
+    last = scans(app.logs)[-1]
+    assert (last["capture"], last["item"], last["own_line"], last.get("reason")) == ("cap3", third, True, None)
+    assert "same_card_as" not in last
+
+
+def test_a_broken_sign_in_is_counted_like_other_refusals(app):
+    stranger = app.browser(signed_in=False)
+    for _ in range(20):
+        stranger.post(f"{API}/session", content=b"{", headers={**WEB, "Content-Type": "application/json"})
+    (only,) = lines(app.logs)
+    assert (only["k"], only["n"], only["route"]) == ("refused", 20, f"{API}/session")
+
+
+def test_huge_times_leave_the_line_whole(app):
+    report(app.client, {"kind": "move", "at": 10 ** 900, "ms": 5}, sent=10 ** 900)
+    (only,) = lines(app.logs)
+    assert only["ms"] == 5 and only["at"] == only["sent"] == 10 ** 14 and "cut" not in only

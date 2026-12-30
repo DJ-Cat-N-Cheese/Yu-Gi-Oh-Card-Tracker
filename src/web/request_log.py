@@ -21,6 +21,7 @@ HEADER = "x-openyugi-request"
 ID = re.compile(r"^[A-Za-z0-9]{8,24}$")
 SLOW_MS = 1000
 REPORTS = "/api/v1/app/reports"  # its lines are its content
+SIGN_IN = "/api/v1/session"  # open to anybody, so whatever it refuses is counted
 METHODS = READ_METHODS | {"POST", "PUT", "PATCH", "DELETE"}  # any other word is the sender's own
 
 
@@ -72,7 +73,7 @@ class RequestLogMiddleware:
         method = method if method in METHODS else "?"
         if pattern == REPORTS and status is not None and status < 400:
             return
-        if status in (401, 403, 429) or pattern == "?":  # anybody who reaches the port can send these without end
+        if status in (401, 403, 429) or pattern == "?" or pattern == SIGN_IN and status is not None and 400 <= status < 500:  # anybody who reaches the port can send these without end
             field_log.count("refused", method=method, route=pattern, status=status or 500)
             return
         field_log.write("request", capture=request.get("capture"), method=method, route=pattern, status=status or 500, ms=round(ms),
