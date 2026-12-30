@@ -347,7 +347,6 @@ test("what is said about all new cards stands on the page and can be taken back"
 });
 
 test("the list: find, filter, change, remove and bring back", async ({ page }) => {
-  page.on("console", (m) => { if (m.text().startsWith("GLIDE")) console.log(m.text()); });
   const heard = await hearPresses(page);
   await emptySession(page, "List", ["Staples Box"]);
   await scanned(page, { number: 3 }, { number: 3 }, { number: 1 }, { number: 5 }, { number: 6, shows: "rarityUnclear" });
