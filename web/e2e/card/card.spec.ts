@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { animationsDone, change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection, ownPreferences, signIn, tapAsRowComes } from "../app/helpers";
+import { animationsDone, change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection, ownPreferences, signIn, tapAsItComes } from "../app/helpers";
 import { places } from "../storage/helpers";
 import { addScan, CARD, printingsOf, type TestPrinting } from "./helpers";
 
@@ -319,7 +319,7 @@ test("with a finger the link to the place of a copy is high enough to hit", asyn
   const box = (await link.boundingBox())!;
   expect(box.height).toBeGreaterThanOrEqual(36);
   expect(box.width).toBeGreaterThanOrEqual(44);
-  await page.touchscreen.tap(box.x + 4, box.y + 4);
+  await link.tap({ position: { x: 4, y: 4 } }); // where it is by now
   await expect(page).toHaveURL(/\/storage\/Blue/);
 });
 
@@ -1199,7 +1199,7 @@ test("a line from another device does not come under a resting mouse; it is ther
 test("a tap just after a line from another device came in means the line that was there", async ({ page, hasTouch }) => {
   test.skip(!hasTouch, "a finger");
   const { file, add, x, y } = await liveLines(page);
-  const tapped = tapAsRowComes(page, '[aria-label="My copies"] > li', { x, y });
+  const tapped = tapAsItComes(page, '[aria-label="My copies"] > li', { x, y });
   await add();
   await tapped;
   await expect.poll(async () => (await places(page, file)).map((line) => line.slice(-2)).toSorted()).toEqual(["x1", "x1", "x2"]);
@@ -1208,7 +1208,7 @@ test("a tap just after a line from another device came in means the line that wa
 test("a tap on a line from another device that came in just after one's own tap means the line that was there", async ({ page, hasTouch }) => {
   test.skip(!hasTouch, "a finger");
   const { file, add, x, y } = await liveLines(page);
-  const tapped = tapAsRowComes(page, '[aria-label="My copies"] > li', { x, y });
+  const tapped = tapAsItComes(page, '[aria-label="My copies"] > li', { x, y });
   await page.touchscreen.tap(x, y);
   await page.waitForTimeout(30); // the line comes well within half a second of the tap
   await add();

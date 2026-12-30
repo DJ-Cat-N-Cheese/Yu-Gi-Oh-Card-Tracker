@@ -1,11 +1,12 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, makeCollection, openSignedIn, ownPreferences } from "../app/helpers";
+import { change, makeCollection, openSignedIn, ownPreferences, tapAsItComes } from "../app/helpers";
 import { CARD, printingsOf } from "./helpers";
 
 const go = (page: Page, to: string) => page.evaluate((address) => { history.pushState(null, "", address); dispatchEvent(new PopStateEvent("popstate")); }, to);
 const chosen = (page: Page) => page.getByRole("tab", { selected: true });
+const ONE_MORE = '[aria-label="One more"]';
 const mine = (page: Page) => page.getByRole("tab", { name: /^My copies/ });
 
 /**
@@ -91,15 +92,27 @@ test("a press means what was seen: a button that has just appeared does not take
   const changes: string[] = [];
   const { tell } = await lateNews(page, false);
   page.on("request", (request) => { if (request.method() !== "GET" && request.url().includes("/api/v1/collections/")) changes.push(request.url()); });
+  const tapped = tapAsItComes(page, ONE_MORE, undefined, { after: 200 }); // the finger was on its way to what stood there
+  await page.evaluate(() => 0); // the page is watching by now
   tell();
-  const more = page.getByRole("button", { name: "One more" });
-  await more.waitFor();
-  const box = (await more.boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); // the finger was on its way to what stood there
+  await tapped;
   await page.waitForTimeout(1500); // a press is sent a moment later
   expect(changes).toEqual([]);
-  await more.click(); // seen by now
+  await page.getByRole("button", { name: "One more" }).click(); // seen by now
   await expect.poll(() => changes.length).toBe(1);
+});
+
+test("a device that draws the new part slowly: a press while it is drawn does not take the button that comes", async ({ page }) => {
+  const changes: string[] = [];
+  const { tell } = await lateNews(page, false);
+  page.on("request", (request) => { if (request.method() !== "GET" && request.url().includes("/api/v1/collections/")) changes.push(request.url()); });
+  const tapped = tapAsItComes(page, ONE_MORE, undefined, { drawnIn: 700 });
+  await page.evaluate(() => 0); // the page is watching by now
+  tell();
+  await tapped;
+  await expect(chosen(page)).toHaveText("My copies 1");
+  await page.waitForTimeout(1500); // a press is sent a moment later
+  expect(changes).toEqual([]);
 });
 
 /** Collections of other tests can have the card too, and the one with the most copies is opened. */
@@ -131,11 +144,10 @@ test("when the page goes to the collection that has the card, the tab goes along
   const changes: string[] = [];
   const { answer } = await slowElsewhere(page);
   page.on("request", (request) => { if (request.method() !== "GET" && request.url().includes("/api/v1/collections/")) changes.push(request.url()); });
+  const tapped = tapAsItComes(page, ONE_MORE, undefined, { after: 200 }); // not yet seen
+  await page.evaluate(() => 0); // the page is watching by now
   answer();
-  const more = page.getByRole("button", { name: "One more" });
-  await more.waitFor();
-  const box = (await more.boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); // not yet seen
+  await tapped;
   await expect(chosen(page)).toHaveText(SOME);
   await page.waitForTimeout(1500);
   expect(changes).toEqual([]);

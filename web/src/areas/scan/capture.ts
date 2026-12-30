@@ -1,3 +1,4 @@
+import { note } from "../../api/report";
 import type { components } from "../../api/schema";
 import { newKey } from "../../data/tries";
 import { CARD_FROM, PlacementFollower, printed, SharpestPicture, type Step, whiteShare } from "./follow";
@@ -217,6 +218,9 @@ export class Capturer {
       this.covered = this.placement === 0 ? undefined : step.covered;
       this.placement = step.placement;
       this.laid = { name: `${this.own}.${this.round}.${this.placement}`, open: new Set(), good: false, taken: false, began: gap ? undefined : step.began, gap: false };
+      const { seen, began } = step;
+      note("scan-card", { placement: this.laid.name ?? null, began: began ?? "unsure", gap, covered: Math.min(1, step.covered),
+        ...(seen && { shift: Math.min(1000, seen.shift), match: seen.match }) });
       this.wanted = this.handsFree;
       this.asked = undefined;
       this.notBefore = 0;
@@ -336,7 +340,9 @@ export class Capturer {
   private settle(card: Laid): void {
     if (card.open.size > 0) return;
     this.earlier = this.earlier.filter((one) => one !== card);
-    if (!card.good) this.tools.onMissed();
+    if (card.good) return;
+    note("scan-missed", { placement: card.name ?? null });
+    this.tools.onMissed();
   }
 
   private empty(): SharpestPicture<Taken> {
@@ -347,6 +353,8 @@ export class Capturer {
     const { stuck, count: waiting, full } = this.tools.outbox;
     const next: CaptureState = { ...this.state, ...changes, stuck, waiting, full };
     if ((Object.keys(next) as (keyof CaptureState)[]).every((key) => next[key] === this.state[key])) return;
+    if (next.full && !this.state.full) note("scan-full", { waiting });
+    if (next.stuck && next.stuck !== this.state.stuck) note("scan-gate", { reason: next.stuck, waiting });
     this.state = next;
     this.tools.onChange(next);
   }

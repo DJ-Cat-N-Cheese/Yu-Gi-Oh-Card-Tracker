@@ -17,6 +17,19 @@ an external drive or cloud storage folder). Before an update changes your data, 
 
 ## Troubleshooting
 
+### Logs for rare problems
+The folder `logs` beside `data` holds what is needed to see afterwards what happened. Nothing is sent anywhere.
+
+- `app.log`: messages and errors of the server; since this version also the running version at each start.
+- `events.log`: one line for each request that changes something, and for a reading one that failed or took over a second (method, address pattern such as `/api/v1/collections/{filename}`, status, error code, milliseconds, version); and what the web app reports: a change that was refused or got lost, an error of a page (kind, file and line, no text), a page movement that took over 2 seconds, what a card page showed first, how many products were put under a set and why, and for up to 100 a run which product (Cardmarket's number) got another set or none; this is worked out over the whole catalog, not over what you own. Requests that were refused because nobody was signed in (or of unknown addresses) are one line a minute with their number, and so are reports that were more than the server takes.
+- `scan.log`: one line for each picture (when taken, received, how long it waited and was read, what became of it and why, and which earlier line shows the same card) and what the page saw (a card laid or moved, not read, queue full, why the server took none); and one line when a line of the list was made, joined into another, began to ask or was removed, with the rule.
+
+A request has an id that the page chose, so one press can be followed from the page (`of` or `id`) to the server. Each line has the time (UTC) and the version (`v`); lines of a page also its browser and system.
+
+Not written to `events.log` and `scan.log`: anything that says what you own or how you name things, such as names of cards, collections, storage places or decks, and names or codes of the sets of your cards. The one exception about sets: the `set-product` lines carry the public ids of sets of the card catalog, which contain the set's code and name; they are about the catalog and Cardmarket's list of products, not about what is owned. Also not written: quantities, prices, network addresses, tokens or accounts. Ids of scanned cards and pictures mean nothing outside your installation. `app.log` is older: it writes the addresses of failed requests, which can name collections, so look through it before you share it.
+
+`events.log` and `scan.log` take at most 10 MB each (five files of 2 MB; the oldest goes first), `app.log` 60 MB. A card scanned writes about 1.5 KB, so `scan.log` reaches back over some 7000 cards, and `events.log` over weeks of normal use. If the disk is full, lines are lost and nothing else happens. To get the logs, copy the folder; the app has no page for it.
+
 ### Scanner Issues
 
 #### "Scanner dependencies not found"

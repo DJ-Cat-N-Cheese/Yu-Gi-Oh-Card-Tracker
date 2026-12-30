@@ -26,6 +26,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from src.core import field_log
 from src.core.stack_cost import EditError
 from src.core.persistence import CollectionBusyError
 from src.core.seen import ChangedMeanwhile
@@ -118,6 +119,7 @@ def error_body(status_code: int, detail: Any, code: Optional[str] = None, *, fie
         body.update({key: detail[key] for key in LIFTED if detail.get(key) is not None})
     if code is not None:
         body["code"] = code
+    field_log.note(code=body["code"])
     if field is not None:
         body["field"] = field
     if current is not None:

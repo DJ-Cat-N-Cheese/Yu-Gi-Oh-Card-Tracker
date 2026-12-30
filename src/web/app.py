@@ -37,6 +37,7 @@ from src.services.ygo_api import ygo_service
 from src.web import live, media, opening_news, owned_pictures, pages  # noqa: F401  (opening_news and owned_pictures register themselves)
 from src.web.data_guard import DataGuardMiddleware, data_guard
 from src.web.idempotency import IdempotencyMiddleware
+from src.web.request_log import RequestLogMiddleware
 from src.web.security import SecurityHeadersMiddleware
 from src.web.shutdown import RunningRequestsMiddleware
 
@@ -125,4 +126,5 @@ def create_app() -> FastAPI:
     app.add_middleware(UnexpectedErrorMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)  # around the others, so refusals and errors carry the headers too
     app.add_middleware(RunningRequestsMiddleware)
+    app.add_middleware(RequestLogMiddleware)  # outermost: also what the others refuse
     return app

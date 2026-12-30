@@ -250,13 +250,18 @@ test("with a finger a row is moved after holding it; a swipe scrolls", async ({ 
     const box = (await handle.boundingBox())!;
     const x = box.x + 20;
     const y = box.y + 20;
-    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-    await page.waitForTimeout(wait);
+    const down = touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    // A swipe moves at once: waiting for the answer can take longer on a slow machine than a finger has to rest to drag.
+    if (wait) {
+      await down;
+      await page.waitForTimeout(wait);
+    }
     for (let step = 1; step <= 10; step += 1) {
       await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y + (by * step) / 10 }] });
       await page.waitForTimeout(20);
     }
     await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await down;
   };
   const before = await page.evaluate(() => window.scrollY);
   await move(0, -120);

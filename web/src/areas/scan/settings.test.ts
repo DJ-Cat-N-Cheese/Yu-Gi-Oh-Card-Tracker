@@ -1,4 +1,4 @@
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { notifyManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { sessionQuery } from "../../data/scan";
@@ -172,4 +172,23 @@ test("a typed slot that a card has is said, together with the free one the page 
   await answered("yes");
   await settled();
   expect(messageStore.get().map(({ text }) => text)).toEqual(["Page 1, slot 2 is taken. Next free: page 1, slot 5"]);
+});
+
+test("the page has been told what was typed before the answer to it takes its place, also when the page is slow to tell", async () => {
+  settings = changed(START, { auto_slot: { enabled: true, slot: 3 } });
+  await client.invalidateQueries({ queryKey: sessionQuery.queryKey });
+  await settled();
+  notifyManager.setScheduler((run) => setTimeout(run, 50)); // a busy page: the answer is here before it has told anybody
+  const told: number[] = [];
+  // As a component hears of it: when its turn comes, and then it sees what there is by then.
+  const stop = new QueryObserver(client, sessionQuery).subscribe(notifyManager.batchCalls(() => told.push(shown().settings.auto_slot.slot)));
+  saveSettings(client, { auto_slot: { slot: 2 } }); // a card has that one
+  while (answers.length === 0) await new Promise((done) => setTimeout(done, 1));
+  answers[0]!.save(changed(settings, { auto_slot: { slot: 3 } }));
+  answers.shift()!.yes();
+  await new Promise((done) => setTimeout(done, 200));
+  stop();
+  notifyManager.setScheduler((run) => setTimeout(run, 0));
+  expect(told[0]).toBe(2);
+  expect(told.at(-1)).toBe(3);
 });

@@ -37,6 +37,8 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--restore-waiting"]:
 
 import argparse
 import multiprocessing
+import logging
+import platform
 import os
 import socket
 import threading
@@ -77,6 +79,7 @@ if __name__ != "__mp_main__":
     memory_budget.configure_allocator()  # before any thread: fewer glibc heaps that keep freed memory
 
     try:
+        from src.core import field_log
         from src.core.logging_setup import note_in_log, setup_logging
         from src.web.app import create_app
         from src.web.data_guard import data_guard
@@ -131,6 +134,9 @@ def wait_for_address(host: str, port: int, seconds: float = 10.0) -> None:
 def main(arguments: list[str] | None = None) -> None:
     options = parse_options(arguments)
     setup_logging()
+    field_log.start()
+    logging.getLogger(__name__).info("OpenYuGi %s, web %s", field_log.server_version(), field_log.web_build())
+    field_log.write("start", web=field_log.web_build(), python=platform.python_version(), system=platform.system())
     server = Server(server_config(app, host=options.host, port=options.port, log_config=None))
     data_guard.can_restart(server.stop_to_start_again)
     again = waiting_restore.was_started_again()
@@ -144,6 +150,8 @@ def main(arguments: list[str] | None = None) -> None:
         server.run()
     except KeyboardInterrupt:  # Ctrl+C, after a clean stop
         return
+    finally:
+        field_log.stop()  # also writes what is still being counted
     if server.start_again:
         waiting_restore.start_again()
 

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection as emptyCollection, signIn } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection as emptyCollection, signIn, expectShown, hearPresses } from "../app/helpers";
 import { fakeCamera, lamp, lay, pictureFile } from "./fakeCamera";
 import { copiesIn, emptySession, expect, items, scanned, test } from "./session";
 
@@ -347,6 +347,7 @@ test("what is said about all new cards stands on the page and can be taken back"
 });
 
 test("the list: find, filter, change, remove and bring back", async ({ page }) => {
+  const heard = await hearPresses(page);
   await emptySession(page, "List", ["Staples Box"]);
   await scanned(page, { number: 3 }, { number: 3 }, { number: 1 }, { number: 5 }, { number: 6, shows: "rarityUnclear" });
   await page.goto("/scan/session");
@@ -368,11 +369,14 @@ test("the list: find, filter, change, remove and bring back", async ({ page }) =
   await page.getByRole("dialog", { name: "Filters" }).getByLabel("Rarity").selectOption({ index: 1 });
   await page.getByRole("button", { name: /^Show \d+ card/ }).click();
   await expect(rows).not.toHaveCount(4);
+  // As on a slow device: the lines that come back are drawn long after the press, and the next press is still the person's own.
+  await page.evaluate(() => window.addEventListener("click", () => { const end = performance.now() + 700; while (performance.now() < end); }, { capture: true, once: true }));
   await page.getByRole("button", { name: "Clear rarity" }).click();
   await expect(rows).toHaveCount(4);
 
   // One of two equal cards becomes another one; both stay cards of their own.
   await page.getByRole("button", { name: "More for Crimson Dragon 3" }).click();
+  await expectShown(page.getByRole("menuitem", { name: "Look at one of them" }), heard);
   await page.getByRole("menuitem", { name: "Look at one of them" }).click();
   const dialog = page.getByRole("dialog", { name: "Crimson Dragon 3" });
   await dialog.getByLabel("Condition").selectOption("Good");

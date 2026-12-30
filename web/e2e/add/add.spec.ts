@@ -473,7 +473,8 @@ test("the minus takes copies out, fast and never too many; the list shows them, 
   const minus = tile.getByRole("button", { name: /^Remove one / });
   // Five fast presses at one place: three copies go, and none of the card that would come there.
   const { x, y, width, height } = (await minus.boundingBox())!;
-  for (let time = 0; time < 5; time++) await page.mouse.click(x + width / 2, y + height / 2);
+  // All five in one call: a call for each can take longer on a slow machine than an emptied place is kept.
+  await page.mouse.click(x + width / 2, y + height / 2, { clickCount: 5 });
   const left = `${second!.set_code}`;
   await expect.poll(async () => (await places(page, file)).length).toBe(1);
   await expect(tileOf(page, left)).toHaveCount(1);
@@ -562,7 +563,8 @@ test("with a filter for copies the minus takes only those, and quick presses nev
   await openSignedIn(page, "/add?storages=Blue"); // the new copies go into no storage, so the four there are like them
   await expect(page.locator(".wall:not(.wall--measure) .tile")).toHaveCount(2);
   const { x, y, width, height } = (await tileOf(page, first!.set_code).getByRole("button", { name: /^Remove one / }).boundingBox())!;
-  for (let time = 0; time < 5; time++) await page.mouse.click(x + width / 2, y + height / 2);
+  // All five in one call: a call for each can take longer on a slow machine than an emptied place is kept.
+  await page.mouse.click(x + width / 2, y + height / 2, { clickCount: 5 });
   await expect(page.locator(".wall:not(.wall--measure) .tile")).toHaveCount(1);
   const left = await places(page, file);
   expect(left).toHaveLength(2);

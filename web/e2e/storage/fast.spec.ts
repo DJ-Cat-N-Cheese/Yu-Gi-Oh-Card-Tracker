@@ -341,7 +341,7 @@ test("a swipe that begins while cards close a gap does not give a tap after it t
   // came so soon that it rightly meant what was there before.
   const cards = await takeFirstThen(page, "Swiped", async ({ left, top }) => {
     await (window as unknown as Glides).glides;
-    await new Promise((drawn) => requestAnimationFrame(drawn)); // until then the cards are still seen where they were
+    await new Promise((drawn) => requestAnimationFrame(() => setTimeout(drawn))); // until drawn the cards are still seen where they were
     const begun = performance.now(); // or a moment before this
     const wait = (until: number) => { while (performance.now() < begun + until); };
     const at = { clientX: left, clientY: top, bubbles: true, cancelable: true, composed: true };
@@ -406,7 +406,7 @@ test("a press where the place was empty, after the others have arrived there, ta
       take(fourth.x, fourth.y);
     }).observe(document.querySelector("main")!, { childList: true, subtree: true });
     await (window as unknown as Glides).glides;
-    await new Promise((drawn) => requestAnimationFrame(drawn)); // until then the cards are still seen where they were
+    await new Promise((drawn) => requestAnimationFrame(() => setTimeout(drawn))); // until drawn the cards are still seen where they were
     const begun = performance.now(); // or a moment before this
     while (performance.now() < begun + 300); // they are there after 0.2 s; until 0.4 s a press elsewhere still means what was there
     for (const one of document.getAnimations()) one.finish();
@@ -464,7 +464,7 @@ test("an empty place closes soon although the mouse moves on it, and a press whi
   await page.mouse.move(x, y);
   // The first press is a real one; what comes after it is measured in the page, where the test itself costs no time. The page
   // must be watching before that press: on a busy machine the press can be faster.
-  const seen = await page.evaluateHandle(([left, top]) => ({ result: new Promise<{ closedAt: number; open: number; atOnce: number; gliding: number; late: number; moved: number }>((resolve) => {
+  const seen = await page.evaluateHandle(([left, top]) => ({ result: new Promise<{ closedAt: number; open: number; atOnce: number; gliding: number; late: number; moved: number; drawn: number }>((resolve) => {
     // oxlint-disable-next-line unicorn/consistent-function-scoping -- it runs in the page
     const gap = () => document.querySelector(".kept-place");
     // oxlint-disable-next-line unicorn/consistent-function-scoping -- it runs in the page
@@ -487,17 +487,19 @@ test("an empty place closes soon although the mouse moves on it, and a press whi
           target.dispatchEvent(new PointerEvent("pointerdown", { ...at, buttons: 2, pointerType: "mouse" }));
           target.dispatchEvent(new PointerEvent("pointerup", { ...at, pointerType: "mouse" }));
           target.dispatchEvent(new MouseEvent("contextmenu", at));
-          resolve({ closedAt, open: closedAt - opened, atOnce, gliding, late, moved: step });
+          // The page counts from when the picture is drawn, which is after this frame's callbacks.
+          setTimeout(() => resolve({ closedAt, open: closedAt - opened, atOnce, gliding, late, moved: step, drawn: performance.now() }));
         });
       }
     }).observe(document.querySelector("main")!, { childList: true, subtree: true });
   }) }), [x, y] as const);
   await page.mouse.click(x, y, { button: "right" });
-  const { closedAt, open, atOnce, gliding, late, moved } = await seen.evaluate(({ result }) => result);
+  const { open, atOnce, gliding, late, moved, drawn } = await seen.evaluate(({ result }) => result);
   expect(moved).toBeGreaterThan(0); // a busy machine manages only a few while the place is open
   expect(open).toBeLessThan(3000); // about 300 ms, on a busy machine more; before, it stayed as long as the mouse moved
   expect(atOnce, "the others glide from the moment the place closes").toBe(5);
-  test.skip(gliding === 0 && late > 200, "this machine draws the next picture only when the glide is over");
+  // The glide takes 200 ms, and its last frame can come one frame before the clock says so.
+  test.skip(gliding === 0 && late > 180, "this machine draws the next picture only when the glide is over");
   expect(gliding, `after ${late} ms`).toBe(5);
   await expect(tiles).toHaveCount(5);
   // Afterwards a press means the card that is there now: as soon as the glide has ended both by the clock, 200 ms after it was first seen,
@@ -516,7 +518,7 @@ test("an empty place closes soon although the mouse moves on it, and a press whi
       resolve();
     };
     look();
-  }), [x, y, closedAt + late] as const);
+  }), [x, y, drawn] as const);
   await expect(tiles).toHaveCount(4);
   await expect.poll(() => count(page, file, ": Staples")).toBe(4);
 });

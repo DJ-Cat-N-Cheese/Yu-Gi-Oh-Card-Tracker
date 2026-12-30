@@ -292,6 +292,8 @@ export interface Step {
   covered: number;
   /** With `isNew`: sure what the movement before it was. */
   began: "moved" | "laid" | undefined;
+  /** With `isNew`: how far the card of before lay from there, and how alike it looked; for the logs. */
+  seen?: { shift: number; match: number } | undefined;
   outline: Outline;
 }
 
@@ -384,6 +386,7 @@ const LONGEST = 45; // pictures
  * One that lies nearly there and looks alike may be it, or a second copy laid on it: then nothing is said.
  */
 class Movement {
+  seen: Step["seen"];
   readonly card: Patch;
   private readonly rest: Float64Array;
   private pose = START;
@@ -437,6 +440,7 @@ class Movement {
     }
     const found = this.card.find(last, START, 24);
     const shift = this.shift(found);
+    this.seen = { shift: Math.round(shift * 100) / 100, match: Math.round(found.match * 100) / 100 };
     if (strange >= (unseen > 0 ? A_CARD.one : A_CARD.none) || (unseen > 1 && over >= A_CARD.more)) {
       const isInPlace = found.match >= LIKE_IT && shift <= NEAR.shift;
       return this.lost || this.moved || smooth || isInPlace ? undefined : "laid";
@@ -491,8 +495,10 @@ export class PlacementFollower {
     const isNew = this.changed && this.calm >= 2 && this.before.contrast >= CONTRAST;
     const { covered } = this;
     let began: Step["began"];
+    let seen: Step["seen"];
     if (isNew && printed(gray) >= CARD_FROM) { // a hand that lies still is no card
       began = this.movement?.was(this.before);
+      seen = this.movement?.seen;
       this.movement = new Movement(this.before, picture);
     } else if (this.movement && !this.changed && this.calm >= AT_REST) {
       this.movement = new Movement(this.before, picture); // better than the first picture, where the hand was still there
@@ -505,7 +511,7 @@ export class PlacementFollower {
       this.covered = 0;
       outline = GUIDE;
     }
-    return { placement: this.placement, isNew, steady, gone: this.changed, covered, began, outline };
+    return { placement: this.placement, isNew, steady, gone: this.changed, covered, began, seen, outline };
   }
 }
 
