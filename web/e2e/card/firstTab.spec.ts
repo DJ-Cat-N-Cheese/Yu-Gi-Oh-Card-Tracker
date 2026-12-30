@@ -101,3 +101,50 @@ test("a press means what was seen: a button that has just appeared does not take
   await more.click(); // seen by now
   await expect.poll(() => changes.length).toBe(1);
 });
+
+/** Collections of other tests can have the card too, and the one with the most copies is opened. */
+const SOME = /^My copies [1-9]/;
+
+/** "All collections", and only another collection has the card; its copies are answered later than the page follows news. */
+async function slowElsewhere(page: Page): Promise<{ answer: () => void }> {
+  const open = await makeCollection(page, "Without");
+  const other = await makeCollection(page, "With");
+  await ownPreferences(page, { collection: open, owned_from: "all" });
+  const [first] = await printingsOf(page, CARD);
+  await change(page, "POST", `/collections/${encodeURIComponent(other)}/batch`, { operations: [{ op: "add", quantity: 1, set_code: first!.set_code, rarity: first!.rarity, card_id: CARD }] });
+  const waiting: (() => Promise<void>)[] = [];
+  let holding = true;
+  await page.route((url) => decodeURIComponent(url.pathname).includes(other), (route) => (holding ? void waiting.push(() => route.continue()) : route.continue()));
+  await openSignedIn(page, `/cards/${CARD}`);
+  await expect(chosen(page)).toHaveText(/^Printings/);
+  await expect.poll(() => waiting.length).toBeGreaterThan(0);
+  await page.waitForTimeout(2500); // a slow line: longer than the page follows news
+  return {
+    answer: () => {
+      holding = false;
+      for (const release of waiting.splice(0)) void release();
+    },
+  };
+}
+
+test("when the page goes to the collection that has the card, the tab goes along, however late", async ({ page }) => {
+  const changes: string[] = [];
+  const { answer } = await slowElsewhere(page);
+  page.on("request", (request) => { if (request.method() !== "GET" && request.url().includes("/api/v1/collections/")) changes.push(request.url()); });
+  answer();
+  const more = page.getByRole("button", { name: "One more" });
+  await more.waitFor();
+  const box = (await more.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); // not yet seen
+  await expect(chosen(page)).toHaveText(SOME);
+  await page.waitForTimeout(1500);
+  expect(changes).toEqual([]);
+});
+
+test("somebody who has used the page keeps the tab when the other collection answers late", async ({ page }) => {
+  const { answer } = await slowElsewhere(page);
+  await page.keyboard.press("Shift");
+  answer();
+  await expect(mine(page)).toHaveText(SOME);
+  await expect(chosen(page)).toHaveText(/^Printings/);
+});

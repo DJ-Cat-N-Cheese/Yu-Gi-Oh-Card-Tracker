@@ -3,7 +3,7 @@ import { useAddress } from "./useAddress";
 
 /** What shows that somebody has begun to use the page. */
 const USES = ["pointerdown", "keydown", "wheel", "click"] as const;
-/** So long after the page opens does news still choose the tab: what a fresh load brings. Later nothing switches by itself. */
+/** So long after the page opens does news still choose the tab: what a fresh load brings. */
 const FOLLOW_MS = 2000;
 /** So long does a part that has switched by itself take no press: a press means what was seen. As for new scan lines. */
 const ARRIVED_MS = 400;
@@ -13,7 +13,8 @@ const ARRIVED_MS = 400;
  * `first` counts until somebody chooses, and stays what it was when the page opened.
  * `follows`: `first` is told by data that can be old when the page opens; it counts as it changes for a moment, and only
  * until somebody presses, types or scrolls, so nobody is moved away from what they are doing.
- * `follow` chooses a tab for the page itself, under the same rules. `arrived`: the tab has just switched by itself.
+ * `follow` chooses the tab that belongs to something the page changes itself, however late, as long as nobody has pressed,
+ * typed or scrolled. `arrived`: the tab has just switched by itself.
  */
 export function useAddressTab<Value extends string>(values: readonly Value[], first: Value, follows = false) {
   const [params, setParams] = useAddress();
@@ -23,7 +24,8 @@ export function useAddressTab<Value extends string>(values: readonly Value[], fi
   const [switches, setSwitches] = useState(0);
   const [settled, setSettled] = useState(0);
   const wanted = params.get("tab");
-  const open = follows && !used && !late;
+  const untouched = follows && !used;
+  const open = untouched && !late;
   if (open && start !== first) {
     setStart(first);
     if (wanted === null) setSwitches(switches + 1);
@@ -34,13 +36,13 @@ export function useAddressTab<Value extends string>(values: readonly Value[], fi
     return () => clearTimeout(timer);
   }, [follows]);
   useEffect(() => {
-    if (!open) return;
+    if (!untouched) return;
     const use = () => setUsed(true);
     for (const type of USES) addEventListener(type, use, { capture: true, passive: true });
     return () => {
       for (const type of USES) removeEventListener(type, use, { capture: true });
     };
-  }, [open]);
+  }, [untouched]);
   useEffect(() => {
     if (switches === 0) return;
     const timer = setTimeout(() => setSettled(switches), ARRIVED_MS);
@@ -55,7 +57,7 @@ export function useAddressTab<Value extends string>(values: readonly Value[], fi
     }, { replace: true, preventScrollReset: true, flushSync: true });
   const tab = values.find((value) => value === wanted) ?? start;
   const follow = (next: Value) => {
-    if (!open || wanted !== null || next === tab) return;
+    if (!untouched || wanted !== null || next === tab) return;
     setSwitches((before) => before + 1);
     choose(next);
   };
