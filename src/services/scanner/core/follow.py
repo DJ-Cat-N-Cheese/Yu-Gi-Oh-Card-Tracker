@@ -204,7 +204,8 @@ class _Movement:
     does not move, and is itself still tilted, blurred and far away then: for some pictures neither is seen, but print
     that lies in no picture at rest. If a hand covered everything for a moment, nobody knows what it did there. A card
     that was lifted or pushed away before it was out of sight may be the one that lies there now, and so may one that
-    lies exactly where it lay.
+    lies exactly where it lay. One that lies nearly there and looks alike may be it, or a second copy laid on it: then
+    nothing is said.
     """
     SEEN = .72                          # correlation: this card, wherever it is
     CLEAR = .9                          # at least this alike: nothing lies over it
@@ -213,6 +214,10 @@ class _Movement:
     #                                     The band of a lamp lies on every card alike, so with one few pictures show neither.
     #                                     Fitted on five recordings; a sixth, not used for it, was the only independent check
     THERE = .97, 1.5                    # as alike and as near: nobody touched it
+    # After what looked like laying a card down, the card from before may lie there untouched, something only carried over
+    # it, or a second copy may lie exactly on it: the pictures cannot tell those apart. So within THERE and at least this
+    # alike (another card reaches .65) nothing is said.
+    LIKE_IT = .75
     STAYED = 2.                         # cells: not moved before it was out of sight
     SMOOTH = .15                        # printed share of the guide: with less, a hand covers everything
     LONGEST = 45
@@ -254,7 +259,7 @@ class _Movement:
         shift = self._shift(found)
         none, one, more = self.CARD
         if strange >= (one if unseen else none) or unseen > 1 and over >= more:
-            in_place = found.match >= self.CLEAR and shift <= self.THERE[1]
+            in_place = found.match >= self.LIKE_IT and shift <= self.THERE[1]
             return None if self._lost or self._moved or smooth or in_place else "laid"
         if not self._gone:
             return "moved"              # followed all the way

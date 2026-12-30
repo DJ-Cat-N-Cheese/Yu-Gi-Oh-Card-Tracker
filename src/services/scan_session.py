@@ -849,6 +849,21 @@ class _Draft:
         self.state.laid.setdefault(meta["item"], Laid(item_id=meta["item"], order=capture.order, device=meta["device"], placement=meta["placement"],
                                                       at=meta.get("at"), sequence=meta.get("sequence") or 0, began=meta.get("began")))
 
+    def lines_before_move(self, name: str) -> Iterator[ScanItem]:
+        """The lines of the placements before this one, the newest first, for as long as the page is sure that a hand only moved
+        the card that lay there. It stops at a placement that is not known here."""
+        one = self.state.laid[name]
+        while one.began == "moved":
+            base, number = _placement_number(one.placement)
+            before = [other for other in self.state.laid.values() if other.device == one.device and other.order < one.order
+                      and _placement_number(other.placement) == (base, number - 1)]
+            if not before:
+                return
+            one = max(before, key=lambda other: other.order)
+            item = self.state.items.get(one.item_id) or next((item for item in self.state.items.values() if one.item_id in item.seen_again), None)
+            if item and item.state != "removed":
+                yield item
+
     def lay_down(self, capture: Capture) -> None:
         """The page saw a card being put down. Its entry stands there before anything is read, in the order of putting down."""
         item_id = capture.meta["item"]
@@ -858,6 +873,12 @@ class _Draft:
         self.add(item_id, order=capture.order, state="reading", question="card", unseen=True, slot_due=bool(place["slot"]), slot_shown=_slot_shown(place),
                  condition=place["condition"], storage=place["storage"], device=capture.meta["device"], laid_at=capture.meta.get("at"),
                  laid_clearly=capture.meta.get("began") == "laid", created_at=capture.meta.get("since", self.now))
+
+
+def _placement_number(name: str) -> Tuple[str, int]:
+    """The page counts its placements; ``~2`` is added here to a name that was used twice."""
+    base, _, number = name.partition("~")[0].rpartition(".")
+    return base, int(number) if number.isdigit() else -1
 
 
 def _place_now(settings: SessionSettings) -> Dict[str, Any]:
@@ -1740,6 +1761,7 @@ class ScanSession:
                         reading.item_id in draft.state.items or reading.item_id in draft.state.gone):
                     draft.join(laid, reading.item_id)  # the card before, moved by a hand
                     laid = None
+                self._join_unread(draft, capture, reading)
                 # Said only while the edition is open and no other line, such as "Limited Edition", was seen there.
                 item = draft.state.items.get(reading.item_id or "")
                 reading = replace(reading, lamp=reading.lamp and item is not None and self._edition_open(item) and not item.looks_other)
@@ -1864,6 +1886,32 @@ class ScanSession:
     @staticmethod
     def _more_of(draft: _Draft, item_id: str) -> bool:
         return any(capture.state == "waiting" and capture.meta.get("item") == item_id for capture in draft.state.captures.values())
+
+    def _join_unread(self, draft: _Draft, capture: Capture, reading: Reading) -> None:
+        """The card was read, and a hand had only moved it. Lines of it on which nothing could be read, such as a picture with
+        a finger in front, are no other cards. "moved" may be a mistake, so they go only if the same card as before is read
+        now, or if the card is read for the first time after them. Not one that the page saw being put down."""
+        name, card = capture.meta.get("item"), draft.state.items.get(reading.item_id or "")
+        if not (reading.accepted and name in draft.state.laid and card and card.card_id is not None):
+            return
+        unread = []
+        for line in draft.lines_before_move(name):
+            if line.id == card.id:  # the card from before lies there: what could not be read in between was it too
+                break
+            if not (line.unseen and line.card_id is None and not line.edited and not line.laid_clearly
+                    and line.state in ("reading", "needs_review") and not self._more_of(draft, line.id)):
+                return
+            unread.append(line)
+        else:
+            unread = [line for line in unread if line.order < card.order]
+        new = card.id not in self.state.items or self.state.items[card.id].unseen
+        for line in unread:
+            card = draft.state.items[card.id]
+            # The line was there first, so its slot is the card's; no card after them moves.
+            if new and line.order < card.order and line.position and (card.position or card.slot_due) and card.storage == line.storage:
+                draft.follow_scanner(line, position=card.position)
+                draft.follow_scanner(card, position=line.position, slot_due=False)
+            draft.join(draft.state.items[line.id], card.id)
 
     def _pictures_of(self, capture: Capture, reading: Reading, picture: bytes) -> Tuple[bytes, Dict[str, bytes]]:
         """What to show with the cards. Never a reason to lose one."""

@@ -1275,6 +1275,119 @@ def test_a_second_reader_can_name_the_card_of_a_kept_picture(clock, scanner):
     assert (one(scanner).state, scanner.session.has_frame(one(scanner)), scanner.session.state.captures) == ("ready", True, {})
 
 
+HAND = [frame(None, accepted=False, reason="blurry", more=True)]
+MOVES = pytest.mark.parametrize("began, lines", [("moved", 1), ("laid", 2), (None, 2)])
+
+
+def with_the_card_again(scanner):
+    scanner.scan(shows(seen("a")), placement="s.3", card=True, began="moved")
+    scanner.session.settle()
+    return [item.card_id for item in scanner.items()]
+
+
+@MOVES
+def test_a_hand_over_a_card_that_was_only_moved_has_no_line_once_the_card_is_seen_again(scanner, began, lines):
+    scanner.scan(shows(seen("a")), placement="s.1", card=True)
+    scanner.scan(HAND, placement="s.2", card=True, **({"began": began} if began else {}))
+    assert len(with_the_card_again(scanner)) == lines
+
+
+def test_a_card_not_read_that_the_page_calls_moved_keeps_its_line_if_nothing_confirms_it(scanner):
+    scanner.scan(shows(seen("a")), placement="s.1", card=True)
+    scanner.scan(HAND, placement="s.2", card=True, began="moved")
+    scanner.session.settle()
+    assert [item.card_id for item in scanner.items()] == [1, None]
+    scanner.scan(shows(seen("b", card_id=2, name="Test Trap")), placement="s.3", card=True, began="moved")  # not the card from before
+    scanner.session.settle()
+    assert [item.card_id for item in scanner.items()] == [1, None, 2]
+
+
+@MOVES
+@pytest.mark.parametrize("first", [HAND, no_name])
+def test_a_finger_on_the_card_first_leaves_one_line_if_the_card_was_only_moved(scanner, first, began, lines):
+    scanner.scan(first, placement="s.1", card=True)
+    scanner.scan(shows(seen("a")), placement="s.2", card=True, **({"began": began} if began else {}))
+    scanner.session.settle()
+    assert len(scanner.items()) == lines
+    assert [(item.card_id, item.state) for item in scanner.items() if item.card_id] == [(1, "ready")]
+
+
+def test_a_card_not_read_that_was_clearly_put_down_keeps_its_line_when_the_next_one_is_moved(scanner):
+    scanner.scan(HAND, placement="s.1", card=True, began="laid")
+    scanner.scan(shows(seen("a")), placement="s.2", card=True, began="moved")
+    scanner.session.settle()
+    assert len(scanner.items()) == 2
+
+
+def test_a_card_moved_twice_under_a_hand_ends_on_one_line(scanner):
+    scanner.scan(HAND, placement="s.1", card=True)
+    scanner.scan(HAND, placement="s.2", card=True, began="moved")
+    scanner.scan(shows(seen("a")), placement="s.3", card=True, began="moved")
+    scanner.session.settle()
+    assert [item.card_id for item in scanner.items()] == [1]
+
+
+def test_a_line_not_read_stays_unless_the_next_placement_is_that_very_card_moved(scanner):
+    scanner.scan(HAND, placement="s.1", card=True)
+    scanner.scan(shows(seen("a")), placement="s.3", card=True, began="moved")  # a placement between them is unknown here
+    scanner.session.settle()
+    assert len(scanner.items()) == 2
+
+
+def test_a_line_that_somebody_answered_stays_when_the_card_is_moved(scanner):
+    scanner.scan(HAND, placement="s.1", card=True)
+    scanner.session.settle()
+    (unread,) = scanner.items()
+    scanner.desk.resolve([unread.id], Answer(card_id=2, set_code="AAA-EN002", rarity="Common", image_id=2, language="EN", first_edition=False))
+    scanner.scan(shows(seen("a")), placement="s.2", card=True, began="moved")
+    scanner.session.settle()
+    assert len(scanner.items()) == 2
+
+
+def test_a_card_not_read_that_lay_on_a_card_keeps_its_line_when_that_one_shows_again(scanner):
+    scanner.scan(shows(seen("a")), placement="s.1", card=True)
+    scanner.scan(HAND, placement="s.2", card=True)  # the page does not know whether another card was put down
+    assert with_the_card_again(scanner) == [1, None]
+
+
+@pytest.mark.parametrize("settled", [False, True])
+def test_the_card_takes_the_slot_of_the_line_it_swallows(scanner, settled):
+    scanner.session.update_settings({"auto_slot": {"enabled": True}})
+
+    def lay(number, answer, began):
+        slot = scanner.session.state.settings.auto_slot
+        scanner.scan(answer, placement=f"s.{number}", card=True, began=began,
+                     place={"condition": "Near Mint", "storage": None, "slot": {"page": slot.page, "slot": slot.slot}})
+
+    lay(1, HAND, None)
+    if settled:
+        scanner.session.settle()
+    lay(2, shows(seen("a")), "moved")
+    lay(3, shows(seen("b", card_id=2, name="Test Trap")), "laid")
+    lay(4, shows(seen("c", card_id=2, name="Test Trap")), "laid")
+    scanner.session.settle()
+    assert [item.position for item in scanner.items()] == ["P1-S1", "P1-S2", "P1-S3"]
+
+
+@pytest.mark.parametrize("repeats", ["a", None])
+def test_a_second_copy_laid_exactly_on_the_first_is_noted_and_one_press_counts_it(scanner, repeats):
+    """The page cannot tell it from the first card left where it was, so it says neither ``laid`` nor ``moved``."""
+    scanner.scan(shows(seen("a")), placement="s.1", card=True)
+    scanner.scan(shows(seen("b", repeats=repeats)), placement="s.2", card=True)
+    scanner.session.settle()
+    (line,) = scanner.items()
+    assert len(line.seen_again) == 1
+    scanner.session.add_copy(line.id, line.seen_again[0])
+    assert [(item.card_id, item.state) for item in scanner.items()] == [(1, "ready")] * 2 and not scanner.items()[0].seen_again
+
+
+def test_what_is_read_after_a_move_without_a_line_before_it_gets_its_line(scanner):
+    scanner.scan(NO_CARD, placement="s.1")  # an empty table
+    scanner.scan(HAND, placement="s.2", card=True, began="moved")
+    scanner.session.settle()
+    assert len(scanner.items()) == 1
+
+
 @pytest.mark.parametrize("nothing", [NO_CARD, no_name])
 def test_the_camera_keeps_the_line_of_a_card_while_the_accurate_reader_is_prepared(scanner, nothing):
     reader(scanner, "preparing")
