@@ -254,6 +254,28 @@ def read_original(path: str, kind: type = dict, fits: Callable[[Any], bool] = la
                      f"away to start again; the damaged content is kept in {os.path.basename(aside)}")
 
 
+def read_or_put_aside(path: str) -> List[Dict[str, Any]]:
+    """For a list of the ways back, each with its ``id``: work goes on also if it is damaged. The damaged file is kept
+    under another name and a new list begins. A file that cannot be read at the moment stays, and that is an error."""
+    def read() -> List[Dict[str, Any]]:
+        return read_original(path, list, lambda value: all(isinstance(one, dict) and "id" in one for one in value)) or []
+
+    try:
+        return read()
+    except Unreadable as exc:
+        if isinstance(exc.__cause__, OSError):
+            raise
+    with lock_for(path):
+        try:
+            return read()  # somebody else may have begun a new one meanwhile
+        except Unreadable as exc:
+            if isinstance(exc.__cause__, OSError):
+                raise
+            os.remove(path)  # :func:`read_original` has its copy
+            logger.error("%s was damaged and a new one is begun. The damaged file is kept beside it: %s", path, exc)
+    return []
+
+
 class SourceStore:
     def __init__(self, directory: Optional[str] = None):
         self._directory = directory

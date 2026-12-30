@@ -576,6 +576,8 @@ async def update_undo(request: UpdateUndoRequest = Body(UpdateUndoRequest())) ->
         return await update_job.undo(request.apply_id)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except catalog_overlay.OverlayError as exc:
         raise _overlay_unreadable(exc) from exc
 
@@ -930,6 +932,7 @@ class OwnCard(BaseModel):
     added: int
     edited: int
     removed: int
+    undo_id: Optional[str] = Field(None, description="Of a deleted own card: brings it back with ``POST /db/edits/{edit_id}/undo``")
 
 
 class SetCorrection(BaseModel):

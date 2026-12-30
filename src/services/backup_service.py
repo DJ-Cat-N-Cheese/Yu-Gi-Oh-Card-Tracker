@@ -320,6 +320,8 @@ def _belongs_together(rel: str) -> bool:
         return False  # a file somebody put into a deck folder
     if rel.startswith(("db/pre_overlay/", "catalog/backup/")):
         return False  # copies of earlier files, which nobody changes
+    if rel.startswith("catalog_update/"):  # the ways back of the applies; the rest there is downloaded again
+        return rel == "catalog_update/applied.json" or rel.startswith("catalog_update/applied/")
     if rel.startswith("prices/"):  # what is stored about cards, products and totals; not the many recorded days, which only grow
         return rel.count("/") == 1 and rel not in REBUILT
     return rel.split("/", 1)[0] in TOGETHER and not rel.startswith("collections/storage/")  # pictures of storages

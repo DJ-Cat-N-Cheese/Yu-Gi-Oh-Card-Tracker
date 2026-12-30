@@ -16511,6 +16511,11 @@ export interface components {
             edited: number;
             /** Removed */
             removed: number;
+            /**
+             * Undo Id
+             * @description Of a deleted own card: brings it back with ``POST /db/edits/{edit_id}/undo``
+             */
+            undo_id?: string | null;
         };
         /** OwnChanges */
         OwnChanges: {
