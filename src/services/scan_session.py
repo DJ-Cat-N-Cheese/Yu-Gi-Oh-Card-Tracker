@@ -1802,8 +1802,11 @@ class ScanSession:
                     self._note_seen(draft, capture, reading)
             self._unstored = None
             shows = self.state.items.get(reading.item_id or "") or (laid and self.state.items.get(laid.id))
+            twin = shows and shows.card_id and next((one.id for one in self.state.items.values()
+                                                     if one.card_id == shows.card_id and one.id != shows.id and one.state != "removed"), None)
             scan_log.line(capture, "again" if again else "unread" if left else shows.state if shows else "no_line",
-                          reason=problem if again or left else reading.reason, item=shows,
+                          reason=problem if again or left else reading.reason or (None if shows else "nothing_new"), item=shows,
+                          same_card_as=twin or None,
                           own_line=shows and (shows.id == capture.meta.get("item") or shows.id not in known))
             late = self.state.items.get(reading.item_id or "")
             if late and late.taken_again and late.state == "removed":  # after a restart the scanner takes it for a card that counts

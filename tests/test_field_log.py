@@ -106,6 +106,15 @@ def test_every_picture_has_a_line_that_says_why(app):
         ("cap2", "again", "timeout"), ("cap2", "again", "timeout"), ("cap2", "unread", "timeout")]
 
 
+def test_a_second_line_of_the_same_card_names_the_first(app):
+    app.scanner.engine.answers = [shows(seen("a")), shows(seen("b"))]
+    for number, name in enumerate(("cap1", "cap2"), 1):
+        send(app.client, name, jpeg(number), placement=f"x.1.{number}", began="laid", card=True)
+        app.scanner.work()
+    first, second = lines(app.logs, "scan")
+    assert "same_card_as" not in first and second["same_card_as"] == first["item"] != second["item"]
+
+
 def test_a_refused_picture_says_why(app):
     app.client.patch(f"{API}/scan/session", json={"paused": True})
     assert send(app.client).json() == {"accepted": False, "reason": "paused", "queue": 0, "item_id": None}
