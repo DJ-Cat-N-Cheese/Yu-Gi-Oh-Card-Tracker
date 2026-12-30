@@ -222,3 +222,34 @@ export function tapAsItComes(page: Page, selector: string, point?: { x: number; 
     observer.observe(document.body, { childList: true, subtree: true });
   }), { selector, point, drawnIn, after });
 }
+
+/**
+ * For a press that the page may hold back (the glide guard, a message over it): call before the page is opened, so that
+ * it listens before anything of the page does. What it gives then says for a failed test what each press hit, what of it
+ * arrived in the page, and what is open now.
+ */
+export async function hearPresses(page: Page): Promise<() => Promise<string>> {
+  await page.addInitScript(() => {
+    const heard: string[] = [];
+    (window as unknown as { heard: string[] }).heard = heard;
+    const name = (target: EventTarget | null) => {
+      const one = target instanceof Element ? target.closest("button, a, input, [role^=menuitem]") ?? target : null;
+      return one ? `${one.tagName} ${one.getAttribute("aria-label") ?? one.textContent?.slice(0, 40)}` : "?";
+    };
+    // On the window before anything of the page listens there; on the document only what was not held back.
+    for (const [where, at] of [["pressed", window], ["arrived", window.document]] as const) {
+      for (const type of ["pointerdown", "click"] as const) {
+        at.addEventListener(type, (event) => heard.push(`${Math.round(performance.now())} ${where} ${type} ${name(event.target)}`), true);
+      }
+    }
+  });
+  return () => page.evaluate(() => [
+    ...(window as unknown as { heard: string[] }).heard.slice(-12),
+    `now ${Math.round(performance.now())}; open: ${[...document.querySelectorAll("[role=menu], [role=dialog], .toast")].map((one) => one.textContent?.slice(0, 80)).join(" / ") || "nothing"}`,
+  ].join("\n"));
+}
+
+/** Waits for `what`, and says on failure what became of the presses. */
+export async function expectShown(what: Locator, heard: () => Promise<string>): Promise<void> {
+  await expect(what).toBeVisible().catch(async (error: Error) => { throw new Error(`${error.message}\n${await heard()}`); });
+}

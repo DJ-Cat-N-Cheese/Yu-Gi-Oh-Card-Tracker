@@ -4,12 +4,17 @@ import { queryClient } from "./queryClient";
 
 /**
  * Whose a change on the page is. The news of the server do not say it, so the page goes by what it knows itself: what it
- * has sent, and whether anything has arrived since the person last pressed or typed. In doubt it
+ * has sent, and whether anything has changed by what arrived since the person last pressed or typed. In doubt it
  * is another's.
  */
 let arrived = 0;
+const held = new WeakMap<object, unknown>();
 queryClient.getQueryCache().subscribe((event) => {
-  if (event.type === "updated" && event.action.type === "success") arrived++;
+  if (event.type !== "updated" || event.action.type !== "success") return;
+  const { data, dataUpdateCount } = event.query.state;
+  // What is asked for the first time (e.g. by a part loaded when the page is idle) or comes again as it was is no change.
+  if (dataUpdateCount > 1 && held.get(event.query) !== data) arrived++;
+  held.set(event.query, data);
 });
 
 /**
@@ -26,7 +31,7 @@ const act = (event: Event): void => {
 };
 if (typeof window !== "undefined") for (const name of ["click", "keydown"]) window.addEventListener(name, act, true);
 
-/** A change on the page now is the person's own: they have just acted, and nothing has arrived from anywhere since. */
+/** A change on the page now is the person's own: they have just acted, and nothing that arrived from anywhere has changed since. */
 export const isOwnDoing = (): boolean => arrived === acted.arrived && (acted.drawn === undefined || performance.now() - acted.drawn < ACTED_MS);
 
 /** What is loaded for an own change is waited for this long at most. */
