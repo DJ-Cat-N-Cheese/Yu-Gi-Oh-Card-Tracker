@@ -7,6 +7,7 @@ from src.core.models import (
     CollectionCard,
     CollectionEntry,
     CollectionVariant,
+    language_key,
     StorageDefinition,
 )
 from src.core.stack_cost import Cost, entry_cost, merge_stack, set_cost
@@ -127,7 +128,7 @@ class CollectionMerger:
             return created
 
         def _entry_key(entry: CollectionEntry, storage_loc: Optional[str]) -> tuple:
-            return (entry.condition, entry.language, entry.first_edition, storage_loc,
+            return (entry.condition, language_key(entry.language), entry.first_edition, storage_loc,
                     _normalize_storage_position(entry.storage_position))
 
         def _merge_entry(target_variant: CollectionVariant, src_entry: CollectionEntry, mapped_storage: Optional[str]) -> None:

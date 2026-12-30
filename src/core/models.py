@@ -1,10 +1,32 @@
-from typing import Dict, FrozenSet, List, Optional, Literal
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Literal, Optional, TypeVar
 from pydantic import BaseModel, Field, PrivateAttr
 import uuid
 
 from src.core import stack_origin
 
 # --- Collection Models ---
+
+T = TypeVar("T")
+
+
+def language_key(code: Any) -> str:
+    """What two spellings of a language are compared by. Older files write ``en``; it is the language ``EN``."""
+    return str(code or "").strip().upper()
+
+
+def held_spelling(asked: str, held: Iterable[Any]) -> str:
+    """The spelling under which the language of ``asked`` is ``held``: as asked if it is there so, or not at all."""
+    same = [one for one in held if language_key(one) == language_key(asked)]
+    return asked if asked in same or not same else str(same[0])
+
+
+def meant_first(stacks: Iterable[T], asked: Any, spelled: Callable[[T], Any] = lambda stack: stack.language, *, only: bool = False) -> List[T]:
+    """Stacks of one language, however each spells it, in the order in which copies are taken from them: the ones spelled
+    as ``asked`` first, then the others. ``only``: a stack was chosen, so no other one if there is one spelled so."""
+    found = list(stacks)
+    exact = [stack for stack in found if spelled(stack) == asked]
+    return exact if only and exact else exact + [stack for stack in found if spelled(stack) != asked]
+
 
 class CollectionEntry(BaseModel):
     condition: Literal["Mint", "Near Mint", "Excellent", "Good", "Light Played", "Played", "Poor", "Damaged"] = "Near Mint"

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 from src.core import rarities
-from src.core.models import Collection, CollectionEntry, StorageDefinition
+from src.core.models import Collection, CollectionEntry, StorageDefinition, language_key
 from src.core.stack_cost import MAX_STACK, TOO_MANY, entry_cost
 from src.services.import_drafts.model import ORDERS, Draft, Row
 from src.services.import_drafts.reader import product_type
@@ -271,7 +271,7 @@ class _Planner:
                     if state.known_again and variant.image_id and variant.set_code and variant.rarity:
                         self.kept[card.card_id, variant.set_code.upper(), rarities.key(variant.rarity), variant.image_id].append(variant.variant_id)
                     for entry in variant.entries:
-                        key = (card.card_id, variant.variant_id, entry.condition, entry.language, entry.first_edition,
+                        key = (card.card_id, variant.variant_id, entry.condition, language_key(entry.language), entry.first_edition,
                                entry.storage_location or None)
                         self.stacks[key] += entry.quantity
                         self.prices[key].append([entry.purchase_price, entry.market_value, entry.quantity, entry.purchase_date,

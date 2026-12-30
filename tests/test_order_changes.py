@@ -478,3 +478,55 @@ def test_named_credits_are_never_combined_into_a_shared_credit(imports, order, a
     assert [lot.cost for lot in book.lots.values()] == [690, 185]
     assert book.movements[0].result == 25
     assert book.balance()["difference"] == 0
+
+
+def beside(imports, first):  # noqa: F811
+    """A stack spelled ``en`` next to the order's ``EN`` stack of the dragon."""
+    collection = imports.store.load_collection("main.json")
+    variant = next(v for c in collection.cards for v in c.variants if v.set_code == "TDE-EN001" and v.entries[0].storage_location == "New")
+    mine = variant.entries[0]
+    other = mine.model_copy(update={"language": "en", "quantity": 2, "purchase_price": 0.25, "purchase_date": "2025-01-01"})
+    variant.entries.insert(0 if first else 1, other)
+    imports.store.save_collection(collection, "main.json")
+
+
+def dragon_stacks(imports):  # noqa: F811
+    return sorted((e.language, e.quantity, e.purchase_price, e.purchase_date)
+                  for c in imports.store.load_collection("main.json").cards for v in c.variants if v.set_code == "TDE-EN001"
+                  for e in v.entries if e.storage_location == "New")
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["small first", "small last"])
+def test_a_copy_that_leaves_an_order_is_taken_from_its_own_spelling(imports, order, api, first):  # noqa: F811
+    beside(imports, first)
+    before = dragon_stacks(imports)
+    _, done = change(api, {"do": "remove", "line": "Test Dragon", "quantity": 1, "refund": "3.20"})
+    assert [one[:3] for one in dragon_stacks(imports)] == [("EN", 1, 3.2), ("en", 2, 0.25)]
+    imports.operations.undo(done["operation_id"])
+    assert dragon_stacks(imports) == before
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["small first", "small last"])
+def test_a_new_price_of_an_order_goes_on_its_own_spelling(imports, order, api, first):  # noqa: F811
+    beside(imports, first)
+    before = dragon_stacks(imports)
+    _, done = change(api, {"do": "change", "line": "Test Dragon", "price": "4.00"})
+    assert [one[:3] for one in dragon_stacks(imports)] == [("EN", 2, 4.0), ("en", 2, 0.25)]
+    imports.operations.undo(done["operation_id"])
+    assert dragon_stacks(imports) == before
+
+
+def test_an_old_order_that_says_capitals_finds_its_stack_in_small_letters(imports, order, api, monkeypatch):  # noqa: F811
+    """Where only the order's own items say where the cards are, as for one from before the history of operations."""
+    collection = imports.store.load_collection("main.json")
+    for card_there in collection.cards:
+        for variant in card_there.variants:
+            for entry in variant.entries:
+                entry.language = "en"
+    imports.store.save_collection(collection, "main.json")
+    lines = detail(api, order)["line_list"]
+    at = imports._entries().purchases.get_order(order).created_at
+    said = {lines[0]["id"]: [("main.json", ("Near Mint", "EN", True, "New", None), 2, at, None)]}
+    monkeypatch.setattr("src.services.order_changes._Work._placed", lambda work: dict(said))
+    change(api, {"do": "remove", "line": "Test Dragon", "quantity": 1, "refund": "3.20"})
+    assert stacks(imports)["TDE-EN001", "en", "Near Mint", True, "New"][0] == 1

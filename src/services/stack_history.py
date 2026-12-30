@@ -243,6 +243,12 @@ def _steps(change: Change, printing: Printing) -> Tuple[Dict[Stack, int], Dict[S
     return before, after, {stack: after.get(stack, 0) - before.get(stack, 0) for stack in {**before, **after}}
 
 
+def languages_in(changes: Iterable[Change], printing: Printing) -> List[str]:
+    """The languages of the stacks of this printing that these changes are about, as each is spelled."""
+    return [row.get("language") or "" for change in changes for side in ("before", "after") for row in ((change.get(side) or {}).get("cards") or {}).values()
+            if (row.get("card_id"), row.get("variant_id")) == printing]
+
+
 def only_cards(changes: Iterable[Change], card_ids: Set[Any]) -> List[Change]:
     """The changes with the rows of these cards alone; a long history is then read once, not once per card."""
     return [{**change, **{side: {"cards": {key: row for key, row in ((change.get(side) or {}).get("cards") or {}).items()

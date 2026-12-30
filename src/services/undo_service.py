@@ -308,6 +308,8 @@ def _locate(collection: Collection, data: Mapping[str, Any], create: bool):
     CollectionEditor._merge_duplicate_entries(variant)
     entry = CollectionEditor._find_entry(variant, data['condition'], data['language'], bool(data['first_edition']),
                                          data.get('storage_location'), data.get('storage_position'))
+    if entry is not None and entry.language != data['language']:
+        entry = None  # the history names a stack as the file spells it; its neighbour ``en`` or ``EN`` holds other copies
     return card, variant, entry
 
 

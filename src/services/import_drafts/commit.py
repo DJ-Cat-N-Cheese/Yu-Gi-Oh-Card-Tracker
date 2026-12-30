@@ -11,7 +11,7 @@ from datetime import date as date_type
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
+from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition, language_key, meant_first
 from src.core.stack_cost import take_copies
 from src.services.changed_orders import Changed, OrderChanges, later_entry, money_back, money_back_for_all, tip_note
 from src.services.collection_editor import CollectionEditor, remove_entry
@@ -62,7 +62,7 @@ def change_collection(collection: Collection, draft: Draft, plan: Plan) -> None:
     if mode == "subtract":
         for plan_row in rows:
             if plan_row.status in SAVED:
-                _take(collection, stacks[_key(plan_row)], plan_row.row.arrived)
+                _take(collection, stacks[_key(plan_row)], plan_row.row.language or "EN", plan_row.row.arrived)
         return
     printings = {(p.row.printing.card_id, p.row.printing.variant_id): p.row for p in rows if p.row.printing is not None}
     for key, places in stacks.items():
@@ -108,7 +108,7 @@ def _variant(collection: Collection, row: Row) -> CollectionVariant:
 
 def _key(plan_row: RowPlan) -> StackKey:
     p, row = plan_row.row.printing, plan_row.row
-    return p.card_id, p.variant_id, row.condition or "Near Mint", row.language or "EN", row.first_edition, plan_row.storage
+    return p.card_id, p.variant_id, row.condition or "Near Mint", language_key(row.language or "EN"), row.first_edition, plan_row.storage
 
 
 def _entries(collection: Collection) -> Dict[StackKey, List[Tuple[Any, Any, CollectionEntry]]]:
@@ -116,14 +116,14 @@ def _entries(collection: Collection) -> Dict[StackKey, List[Tuple[Any, Any, Coll
     for card in collection.cards:
         for variant in card.variants:
             for entry in variant.entries:
-                key = (card.card_id, variant.variant_id, entry.condition, entry.language, entry.first_edition,
+                key = (card.card_id, variant.variant_id, entry.condition, language_key(entry.language), entry.first_edition,
                        entry.storage_location or None)
                 out.setdefault(key, []).append((card, variant, entry))
     return out
 
 
-def _take(collection: Collection, places: List[Tuple[Any, Any, CollectionEntry]], quantity: int) -> None:
-    for card, variant, entry in reversed(places):
+def _take(collection: Collection, places: List[Tuple[Any, Any, CollectionEntry]], language: str, quantity: int) -> None:
+    for card, variant, entry in meant_first(reversed(places), language, lambda place: place[2].language):
         part = min(quantity, entry.quantity)
         take_copies(entry, part)
         quantity -= part

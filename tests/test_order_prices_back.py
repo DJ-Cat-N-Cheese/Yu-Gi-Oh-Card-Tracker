@@ -273,3 +273,25 @@ def test_the_later_order_that_replaced_prices_can_go_first(shop, box, imports, s
     place = "Shelf" if since == "moved" else "Box"
     assert box.delete(second)["warnings"] == [] and box.stacks()[place][:3] == after_first["Box"][:3]
     assert box.delete(first)["warnings"] == [] and box.stacks()[place][:3] == start["Box"][:3]
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["small first", "small last"])
+def test_a_price_goes_back_to_the_spelling_that_got_it(shop, box, first):  # noqa: F811
+    box.hold((2, "Box", None, None, None))
+    order = box.order()
+
+    def beside(collection):
+        entries = collection.cards[0].variants[0].entries
+        entries.insert(0 if first else 1, entries[0].model_copy(update={"language": "en", "quantity": 1, "purchase_price": 9.0}))
+
+    def stacks():
+        return sorted((e.language, e.quantity, entry_cost(e).priced, round(entry_cost(e).total, 4))
+                      for e in shop.store.load_collection("main.json").cards[0].variants[0].entries)
+
+    shop.change(beside)
+    priced = stacks()
+    done = box.delete(order)
+    assert (done["prices_restored"], done["prices_kept"], done["warnings"]) == (2, 0, [])
+    assert stacks() == [("EN", 2, 0, 0), priced[1]]
+    shop.operations.undo(done["operation_id"])
+    assert stacks() == priced
