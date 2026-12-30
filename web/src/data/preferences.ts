@@ -12,6 +12,8 @@ export type Preferences = components["schemas"]["Preferences"];
 /** Choices without an answer yet. They hold here whatever the server says meanwhile, and go to it as soon as it answers. */
 let unsaved: Preferences | undefined;
 let sending: Promise<void> | undefined;
+/** What the request on its way carries. */
+let onItsWay: Preferences | undefined;
 /** Of the latest choice, for sending it again. */
 let chooser: QueryClient | undefined;
 /** Answers that are on their way may be from before a choice that was saved meanwhile. */
@@ -66,6 +68,7 @@ async function sendAll(client: QueryClient): Promise<void> {
   const now = unsaved;
   if (!now) return;
   let isDone = true;
+  onItsWay = now;
   try {
     await take(api.PATCH("/api/v1/preferences", { body: now, keepalive: true })); // also if the page is left right after it
     if (now.collection) void client.invalidateQueries({ queryKey: ["scan", "session"] }); // scanned cards may go there
@@ -75,9 +78,17 @@ async function sendAll(client: QueryClient): Promise<void> {
     isDone = error instanceof ApiError && error.status < 500 && error.status !== 401; // after signing in again it is sent
     if (error instanceof ApiError && error.status === 401) sessionExpired(client);
   }
+  onItsWay = undefined;
   if (unsaved !== now) return sendAll(client);
   if (isDone) unsaved = undefined;
 }
+
+/** A choice made while the one before it is on its way waits for that answer, and the page may be gone before it comes. */
+export function sendBeforeLeaving(): void {
+  if (!unsaved || unsaved === onItsWay) return;
+  void api.PATCH("/api/v1/preferences", { body: unsaved, keepalive: true }).catch(() => {});
+}
+if (typeof window !== "undefined") window.addEventListener("pagehide", sendBeforeLeaving);
 
 /** Before a scan is sent: the server has to know which collection was opened on this page, or the card goes to another
  * one. Fails as long as it does not; what waits is tried again. */
