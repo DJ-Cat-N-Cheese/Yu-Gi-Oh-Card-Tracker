@@ -244,6 +244,10 @@ class CatalogEdits:
             await service.load_card_database(language)  # may still write to the overlay itself
             before = copy.deepcopy(await io_bound(service.overlay.language, language))
             record = None
+            if not service._set_registry:
+                await io_bound(service._load_set_registry)
+            # A change can put a set into the list, which no Undo takes out again.
+            sets = copy.deepcopy((service._set_registry, service._sets_cache))
             try:
                 result = await work()
             finally:  # also what was done before an error can be taken back
@@ -253,10 +257,34 @@ class CatalogEdits:
                         await io_bound(self._note, record)
                     except OSError as exc:
                         logger.error("A change of the card database is taken back, because it could not be noted: %s", exc)
-                        await self._put_back(record, f"Not made: {summary}")
-                        raise NotNoted("Nothing was changed, because the way to take it back could not be written down. "
-                                       "Look whether the disk is full or the data folder cannot be written.") from exc
+                        await self._not_made(record, before, sets, exc)
         return result, record["id"] if record else None
+
+    async def _not_made(self, record: Mapping[str, Any], before: Mapping[str, Any], sets: Tuple[Any, Any], why: OSError) -> None:
+        """Take back a change that could not be noted, and say with :class:`NotNoted` what stands now."""
+        look = "Look whether the disk is full or the data folder cannot be written"
+        try:
+            await self._put_back(record, f"Not made: {record['summary']}")
+            await io_bound(self._sets_as_before, *sets)
+        except Exception as exc:  # whatever it is, the person has to know
+            logger.error("The change could not be taken back either (%s): %s", record["summary"], exc, exc_info=exc)
+            now_ = self.service.overlay.language(record["language"])
+            if any((now_.get(part) or None) != (before.get(part) or None) for part in ("cards", "set_rules")):
+                raise NotNoted("The change is saved, but Undo cannot take it back: the way back could not be written down, "
+                               f"and taking the change back failed too. {look}, then change it back by hand.") from exc
+            raise NotNoted("The change was taken out of your own changes, but the card database could not be written "
+                           f"and may still show it. {look}, then look at the card.") from exc
+        raise NotNoted(f"Nothing was changed, because the way to take it back could not be written down. {look}.") from why
+
+    def _sets_as_before(self, registry: Any, cache: Any) -> None:
+        service = self.service
+        if (service._set_registry, service._sets_cache) == (registry, cache):
+            return
+        service._set_registry, service._sets_cache = registry, cache
+        if registry:
+            service._refresh_set_views()
+        else:
+            service._save_sets_file(dict(cache))
 
     def _record_of(self, language: str, summary: str, before: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         after = self.service.overlay.language(language)
