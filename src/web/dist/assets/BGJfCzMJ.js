@@ -1,1 +1,0 @@
-import{mn as e}from"./COM3pq9p.js";var t=e();function n({title:e,open:n=!1,children:r}){return(0,t.jsxs)(`details`,{className:`fold`,open:n,children:[(0,t.jsx)(`summary`,{children:e}),(0,t.jsx)(`div`,{children:r})]})}export{n as t};
