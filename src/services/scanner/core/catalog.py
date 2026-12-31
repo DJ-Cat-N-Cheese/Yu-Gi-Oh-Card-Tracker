@@ -141,6 +141,28 @@ def code_language(code: str) -> Optional[str]:
     return LEGACY_REGIONS.get(match[2]) if match and match[2] else None
 
 
+# Printed only on Spanish cards: the other languages say "Edition", "Edizione", "Edição", "Effect", "Effekt", "Effet",
+# "Effetto", "Efeito", "Trap", "Falle", "Piège", "Trappola" and "Armadilha". "Carta Mágica" is in Portuguese texts too.
+_SPANISH = re.compile(r"\b(edici[oó]n|efecto|trampa)\b", re.IGNORECASE)
+
+
+def says_spanish(texts: Iterable[str]) -> bool:
+    """Whether a printed word that only Spanish cards carry is among the lines."""
+    return any(_SPANISH.search(text) for text in texts)
+
+
+def spanish_form(code: str, spellings: Dict[str, str]) -> str:
+    """The same printing as a Spanish card prints it, or ``code`` if the card has no such spelling."""
+    regional, legacy = _REGIONAL.fullmatch(code), _LEGACY.fullmatch(code)
+    if regional:
+        form = f"{regional[1]}-SP{regional[3]}"
+    elif legacy and legacy[2]:
+        form = f"{legacy[1]}-S{legacy[3]}"
+    else:
+        return code
+    return form if spellings.get(form) == spellings.get(code, code) else code
+
+
 def _place_in_set(code: str) -> Optional[Tuple[str, str]]:
     """Set and number of a code, the same in every language."""
     match = _REGIONAL.fullmatch(code) or _LEGACY.fullmatch(code)

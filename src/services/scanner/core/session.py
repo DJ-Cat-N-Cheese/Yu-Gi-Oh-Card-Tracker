@@ -24,7 +24,7 @@ import numpy as np
 from src.core.utils import normalize_card_name
 
 from .align import Picture, Placement, place_by_name, place_by_text
-from .catalog import Card, CoreCatalog, NameMatch, Printing, code_language, fold, nearest
+from .catalog import Card, CoreCatalog, NameMatch, Printing, code_language, fold, nearest, says_spanish, spanish_form
 from .crop import Suggestion, suggest
 from .helper import Answer, Question
 from .light import BLUR, Light, measure
@@ -154,6 +154,7 @@ class _Placed:
     card: Optional[Card] = None
     language: str = "EN"
     language_read: bool = False         # the effect text was matched in this language
+    spanish: bool = False               # a word of Spanish print was read on the straightened card
     certain: bool = False               # name confirmed by artwork or by a printed code
     evidence: Optional[PrintEvidence] = None
     where: Optional[Placement] = None
@@ -175,7 +176,11 @@ class _Placed:
 
     def unname(self) -> None:
         self.card = self.evidence = self.where = self.other = self.second = self.repeats = self.shown = self.picture = None
-        self.certain = self.language_read = self.guessed = False
+        self.certain = self.language_read = self.guessed = self.spanish = False
+
+
+def _spanish_print(seen) -> bool:
+    return says_spanish(line.text for line in seen.lower)
 
 
 @dataclass(frozen=True)
@@ -405,7 +410,7 @@ class ScanSession:
             self._photograph(placed, seen, image, meta)
         placed.shown = self._item(placed)
         if placed.done and self._rank(self._judge(placed)) < self._rank(placed.shown):
-            for name in ("card", "language", "language_read", "certain", "evidence", "where", "repeats"):
+            for name in ("card", "language", "language_read", "spanish", "certain", "evidence", "where", "repeats"):
                 setattr(placed, name, getattr(second, name))
         if placed.done:
             placed.second = None
@@ -940,6 +945,7 @@ class ScanSession:
         new = self._start(meta)
         new.card, new.evidence, new.where, new.certain = match.card, other, seen.where, True
         new.language, new.language_read = match.language, match.language_read
+        new.spanish = _spanish_print(seen)
         new.repeats = self._earlier_copy(new)
         return new
 
@@ -1244,6 +1250,7 @@ class ScanSession:
         if match.language_read or not placed.language_read:
             placed.language, placed.language_read = match.language, match.language_read
         placed.evidence.language = placed.language if placed.language_read else None
+        placed.spanish |= _spanish_print(seen)
         placed.evidence.located = placed.evidence.located or where is not None or match.confirmed
         placed.evidence.count(look or self._print_look(placed.evidence, seen))
         if where is not None:
@@ -1277,7 +1284,11 @@ class ScanSession:
         # With a likely code it is as likely as that: shown beside it, not left empty.
         rarity = Value(rarities[0], "certain" if code else "suggested") if one_rarity else Value(None, "unknown", rarities)
         spoken = code_language(code) if code else None
-        language = Value(spoken or placed.language, "suggested")
+        # Spanish print says what no catalogue text can. It only changes what is proposed, never what is asked.
+        spanish = self._as_spanish(placed)
+        if spanish:
+            set_code = self._in_spanish(placed, set_code)
+        language = Value(spoken or ("SP" if spanish else placed.language), "suggested")
         edition = self._edition_of(evidence, printings)
         chosen = printings if one_rarity else []
         possible = {placed.where.image_id, *placed.where.others} if placed.where else set(card.images)
@@ -1333,8 +1344,9 @@ class ScanSession:
     @staticmethod
     def _suggest(placed, item, limit, owned=(), artworks=()) -> Tuple[Suggestion, ...]:
         evidence = placed.evidence
+        spanish = ScanSession._as_spanish(placed)
         return suggest(placed.card, item, limit, owned, artworks, evidence.codes_read() if evidence is not None else (),
-                       placed.language, placed.language_read)
+                       "SP" if spanish else placed.language, spanish or placed.language_read)
 
     @staticmethod
     def _edition_of(evidence, printings) -> Value:
@@ -1344,10 +1356,24 @@ class ScanSession:
         hint = evidence.edition_hint() if first is None else None
         return Value(first, "unknown" if first is None else "certain", () if hint is None else (hint,))
 
+    @staticmethod
+    def _as_spanish(placed) -> bool:
+        """Spanish print, and no code of another region was read, not even once. A code without a region says nothing."""
+        return placed.spanish and placed.evidence.code() is None and all(
+            code_language(code) in (None, "SP") for code in placed.evidence.codes_read())
+
+    def _in_spanish(self, placed, value: Value) -> Value:
+        spellings = placed.card.spellings()
+        options = tuple(dict.fromkeys(spanish_form(option, spellings) for option in value.options))
+        return Value(value.value and spanish_form(value.value, spellings), value.state, options)
+
     def _propose(self, placed, code, suggestions, item) -> Optional[Proposal]:
         """Only what the pictures say something about. The rest stays ``None`` and is asked, however likely an answer is."""
         card, evidence, image = placed.card, placed.evidence, item.image_id
         likely = code or next((first for first in suggestions[:1] if evidence.may_propose(first)), None)
+        spanish = self._as_spanish(placed)
+        if likely and spanish:
+            likely = spanish_form(likely, card.spellings())
         rarities, clear = card.rarities(likely) if likely else (set(), False)
         rarity = next(iter(rarities)) if clear and len(rarities) == 1 else None
         found = [p for p in (self._printings(placed, likely) if likely else ()) if rarity is None or p.rarity == rarity]
@@ -1358,6 +1384,8 @@ class ScanSession:
         other = edition.options == (False,) and not evidence.edition_seen()
         first = edition.value if edition.value is not None else False if other else None
         spoken, read = code_language(likely) if likely else None, placed.language if placed.language_read else None
+        if spanish:
+            read = "SP"
         # A code without region is English on paper. Where code and text disagree, or neither says it, it is asked.
         if spoken:
             language = spoken if read in (None, spoken) else None
